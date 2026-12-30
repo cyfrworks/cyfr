@@ -167,17 +167,23 @@ func openLocked(ctx context.Context, command string, out io.Writer) (stackEngine
 // openLockedOwing is openLocked for a command that stops the stack itself,
 // whose recovery starts nothing an interrupted command owes a start
 // (access.Engine.ResumeOwing). first runs once the lock is held and before the
-// recovery, and its error ends the command there.
-func openLockedOwing(ctx context.Context, command string, out io.Writer, first func() error) (stackEngine, func(), []access.Receipt, error) {
+// recovery, and its error ends the command there; back takes back what it did
+// where the command ends before openLockedOwing has answered an engine.
+func openLockedOwing(ctx context.Context, command string, out io.Writer, first func() error, back func()) (stackEngine, func(), []access.Receipt, error) {
 	e, err := openEngine(".")
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
 	resume := func(ctx context.Context) ([]access.Receipt, error) {
-		if err := first(); err != nil {
-			return nil, err
+		err := first()
+		var receipts []access.Receipt
+		if err == nil {
+			receipts, err = e.ResumeOwing(ctx)
 		}
-		return e.ResumeOwing(ctx)
+		if err != nil {
+			back()
+		}
+		return receipts, err
 	}
 	return recovered(ctx, e, resume, command, out)
 }

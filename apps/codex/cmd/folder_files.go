@@ -5,6 +5,8 @@ package cmd
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -61,7 +63,7 @@ func readOwned(name string) ([]byte, os.FileMode, error) {
 		return nil, 0, fmt.Errorf("%s is not a file", name)
 	}
 	data, err := os.ReadFile(name)
-	return data, info.Mode().Perm(), err
+	return data, access.ModeOf(name, info), err
 }
 
 // ownerFilesReady refuses, before anything stops, a CYFR whose files a snapshot
@@ -87,7 +89,7 @@ func readOwnerFiles(dir string) (parts []string, modes map[string]string, err er
 	if err != nil {
 		return nil, nil, err
 	}
-	modes = map[string]string{composePart: modeOf(composePart, info.Mode())}
+	modes = map[string]string{composePart: modeOf(composePart, access.ModeOf(composeName, info))}
 	for _, name := range ownerFiles {
 		data, mode, err := readOwned(name)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -104,15 +106,12 @@ func readOwnerFiles(dir string) (parts []string, modes map[string]string, err er
 	return parts, modes, nil
 }
 
-// modeOf is how snapshot.json records the permissions mode of part. Windows has
-// none, so there a file is recorded with those it is laid down with on a system
-// that has.
+// modeOf is how snapshot.json records the permissions mode of part. On Windows,
+// where a file is open to whoever its folder is unless somebody shut it, the ones
+// that hold settings are recorded as this account's alone all the same.
 func modeOf(part string, mode os.FileMode) string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && part != composePart && part != caddyfile {
 		mode = 0o600
-		if part == composePart || part == caddyfile {
-			mode = 0o644
-		}
 	}
 	return fmt.Sprintf("%04o", mode.Perm())
 }
@@ -153,12 +152,14 @@ func (s *snapshotFiles) override() string {
 }
 
 // folderFile is a file of CYFR's folder as a restore leaves it: no file where
-// gone, and else data with the permissions mode. One of the person's own may be
-// a link (readOwned), and the release's may not.
+// gone, and else data with the permissions mode and, where it was read from a
+// Windows disk, the access list. One of the person's own may be a link
+// (readOwned), and the release's may not.
 type folderFile struct {
 	name   string
 	data   []byte
 	mode   os.FileMode
+	list   string
 	gone   bool
 	linked bool
 }
@@ -178,6 +179,9 @@ func (s *snapshotFiles) folderFiles() ([]folderFile, error) {
 		files = append(files, folderFile{name: filepath.FromSlash(name), data: data, mode: 0644, gone: gone})
 	}
 	for _, name := range append(slices.Clone(ownerFiles), composePart) {
+		if _, laid := s.manifest.Laid[name]; laid {
+			files = append(files, folderFile{name: name, gone: true, linked: true})
+		}
 		if !s.parts[name] {
 			continue
 		}
@@ -203,20 +207,27 @@ func (f folderFile) read() (folderFile, error) {
 	now := folderFile{name: f.name, linked: f.linked}
 	var err error
 	if now.data, now.mode, err = read(f.name); errors.Is(err, fs.ErrNotExist) {
-		now.gone, err = true, nil
+		now.gone = true
+		return now, nil
+	}
+	if err == nil {
+		now.list, err = access.ListOf(resolvedOr(f.name))
 	}
 	return now, err
 }
 
-// same is whether the file is in g what it is in f.
-func (f folderFile) same(g folderFile) bool {
-	return f.gone == g.gone && (f.gone || f.mode == g.mode && bytes.Equal(f.data, g.data))
+// is reports whether now, the file as it was read, is what f is.
+func (f folderFile) is(now folderFile) bool {
+	if f.gone || now.gone {
+		return f.gone == now.gone
+	}
+	return f.mode == now.mode && bytes.Equal(f.data, now.data) && (f.list == "" || f.list == now.list)
 }
 
 // put makes the file what f is, durably, and leaves one that is so already
 // alone, so whatever else is true of it stays.
 func (f folderFile) put() error {
-	if now, err := f.read(); err == nil && now.same(f) {
+	if now, err := f.read(); err == nil && f.is(now) {
 		return nil
 	}
 	var err error
@@ -224,9 +235,11 @@ func (f folderFile) put() error {
 	case f.gone:
 		err = removeProjectFile(f.name)
 	case f.linked:
-		return writeDurable(resolvedOr(f.name), f.data, f.mode)
+		return f.write(access.ReplaceFile)
 	default:
-		err = putProjectFile(f.name, f.data, f.mode)
+		if err = putProjectFile(f.name, f.data, f.mode); err == nil && f.list != "" {
+			err = access.GiveList(f.name, f.list)
+		}
 	}
 	if err != nil || !fileExists(filepath.Dir(f.name)) {
 		return err
@@ -234,9 +247,42 @@ func (f folderFile) put() error {
 	return syncDir(filepath.Dir(f.name))
 }
 
+// lay makes the file, one of the person's own, where nothing is at its name:
+// whole or not at all, and fs.ErrExist where something is by then.
+func (f folderFile) lay() error { return f.write(access.PlaceFile) }
+
+// write writes the file whole beside its name, or the one a link there leads to,
+// and has place give it that name, durably.
+func (f folderFile) write(place func(from, to string) error) error {
+	at := resolvedOr(f.name)
+	if err := writeFileFor(at, f.data, f.mode, f.list, place); err != nil {
+		return err
+	}
+	return access.SyncDir(filepath.Dir(at))
+}
+
+// digest is the file's bytes as snapshot.json names those the update laid.
+func (f folderFile) digest() string {
+	sum := sha256.Sum256(f.data)
+	return hex.EncodeToString(sum[:])
+}
+
+// laidSince reports whether the file name of CYFR's folder is the one the update
+// that took the snapshot laid where there was none: a file itself and not a link,
+// which nobody has changed since.
+func (s *snapshotFiles) laidSince(name string) bool {
+	digest, laid := s.manifest.Laid[name]
+	if info, err := os.Lstat(name); !laid || err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	now, err := folderFile{name: name, linked: true}.read()
+	return err == nil && now.digest() == digest
+}
+
 // refuseFolder refuses, before anything stops, a restore that could not give
 // CYFR's folder the files of snap: it holds one of ownerFiles that snap does
-// not, which would go on configuring what is put back; what is at the name of one
+// not, which would go on configuring what is put back, unless the update that took
+// snap laid it (laidSince); what is at the name of one
 // that is replaced is no file; or this account may not write where one goes. A
 // file the person has made since is theirs, so it is named and not removed.
 func refuseFolder(snap *snapshotFiles) error {
@@ -249,7 +295,7 @@ func refuseFolder(snap *snapshotFiles) error {
 		}
 	}
 	for _, name := range ownerFiles {
-		if _, err := os.Lstat(name); err == nil && !snap.parts[name] {
+		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !snap.laidSince(name) {
 			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
 		}
 	}

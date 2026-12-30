@@ -82,12 +82,12 @@ func (e *Engine) lockFolder(command string) (func(), error) {
 }
 
 // LockFile takes an exclusive lock of the file at path without waiting,
-// as the stack's lock is taken (lockExclusive), creating the file with
-// mode 0600 when it is absent: busy while another open file holds it. The
+// as the stack's lock is taken (lockExclusive), and makes no file where
+// there is none: busy while another open file holds it. The
 // lock ends with release or with the process, and no child process
 // inherits it.
 func LockFile(path string) (release func(), busy bool, err error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, false, err
 	}

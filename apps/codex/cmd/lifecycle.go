@@ -250,18 +250,28 @@ func newEnv(path, project string, devices map[string]string) ([]byte, []envChang
 // names) with data by renaming a complete temporary file over it, so a
 // failed write never leaves a .env holding part of its keys.
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return writeFileFor(path, data, mode, "", access.ReplaceFile)
+}
+
+// writeFileFor is writeFileAtomic of a file that on Windows those of the access
+// list may open (access.ListOf), or, where it is "", those mode is for; place
+// gives the temporary file its name (access.ReplaceFile, access.PlaceFile).
+func writeFileFor(path string, data []byte, mode os.FileMode, list string, place func(from, to string) error) error {
 	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".tmp-*")
+	tmp, err := access.CreatePrivate(filepath.Dir(target), "."+filepath.Base(target)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	defer os.Remove(tmp.Name())
 	err = errors.Join(tmp.Chmod(mode), writeAll(tmp, data), tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = access.ReplaceFile(tmp.Name(), target)
+		err = access.Settle(tmp.Name(), mode, list)
+	}
+	if err == nil {
+		err = place(tmp.Name(), target)
 	}
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)

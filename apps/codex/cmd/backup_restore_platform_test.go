@@ -59,6 +59,9 @@ func (d *pureGoDocker) Run(ctx context.Context, c access.Call) (access.Result, e
 			if strings.Contains(line, "admin restore-declare") {
 				return access.Result{Stdout: []byte(testMarked)}, nil
 			}
+			if os.Getenv("FAKE_LIVE_ELSEWHERE") != "" {
+				return access.Result{Stdout: []byte(`CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}` + "\n")}, nil
+			}
 			return access.Result{Stdout: []byte(`CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[]}` + "\n")}, nil
 		case "rm":
 			return access.Result{}, nil
@@ -146,8 +149,11 @@ func platformScenario(t *testing.T, project string) (write func(rel, content str
 
 	docker := &pureGoDocker{project: project, config: scenarioConfig(&updateScenario{project: project}, nil)}
 	stack := useFakeEngine(t)
-	savedOpen, savedNow := openEngine, updateNow
-	t.Cleanup(func() { openEngine, updateNow = savedOpen, savedNow })
+	savedOpen, savedNow, savedWindow, savedPoll := openEngine, updateNow, liveSlotsWindow, liveSlotsPoll
+	t.Cleanup(func() {
+		openEngine, updateNow, liveSlotsWindow, liveSlotsPoll = savedOpen, savedNow, savedWindow, savedPoll
+	})
+	liveSlotsWindow, liveSlotsPoll = 400*time.Millisecond, 20*time.Millisecond
 	updateNow = func() time.Time { return takenAt }
 	openEngine = func(dir string) (stackEngine, error) {
 		abs, err := filepath.Abs(dir)

@@ -165,6 +165,11 @@ func checkParts(s *snapshotFiles, values map[string]string) error {
 	if err := checkModes(s); err != nil {
 		return err
 	}
+	for name, digest := range s.manifest.Laid {
+		if !slices.Contains(ownerFiles, name) || s.parts[name] || !sha256Hex.MatchString(digest) {
+			return fmt.Errorf("snapshot.json says that the update laid %q (laid), which is no file it could have", name)
+		}
+	}
 	overrides := slices.DeleteFunc(slices.Clone(access.ComposeOverrideFiles), func(name string) bool { return !s.parts[name] })
 	if len(overrides) > 1 {
 		return fmt.Errorf("it holds %s, of which docker compose reads one", strings.Join(overrides, " and "))
@@ -191,6 +196,7 @@ func checkContents(s *snapshotFiles) error {
 		if err == nil {
 			err = usableRoots(data)
 		}
+		s.rootsHeld = data
 		if err != nil {
 			return fmt.Errorf("its %s is no file of certificates: %v", rootsPart, err)
 		}

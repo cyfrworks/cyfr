@@ -9,9 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/access"
 	"golang.org/x/sys/windows"
 )
 
@@ -56,16 +58,12 @@ func openToAll(t *testing.T) string {
 // there are.
 func heldPrivately(t *testing.T, dir string) (looked int) {
 	t.Helper()
-	_, mine, err := private()
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		looked++
-		if err := heldPrivate(p, mine); err != nil {
+		if err := access.OthersOpen(p); err != nil {
 			t.Errorf("%s: %v", p, err)
 		}
 		return nil
@@ -76,17 +74,25 @@ func heldPrivately(t *testing.T, dir string) (looked int) {
 	return looked
 }
 
-// In a folder that lets every account read what is in it, a snapshot, the log
-// beside it and the copy a restore works from are this account's and the system's
-// alone: every key of CYFR is in the one and the other.
-func TestSnapshotsArePrivateInAFolderOpenToAll(t *testing.T) {
-	project := openToAll(t)
-	write := platformScenario(t, project)
-	_, mine, err := private()
+// listOf is who may open the file at name, without how Windows came by it.
+func listOf(t *testing.T, name string) string {
+	t.Helper()
+	list, err := access.ListOf(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := heldPrivate(filepath.Join(project, ".env.locus"), mine); err == nil {
+	flags, entries, _ := strings.Cut(list, "(")
+	return strings.NewReplacer("AI", "", "AR", "").Replace(flags) + "(" + entries
+}
+
+// In a folder that lets every account read what is in it, a snapshot, the log
+// beside it and the copy a restore works from are this account's and the system's
+// alone: every key of CYFR is in the one and the other. A log that is there and is
+// not takes no line.
+func TestSnapshotsArePrivateInAFolderOpenToAll(t *testing.T) {
+	project := openToAll(t)
+	write := platformScenario(t, project)
+	if access.OthersOpen(filepath.Join(project, ".env.locus")) == nil {
 		t.Fatal("a file made in that folder is not open to all, so nothing is shown here")
 	}
 	// The snapshots folder may be there since before, open to all.
@@ -115,17 +121,111 @@ func TestSnapshotsArePrivateInAFolderOpenToAll(t *testing.T) {
 	}
 
 	log := filepath.Join(project, "backups", "kept.log")
-	f, err := openToolLog(log)
-	if err != nil {
-		t.Fatal(err)
+	for range 2 {
+		f, err := openToolLog(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		heldPrivately(t, log)
 	}
-	f.Close()
-	heldPrivately(t, log)
+	write("backups/open.log", "before\n", 0o600)
+	u := &updater{command: "restore", toolLog: filepath.Join(project, "backups", "open.log")}
+	err := u.keepNamed(homesFault{"holds a device", "letters-to-a-lawyer"})
+	if got := read(t, u.toolLog); got != "before\n" || err == nil || !strings.Contains(err.Error(), "could not be kept") || strings.Contains(err.Error(), "lawyer") {
+		t.Errorf("a log every account may read holds %q, and it is said: %v", got, err)
+	}
 
-	if err := mkdirPrivate(snapshot); !errors.Is(err, fs.ErrExist) {
+	if err := access.MkdirPrivate(snapshot); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("a folder that is there is answered with %v", err)
 	}
-	if _, err := createPrivate(log); !errors.Is(err, fs.ErrExist) {
+	if _, err := access.CreatePrivateAt(log); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("a file that is there is answered with %v", err)
+	}
+}
+
+// The person's settings are nobody else's to read once a restore has put them
+// back, though CYFR's folder lets every account read what is made in it; and a
+// refusal gives each file back with who could open it before.
+func TestARestoreOpensNoSettingToOthers(t *testing.T) {
+	project := openToAll(t)
+	platformScenario(t, project)
+	shut := func(name string) {
+		t.Helper()
+		f, err := access.CreatePrivate(project, "private-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		list, err := access.ListOf(f.Name())
+		if err == nil {
+			err = errors.Join(os.Remove(f.Name()), access.GiveList(filepath.Join(project, name), list))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Caddyfile is private as it is saved, and the compose file is not.
+	shut("Caddyfile")
+	var out bytes.Buffer
+	if err := runBackup(t.Context(), &out, &out); err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out.String())
+	}
+	snapshot := filepath.Join(project, "backups", "20261016T120000Z")
+	settings := []string{".env", ".env.locus", "docker-compose.override.yml", "Caddyfile"}
+	files := append(slices.Clone(settings), "docker-compose.yml", "wit/host.wit")
+
+	// Another account, the guests', may read one of them, and no other the next.
+	since := func() {
+		t.Helper()
+		for _, name := range files {
+			at := filepath.Join(project, filepath.FromSlash(name))
+			if err := os.WriteFile(at, append([]byte(read(t, at)), "\n# since\n"...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		shut(".env")
+		list, err := access.ListOf(filepath.Join(project, ".env"))
+		if err == nil {
+			err = access.GiveList(filepath.Join(project, ".env.locus"), list+"(A;;FR;;;BG)")
+		}
+		if err == nil {
+			err = access.GiveList(filepath.Join(project, "Caddyfile"), "D:")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	since()
+	before := map[string]string{}
+	for _, name := range files {
+		at := filepath.Join(project, filepath.FromSlash(name))
+		before[name] = listOf(t, at) + read(t, at)
+	}
+	if !strings.Contains(before[".env.locus"], ";BG)") || access.OthersOpen(filepath.Join(project, ".env")) != nil || access.OthersOpen(filepath.Join(project, "Caddyfile")) == nil {
+		t.Fatalf("the files are not open to whom the test is of: %v", before)
+	}
+	t.Setenv("FAKE_LIVE_ELSEWHERE", "1")
+	if err := runRestore(t.Context(), snapshot, false, &out, &out); err == nil || !strings.Contains(err.Error(), "cyfr@other-host") {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
+	}
+	for _, name := range files {
+		at := filepath.Join(project, filepath.FromSlash(name))
+		if got := listOf(t, at) + read(t, at); got != before[name] {
+			t.Errorf("after the refusal %s is\n%s\nand was\n%s", name, got, before[name])
+		}
+	}
+
+	t.Setenv("FAKE_LIVE_ELSEWHERE", "")
+	if err := runRestore(t.Context(), snapshot, false, &out, &out); err != nil {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
+	}
+	for _, name := range settings {
+		if err := access.OthersOpen(filepath.Join(project, name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if access.OthersOpen(filepath.Join(project, "docker-compose.yml")) == nil {
+		t.Error("docker-compose.yml, which every account could read as it was saved, is shut")
 	}
 }

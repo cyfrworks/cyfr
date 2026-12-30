@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,7 +56,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "Caddyfile") || !strings.Contains(err.Error(), "--yes does not answer this question") {
 			t.Fatalf("update answered %v, want Caddyfile unasked refusal\n%s", err, out)
 		}
-		if !strings.Contains(out, "\n  + \theader …\n") || strings.Contains(out, "mine") {
+		if !strings.Contains(out, "\n  + line 6: header\n") || strings.Contains(out, "mine") {
 			t.Errorf("the update does not say which line differs, or says what a person set in it:\n%s", out)
 		}
 		s.nothingStopped()
@@ -102,6 +103,172 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		}
 	})
 
+	t.Run("none of the person's own text is shown", func(t *testing.T) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.caddyfiles = map[string]string{"0.8.0": oldCaddy, "0.9.0": newCaddy}
+		s.edit("Caddyfile", "private.example.test {\n\t#hunter2\n\tbasic_auth {\n\t\talice $2a$14$hash\n\t}\n\ttls\tme@example.test\n\timport secrets/*\n}\n")
+		askWith(t, true, strings.NewReader("no\n"))
+		var out bytes.Buffer
+		if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true}); err != nil {
+			t.Fatalf("the declined update answered %v\n%s", err, out.String())
+		}
+		for _, line := range []string{"+ line 1\n", "+ line 2\n", "+ line 3: basic_auth\n", "+ line 4\n", "+ line 6\n", "+ line 7: import\n"} {
+			if !strings.Contains(out.String(), "\n  "+line) {
+				t.Errorf("the offer does not say %q:\n%s", line, out.String())
+			}
+		}
+		for _, own := range []string{"private", "example", "hunter2", "alice", "$2a", "secrets"} {
+			if strings.Contains(out.String(), own) {
+				t.Errorf("the offer says %q:\n%s", own, out.String())
+			}
+		}
+		s.nothingStopped()
+	})
+
+	t.Run("a release that shipped none", func(t *testing.T) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.caddyfiles = map[string]string{"0.8.0": "", "0.9.0": newCaddy}
+		askWith(t, false, strings.NewReader(""))
+		out, err := s.run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "Caddyfile is not the file release 0.8.0 shipped") || !strings.Contains(out, "Release 0.8.0 shipped no Caddyfile, so cyfr update cannot tell whose the one here is.") {
+			t.Fatalf("the update answered %v\n%s", err, out)
+		}
+		s.nothingStopped()
+	})
+
+	t.Run("a release that ships none", func(t *testing.T) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.caddyfiles = map[string]string{"0.9.0": ""}
+		askWith(t, false, strings.NewReader(""))
+		out, err := s.run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "Release 0.9.0's scaffold carries no Caddyfile; the running stack was not touched") {
+			t.Fatalf("the update answered %v\n%s", err, out)
+		}
+		s.nothingStopped()
+		s.noBackups()
+	})
+
+	// What is there as the switch begins decides, not what was there before.
+	for name, c := range map[string]struct {
+		before string // "" for none
+		during func(s *updateScenario)
+		mode   os.FileMode
+	}{
+		"made while the update ran":             {"", func(s *updateScenario) { s.edit("Caddyfile", edited) }, 0o644},
+		"edited while the update ran":           {oldCaddy, func(s *updateScenario) { s.edit("Caddyfile", edited) }, 0o644},
+		"edited to the release's own meanwhile": {oldCaddy, func(s *updateScenario) { s.edit("Caddyfile", newCaddy) }, 0o644},
+		"shut while the update ran": {newCaddy, func(s *updateScenario) {
+			s.edit("Caddyfile", newCaddy)
+			s.chmod("Caddyfile", 0o600)
+		}, 0o600},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows has no such permissions")
+			}
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.caddyfiles = map[string]string{"0.8.0": oldCaddy, "0.9.0": newCaddy}
+			if s.lose("Caddyfile"); c.before != "" {
+				s.caddyfiles["0.8.0"] = c.before
+				s.edit("Caddyfile", c.before)
+				s.chmod("Caddyfile", 0o644)
+			}
+			var theirs string
+			s.onScaffold = func() {
+				c.during(s)
+				s.chmod("Caddyfile", c.mode)
+				theirs = read(t, "Caddyfile")
+			}
+			askWith(t, false, strings.NewReader(""))
+			out, err := s.run(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "Caddyfile changed while cyfr update ran") {
+				t.Fatalf("the update answered %v\n%s", err, out)
+			}
+			if got := read(t, "Caddyfile"); got != theirs || s.mode("Caddyfile") != c.mode {
+				t.Errorf("Caddyfile is %o and holds %q, want it as the person left it", s.mode("Caddyfile"), got)
+			}
+			if !s.hasCall("ENGINE start") {
+				t.Error("the old stack was not started again")
+			}
+		})
+	}
+
+	t.Run("changed once the switch was through", func(t *testing.T) {
+		for name, since := range map[string]func(s *updateScenario){
+			"edited":         func(s *updateScenario) { s.edit("Caddyfile", edited) },
+			"shut":           func(s *updateScenario) { s.chmod("Caddyfile", 0o600) },
+			"gone":           func(s *updateScenario) { s.lose("Caddyfile") },
+			"as it was left": func(*updateScenario) {},
+		} {
+			if name == "shut" && runtime.GOOS == "windows" {
+				continue
+			}
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.edit("Caddyfile", oldCaddy)
+			s.chmod("Caddyfile", 0o644)
+			u := &updater{command: "update", version: testVersion, out: io.Discard, scaffold: fakeScaffold{s, testVersion}}
+			var err error
+			if u.caddy, err = (folderFile{name: caddyfile, linked: true}).read(); err == nil {
+				err = u.switchCaddyfile()
+			}
+			if err != nil || read(t, "Caddyfile") != theCaddyfile {
+				t.Fatalf("the switch answered %v, and Caddyfile holds %q", err, read(t, "Caddyfile"))
+			}
+			since(s)
+			want, _ := u.caddy.read()
+			if name == "as it was left" {
+				want = u.caddy
+			}
+			if err := u.putCaddyfileBack(); err != nil {
+				t.Fatal(err)
+			}
+			if now, err := u.caddy.read(); err != nil || !want.is(now) {
+				t.Errorf("%s: Caddyfile is %o and holds %q (%v), want %o and %q", name, now.mode, now.data, err, want.mode, want.data)
+			}
+		}
+	})
+
+	t.Run("where there was none it is laid, and gone with a switch that fails", func(t *testing.T) {
+		for _, fails := range []bool{false, true} {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.lose("Caddyfile")
+			if fails {
+				s.answer("eval.edit", "\n# changed during update\n")
+			}
+			askWith(t, false, strings.NewReader(""))
+			out, err := s.run(context.Background())
+			if (err != nil) != fails {
+				t.Fatalf("the update answered %v\n%s", err, out)
+			}
+			if got, want := read(t, "Caddyfile"), map[bool]string{false: theCaddyfile, true: "<absent>"}[fails]; got != want {
+				t.Errorf("fails %t: Caddyfile holds %q, want %q", fails, got, want)
+			}
+		}
+	})
+
+	// The command a failed update prints puts everything back: the Caddyfile it
+	// laid goes, unless the person has changed it, which is said.
+	t.Run("a restore takes away the one an update laid", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.lose("Caddyfile") })
+		if got := read(t, "Caddyfile"); got != theCaddyfile {
+			t.Fatalf("the update laid %q", got)
+		}
+		r.edit("Caddyfile", edited)
+		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "CYFR's folder holds Caddyfile and the snapshot has none") {
+			t.Fatalf("cyfr restore answered %v\n%s", err, out)
+		}
+		r.nothingStopped()
+		r.edit("Caddyfile", theCaddyfile)
+		r.liveElsewhere()
+		if out, err := r.restore(true); err == nil || read(t, "Caddyfile") != theCaddyfile {
+			t.Fatalf("a refused restore answered %v, and Caddyfile holds %q\n%s", err, read(t, "Caddyfile"), out)
+		}
+		r.answer("eval.out", `CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[]}`+"\n")
+		if out, err := r.restore(true); err != nil || fileExists("Caddyfile") {
+			t.Fatalf("cyfr restore answered %v, and Caddyfile is there: %t\n%s", err, fileExists("Caddyfile"), out)
+		}
+	})
+
 	t.Run("changed at the question", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.caddyfiles = map[string]string{"0.8.0": oldCaddy, "0.9.0": newCaddy}
@@ -128,6 +295,7 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		if err := os.WriteFile(theirs, []byte(oldCaddy), 0o640); err != nil {
 			t.Fatal(err)
 		}
+		s.lose("Caddyfile")
 		if err := os.Symlink(theirs, "Caddyfile"); err != nil {
 			t.Fatal(err)
 		}

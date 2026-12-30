@@ -326,7 +326,7 @@ func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
 	}
 	name := u.toolLog
 	if name == "" {
-		if err := mkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := access.MkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
 		}
 		abs, _ := filepath.Abs(filepath.Join(snapshotsFolder, "cyfr-"+u.command+"-"+updateNow().UTC().Format("20060102T150405Z")+".log"))
