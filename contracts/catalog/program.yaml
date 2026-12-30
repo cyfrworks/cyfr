@@ -248,15 +248,17 @@ operations:
           did: { type: string, enum: [installed, updated, unchanged, unknown] }
           version: { type: string, minLength: 1, maxLength: 128 }
       # The program did not do it, and this is why, with what it said itself.
+      # `failed` is true of each: whether anything came of it nobody says.
       not_done:
         type: object
         additionalProperties: false
-        required: [program, why, says]
+        required: [program, failed, why, says]
         properties:
           program: { $ref: "#/$defs/Name" }
+          failed: { type: boolean }
           why: { type: string, enum: [failed, signed_out, unsupported] }
           says: { type: string, maxLength: 1024 }
-    comes_to: { done: done, not_done: failed }
+    comes_to: { done: done, not_done: { done_unless: failed } }
     words:
       title: Install or update this program
       labels: { program: Program }
