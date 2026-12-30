@@ -132,7 +132,6 @@ class Release(unittest.TestCase):
         fake.write_text("""#!/bin/sh
 case "$1" in
     create) echo fixture ;;
-    cp) tar -xOf "$IMAGE_FIXTURE" "${2#fixture:/}" >"$3" ;;
     export) cat "$IMAGE_FIXTURE" ;;
     rm) ;;
     *) exit 64 ;;

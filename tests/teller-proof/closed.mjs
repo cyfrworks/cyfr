@@ -24,6 +24,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
   const wanted = inventory(JSON.parse(readFileSync(dir + "/canaries")));
   files(dir + "/cell/home", wanted);
+  let firstActivation;
   for (const pass of ["first", "second"]) {
     for (const role of ["boot", "teller", "locus"]) {
       const file = role + "-" + pass + ".log";
@@ -37,7 +38,21 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         : line === "custody " + pass + " " + role + " stop");
       assert.ok(start >= 0, file + " lacks its start line");
       assert.ok(stop > start, file + " lacks its stop line");
-      if (role === "locus") {
+      if (role === "boot") {
+        let ready;
+        try {
+          ready = JSON.parse(lines[start]);
+        } catch {
+          assert.fail(file + " has a malformed ready line");
+        }
+        assert.ok(typeof ready.activation === "string" && ready.activation.length > 0,
+          file + " lacks its activation");
+        if (pass === "first") {
+          firstActivation = ready.activation;
+        } else {
+          assert.ok(ready.activation !== firstActivation, file + " repeats the first activation");
+        }
+      } else if (role === "locus") {
         assert.ok(lines.slice(start + 1, stop).some((line) => line.startsWith("[Locus] runtime ready on ")),
           file + " lacks its readiness line");
       }

@@ -29,6 +29,7 @@
 
 import json
 import pathlib
+import posixpath
 import re
 import subprocess
 import sys
@@ -124,24 +125,53 @@ def of_a_program(name, data, words, markers):
     return found
 
 
-def image_programs(kind, image, scratch, words):
+def image_programs(kind, image, words):
     """Check the actual image's CYFR programs without running any of them."""
+    expected = IMAGE_PROGRAMS[kind]
+    locus = kind == "cyfr-locus"
+    links = {}
+    if locus:
+        drivers = json.loads((ROOT / "apps/locus/keeper/internal/drivers/drivers.json").read_text())
+        links = {f"opt/cyfr/bin/{row['driver']}": row["binary"] for row in drivers["drivers"]
+                 if row["driver"] != row["binary"] and f"opt/cyfr/bin/{row['binary']}" in expected}
+        # Dockerfile.locus installs the pinned Node distribution alongside wac.
+        links.update({f"usr/local/bin/{tool}": f"../lib/node_modules/npm/bin/{tool}-cli.js"
+                      for tool in ("npm", "npx")})
     made = subprocess.run(["docker", "create", "--pull", "never", image], check=True,
                           capture_output=True, text=True).stdout.strip()
-    found = []
+    found, seen = [], set()
     try:
-        binary = pathlib.Path(scratch) / "program"
-        for path, markers in IMAGE_PROGRAMS[kind].items():
-            copied = subprocess.run(["docker", "cp", f"{made}:/{path}", str(binary)],
-                                    capture_output=True, check=False)
-            if copied.returncode or not binary.is_file():
-                found.append(f"it has no readable {path}")
-            else:
-                found += of_a_program(pathlib.Path(path).name, binary.read_bytes(), words, markers)
-            binary.unlink(missing_ok=True)
+        with subprocess.Popen(["docker", "export", made], stdout=subprocess.PIPE) as exported:
+            with tarfile.open(fileobj=exported.stdout, mode="r|") as held:
+                for member in held:
+                    path = member.name.removeprefix("./")
+                    parent, name = posixpath.split(path)
+                    executable = member.isfile() and member.mode & 0o111
+                    if path in expected:
+                        if executable:
+                            seen.add(path)
+                            found += of_a_program(name, held.extractfile(member).read(), words, expected[path])
+                    elif path in links:
+                        if not member.issym() or member.linkname != links[path]:
+                            found.append(f"{path} is not the declared link")
+                    elif locus and path == "usr/local/bin/locus-health":
+                        if not executable or held.extractfile(member).read() != (ROOT / "apps/locus/health.sh").read_bytes():
+                            found.append(f"{path} is not the tree's health check")
+                    elif locus and executable and path in ("usr/local/bin/node", "usr/local/bin/wac"):
+                        continue
+                    elif (locus and parent == "usr/local/bin" and member.issym()
+                          and member.linkname == f"/usr/local/cargo/bin/{name}"
+                          and not name.startswith("cyfr")):
+                        # Dockerfile.locus links the Rust toolchain's commands here.
+                        continue
+                    elif executable or member.issym() or member.islnk():
+                        if path.startswith(("usr/local/bin/", "opt/cyfr/bin/")) or name.startswith("cyfr"):
+                            found.append(f"it has an unlisted program: {path}")
+        if exported.returncode:
+            raise subprocess.CalledProcessError(exported.returncode, exported.args)
     finally:
         subprocess.run(["docker", "rm", "--volumes", made], check=True, capture_output=True)
-    return found
+    return found + [f"it has no readable executable {path}" for path in sorted(expected.keys() - seen)]
 
 
 # What of the tree's seed a release has, each where the tree has it.
@@ -217,7 +247,7 @@ def main(argv):
     with tempfile.TemporaryDirectory(prefix="cyfr-test-seams.") as scratch:
         words = doubles_words()
         if programs_only:
-            found = image_programs(argv[1], argv[2], scratch, words)
+            found = image_programs(argv[1], argv[2], words)
         else:
             files, read, prefix, also, programs = of_an_image(argv[1], scratch) if from_image else of_a_folder(pathlib.Path(argv[0]))
             manifest = f"{prefix}/prism/manifest.json"
