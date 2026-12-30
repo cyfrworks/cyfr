@@ -436,22 +436,24 @@ test("a sign-in at a busy home is said to wait, and goes on once the home reads 
 test("an application that loads and says nothing is loaded again, and one that spoke is left alone", async () => {
   const kernel = await document_();
   kernel.home.greet();
+  // The home is there all the while.
+  const passes = (ms: number) => (kernel.clock.advance(ms), kernel.home.say({ t: "ping" }));
   const [first] = kernel.stage.elements;
   // While it is still on its way, however long that is, it is waited for.
-  kernel.clock.advance(4_000);
+  passes(4_000);
   assert.equal(kernel.stage.elements[0], first);
   first?.dispatch("load");
-  kernel.clock.advance(3_000);
+  passes(3_000);
   assert.notEqual(kernel.stage.elements[0], first);
   assert.deepEqual([kernel.frames(), kernel.status.textContent], [[["iframe", "/_app/app1/index.html"]], "Your CYFR is busy. Trying again…"]);
   // The next is given longer.
   const [second] = kernel.stage.elements;
   const app = application(kernel);
-  kernel.clock.advance(3_000);
+  passes(3_000);
   assert.equal(kernel.stage.elements[0], second);
   app.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 1 });
   await until(() => kernel.status.textContent === "");
-  kernel.clock.advance(3_000);
+  passes(3_000);
   assert.equal(kernel.stage.elements[0], second);
   kernel.end();
 });
