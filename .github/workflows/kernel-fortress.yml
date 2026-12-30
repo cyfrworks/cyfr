@@ -36,17 +36,15 @@ env:
 jobs:
   classify:
     name: The lane
-    runs-on: ubuntu-latest
+    # On arm64, as the verdict: no processor matters to either, a machine of
+    # that kind is mostly free at once, and one of the others is waited for.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     outputs:
       suites: ${{ steps.select.outputs.suites }}
       run_suites: ${{ steps.select.outputs.suites != '' }}
       run_codex: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' codex ') }}
       run_keeper: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' keeper ') }}
-    # The linker main's cache was built with (fast-product.yml): with
-    # another, Cargo builds everything again.
-    env:
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,8 +54,8 @@ jobs:
       - name: Set up the Rust release rust-toolchain.toml names
         uses: ./.github/actions/rust
 
-      # The two programs as main built them from these sources
-      # (fast-product.yml), or else Cargo's cache to build them with.
+      # The two programs as main built them from these sources, for this
+      # processor (fast-product.yml).
       - name: Set out contracts-gen and workspace-check
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -65,11 +63,7 @@ jobs:
           path: |
             target/debug/contracts-gen
             target/debug/workspace-check
-          key: v2-lane-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
-
-      - name: Set out Cargo's cache
-        if: steps.tools.outputs.cache-hit != 'true'
-        uses: ./.github/actions/cargo-cache
+          key: v2-lane-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
 
       - name: Compile contracts-gen and workspace-check
         if: steps.tools.outputs.cache-hit != 'true'
@@ -134,7 +128,7 @@ jobs:
     name: Kernel fortress verdict
     needs: [classify, suites, codex, keeper]
     if: ${{ always() && !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Check that the selected jobs passed

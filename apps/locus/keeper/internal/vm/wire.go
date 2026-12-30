@@ -165,6 +165,8 @@ const (
 	// PlugMiB is the step memory is plugged by: the VMM's slot, which it
 	// takes from the guest whole.
 	PlugMiB = 128
+	// plugBlockMiB is the guest's virtio-mem block size within a VMM slot.
+	plugBlockMiB = 2
 	// bootLeastMiB is the least a guest that grows boots with. The kernel's
 	// own memory, the map of every plugged page among it, comes from the
 	// boot's alone, so a guest that may grow far boots with an eighth of it.
