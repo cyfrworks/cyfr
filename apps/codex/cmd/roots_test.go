@@ -596,7 +596,7 @@ func changedRoots(t *testing.T, snap *snapshotFiles) *fileChange {
 	}
 	before := *left
 	before.data = []byte("x")
-	return &fileChange{before: before, left: left}
+	return &fileChange{before: before, left: *left}
 }
 
 // anotherSettingIn has a backup and a restore refuse certificates that .env names

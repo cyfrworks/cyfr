@@ -1793,3 +1793,88 @@ async fn a_confirmation_is_read_by_the_reference_its_record_carries() {
     home.clock.advance_ms(10 * MINUTE_MS);
     assert_eq!(not_there(&me, &named).await, nowhere);
 }
+
+/// A run that ended has no use for an answer, though nobody has taken its cards
+/// away yet: whoever answers one is told that it is withdrawn, and it is, once.
+/// What was answered before stays as it was.
+#[tokio::test]
+async fn a_card_of_a_run_that_ended_takes_no_answer() {
+    let home = home();
+    let me = home.alice().await;
+    let line = |number| http(run(), person_of(&me), number, "code");
+    let answered = home.asked_and(&me, line(1), "allow_once").await;
+    let mut waiting = Vec::new();
+    for number in 2..5 {
+        waiting.push(asked_card(home.checks(line(number)).await));
+    }
+    home.open.runs.lock().unwrap().clear();
+    let stands = async |card| testing::card_stands(&home.sanctum, card).await;
+    for (card, verdict) in waiting.iter().zip(["allow_once", "allow_always", "deny"]) {
+        let refused = home.says(&me, *card, verdict).await.unwrap_err();
+        let refused = refused.refusal().clone();
+        assert_eq!(refused.reason.as_str(), "card_settled", "{verdict}");
+        assert_eq!(refused.message, "This card was withdrawn.", "{verdict}");
+        assert_eq!(stands(*card).await, ("withdrawn", 1), "{verdict}");
+    }
+    assert_eq!(home.stands(&me).await, Vec::<Value>::new());
+    let (cards, by) = (home.sanctum.cards(), line(1).by);
+    let ended = home.sanctum.store().write(Lane::Normal, move |tx| {
+        cards.withdraw(tx, by, Withdrawal::AskerEnded)
+    });
+    ended.await.unwrap();
+    for card in waiting {
+        assert_eq!(stands(card).await, ("withdrawn", 1));
+    }
+    assert_eq!(stands(answered).await, ("settled", 1));
+}
+
+/// A confirmation that is asked anew takes the place of the one that waits,
+/// which ends once: as withdrawn where what it is for stands otherwise by now,
+/// and as expired where its time was up.
+#[tokio::test]
+async fn a_confirmation_that_is_asked_anew_ends_the_one_before_once() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let asks = async || {
+        let put = a_key("OpenAI", "api_key", KEY, 2);
+        asked(home.put(&me, raw(put)).await)
+    };
+    let stands = async |card| testing::card_stands(&home.sanctum, card).await;
+    let first = asks().await;
+    assert_eq!(asks().await, first);
+    let elsewhere = Some(Placement::declared("x-api-key: {}"));
+    testing::places(&home.sanctum, id(KEY), elsewhere).await;
+    let second = asks().await;
+    assert_eq!(stands(first).await, ("withdrawn", 1));
+    home.clock.advance_ms(60 * 60 * 1_000);
+    let third = asks().await;
+    assert_eq!(stands(second).await, ("expired", 1));
+    assert_eq!(stands(third).await, ("open", 0));
+}
+
+/// Nobody signs for what is refused by now: the card of that very call ends as
+/// it is made again, once, and every other waits on.
+#[tokio::test]
+async fn a_confirmation_ends_as_its_call_is_refused() {
+    let home = home();
+    let me = home.alice().await;
+    let put = || raw(a_key("OpenAI", "api_key", KEY, 1));
+    let (card, other) = (
+        asked(home.put(&me, put()).await),
+        asked(
+            home.put(&me, raw(a_key("Other", "api_key", OTHER, 1)))
+                .await,
+        ),
+    );
+    let third = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    home.stores(&me, a_key("OpenAI", "api_key", third, 1)).await;
+    let stands = async |card| testing::card_stands(&home.sanctum, card).await;
+    assert_eq!(stands(card).await, ("open", 0));
+    for _ in 0..2 {
+        let refused = home.put(&me, put()).await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), "entry_taken");
+        assert_eq!(stands(card).await, ("withdrawn", 1));
+    }
+    assert_eq!(stands(other).await, ("open", 0));
+}

@@ -19,7 +19,7 @@ import (
 )
 
 // bodyWithin is how long a home has to send a question, once it has asked, the wait for
-// its room among it.
+// its room among it (Shared.within).
 const bodyWithin = 30 * time.Second
 
 const (
@@ -126,23 +126,32 @@ func (s *Service) question(o *Opening, a *stream.Asked, max int) (body []byte, r
 		s.refuse(o, a, http.StatusRequestEntityTooLarge, "malformed")
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
+	ctx, cancel := context.WithTimeout(a.Context(), s.shared.within)
 	defer cancel()
 	asks, gives := s.shared.asks, func(*request) { cancel() }
+	// why is why it ends, where not because something else took what it had.
+	why := func(or *workerapi.Refusal) *workerapi.Refusal {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return &gaveWay
+		}
+		return or
+	}
 	if room = asks.now(o.Home, asks.questionHolds(int(a.Bytes)), gives); room == nil {
+		full := &noRoom
 		if waits := s.shared.waits.take(o.Home, waitHolds, cancel); waits != nil {
 			room, _ = asks.take(ctx, o.Home, asks.questionHolds(int(a.Bytes)), gives)
 			waits.gone()
+			full = &noneCame
 		}
 		if room == nil {
-			s.unheard(o, a)
+			s.unheard(o, a, why(full))
 			return nil, nil, false
 		}
 	}
 	body, err := a.Question(ctx, func() { room.goes(nil) })
 	if err != nil {
 		room.gone()
-		s.unheard(o, a)
+		s.unheard(o, a, why(&neverCame))
 		return nil, nil, false
 	}
 	room.stays()
@@ -152,17 +161,17 @@ func (s *Service) question(o *Opening, a *stream.Asked, max int) (body []byte, r
 // kill reads a kill and serves it. It has a place of its own and waits for none, so it is
 // served whatever its home sends or runs, and whatever another does.
 func (s *Service) kill(o *Opening, a *stream.Asked) {
-	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
+	ctx, cancel := context.WithTimeout(a.Context(), s.shared.within)
 	defer cancel()
 	place := s.shared.kills.take(o.Home, killHolds, cancel)
 	if place == nil {
-		s.unheard(o, a)
+		s.unheard(o, a, nil)
 		return
 	}
 	defer place.gone()
 	body, err := a.Question(ctx, func() {})
 	if err != nil {
-		s.unheard(o, a)
+		s.unheard(o, a, nil)
 		return
 	}
 	if args, ok := s.envelope(o, a, body); ok {
@@ -190,17 +199,25 @@ func (s *Service) envelope(o *Opening, a *stream.Asked, body []byte) (map[string
 	return nil, false
 }
 
-// noRoom is why a start is refused that found no place here, or gave its up before it had
-// a runner: nothing of it ran.
-var noRoom = workerapi.Refusal{Reason: "no_room", Message: "this Locus holds as many starts of the home as it may, and ran nothing of this one"}
+// Why a start is refused before it had a runner, of which nothing ran: its home has as many
+// here as it may, no room came for it, it gave what it had to what waited for that, or its
+// text did not come. To its home all are one reason, and each has its own sentence for the
+// operator.
+var (
+	noRoom    = workerapi.Refusal{Reason: "no_room", Message: "this Locus holds as many starts of the home as it may, and ran nothing of this one"}
+	noneCame  = workerapi.Refusal{Reason: "no_room", Message: "this Locus found no room for the start in time, and ran nothing of it"}
+	gaveWay   = workerapi.Refusal{Reason: "no_room", Message: "the start gave way to others that waited for its room, and this Locus ran nothing of it"}
+	neverCame = workerapi.Refusal{Reason: "no_room", Message: "the start did not come whole, and this Locus ran nothing of it"}
+)
 
 // unheard refuses a question that was not read whole, where its home waits for it still. A
-// start is told that it never began, since an answer without a reason says nothing of that.
-func (s *Service) unheard(o *Opening, a *stream.Asked) {
+// start is told that it never began, and why, since an answer without a reason says nothing
+// of that.
+func (s *Service) unheard(o *Opening, a *stream.Asked, why *workerapi.Refusal) {
 	if a.Context().Err() == nil {
 		if a.Op == "start" {
-			s.o.Log.Warn("%s's start refused: %s (%s)", o.Home, noRoom.Reason, noRoom.Message)
-			s.answer(o, a, http.StatusServiceUnavailable, workerwire.StartRefusal(noRoom))
+			s.o.Log.Warn("%s's start refused: %s (%s)", o.Home, why.Reason, why.Message)
+			s.answer(o, a, http.StatusServiceUnavailable, workerwire.StartRefusal(*why))
 			return
 		}
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")

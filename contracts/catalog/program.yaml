@@ -171,10 +171,12 @@ operations:
       refusals:
         type: object
         additionalProperties: false
-        required: [refusals]
+        required: [revision, refusals]
         properties:
-          # Of the program as it is now, the last first, since this CYFR
-          # started.
+          # The program as it is now, which is what was refused these: whoever
+          # looks at a session of it as it was before has none of them.
+          revision: { $ref: "#/$defs/Revision" }
+          # The last first, since this CYFR started.
           refusals:
             type: array
             maxItems: 16
@@ -420,6 +422,10 @@ operations:
         required: [session]
         properties:
           session: { $ref: "#/$defs/SessionName" }
+          # The program as its person defined it, which the session runs. An
+          # opening that is asked for again says none where the program is
+          # another by then.
+          revision: { $ref: "#/$defs/Revision" }
       # It was typed, sized or closed.
       done:
         type: object

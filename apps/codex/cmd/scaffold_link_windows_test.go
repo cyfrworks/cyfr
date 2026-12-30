@@ -17,7 +17,8 @@ import (
 func TestRollbackRemovesNoScaffoldFileThroughAFolderLinkedOutside(t *testing.T) {
 	t.Chdir(t.TempDir())
 	outside := outsideWit(t)
-	if err := removeProjectFile("wit/cyfr/added.wit"); err == nil {
+	added := folderFile{name: filepath.Join("wit", "cyfr", "added.wit"), gone: true}
+	if _, err := added.put(); err == nil {
 		t.Error("the removal went through the link")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "cyfr", "added.wit")); err != nil {
@@ -32,8 +33,8 @@ func TestRollbackRemovesNoScaffoldFileThroughAFolderLinkedOutside(t *testing.T) 
 		t.Fatal(err)
 	}
 	plantFolderLink(t, "interfaces", "wit")
-	if err := removeProjectFile("wit/cyfr/added.wit"); err != nil {
-		t.Fatalf("removeProjectFile through a link inside the project: %v", err)
+	if _, err := added.put(); err != nil {
+		t.Fatalf("the removal through a link inside the project: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join("interfaces", "cyfr", "added.wit")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("interfaces/cyfr/added.wit is still there (%v)", err)

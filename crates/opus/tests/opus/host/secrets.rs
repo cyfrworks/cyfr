@@ -255,14 +255,20 @@ async fn an_outage_is_refused_until_a_yes_is_used_up() {
 /// Once its person's yes is used up nothing is a refusal any more, whoever says
 /// no and why: a provider that renews the account no longer or was cut off as
 /// it did, and a teller that will not show what it keeps. Its guest is told
-/// where the account has to be connected again.
+/// where the account has to be connected again. A request that carries the
+/// account is answered as any that did not go out.
 #[tokio::test]
 async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
     let refusal = |class, reason, message| Err(Refusal::new(class, Reason::new(reason), message));
     let cut_off = || refusal(Class::Uncertain, "teller_lost", "Nobody can say.");
-    let (key, account) = (
+    let sends = json!({
+        "ask_no": 1, "call_id": CALL_ONE, "connection": "bearer", "headers": [],
+        "method": "GET", "purpose": "fetch", "url": "https://api.service.test/items",
+    });
+    let (key, account, request) = (
         (Callback::SecretGet, get(1, "value")),
         (Callback::OauthToken, token(1, "github.com")),
+        (Callback::AttachedFetch, sends.to_string()),
     );
     let again = "The account no longer allows this. Connect it again.";
     let absent = "The credential has no such part, or needs one named.";
@@ -270,6 +276,11 @@ async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
     for ((callback, args), answers_so, told) in [
         (
             &account,
+            vec![refusal(Class::SetupRequired, "grant_refused", again)],
+            again,
+        ),
+        (
+            &request,
             vec![refusal(Class::SetupRequired, "grant_refused", again)],
             again,
         ),
@@ -302,6 +313,7 @@ async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
             (5, CredentialKind::ApiKey, "service.test", None),
             (2, CredentialKind::OauthClient, "client", None),
             (7, CredentialKind::Oauth, "github.com", Some(soon)),
+            (8, CredentialKind::Oauth, "gitlab.com", Some(soon)),
         ] {
             let entry = kept(EntryId::mint(1, [n; 10]), name, expires_at);
             store(&home.sanctum, home.me, kind, entry).await;
@@ -317,9 +329,16 @@ async fn whatever_comes_to_nothing_after_a_yes_has_failed() {
         };
         answers(&home, &browser, (card, 0), "allow_once").await;
         home.settle(card, true).await;
-        let failed = runner.call(*callback, args).await.refused();
-        let message = json!({ "message": told }).to_string();
-        assert_eq!((failed.0.as_str(), failed.1), ("failed", message));
+        match runner.call(*callback, args).await {
+            Reply::Frames(frames) => {
+                let (kind, message) = ("setup_required".to_owned(), told.to_owned());
+                assert_eq!(frames, [Frame::Error { kind, message }]);
+            }
+            failed => {
+                let message = json!({ "message": told }).to_string();
+                assert_eq!(failed.refused(), ("failed".to_owned(), message));
+            }
+        }
         assert_eq!(runner.call(*callback, args).await.refused().0, "spent");
         assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
     }

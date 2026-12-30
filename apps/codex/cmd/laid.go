@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -77,6 +78,10 @@ func (s *snapshotFiles) laidStill() bool {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&laid) != nil {
+		return false
+	}
+	// It is the one record, and nothing is after it.
+	if _, err := decoder.Token(); err != io.EOF {
 		return false
 	}
 	if info, err := os.Lstat(caddyfile); err != nil || !info.Mode().IsRegular() {

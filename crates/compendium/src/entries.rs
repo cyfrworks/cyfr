@@ -21,7 +21,7 @@ use crate::Core;
 use crate::activation::{Active, Follows, Release};
 use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
-use crate::defaults::{Elsewhere, Moved, Others, Sends};
+use crate::defaults::{Elsewhere, Moved, Others, STILL, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
@@ -346,7 +346,16 @@ impl Entries {
                 }
                 asks.facts.extend(of_scroll(&held, runs));
             }
-            if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
+            let cards = core.sanctum.cards();
+            let asked = match cards.turn(tx, &op, asks.clone()) {
+                // How many facts there is room for the card alone knows.
+                Err(why) if why.reason.as_str() == "line_not_shown" => {
+                    asks.facts.retain(|fact| fact.label != STILL);
+                    cards.turn(tx, &op, asks)?
+                }
+                asked => asked?,
+            };
+            if let Leave::Asked(card) = asked {
                 return Ok(Acted::Asked(card));
             }
             rows::change(&rows, entry, stood, now, &allowance)?;
@@ -869,7 +878,11 @@ impl Fork {
         let mut facts = vec![Fact::written("Made from", &self.from)];
         if made.entry.kind == EntryKind::Tincture {
             let copies = match (has_source, built) {
-                (false, _) => "Its pages. They are too large to be changed here",
+                (false, Some(_)) => {
+                    "Its pages. The source it was built from is too large under its new name to \
+                     be changed here"
+                }
+                (false, None) => "Its pages. They are too large to be changed here",
                 (true, Some(_)) => "The source it was built from",
                 (true, None) => "Its pages, which nothing builds",
             };

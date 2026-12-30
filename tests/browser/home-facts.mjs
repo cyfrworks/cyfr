@@ -30,7 +30,7 @@ async function shows(context, home) {
     if (!error.message.includes("net::ERR_NETWORK_CHANGED")) throw error;
     await open();
   }
-  const [application, button] = [page.locator("iframe[src^='/_app/']"), page.getByRole("button", { name: "Sign in", exact: true })];
+  const [application, button] = [page.locator("iframe[src^='/_app/']"), page.getByRole("main").getByRole("button", { name: "Sign in", exact: true })];
   await application.or(button).first().waitFor({ state: "visible" });
   const is = (await application.count()) > 0 ? "application" : "sign-in";
   assert.notEqual(is === "application", await button.isVisible(), "it is one of the two");

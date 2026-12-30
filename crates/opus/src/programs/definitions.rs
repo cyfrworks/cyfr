@@ -28,6 +28,7 @@ use super::sessions::{
 use super::{NO_PROGRAM, Programs};
 use crate::Opus;
 use crate::card::{Listed, Stands, said, text, until_now};
+use crate::core::egress::EgressPolicy;
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
 use crate::locus::backends::OwnerVersion;
@@ -169,7 +170,7 @@ impl Programs<'_> {
         let args = op.args();
         check_name(&args.program)?;
         let definition = Definition::from(args);
-        definition.check(args.way)?;
+        definition.check(args.way, &self.opus.egress)?;
         let folder = definition.is_kept().then(|| drawn("fld")).transpose()?;
         let mut program = Program {
             name: args.program.clone(),
@@ -218,7 +219,7 @@ impl Programs<'_> {
             let rows = tx.athanor(&owner);
             let args = op.args();
             let was = rows::program(&rows, &args.program)?.ok_or(NO_PROGRAM)?;
-            definition.check(was.way.ok_or(NO_USE)?)?;
+            definition.check(was.way.ok_or(NO_USE)?, &opus.egress)?;
             // A folder that is kept on stays what it is. One that was let go
             // of is not the one a program keeps later.
             let folder = match (definition.is_kept(), &was.folder) {
@@ -395,6 +396,7 @@ impl Programs<'_> {
     /// since they looked, and a credential that it cannot be given, as `fits`
     /// says.
     pub(crate) fn shows(
+        egress: &EgressPolicy,
         rows: &impl ScopedRead,
         operation: &OpName,
         args: &str,
@@ -405,7 +407,7 @@ impl Programs<'_> {
             let args: ProgramCreateArgs = said(args)?;
             check_name(&args.program)?;
             let definition = Definition::from(&args);
-            definition.check(args.way)?;
+            definition.check(args.way, egress)?;
             is_one_more(rows, &args.program)?;
             (args.program, args.way, definition, None)
         } else if *operation == ProgramUpdate::NAME {
@@ -416,7 +418,7 @@ impl Programs<'_> {
                 return Err(CHANGED_SINCE);
             }
             let definition = Definition::from(&args);
-            definition.check(way)?;
+            definition.check(way, egress)?;
             (args.program, way, definition, Some(was))
         } else {
             return Ok(None);
@@ -512,14 +514,15 @@ impl Programs<'_> {
     }
 
     /// The hosts the program `name` of `rows` asked for by name, as it is now,
-    /// and did not reach: those this opening of the home heard of.
+    /// and did not reach: those this opening of the home heard of. The revision
+    /// it is at is said with them.
     pub(crate) fn refusals(
         &self,
         rows: &impl ScopedRead,
         name: &str,
-    ) -> Result<Vec<program::Refusal>, Refusal> {
+    ) -> Result<(u64, Vec<program::Refusal>), Refusal> {
         let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
-        let refused = self.opus.held.refused(&program.server);
+        let refused = self.opus.held.refused(&program.server, program.revision);
         let told = refused.into_iter().map(|it| program::Refusal {
             host: it.of.host,
             reason: match it.of.reason {
@@ -528,7 +531,7 @@ impl Programs<'_> {
             },
             at: it.at,
         });
-        Ok(told.collect())
+        Ok((program.revision, told.collect()))
     }
 
     /// Has the program that is as `program` says from here on be given the

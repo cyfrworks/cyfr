@@ -719,7 +719,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ProgramRefusalsAnswer {
         #[serde(rename = "refusals")]
-        Refusals { refusals: Vec<Refusal> },
+        Refusals { refusals: Vec<Refusal>, revision: u64 },
     }
     ::prima::object_only!(ProgramRefusalsAnswer);
     impl ::std::fmt::Debug for ProgramRefusalsAnswer {
@@ -786,7 +786,15 @@ pub mod program {
         #[serde(rename = "done")]
         Done { session: String },
         #[serde(rename = "opened")]
-        Opened { session: String },
+        Opened {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            revision: Option<u64>,
+            session: String,
+        },
     }
     ::prima::object_only!(ProgramSessionAnswer);
     impl ::std::fmt::Debug for ProgramSessionAnswer {
