@@ -69,7 +69,7 @@ type Node interface {
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
 	Transfers() ([]transfer.Listed, error)
 	// Abandon is what becomes of the home by that. meant is the word that it may be taken
-	// from another node, without which that is transfer.Takes.
+	// from another node, or be kept from there, without which that is transfer.Unmeant.
 	Abandon(ctx context.Context, id string, meant bool) (is string, err error)
 	// Appoint has another node stand by for a home of this one's, and Clear has none
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
@@ -124,8 +124,8 @@ type Directory struct {
 type Answer struct {
 	Out string `json:"out,omitempty"`
 	Err string `json:"err,omitempty"`
-	// Asks is what the command would take from another node, where it is done only once the
-	// operator says that this is meant.
+	// Asks is what the command would come to, where it is done only once the operator says that this
+	// is meant.
 	Asks string `json:"asks,omitempty"`
 	Exit int    `json:"exit"`
 }
@@ -341,11 +341,11 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		for _, one := range all {
 			if one.ID == c.Transfer {
 				if c.Confirm != "" && c.Confirm != one.Host {
-					return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and %w", c.Confirm, one.Home, errNotTaken)), []string{one.Home}
+					return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and %w", c.Confirm, one.Home, errNotDone)), []string{one.Home}
 				}
 				is, err := node.Abandon(ctx, one.ID, c.Yes || c.Confirm != "")
-				if takes := new(transfer.Takes); errors.As(err, &takes) {
-					answer := Refusal(fmt.Errorf("%w. Nothing is taken: --yes says that it is meant", err))
+				if unmeant := new(transfer.Unmeant); errors.As(err, &unmeant) {
+					answer := Refusal(fmt.Errorf("%w. Nothing is done: --yes says that it is meant", err))
 					answer.Asks = err.Error()
 					return answer, []string{one.Home}
 				}

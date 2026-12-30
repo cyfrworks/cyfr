@@ -631,7 +631,7 @@ func TestAHomeThatWasPutBackOnItsWayDoesNotOpenThere(t *testing.T) {
 	if after := claimOf(t, bucket, home); after.Write != before.Write || b.transfer(id).State != store.TransferHandedOff {
 		t.Errorf("its claim is %+v, and was %+v; it is %+v", after, before, b.transfer(id))
 	}
-	if _, err := os.Lstat(filepath.Join(b.root, "homes", home, "home", "generation")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(b.root, "homes", home, "home", "home.db")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("something is written of it: %v", err)
 	}
 	bucket.Put(key, all)

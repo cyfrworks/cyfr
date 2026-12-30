@@ -352,21 +352,26 @@ func isOfThis(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	made, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		return err
-	}
-	defer made.Close()
-	made.SetMaxOpenConns(1) // Each has a database of its own.
-	if _, err := made.Exec(schema); err != nil {
-		return err
-	}
-	as, err := shape(made)
+	as, err := ofThis()
 	if err == nil && !slices.Equal(is, as) {
 		return errAnother
 	}
 	return err
 }
+
+// ofThis is the shape of what this release makes, which is one thing in each process.
+var ofThis = sync.OnceValues(func() ([]string, error) {
+	made, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, err
+	}
+	defer made.Close()
+	made.SetMaxOpenConns(1) // Each has a database of its own.
+	if _, err := made.Exec(schema); err != nil {
+		return nil, err
+	}
+	return shape(made)
+})
 
 // shape is every table and index there is, as it was made.
 func shape(db *sql.DB) (made []string, err error) {

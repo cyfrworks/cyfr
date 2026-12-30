@@ -233,7 +233,7 @@ func (n *node) Abandon(_ context.Context, id string, meant bool) (string, error)
 		return "", replica.ErrHanded
 	}
 	if n.at != "" && !meant {
-		return "", &transfer.Takes{Home: one, Node: n.at}
+		return "", &transfer.Unmeant{Node: n.at}
 	}
 	return transfer.Stays, n.do("abandon", id)
 }
@@ -860,10 +860,10 @@ func TestAHomeIsTakenFromANodeByWhoMeansItAlone(t *testing.T) {
 		t.Errorf("it is asked for before it comes to that: %v", err)
 	}
 	answer := takes(c)
-	if answer.Exit != NotDone || answer.Out != "" || !strings.Contains(answer.Err, "from the node "+otherNode) || !strings.Contains(answer.Err, "Nothing is taken: --yes says") || !strings.Contains(answer.Err, answer.Asks) || answer.Asks == "" || len(did) != 0 {
+	if answer.Exit != NotDone || answer.Out != "" || !strings.Contains(answer.Err, "from the node "+otherNode) || !strings.Contains(answer.Err, "Nothing is done: --yes says") || !strings.Contains(answer.Err, answer.Asks) || answer.Asks == "" || len(did) != 0 {
 		t.Errorf("%+v", answer)
 	}
-	for typed, want := range map[string]string{"home.example\n": "", "refuses.example\n": "is not the hostname of the home " + one + ", and nothing is taken", "\n": "no hostname was typed, and nothing is taken", "home.example": "to the end of its line, and nothing is taken"} {
+	for typed, want := range map[string]string{"home.example\n": "", "refuses.example\n": "is not the hostname of the home " + one + ", and nothing is done", "\n": "no hostname was typed, and nothing is done", "home.example": "to the end of its line, and nothing is done"} {
 		c, _, _ := Read([]string{"transfer", "abandon", underWay})
 		var asked strings.Builder
 		is := Answer{}

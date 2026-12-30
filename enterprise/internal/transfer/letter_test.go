@@ -326,7 +326,7 @@ func TestAKeyringThatWasPutBackDoesNotGo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := errors.Join(a.rows.Closed(home, store.Closed, store.Said{Generation: 1000}),
-		os.WriteFile(filepath.Join(a.root, "homes", home, "home", "generation"), []byte("1000"), 0o600)); err != nil {
+		os.WriteFile(filepath.Join(a.root, "homes", home, "home", "home.db"), []byte("1000"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	free()

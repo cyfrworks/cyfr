@@ -82,7 +82,7 @@ func unique(err, is error) error {
 
 // Transfers are all there are, the oldest first, those that are over too.
 func (s *Store) Transfers() ([]Transfer, error) {
-	rows, err := s.db.Query(`SELECT id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at, restored
+	rows, err := s.asks(`SELECT id, home_id, host, from_node, to_node, state, predecessor_generation, claimed_generation, kid, without_programs, started_at, restored
 		FROM transfers ORDER BY rowid`)
 	if err != nil {
 		return nil, err

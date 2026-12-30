@@ -68,8 +68,9 @@ type Stand struct {
 	Pinned string
 	// Started is when it began, in Unix milliseconds.
 	Started int64
-	// Restored is as a Transfer has it.
-	Restored bool
+	// Restored is as a Transfer has it: Known is of a takeover that this node's operator said is
+	// this node's own, since hostd.db was put back, and that is gone on with.
+	Restored Restored
 }
 
 // Current is whether the node has what the home's teller keeps now, as far as it
@@ -86,7 +87,7 @@ var (
 
 // Standbys are all there are, the oldest first, those that are over too.
 func (s *Store) Standbys() ([]Stand, error) {
-	rows, err := s.db.Query(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at, restored
+	rows, err := s.asks(`SELECT id, home_id, host, primary_node, standby_node, state, kid, holds_generation, holds_revision, now_generation, now_revision, covers_generation, seq, witness_seq, pinned_version, started_at, restored
 		FROM standbys ORDER BY rowid`)
 	if err != nil {
 		return nil, err

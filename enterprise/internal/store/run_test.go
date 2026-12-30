@@ -459,7 +459,7 @@ func TestWhatIsFromBeforeIsKnownToBe(t *testing.T) {
 	})
 	puts()
 	s := open(t, path)
-	under.State, under.Restored, named.Restored = TransferDraining, Before, true
+	under.State, under.Restored, named.Restored = TransferDraining, Before, Before
 	if got := transfers(t, s); !reflect.DeepEqual(got, []Transfer{under, over}) {
 		t.Errorf("it holds %+v", got)
 	}

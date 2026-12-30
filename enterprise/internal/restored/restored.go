@@ -122,10 +122,11 @@ func Of(self string, was Was, other string, last int64, claim *replica.Claim, si
 		case was == Came:
 			is.What = Coming
 		}
+	case was == Came && claim.Owner == other && claim.OfferedTo == self && !(over && claim.Generation <= signed.Opening):
+		// It is on its way back, if it was here before: what this node signed is from when it left.
+		is.What = Coming
 	case over && claim.Generation > signed.Opening:
 		return to(Theirs)
-	case was == Came && claim.Owner == other && claim.OfferedTo == self:
-		is.What = Coming
 	case was != Came && claim.Generation < last:
 	case was == Stood && claim.Owner == other && claim.OfferedTo == "" && claim.Standby == self:
 		is.What = Stands

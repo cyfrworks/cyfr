@@ -112,7 +112,7 @@ func TestLine1AStandbyGoesOn(t *testing.T) {
 	is := a.is()
 	hearsOf(t, a, b, home, is.Generation)
 	keeps(t, a, b, home)
-	if row := a.stand(home); row.State != store.StandbyNamed || row.Restored {
+	if row := a.stand(home); row.State != store.StandbyNamed || row.Restored != 0 {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
@@ -266,7 +266,7 @@ func TestLine10TheNodeThatStandsByGoesOn(t *testing.T) {
 	back()
 	hearsOf(t, a, b, home, is.Generation)
 	keeps(t, a, b, home)
-	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored {
+	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored != 0 {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
@@ -330,6 +330,41 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 			}
 			b.gone(home)
 		})
+	}
+}
+
+// The same of a backup from when this node had claimed the home, and it had not answered here yet:
+// the file of its own that it had by then is behind, and is not what it opens with.
+func TestLine11AHomeThatWasCutOffAsItWasTakenOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	own := filepath.Join(b.root, "homes", home, "home")
+	plants(t, filepath.Join(own, "fault"), "end-opened")
+	if err := b.Standbys.TakeOver(t.Context(), home); err == nil {
+		t.Fatal("it says that it is open")
+	}
+	if _, err := os.Stat(filepath.Join(own, "home.db")); err != nil || b.state(home) != store.Standby {
+		t.Fatalf("it is %s, with a file of its own: %v", b.state(home), err)
+	}
+	b.stops()
+	if err := os.Remove(filepath.Join(own, "fault")); err != nil {
+		t.Fatal(err)
+	}
+	back := b.backup()
+	b.over(home, store.StandbyTaken, "took the home over")
+	b.is()
+	b.again()
+	is := b.is()
+	back()
+	b.says(home, "names this node", "standby takeover "+home)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if now := b.is(); now.Teller.Keyring != is.Teller.Keyring || now.Generation <= is.Generation {
+		t.Errorf("it answers %+v, and did %+v", now, is)
 	}
 }
 

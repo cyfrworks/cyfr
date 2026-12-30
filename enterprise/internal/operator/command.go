@@ -208,10 +208,13 @@ and no other home waits for it any more. What it keeps here stays, where hostd.d
 put back and the home is another node's by now: that may be the other node's since.
 
 A home that is on its way to another node or from one is not removed: ` + "`transfer list`" + `
-says which. Once it has been open on the other, by its claim, it is: only what is here of
-it is deleted then, and the node that has it is named. That is for where that node does
-not say so itself, since it does not trust this one. Be sure that the home is there. Where
-that node says that it does not have the home, what is here stays. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
+says which. Once it has been open on the other, by its claim, that node is asked whether
+it has the home, and waited for. If it says so, only what is here of the home is deleted,
+and that node is named. If it says that it does not, or nothing within 15 seconds, nothing
+is deleted, since what is here may be the last of the home. A node that does not trust
+this one says nothing before ` + "`node trust`" + ` is typed there.
+
+Nor is a home removed that a node stands by for: ` + "`standby clear`" + ` ends that.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -484,8 +487,13 @@ barred, and ` + "`home remove`" + ` takes it away.
 
 A node that says nothing may be well, with the home closed, and trust this one no more.
 So before the home is taken from it a terminal asks for the home's hostname. --yes is
-that answer where a program asks, and without either nothing is taken. Where the home is
-there, ` + "`home remove`" + ` takes away what is here of it, and nothing else.
+that answer where a program asks, and without either nothing is done. Where the home is
+there, ` + "`node trust`" + ` there has that node say so, and what is here is deleted then.
+
+The same is asked where this node was put back to before it had what opens the home, and
+has handed it on since: the other node opens it by what was sent, and this one cannot. It
+is for where that machine is gone for good. The home is barred here then: a later backup
+may have what opens it, and ` + "`home remove`" + ` takes it away.
 
 ` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
 that went there long ago, has a transfer by itself where that node says that it has
@@ -718,8 +726,8 @@ func (m *misuse) Error() string { return m.why }
 // its hostname did not type one to the end of its line.
 var ErrNotMeant = errors.New("nothing is removed")
 
-// errNotTaken is the same of a home that is not taken from another node.
-var errNotTaken = errors.New("nothing is taken")
+// errNotDone is the same of a transfer that is not ended.
+var errNotDone = errors.New("nothing is done")
 
 // Changes is whether the command does anything to a home, which is written
 // down where it is done.
@@ -984,11 +992,11 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 	return c.typed(ctx, in, says, ErrNotMeant)
 }
 
-// Meant has whoever takes a home from another node say that it is meant, as the node that was asked
-// to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
+// Meant has whoever takes a home from another node, or keeps it from there, say that it is meant, as the
+// node that was asked to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
 func (c *Command) Meant(ctx context.Context, answer Answer, in io.Reader, says io.Writer) error {
-	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname to take it from that node: ", answer.Asks)
-	return c.typed(ctx, in, says, errNotTaken)
+	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname if this is meant: ", answer.Asks)
+	return c.typed(ctx, in, says, errNotDone)
 }
 
 // typed reads the hostname that was asked for. nothing is what becomes of it without one.

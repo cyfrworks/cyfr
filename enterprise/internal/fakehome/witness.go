@@ -25,7 +25,7 @@ import (
 // witness for both before it opens, and tells it of both, as cyfrd does
 // (contracts/vectors/witness_wire.json), and is refused by what cyfrd is.
 const (
-	generationFile = "generation"
+	generationFile = "home.db"
 	authorityFile  = "authority"
 	// authorityKey is where a home that is kept in object storage has the second
 	// too, for whichever node has the home next.
@@ -122,7 +122,7 @@ func (h *home) comes(fetched *int64) error {
 	}
 	h.last = had
 	if h.known != (store.Mark{}) && !there || !(store.Mark{Generation: had, AuthorityRev: h.authority}).Covers(h.known) {
-		return fmt.Errorf("it is of opening %d with %d taken away, and its witness knows of %+v", had, h.authority, h.known)
+		return fmt.Errorf("the home's file is of opening %d with %d taken away, and its witness knows of %+v: %s", had, h.authority, h.known, h.contract.Says("rolled_back"))
 	}
 	return nil
 }

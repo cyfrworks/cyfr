@@ -50,6 +50,9 @@ const (
 	// keepsWithin is how long an operator waits for the storage to say whose the
 	// home is that is not to go after all.
 	keepsWithin = 15 * time.Second
+	// answersWithin is how long they wait for another node to say that it has a home: three times
+	// as long as a node takes to look.
+	answersWithin = 3 * listensEach
 )
 
 // Homes are the homes of this node, each step of which internal/homes has.
@@ -140,7 +143,9 @@ type Config struct {
 	// is under way, Silent how long a claim has to stand before a home is taken by it, and
 	// Now what the time is, or nothing for the usual.
 	Listens, Looks, Silent time.Duration
-	Now                    func() time.Time
+	// Answers is how long another node's word is waited for that it has a home.
+	Answers time.Duration
+	Now     func() time.Time
 }
 
 // Transfers are those of one node: of the homes that leave it and of those that
@@ -187,8 +192,10 @@ type under struct {
 	ends             context.CancelFunc
 
 	// These are whoever's who is at it. told is whether the other node was told
-	// what it is to be in this state, by this process.
+	// what it is to be in this state, by this process, and keys whether what opens the home is
+	// here, once this process has looked.
 	told bool
+	keys *bool
 }
 
 // Start has every transfer that is not over go on, and those that come to this
@@ -224,6 +231,9 @@ func still(config Config) *Transfers {
 	}
 	if e.Silent == 0 {
 		e.Silent = replica.SilentFor
+	}
+	if e.Answers == 0 {
+		e.Answers = answersWithin
 	}
 	if e.Now == nil {
 		e.Now = time.Now
@@ -520,7 +530,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 			}
 		}
 		if is == nil {
-			e.waits(t, "the home was handed over to the node %s, and is not open there yet. %s", row.To, e.gone(row, row.To, store.Moving))
+			e.waits(t, "the home was handed over to the node %s, and is not open there yet. %s", row.To, e.gone(row, row.To, store.Moving, false))
 			return nil
 		}
 		if is.Generation <= row.Predecessor {
@@ -532,7 +542,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if is, err := e.hears(ctx, row, routed); err != nil {
 			return err
 		} else if is == nil {
-			e.waits(t, "the node %s has the home, and it is not open there yet. %s", row.To, e.gone(row, row.To, store.Moving))
+			e.waits(t, "the node %s has the home, and it is not open there yet. %s", row.To, e.gone(row, row.To, store.Moving, false))
 			return nil
 		}
 		next.State = store.TransferRouted
@@ -572,7 +582,7 @@ func (e *Transfers) hands(ctx context.Context, t *under, row store.Transfer) err
 // (regains).
 func (e *Transfers) declined(ctx context.Context, t *under, row store.Transfer, why string) error {
 	if err := e.back(ctx, row, row.To); errors.Is(err, replica.ErrElsewhere) && handed(row.State) {
-		return e.lacking(row, row.To, why, store.Moving)
+		return e.lacking(row, row.To, why, store.Moving, false)
 	} else if err != nil {
 		return err
 	}
@@ -1108,6 +1118,7 @@ const (
 	Stays    = "stays here"
 	NotHere  = "does not come here"
 	IsBarred = "is this node's, and is barred until `cyfr-hostd node unbar` declares its restore"
+	Keyless  = "is this node's, and is barred: nothing is here that opens it. A later backup of this machine may have that, and `cyfr-hostd home remove` takes away what is here of it"
 	Nowhere  = "does not open here, since nothing of it is here. What this node sent of it to another stays for that one"
 	NotOurs  = "is not this node's by its claim, and does not open here. " + restored.Removes
 	Taken    = "is open here again, in the place of the node that has it by its claim, which was not heard. That machine must not come back with this home: where it does, the home stays shut there"
@@ -1117,7 +1128,8 @@ const (
 // home. On the node that it was to leave the home is that one's as it was, closed. Once it was
 // handed over it is had back only from a node that is gone, or that has nothing of it (regains).
 // On the node that it was to come to it does not come (stops), until that node has claimed it.
-// meant is their word that the home may be taken from a node that says nothing of it (Takes).
+// meant is their word that the home may be taken from a node that says nothing of it, or be kept from
+// one that opens it where this one cannot (Unmeant).
 func (e *Transfers) Abandon(ctx context.Context, id string, meant bool) (is string, err error) {
 	e.mu.Lock()
 	t := e.under[id]

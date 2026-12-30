@@ -90,7 +90,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 10
+const layout = 11
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -174,7 +174,7 @@ CREATE TABLE standbys (
 	witness_seq INTEGER NOT NULL DEFAULT 0 CHECK (witness_seq >= 0),
 	pinned_version TEXT NOT NULL DEFAULT '' CHECK ((state = 'taking') = (pinned_version <> '')),
 	started_at INTEGER NOT NULL,
-	restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1))
+	restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1, 2))
 ) STRICT;
 CREATE UNIQUE INDEX one_standby ON standbys (home_id) WHERE state NOT IN ('taken', 'cleared');
 CREATE TABLE credentials (
@@ -200,7 +200,7 @@ CREATE TABLE run (
 	misses INTEGER NOT NULL DEFAULT 0 CHECK (misses IN (0, 1))
 ) STRICT;
 INSERT INTO run (one, number) VALUES (1, '');
-PRAGMA user_version = 10;`
+PRAGMA user_version = 11;`
 
 // theirs is Home.Theirs of a row of homes. One of which something is left, as it was to
 // be taken away, is whose it was until then. One that is moving by a transfer that is preparing
@@ -240,6 +240,10 @@ type Store struct {
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
+
+	// apart is each question that was asked of the file, as SQLite has taken it apart (asks).
+	asking sync.Mutex
+	apart  map[string]*sql.Stmt
 }
 
 // New opens the file at path, made when there is none. One of another layout,
@@ -393,6 +397,42 @@ func (s *Store) Close() error {
 	return s.closed
 }
 
+// asks is what the file has to the question. A node asks the same few each time that it looks at
+// something, so SQLite takes each apart once: that is most of what one costs. The file has one
+// connection, and what is taken apart is its for as long as it is open.
+func (s *Store) asks(question string, by ...any) (*sql.Rows, error) {
+	is, err := s.takesApart(question)
+	if err != nil {
+		return nil, err
+	}
+	return is.Query(by...)
+}
+
+// asksOne has into be what the file has to a question with one answer, or is sql.ErrNoRows.
+func (s *Store) asksOne(question string, by []any, into ...any) error {
+	is, err := s.takesApart(question)
+	if err != nil {
+		return err
+	}
+	return is.QueryRow(by...).Scan(into...)
+}
+
+func (s *Store) takesApart(question string) (is *sql.Stmt, err error) {
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	if is = s.apart[question]; is != nil {
+		return is, nil
+	}
+	if is, err = s.db.Prepare(question); err != nil {
+		return nil, err
+	}
+	if s.apart == nil {
+		s.apart = map[string]*sql.Stmt{}
+	}
+	s.apart[question] = is
+	return is, nil
+}
+
 // write changes something, unless the file is another by now.
 func (s *Store) write(change func(*sql.Tx) error) error {
 	if err := s.isHere(); err != nil {
@@ -414,7 +454,7 @@ func (s *Store) writes(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, held, replicated, ` + theirs + `,
+	rows, err := s.asks(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, held, replicated, ` + theirs + `,
 		coalesce((SELECT standby_node FROM standbys WHERE home_id = homes.id AND standbys.state IN ('naming', 'named')), '')
 		FROM homes ORDER BY rowid`)
 	if err != nil {
@@ -434,7 +474,7 @@ func (s *Store) Homes() ([]Home, error) {
 
 // Witnessed is the furthest that a home is known to have come.
 func (s *Store) Witnessed(id string) (is Mark, err error) {
-	return is, s.db.QueryRow("SELECT witness_generation, witness_authority_rev FROM homes WHERE id = ?", id).Scan(&is.Generation, &is.AuthorityRev)
+	return is, s.asksOne("SELECT witness_generation, witness_authority_rev FROM homes WHERE id = ?", []any{id}, &is.Generation, &is.AuthorityRev)
 }
 
 // Witness writes down how far a home has come, and is the furthest that is known
@@ -457,7 +497,7 @@ func (s *Store) Witness(id string, told Mark) (is Mark, err error) {
 // LastUser is the first of the two users that were given last, whatever has
 // become of their home, or 0 before any were.
 func (s *Store) LastUser() (last int, err error) {
-	return last, s.db.QueryRow("SELECT last FROM users").Scan(&last)
+	return last, s.asksOne("SELECT last FROM users", nil, &last)
 }
 
 // Add writes a new home down, and that its users were given.

@@ -49,7 +49,7 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 		return err
 	}
 	next := row
-	next.Restored = false
+	next.Restored = 0
 	if row.Node == e.self {
 		return e.stood(ctx, t, next, is, word)
 	}
@@ -161,14 +161,19 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 		}
 		return errors.New("hostd.db was put back, and what the home is by now was not known here until now: `cyfr-hostd standby list` says it, and whether this node stands by for the home still")
 	}
-	// It is on the disk that this node has the home before it opens, as of any that is taken over.
+	// It is on the disk that this node has the home before it opens, as of any that is taken over. It is
+	// known by that from then on that this node's operator said so, and it is gone on with as any other
+	// takeover is: also after a restart, and until the home is open.
 	_, version, err := e.looksAt(ctx, t, row.Home)
 	if err != nil {
 		return err
 	}
-	row.State, row.Pinned = store.StandbyTaking, version
+	row.State, row.Pinned, row.Restored = store.StandbyTaking, version, store.Known
 	if err := e.is(t, row); err != nil {
 		return err
 	}
-	return e.opens(ctx, t, row, "")
+	e.mu.Lock()
+	t.why = "" // What was not to be told is.
+	e.mu.Unlock()
+	return e.tries(ctx, t, row, "")
 }

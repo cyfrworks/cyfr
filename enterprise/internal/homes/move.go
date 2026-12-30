@@ -317,6 +317,10 @@ const (
 // it is declared.
 func (n *Node) Reclaim(ctx context.Context, id string, as Stays, written func(from, to store.State) error) error {
 	return n.held(ctx, id, []store.State{store.Moving, store.Standby}, func(_ context.Context, home *Home) error {
+		// It is by the file that is here that it goes on, if by any.
+		if err := n.Machine.Returns(home.told()); err != nil {
+			return err
+		}
 		home.mu.Lock()
 		from, event := home.state, Reclaimed
 		if home.held || as == Barred || as == PutBack && !home.declared || from == store.Standby {
@@ -377,6 +381,11 @@ func (n *Node) Arrive(ctx context.Context, id string) error {
 
 // arrive opens a home that is in the state until it is open here. takeover is as
 // Machine has it.
+//
+// It opens with what lies here. A file of its own may be from an opening that was cut off before the
+// home had answered here once, and be behind since: with one here cyfrd fetches nothing of a home that
+// is this node's, and refuses one that is behind, with nothing written. That one is set aside then, and
+// the home opens by what object storage has. It is deleted once the home is open.
 func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover string) error {
 	home, err := n.home(id)
 	if err != nil {
@@ -387,7 +396,7 @@ func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover s
 		return err
 	}
 	defer done()
-	for {
+	for aside := false; ; {
 		now, wait, err := home.arrives(in, takeover)
 		if err != nil || now == nil && wait == 0 {
 			return err
@@ -404,6 +413,14 @@ func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover s
 		case <-now.opened:
 			return nil
 		case <-now.over:
+			if now.end.behind && !aside {
+				if aside, err = n.setsAside(ctx, id, in); err != nil {
+					return fmt.Errorf("the home did not open: %w; and its file is not set aside: %w", now.end.why, err)
+				}
+				if aside {
+					continue
+				}
+			}
 			if now.end.why != nil {
 				return fmt.Errorf("the home did not open: %w", now.end.why)
 			}
@@ -412,6 +429,19 @@ func (n *Node) arrive(ctx context.Context, id string, in store.State, takeover s
 			return context.Cause(ctx)
 		}
 	}
+}
+
+// setsAside has the file be out of the way of a home that is in the state, which has not answered
+// here yet, and is whether there was one.
+func (n *Node) setsAside(ctx context.Context, id string, in store.State) (is bool, err error) {
+	err = n.held(ctx, id, []store.State{in}, func(_ context.Context, home *Home) error {
+		is, err = n.Machine.SetsAside(home.told())
+		return err
+	})
+	if is {
+		n.Log.Warn("a home's file has less than object storage was told of, and is set aside until the home is open", "home", id)
+	}
+	return is, err
 }
 
 // arrives is the life of a home by which it opens here, begun if there is none, or

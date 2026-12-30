@@ -219,7 +219,7 @@ func TestAQuestionThatNobodyAnswersCanBeEnded(t *testing.T) {
 			}
 			if !works {
 				_, err := a.Abandon(t.Context(), row.ID, false)
-				if takes := new(Takes); !errors.As(err, &takes) || strings.Contains(err.Error(), "home remove") || a.state(home) != store.Moving {
+				if unmeant := new(Unmeant); !errors.As(err, &unmeant) || a.state(home) != store.Moving {
 					t.Errorf("it is told %v, and the home is %s", err, a.state(home))
 				}
 			}
@@ -442,8 +442,9 @@ func TestWhatWasSentStaysUntilTheOtherHasTheHome(t *testing.T) {
 
 // The home went to another node, which has it and said so while this one was off. Its operator saw
 // that it was done, and trusts this node no more: what this one asks is not heard there. It says what
-// may be so. Its operator has what is here be deleted, and the home stays where it is, open or not.
-func TestWhatIsHereOfAHomeThatWentGoesByItsOperatorsWord(t *testing.T) {
+// may be so, and deletes nothing, whatever is typed here: nobody but that node knows whether it has the
+// home. Once it is trusted there again it is told, and what is here goes.
+func TestWhatIsHereOfAHomeThatWentStaysUntilTheOtherSaysThatItHasIt(t *testing.T) {
 	t.Parallel()
 	for name, asleep := range map[string]bool{"it is open there": false, "it is closed there": true} {
 		t.Run(name, func(t *testing.T) {
@@ -466,26 +467,33 @@ func TestWhatIsHereOfAHomeThatWentGoesByItsOperatorsWord(t *testing.T) {
 				}
 			}
 			a.starts()
-			a.says(id, "it waits for the node "+b.key.ID(), "may not trust this one", "node trust", "home remove "+home, "gone for good")
-			if a.keyring(home) != was.Teller.Keyring {
-				t.Fatal("what opens the home is deleted, and nobody said that it is there")
+			a.says(id, "it waits for the node "+b.key.ID(), "may not trust this one", "node trust", "gone for good")
+			began := time.Now()
+			if at, err := a.Removes(t.Context(), home); err == nil || at != "" || !strings.Contains(err.Error(), "nothing is deleted: the node "+b.key.ID()) || !strings.Contains(err.Error(), "node trust") {
+				t.Errorf("it is on %q, %v", at, err)
+			}
+			if took := time.Since(began); took < a.Answers {
+				t.Errorf("it was waited for %s", took)
 			}
 			if asleep {
 				// To end the transfer would take the home from the node that has it.
 				_, err := a.Abandon(t.Context(), id, false)
-				if takes := new(Takes); !errors.As(err, &takes) || takes.Node != b.key.ID() || !strings.Contains(err.Error(), "home remove "+home) {
+				if unmeant := new(Unmeant); !errors.As(err, &unmeant) || unmeant.Node != b.key.ID() || !strings.Contains(err.Error(), "node trust") {
 					t.Errorf("it is told %v", err)
 				}
-				if is := claimOf(t, bucket, home); is.Owner != b.key.ID() || is.OfferedTo != "" || a.state(home) != store.Moving {
-					t.Errorf("its claim is %+v, and it is %s here", is, a.state(home))
+				if is := claimOf(t, bucket, home); is.Owner != b.key.ID() || is.OfferedTo != "" {
+					t.Errorf("its claim is %+v", is)
 				}
 			}
-			if at, err := a.Removes(t.Context(), home); err != nil || at != b.key.ID() {
-				t.Errorf("it is on %q, %v", at, err)
+			if a.state(home) != store.Moving || a.keyring(home) != was.Teller.Keyring {
+				t.Fatalf("it is %s, and what opens it is %q", a.state(home), a.keyring(home))
 			}
-			a.gone(home)
+			if err := b.rows.Trust(a.key.ID(), a.key.Public()); err != nil {
+				t.Fatal(err)
+			}
+			a.lets(home)
 			a.comes(id, store.TransferDone)
-			if err := a.rows.Untrust(b.key.ID()); err != nil {
+			if err := errors.Join(a.rows.Untrust(b.key.ID()), b.rows.Untrust(a.key.ID())); err != nil {
 				t.Error(err)
 			}
 			if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
@@ -496,8 +504,36 @@ func TestWhatIsHereOfAHomeThatWentGoesByItsOperatorsWord(t *testing.T) {
 	}
 }
 
-// A home is not deleted here by its operator's word in the place of another node's where that one has
-// not had it open: it was handed over, and not taken yet, or this node signed it over to nobody.
+// A home is to be removed here a moment after this node was started, and the other has yet to say
+// whether it has the home. That is waited for: what is here is deleted by that alone, and the node that
+// has the home is named.
+func TestAHomeThatWentIsRemovedOnceTheOtherSaysThatItHasIt(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	free := holds(bucket, puts(claimed))
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferHandedOff)
+	b.comes(id, store.TransferClaimed)
+	a.stops()
+	free()
+	b.comes(id, store.TransferDone)
+	a.answers = 10 * time.Second
+	a.starts()
+	if at, err := a.Removes(t.Context(), home); err != nil || at != b.key.ID() {
+		t.Errorf("it is on %q, %v", at, err)
+	}
+	a.gone(home)
+	a.comes(id, store.TransferDone)
+	if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
+		t.Errorf("it is another home: %+v", is.Teller)
+	}
+	quiet(t, bucket, a, b)
+}
+
+// A home that is on its way is not removed where the other node has not had it open: it was handed over,
+// and not taken yet, or this node signed it over to nobody. Nor is it where that one lacks it, which it
+// has yet to say as the command is typed.
 func TestAHomeThatHasNotBeenOpenElsewhereIsNotRemovedOnItsWay(t *testing.T) {
 	t.Parallel()
 	refuses := func(t *testing.T, a *side, home string, was fakehome.Answer) {
@@ -553,17 +589,30 @@ func TestAHomeThatHasNotBeenOpenElsewhereIsNotRemovedOnItsWay(t *testing.T) {
 		a.stops()
 		free()
 		b.comes(id, store.TransferDone)
-		back()
+		b.stops()
+		a.answers = 10 * time.Second
 		a.starts()
-		a.says(id, "says that it does not have the home")
-		if at, err := a.Removes(t.Context(), home); err == nil || at != "" || !strings.Contains(err.Error(), "says that it does not have the home") || !strings.Contains(err.Error(), "transfer abandon "+id) {
+		// It is typed while that node is off, which was put back and is there a moment later.
+		type told struct {
+			at  string
+			err error
+		}
+		removed := make(chan told, 1)
+		go func() {
+			at, err := a.Removes(t.Context(), home)
+			removed <- told{at, err}
+		}()
+		time.Sleep(50 * time.Millisecond)
+		back()
+		is := <-removed
+		if at, err := is.at, is.err; err == nil || at != "" || !strings.Contains(err.Error(), "says that it does not have the home") || !strings.Contains(err.Error(), "transfer abandon "+id) {
 			t.Errorf("it is on %q, %v", at, err)
 		}
 		if told, err := a.Abandon(t.Context(), id, false); err != nil || told != Stays {
 			t.Errorf("it is told %q, %v", told, err)
 		}
-		if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
-			t.Errorf("it is another home: %+v", is.Teller)
+		if now := a.is(host); now.Teller.Keyring != was.Teller.Keyring {
+			t.Errorf("it is another home: %+v", now.Teller)
 		}
 	})
 	t.Run("it was signed over to nobody", func(t *testing.T) {
@@ -578,9 +627,6 @@ func TestAHomeThatHasNotBeenOpenElsewhereIsNotRemovedOnItsWay(t *testing.T) {
 		}
 		row := a.asked(home)
 		a.says(row.ID, "it waits for the node "+b.key.ID())
-		if why := a.why(row.ID); strings.Contains(why, "home remove") {
-			t.Errorf("it says %q", why)
-		}
 		refuses(t, a, home, was)
 	})
 }
@@ -633,4 +679,67 @@ func TestAQuestionFromBeforeIsTakenAwayInTheEnd(t *testing.T) {
 	eventually(t, "what it asked before is taken away", func() bool {
 		return len(was) == 1 && !slices.Contains(questions(), was[0])
 	}, a)
+}
+
+// This node was put back to while the home was coming, with a key and nothing that opens the home, and
+// has handed it on since to the other node, which is off. It cannot open the home, and the other can, by
+// what was sent. So it does not say that the home may stay here, and takes the offer back by its
+// operator's word alone: the home goes on once the other node is there. Where that machine is gone for
+// good, the operator says so, and the home is barred here, and may be removed.
+func TestAHomeIsNotKeptByANodeThatCannotOpenIt(t *testing.T) {
+	t.Parallel()
+	for name, gone := range map[string]bool{"the other is there again": false, "the other is gone for good": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			free := holds(bucket, points["draining"].refuses)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			back := b.backup()
+			free()
+			a.comes(id, store.TransferDone)
+			b.comes(id, store.TransferDone)
+			quiet(t, bucket, a, b)
+			free = holds(bucket, points["draining"].refuses)
+			next := begins(t, b, a, home, false)
+			b.comes(next, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return a.transfer(next).KID != "" }, a)
+			a.stops()
+			free()
+			eventually(t, "it is said", func() bool { return bucket.Get("group/transfers/"+next+"/"+handedOff) != nil }, b)
+			back()
+			b.says(next, "offered to the node "+a.key.ID(), "Nothing is here that opens it, and it goes on to that node", "If that machine is gone for good", "transfer abandon "+next, "home remove")
+			if why := b.why(next); strings.Contains(why, "stay here") {
+				t.Errorf("it says %q", why)
+			}
+			_, err := b.Abandon(t.Context(), next, false)
+			if unmeant := new(Unmeant); !errors.As(err, &unmeant) || !unmeant.Keyless || unmeant.Node != a.key.ID() {
+				t.Errorf("it is told %v", err)
+			}
+			if is := claimOf(t, bucket, home); is.OfferedTo != a.key.ID() || b.state(home) != store.Moving {
+				t.Errorf("its claim is %+v, and it is %s here", is, b.state(home))
+			}
+			if gone {
+				if told, err := b.Abandon(t.Context(), next, true); err != nil || told != Keyless {
+					t.Errorf("it is told %q, %v", told, err)
+				}
+				if is := b.state(home); is != store.Barred {
+					t.Errorf("it is %s", is)
+				}
+				if err := b.Node.Remove(t.Context(), home); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			a.starts()
+			a.comes(next, store.TransferDone)
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it is another home: %+v", is.Teller)
+			}
+			b.comes(next, store.TransferDone)
+			quiet(t, bucket, a, b)
+		})
+	}
 }
