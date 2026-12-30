@@ -133,14 +133,24 @@ impl Schedule {
     }
 
     /// What it was written from that stays once it is as `args` say, which is
-    /// all of it unless they say everything anew.
+    /// all of it for as long as they leave anything of it as it was: a note said
+    /// elsewhere is the same note, and so is what another reagent is given.
     fn stays(&self, args: &ScheduleSetArgs) -> ScopeSet {
-        let is_another =
-            self.title != args.title && self.when != args.when && self.starts != args.starts;
-        if is_another {
-            ScopeSet::new()
-        } else {
+        let starts = match (&self.starts, &args.starts) {
+            (Starts::Thread(had), Starts::Thread(has)) => {
+                had.note == has.note || had.thread == has.thread
+            }
+            (Starts::Reagent(had), Starts::Reagent(has)) => {
+                had.input == has.input || had.entry == has.entry || had.function == has.function
+            }
+            (Starts::Thread(_), Starts::Reagent(_)) | (Starts::Reagent(_), Starts::Thread(_)) => {
+                false
+            }
+        };
+        if starts || self.title == args.title || self.when == args.when {
             self.drew_on.clone()
+        } else {
+            ScopeSet::new()
         }
     }
 }
@@ -559,6 +569,8 @@ impl Schedules<'_> {
                 }
             };
             let found = find(&rows, id)?.ok_or(GONE)?;
+            // As it is now, which another may have written since.
+            found.drew_on.iter().for_each(|scope| op.drew_on(*scope));
             let stands = triggers::stands(&opus, tx, &rows, id)?;
             if op.is_by_a_turn() && !found.is_so(op.args(), stands) {
                 return Err(GONE);
@@ -579,8 +591,10 @@ impl Schedules<'_> {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.map(|id| id.to_string());
             let found = triggers::after(&rows, SCHEDULES, &after.unwrap_or_default())?;
-            let (found, more): (Vec<Schedule>, _) = triggers::page(found);
+            // That there is more says that the next one is there too.
+            let found: Vec<Schedule> = found;
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
+            let (found, more) = triggers::page(found);
             let now = rows.now().0;
             let shown = |it: Schedule| {
                 Ok(schedule::Schedule {
@@ -620,5 +634,117 @@ impl Schedules<'_> {
             Ok(ScheduleDeleteAnswer::Deleted { schedule })
         });
         ended.await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prima::json::Document;
+    use prima::{ScopeId, SharedThreadId, ThreadId};
+
+    use super::*;
+    use crate::ops::schedule::Reagent;
+
+    /// A schedule keeps what it is from while anything stands that a turn may
+    /// have written, however much is said anew beside that.
+    #[test]
+    fn what_is_left_of_a_schedule_is_from_what_that_was_written_from() {
+        let at = |at: u64| When::At(at);
+        let notes = |thread: u8, note: &str| {
+            Starts::Thread(Note {
+                note: note.to_owned(),
+                thread: ThreadId::mint(1, [thread; 10]),
+            })
+        };
+        let runs = |entry: &str, function: &str, input: &str| {
+            Starts::Reagent(Reagent {
+                entry: prima::EntryRef::parse(entry).unwrap(),
+                function: function.to_owned(),
+                input: Document::parse(input).unwrap(),
+            })
+        };
+        let studio = ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [7; 10]))]);
+        let had = |starts: Starts| Schedule {
+            id: StandingId::mint(1, [1; 10]),
+            title: "Tuesday".to_owned(),
+            when: at(1),
+            due: triggers::due(&at(1)).unwrap(),
+            starts,
+            next: None,
+            last: None,
+            drew_on: studio.clone(),
+        };
+        let says = |title: &str, when: When, starts: Starts| ScheduleSetArgs {
+            schedule: None,
+            title: title.to_owned(),
+            when,
+            starts,
+            paused: None,
+        };
+        let (note, run) = (
+            notes(1, "It is on."),
+            runs("r:local.a", "api#go", "{\"n\":1}"),
+        );
+        for (had, args, stays) in [
+            (
+                had(note.clone()),
+                says("Tuesday", at(2), notes(2, "Mine")),
+                true,
+            ),
+            (
+                had(note.clone()),
+                says("Mine", at(1), notes(2, "Mine")),
+                true,
+            ),
+            (
+                had(note.clone()),
+                says("Mine", at(2), notes(2, "It is on.")),
+                true,
+            ),
+            (
+                had(note.clone()),
+                says("Mine", at(2), notes(1, "Mine")),
+                true,
+            ),
+            (
+                had(note.clone()),
+                says("Mine", at(2), notes(2, "Mine")),
+                false,
+            ),
+            (had(note), says("Mine", at(2), run.clone()), false),
+            (
+                had(run.clone()),
+                says("Mine", at(2), runs("r:local.b", "api#do", "{\"n\":1}")),
+                true,
+            ),
+            (
+                had(run.clone()),
+                says("Mine", at(2), runs("r:local.a", "api#do", "{}")),
+                true,
+            ),
+            (
+                had(run.clone()),
+                says("Mine", at(2), runs("r:local.b", "api#go", "{}")),
+                true,
+            ),
+            (
+                had(run),
+                says("Mine", at(2), runs("r:local.b", "api#do", "{}")),
+                false,
+            ),
+        ] {
+            let expected = if stays {
+                studio.clone()
+            } else {
+                ScopeSet::new()
+            };
+            assert_eq!(
+                had.stays(&args),
+                expected,
+                "{:?} {:?}",
+                args.title,
+                args.when
+            );
+        }
     }
 }

@@ -736,6 +736,14 @@ impl Footing {
         self.refused.load(Ordering::Relaxed) && !self.entered.load(Ordering::Relaxed)
     }
 
+    fn draws(&self, scope: ScopeId) {
+        let mut drawn = self.drawn.lock();
+        drawn
+            .as_mut()
+            .unwrap_or_else(|held| held.get_mut())
+            .insert(scope);
+    }
+
     /// What the call's owner said it drew on. A refusal is told from that and
     /// nothing else: the call may have got to none of the rows it names.
     fn drawn(&self) -> ScopeSet {
@@ -1359,6 +1367,7 @@ impl Gate {
                     basis,
                     reach,
                     key,
+                    footing,
                     core,
                 };
                 Passed::Repeat(call, read)
@@ -1475,11 +1484,14 @@ impl Gate {
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
             // What it is answered is the first call's record, which has
-            // ended, and so is what that was read from. One that is refused
-            // is written down as any refusal is.
-            Passed::Repeat(call, read) => {
+            // ended, and so is what that was read from, with whatever its
+            // owner looked at anew. One that is refused is written down as any
+            // refusal is.
+            Passed::Repeat(call, mut read) => {
                 let place = Some(Seq(call.key.claim.0));
+                let footing = call.footing.clone();
                 let again = repeat(call).await;
+                read.absorb(&footing.drawn());
                 let again = again.map_err(|why| GateRejection::from(why).told_from(read.clone()));
                 let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
                 return Ok(Answered {
@@ -1892,11 +1904,7 @@ impl<O: Operation> Admitted<O> {
     /// refusal as well, so an owner says it before it may refuse for what it
     /// found there.
     pub fn drew_on(&self, scope: ScopeId) {
-        let mut drawn = self.footing.drawn.lock();
-        drawn
-            .as_mut()
-            .unwrap_or_else(|held| held.get_mut())
-            .insert(scope);
+        self.footing.draws(scope);
     }
 
     /// Uses up the signature the call was repeated with, in the transaction
@@ -1947,6 +1955,7 @@ pub struct Repeat<O: Operation> {
     basis: Basis,
     reach: Reach,
     key: CallKey,
+    footing: Arc<Footing>,
     core: Arc<Core>,
 }
 
@@ -1963,6 +1972,12 @@ impl<O: Operation> Repeat<O> {
     /// Whether a step of a turn called, whose person may have been asked.
     pub fn is_by_a_turn(&self) -> bool {
         matches!(self.basis.execution, Some(Execution::Turn { .. }))
+    }
+
+    /// Says that what is told draws on `scope` as well, which the first call
+    /// may not have: of what its owner looks at as it is by now.
+    pub fn drew_on(&self, scope: ScopeId) {
+        self.footing.draws(scope);
     }
 
     /// What the first call was kept under.

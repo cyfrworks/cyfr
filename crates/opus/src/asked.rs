@@ -13,7 +13,7 @@ use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, Threa
 use sanctum::authority::StandingKind;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::{athanor_of, by_device};
-use sanctum::{Caller, RawCall};
+use sanctum::{Caller, Outcome, RawCall};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
@@ -538,11 +538,79 @@ async fn what_a_turn_sets_says_what_it_was_written_from() {
         home.does(&me, "schedule.set", args.clone()).await.unwrap();
         assert_eq!(finds("schedule.list").await, told, "{what}");
     }
+    // All at once, but for what is said.
+    args["title"] = json!("Elsewhere");
+    args["when"] = every_minute();
+    args["starts"]["thread"]["thread"] = json!(ThreadId::mint(1, [3; 10]));
+    home.does(&me, "schedule.set", args.clone()).await.unwrap();
+    assert_eq!(finds("schedule.list").await, told, "the note");
     args["title"] = json!("All mine");
     args["starts"] = noting();
-    args["when"] = every_minute();
+    args["when"] = json!({ "cron": { "expression": "0 9 * * *", "zone": 0 } });
     home.does(&me, "schedule.set", args).await.unwrap();
     assert_eq!(finds("schedule.list").await, clean);
+}
+
+/// A list says whether there is more, which it knows of the next one alone:
+/// whoever is told so has read what that was written from, and nothing of what
+/// comes after.
+#[tokio::test]
+async fn whoever_is_told_that_a_list_goes_on_has_read_what_the_next_is_from() {
+    const PAGE: usize = 50;
+    let home = shipped_home().await;
+    let me = by_device(home.sender);
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let [studio, other] = [7, 8].map(|n| ScopeId::Shared(SharedThreadId::mint(1, [n; 10])));
+    let schedule = |n: usize| json!({ "title": format!("The {n}."), "when": every_minute(), "starts": noting() });
+    let feed = |n: usize| counts(&format!("n{n:02}"), 5);
+    for (sets, lists, args) in [
+        (
+            "schedule.set",
+            "schedule.list",
+            &schedule as &dyn Fn(usize) -> serde_json::Value,
+        ),
+        ("feed.set", "feed.list", &feed),
+    ] {
+        for n in 0..PAGE {
+            home.does(&me, sets, args(n)).await.unwrap();
+        }
+        let mut expected = ScopeSet::from_iter([own]);
+        for (n, from) in [(PAGE, studio), (PAGE + 1, other)] {
+            let turn = home.turn(home.sender);
+            home.turn_reads(home.sender, &ScopeSet::from_iter([own, from]));
+            let card = home.is_asked(&turn, sets, args(n)).await;
+            home.says(card, Verdict::AllowOnce).await.unwrap();
+            home.does(&turn, sets, args(n)).await.unwrap();
+            expected.insert(studio);
+            let later = home.turn(home.sender);
+            let read = home.outcome(&later, lists, json!({})).await.unwrap().read;
+            assert_eq!(read, expected, "{lists} of {}", n + 1);
+        }
+    }
+}
+
+/// `who` sets a schedule so, under a key it is always the same call by.
+async fn sets_once(home: &Home, who: &Caller, args: &serde_json::Value) -> Outcome {
+    let raw = RawCall {
+        idem: Some("once".to_owned()),
+        ..RawCall::new(to_raw_value(args).unwrap().into())
+    };
+    let (gate, first, again) = (
+        home.opus.sanctum.gate(),
+        home.opus.clone(),
+        home.opus.clone(),
+    );
+    let answered = gate.answer::<ScheduleSet>(
+        who,
+        raw,
+        move |call| -> BoxFuture<'static, _> {
+            Box::pin(async move { ScheduleHandlers::set(&first, call).await })
+        },
+        move |call| -> BoxFuture<'static, _> {
+            Box::pin(async move { ScheduleHandlers::set_repeat(&again, call).await })
+        },
+    );
+    answered.await
 }
 
 /// A turn that asks for the same change again under its key is not told that
@@ -555,32 +623,38 @@ async fn a_change_that_was_only_asked_about_is_not_said_to_be_made() {
     let args = json!({
         "schedule": id, "title": "Evenings", "when": every_minute(), "starts": noting(),
     });
-    let calls = async || {
-        let raw = RawCall {
-            idem: Some("once".to_owned()),
-            ..RawCall::new(to_raw_value(&args).unwrap().into())
-        };
-        let (gate, first, again) = (
-            home.opus.sanctum.gate(),
-            home.opus.clone(),
-            home.opus.clone(),
-        );
-        let answered = gate.answer::<ScheduleSet>(
-            &turn,
-            raw,
-            move |call| -> BoxFuture<'static, _> {
-                Box::pin(async move { ScheduleHandlers::set(&first, call).await })
-            },
-            move |call| -> BoxFuture<'static, _> {
-                Box::pin(async move { ScheduleHandlers::set_repeat(&again, call).await })
-            },
-        );
-        let answered = answered.await.map_err(|why| why.refusal().class);
-        answered.map(|answer| serde_json::from_str::<serde_json::Value>(answer.get()).unwrap())
-    };
-    let first = calls().await.unwrap();
+    let first = sets_once(&home, &turn, &args).await.unwrap();
+    let first: serde_json::Value = serde_json::from_str(first.get()).unwrap();
     assert!(first["asked"]["card"].is_string(), "{first}");
-    assert_eq!(calls().await, Err(prima::Class::Uncertain));
+    let again = sets_once(&home, &turn, &args).await.unwrap_err();
+    assert_eq!(again.class(), prima::Class::Uncertain);
+}
+
+/// What such a call is told goes by the schedule as it is by then, and so by
+/// what that was written from since.
+#[tokio::test]
+async fn a_call_made_again_has_read_what_was_written_since_the_first() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let id = sets(&home, &me, None, "Mornings").await;
+    let mut args = json!({
+        "schedule": id, "title": "Mornings", "when": every_minute(), "starts": noting(),
+    });
+    let first = args.clone();
+    for _ in 0..2 {
+        let read = sets_once(&home, &turn, &first).await.unwrap().read;
+        assert_eq!(read, ScopeSet::from_iter([own]));
+    }
+    home.turn_reads(home.sender, &ScopeSet::from_iter([own, studio]));
+    args["title"] = json!("Evenings");
+    let card = home.is_asked(&turn, "schedule.set", args.clone()).await;
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    home.does(&turn, "schedule.set", args).await.unwrap();
+    let again = sets_once(&home, &turn, &first).await.unwrap_err();
+    assert_eq!(again.class(), prima::Class::Uncertain);
+    assert!(again.read().contains(&studio));
 }
 
 /// A yes is to ending what they were shown: once it is set otherwise it is

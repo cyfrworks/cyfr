@@ -393,8 +393,10 @@ impl Feeds<'_> {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.as_deref().unwrap_or_default();
             let found = triggers::after(&rows, FEEDS, after)?;
-            let (found, more): (Vec<Feed>, _) = triggers::page(found);
+            // That there is more says that the next one is there too.
+            let found: Vec<Feed> = found;
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
+            let (found, more) = triggers::page(found);
             let shown = |it: Feed| feed::Feed {
                 feed: it.id,
                 state: match it.next {

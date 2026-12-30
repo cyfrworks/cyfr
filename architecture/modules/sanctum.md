@@ -517,6 +517,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 
 **One key, one retention.**
 
+- **What a repeat is told from** is what the first call was, and beside that whatever its owner looks at as it is by then, which it names by `Repeat::drew_on` before it answers or refuses.
 - **One constant.** The Gate keeps a `keyed` call's decision record, with its key and `read_scopes`, for 30 days. That is Sanctum's one idempotency-retention constant, and an owner keeps its answers to keyed calls by the same one (`canvas_answers`, [Canvas](canvas.md) §3.5).
 - **If the kept answer goes first,** a repeat is `uncertain`. **If the Gate's record goes first,** the key is free: the next call under it is a first call, and its answer replaces the row its owner kept.
 - **What a crash leaves is `uncertain`.** The Gate writes that a call ended, and what its answer was read from, after the handler's commit. If `cyfrd` ends between the two, the handler's write stands and the Gate cannot vouch for its answer: a repeat is refused as `uncertain`, and no owner answers in the Gate's place (§4.14). A call that only takes authority away has its ending in the handler's commit (§4.1), and leaves nothing uncertain.
