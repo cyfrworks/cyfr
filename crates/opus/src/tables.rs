@@ -502,10 +502,10 @@ arca::statements! { OpusTables;
     TOOL_SERVER_ASKED = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
         s.tools_digest, s.answered_by, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
         FROM own_opus_tool_servers s WHERE s.ask_id = :ask_id AND s.revision = :revision";
-    // The change a call made, while no other was made after it.
     LAST_REVISION = query "SELECT d.revision FROM own_opus_definitions d";
     ADD_DEFINITIONS = insert opus_definitions (revision);
     REVISED_DEFINITIONS = update opus_definitions set "revision = :revision" where "revision < :revision";
+    // The change a call made, while no other was made after it.
     TOOL_SERVER_CALLED = query "SELECT s.name, s.revision FROM own_opus_tool_servers s
         WHERE s.call_key = :call_key";
     ADD_TOOL_SERVER = insert opus_tool_servers (name, ask_id, reached, patterns, revision, state,
