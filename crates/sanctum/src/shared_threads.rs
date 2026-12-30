@@ -362,11 +362,11 @@ pub(crate) fn seat_changed(
     events::seat_changed(rows, changed, rev)?;
     changes(rows, thread);
     // They watch no thread before they know that they sit there.
-    tells(rows, person, Head::of(events::SEAT_CHANGED))
+    rises_for(rows, person, Head::of(events::SEAT_CHANGED))
 }
 
 /// Raises `head` within the athanor of `person`: it is theirs alone to hear.
-pub(crate) fn tells(rows: &RowsMut<'_, '_>, person: PersonId, head: Head) -> Kept<()> {
+pub(crate) fn rises_for(rows: &RowsMut<'_, '_>, person: PersonId, head: Head) -> Kept<()> {
     if let Some(theirs) = rows.athanor_of(person)? {
         rows.signal(head.within(ScopeId::Athanor(theirs.id)));
     }
@@ -777,7 +777,7 @@ impl Seats for Live {
         rows.set_seat(&seat)?;
         // How they sit there is theirs alone.
         rows.signal(SHARED_THREADS);
-        Ok(tells(&rows, person, SHARED_THREADS)?)
+        Ok(rises_for(&rows, person, SHARED_THREADS)?)
     }
 
     fn add(

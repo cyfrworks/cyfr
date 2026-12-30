@@ -286,7 +286,7 @@ impl Seats for Allow {
     ) -> Result<(), Refusal> {
         let rows = core.rows_mut(tx);
         rows.signal(SHARED_THREADS);
-        Ok(tells(&rows, person, SHARED_THREADS)?)
+        Ok(rises_for(&rows, person, SHARED_THREADS)?)
     }
 
     fn add(
