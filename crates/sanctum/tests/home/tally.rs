@@ -10,7 +10,9 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use prima::Reason;
 use prima::confirm::Reference;
+use prima::task::Exit;
 use sanctum::ops::{
     ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers, PairingHandlers,
     PairingSettle, SystemCard,
@@ -103,6 +105,18 @@ impl Home {
         });
         begun.await.unwrap();
         (release, busy)
+    }
+
+    /// Whether the home, which is in a file, can write a decision down.
+    pub(super) fn writes_decisions(&self, it_can: bool) {
+        let sql = if it_can {
+            "DROP TRIGGER no_decision;"
+        } else {
+            "CREATE TRIGGER no_decision BEFORE INSERT ON sanctum_decisions BEGIN
+                 SELECT RAISE(ABORT, 'none'); END;"
+        };
+        let (folder, _) = self.file.as_ref().expect("the home is in a file");
+        arca::testkit::by_hand(&folder.0, sql);
     }
 
     fn waits_in(&self, lane: &str) -> usize {
@@ -522,14 +536,10 @@ async fn nothing_is_taken_where_its_decision_cannot_be_written() {
     let home = home_in_a_file();
     let me = home.alice().await;
     let (chat, token) = home.connects_chat(&me, "WeChat").await;
-    let by_hand = |sql| arca::testkit::by_hand(&home.file.as_ref().unwrap().0.0, sql);
-    by_hand(
-        "CREATE TRIGGER no_decision BEFORE INSERT ON sanctum_decisions BEGIN
-             SELECT RAISE(ABORT, 'none'); END;",
-    );
+    home.writes_decisions(false);
     assert!(home.revokes(&me, chat).await.is_err());
     assert!(home.by_token(&token).await.is_ok());
-    by_hand("DROP TRIGGER no_decision;");
+    home.writes_decisions(true);
     let before = home.last().await;
     answer(home.revokes(&me, chat).await);
     assert!(home.by_token(&token).await.is_err());
@@ -551,6 +561,39 @@ async fn an_answer_that_gives_waits_for_its_decision() {
     answer(home.signs(&me, &alice(), card).await);
 }
 
+/// An answer that was let in with no room for its decision settles nothing,
+/// though there be room by the time it is given: it would have no decision,
+/// and nobody who made it again would be told what it was. Its card waits, and
+/// it is told to come again.
+#[tokio::test]
+async fn an_answer_that_was_let_in_with_no_room_settles_nothing_once_there_is() {
+    let home = home();
+    let me = home.alice().await;
+    let card = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    let shown = home.card(&me, card).await;
+    let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+    let args = json!({
+        "card": card, "revision": shown.revision, "verdict": "sign", "signed": signed,
+    });
+    home.has_room(false);
+    let first = home.sanctum.clone();
+    let comes_back = |call: Admitted<SystemSettle>| -> BoxFuture<'static, _> {
+        home.has_room(true);
+        Box::pin(async move { SystemHandlers::settle(&*first, call).await })
+    };
+    let gate = home.sanctum.gate();
+    let args = || keyed("k", args.clone());
+    let refused = gate
+        .answer::<SystemSettle>(&me, args(), comes_back, sanctum::unrepeatable)
+        .await;
+    let no_room = Refusal::from(arca::StoreError::Depleted);
+    assert_eq!(refused.map(drop).unwrap_err().refusal(), &no_room);
+
+    let settled = answer(home.settle(&me, args()).await);
+    assert_eq!(settled["settled"]["verdict"], json!("sign"));
+    assert_eq!(answer(home.settle(&me, args()).await), settled);
+}
+
 /// What was only counted is written as the home closes, though there be no
 /// room: whoever opens it again is told of it.
 #[tokio::test]
@@ -562,7 +605,7 @@ async fn a_home_that_closes_with_no_room_says_what_it_counted_in_the_next_openin
         assert!(home.revokes(&me, nobodys()).await.is_err());
     }
     assert_eq!(home.told(&me, Some("channel.revoke")).await.len(), 0);
-    sweeps_and_closes(&home.sanctum).await;
+    assert_eq!(sweeps_and_closes(&home.sanctum).await, Exit::Done);
 
     let home = home_of(Some(closed(home).await));
     let people = home.sanctum.people();
@@ -573,6 +616,48 @@ async fn a_home_that_closes_with_no_room_says_what_it_counted_in_the_next_openin
     };
     assert_eq!(told["more"], json!(MORE - 1));
     assert_eq!(told["class"], json!("not_found"));
+}
+
+/// A home that closes tries again where it cannot write what it counted, and
+/// writes it once. Where it never can it says so, and is not kept from
+/// closing.
+#[tokio::test]
+async fn a_home_that_closes_tries_again_to_say_what_it_counted() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let counts = async |home: &Home, me: &Caller| {
+        for _ in 0..ROWS + MORE {
+            assert!(home.revokes(me, nobodys()).await.is_err());
+        }
+    };
+    counts(&home, &me).await;
+    let before = home.last().await;
+    home.writes_decisions(false);
+    let sanctum = home.sanctum.clone();
+    let mut closing = Box::pin(sweeps_and_closes(&sanctum));
+    let tried = tokio::time::timeout(Duration::from_millis(250), &mut closing).await;
+    assert_eq!(tried.ok(), None);
+    home.writes_decisions(true);
+    assert_eq!(closing.await, Exit::Done);
+    let written = home.since(before).await;
+    let expected = (
+        "channel.revoke",
+        false,
+        Some(Class::NotFound),
+        MORE as u64 - 1,
+    );
+    assert_eq!(said(&written), [expected]);
+    drop(sanctum);
+
+    let home = home_of(Some(closed(home).await));
+    let people = home.sanctum.people();
+    let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
+    counts(&home, &me.unwrap().into()).await;
+    home.writes_decisions(false);
+    // It waits between two tries only, and nobody waits for that here.
+    tokio::time::pause();
+    let lost = Exit::Fault(Reason::new("decision_count_lost"));
+    assert_eq!(sweeps_and_closes(&home.sanctum).await, lost);
 }
 
 /// A subscription is let in as often as it is asked for, and has so many rows
@@ -656,6 +741,36 @@ async fn a_removal_whose_caller_goes_while_it_waits_is_said_once() {
     let rest = home.since(before + 1).await;
     assert_eq!(said(&rest), [call]);
     assert!(!rest[0].ended);
+}
+
+/// Whoever is refused and goes while that waits to be written down is counted
+/// where it cannot be.
+#[tokio::test]
+async fn a_refusal_whose_caller_goes_while_it_waits_is_counted() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let before = home.last().await;
+    home.writes_decisions(false);
+    let (release, busy) = home.has_the_writer().await;
+    let mut call = Box::pin(home.probe(&me, raw(json!(7))));
+    let comes_to_wait = async {
+        while home.waits_in("audit") == 0 {
+            assert!(ready(call.as_mut()).is_none());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
+    waits.await.expect("it comes to wait");
+    drop(call);
+    release.send(()).unwrap();
+    busy.await.unwrap();
+    let store = home.sanctum.store();
+    let after = store.write(Lane::Audit, |_| Ok::<_, Refusal>(()));
+    after.await.unwrap();
+    home.writes_decisions(true);
+    assert_eq!(tallied(&home.sanctum).await, 1);
+    let written = home.since(before).await;
+    assert_eq!(said(&written), [("test.probe", false, MALFORMED, 0)]);
 }
 
 /// A read that the catalog leaves unrecorded leaves a row where its owner

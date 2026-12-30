@@ -40,7 +40,7 @@ use crate::cards::{
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
-    Reader, Reply, Rest, SOCKET_OVER, Said,
+    Reader, Renewal, Reply, Rest, SOCKET_OVER, Said,
 };
 use crate::events::StandingChange;
 use crate::gate::{
@@ -58,6 +58,7 @@ use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
+use crate::tally::Unsaid;
 use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -97,7 +98,7 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, resident, seat, unseat};
+pub use shares::{lend, let_in, pauses, read_before, resident, seat, unseat};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -727,7 +728,9 @@ impl Judge for Allow {
     }
 
     /// Every call that is let in has its row here.
-    fn dropped(&self, _core: &Core, _met: &Met) {}
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
+    }
 
     fn finish<'a>(
         &'a self,
@@ -817,6 +820,7 @@ fn allow(core: &Core, line: Line) -> Allowed {
     let mut allowed = Allowed {
         line: line.digest,
         credential: None,
+        lent: None,
         disclosure: None,
     };
     match line.kind {
@@ -910,7 +914,9 @@ impl Judge for Refuse {
     }
 
     /// Every call that is let in has its row here.
-    fn dropped(&self, _core: &Core, _met: &Met) {}
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
+    }
 
     fn finish<'a>(
         &'a self,
@@ -1306,11 +1312,12 @@ pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
     crate::tally::write(&sanctum.core, Lane::Audit).await
 }
 
-/// Does what an open home does every hour once more and as it closes.
-pub async fn sweeps_and_closes(sanctum: &Sanctum) {
+/// Does what an open home does every hour once more and as it closes, and says
+/// how that ended.
+pub async fn sweeps_and_closes(sanctum: &Sanctum) -> Exit {
     let (closes, token) = Token::new();
     closes.cancel();
-    crate::purge::sweeps(sanctum.core.clone(), token).await;
+    crate::purge::sweeps(sanctum.core.clone(), token).await
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test
@@ -1760,8 +1767,13 @@ impl Kept for FakeKept {
         })
     }
 
-    fn account(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
-        Box::pin(async { Ok(self.account.clone()) })
+    fn renewal(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
+        Box::pin(async {
+            Ok(Renewal {
+                client: self.client.clone(),
+                account: self.account.clone(),
+            })
+        })
     }
 }
 
@@ -1784,6 +1796,7 @@ pub mod custody {
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
+            lent: None,
             disclosure: None,
         }
     }
@@ -1820,6 +1833,7 @@ pub mod custody {
         Allowed {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: None,
+            lent: None,
             disclosure: Some(Box::new(leave)),
         }
     }

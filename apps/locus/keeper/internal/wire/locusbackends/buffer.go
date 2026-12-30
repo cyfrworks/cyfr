@@ -319,18 +319,31 @@ func (b *Buffer) StderrBytes() uint64 { return b.stderrBytes }
 // StderrTailBytes and StderrTailSlackBytes together.
 func (b *Buffer) StderrKept() uint64 { return uint64(len(b.stderr)) }
 
-// StderrTail is a scratch program's stderr as a status reports it, masked
-// with its owner's secrets through Masked, so the floor its left-out front
-// relies on holds whatever its caller passes: what is
-// kept masked whole; then, where the process wrote more than is kept, so
-// the kept bytes may begin within a credential masking cannot see whole,
-// without the masked text's first leftOut bytes; then cut to its last
-// StderrTailBytes and made text. A stream kept whole loses nothing from
-// its front, and its tail is still cut to StderrTailBytes.
-func (b *Buffer) StderrTail(secrets []string) string {
+// StderrSnapshot is the stderr a scratch program can report at one instant.
+type StderrSnapshot struct {
+	kept    []byte
+	written uint64
+}
+
+func (StderrSnapshot) String() string             { return "StderrSnapshot(..)" }
+func (StderrSnapshot) GoString() string           { return "StderrSnapshot(..)" }
+func (StderrSnapshot) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "StderrSnapshot(..)") }
+
+// StderrSnapshot takes a view that can be masked after releasing the buffer
+// lock. Stderr only appends beyond these bytes and copies the next tail.
+func (b *Buffer) StderrSnapshot() StderrSnapshot {
+	return StderrSnapshot{kept: b.stderr, written: b.stderrBytes}
+}
+
+// Tail masks the kept bytes whole and holds back an unfinished value at
+// the right edge. If stderr began before the kept bytes, it also discards
+// the first leftOut bytes of the masked text. The rest is cut to its last
+// StderrTailBytes and made text.
+func (s StderrSnapshot) Tail(secrets []string) string {
 	values := Masked(secrets)
-	masked := Mask(string(b.stderr), values)
-	if b.stderrBytes > uint64(len(b.stderr)) {
+	end := len(s.kept) - unfinishedSuffix(s.kept, values)
+	masked := maskBefore(string(s.kept), values, end)
+	if s.written > uint64(len(s.kept)) {
 		masked = masked[min(len(masked), leftOut(values)):]
 	}
 	return ValidText(last([]byte(masked), StderrTailBytes))

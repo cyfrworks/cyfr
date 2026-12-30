@@ -276,6 +276,13 @@ pub fn is_shipped(store: &Store, wait: Duration) -> bool {
     replica.ships(wait)
 }
 
+/// Whether all that `store` committed is acknowledged by object storage. It
+/// only looks: nothing is sent for it.
+pub fn is_all_there(store: &Store) -> bool {
+    let replica = store.0.replica.as_ref().expect("the home is kept there");
+    replica.standing.is_whole()
+}
+
 /// Answers once every file of the home is closed, which it is some time after
 /// nobody has `store` or any other handle to it.
 pub fn closed(store: &Store) -> impl Future<Output = ()> + use<> {

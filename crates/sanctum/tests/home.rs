@@ -510,7 +510,9 @@ fn answer(answered: Outcome) -> Value {
 
 /// What `work` answers at once, or none while it waits.
 fn ready<T>(work: impl Future<Output = T>) -> Option<T> {
-    match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+    // Tokio has a task that has done much wait for what is there already.
+    let work = pin!(tokio::task::unconstrained(work));
+    match work.poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(answer) => Some(answer),
         Poll::Pending => None,
     }

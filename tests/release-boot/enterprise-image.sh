@@ -11,8 +11,8 @@
 #               to hold and nothing more (test_seams.py), and runs `cyfrd` as
 #               the home's user.
 #   enterprise  labelled `Apache-2.0 AND FSL-1.1-Apache-2.0`, and runs
-#               `cyfr-hostd` as root, which says which cyfr-hostd it is: of
-#               this tree's release where the image is made here.
+#               `cyfr-hostd` as root, which says that it is of this
+#               tree's release.
 #   whole       every file of the ordinary image is in it as it was, and exactly
 #               these beside them: cyfr-hostd, FAIR_SOURCE.md, and what the
 #               machine's Locus is started by, each but the program the
@@ -77,6 +77,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+step "the hosting stack requires the release's Locus image"
+bash tests/release-boot/enterprise-compose.sh
+
 # is_as IMAGE FORMAT WANTED: fails unless what the image says of itself is that.
 is_as() {
   local said
@@ -112,10 +115,8 @@ ok "it is Apache-2.0 alone, runs cyfrd, and holds what a home's image has and no
 step "the hosting machine's image ($HOSTING)"
 is_as "$HOSTING" "$LICENCES" 'Apache-2.0 AND FSL-1.1-Apache-2.0'
 is_as "$HOSTING" "$RUNS" '["/usr/local/bin/cyfr-hostd"] 0:0'
-# Made here it is of this tree's release, and says so.
 which="$(docker run --rm --name "$READ" --network none "$HOSTING" version)" || fail "cyfr-hostd does not say which it is"
-[[ $which == "cyfr-hostd "* ]] && { [ -z "$MADE" ] || [[ $which == "cyfr-hostd $(scripts/release/version.sh) ("* ]]; } ||
-  fail "cyfr-hostd says it is '$which'"
+[[ $which == "cyfr-hostd $(scripts/release/version.sh) ("* ]] || fail "cyfr-hostd says it is '$which'"
 read_out "$OF_A_HOME" ordinary
 read_out "$HOSTING" enterprise
 python3 -I - "$ROOT" "$WORK/ordinary.tar" "$WORK/enterprise.tar" <<'PY' || fail "the hosting machine's image is not the home's and what hosting adds"
