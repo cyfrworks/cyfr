@@ -113,6 +113,26 @@ pub(crate) struct Core {
 }
 
 impl Core {
+    fn new(
+        sanctum: Arc<Sanctum>,
+        builds: Arc<dyn BuildRunner>,
+        quota: Arc<dyn Quota>,
+        shipped: Vec<Shipped>,
+    ) -> Self {
+        let blobs = sanctum.store().blobs(quota);
+        Self {
+            sanctum,
+            builds,
+            blobs,
+            shipped,
+            names: Arc::new(registry::SystemNames),
+            building: Mutex::default(),
+            opening: Arc::new(Semaphore::new(OPENED_AT_ONCE)),
+            #[cfg(feature = "testkit")]
+            listed: None,
+        }
+    }
+
     fn store(&self) -> &Store {
         self.sanctum.store()
     }
@@ -206,18 +226,7 @@ impl Compendium {
         quota: Arc<dyn Quota>,
         shipped: Vec<Shipped>,
     ) -> Self {
-        let blobs = sanctum.store().blobs(quota);
-        Self::of(Core {
-            sanctum,
-            builds,
-            blobs,
-            shipped,
-            names: Arc::new(registry::SystemNames),
-            building: Mutex::default(),
-            opening: Arc::new(Semaphore::new(OPENED_AT_ONCE)),
-            #[cfg(feature = "testkit")]
-            listed: None,
-        })
+        Self::of(Core::new(sanctum, builds, quota, shipped))
     }
 
     pub(crate) fn of(core: Core) -> Self {
