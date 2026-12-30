@@ -440,16 +440,37 @@ func TestACredentialSplitAnywhereNeverPasses(t *testing.T) {
 	}
 }
 
-func TestTerminalMaskingKeepsTheFirstUnconsumedPrefix(t *testing.T) {
-	m := NewMasker([]string{"abcdefghij", "cdefghijklmn", "klmnopqr"})
-	if got := string(m.Chunk([]byte("abcdefghijkl"))); got != maskMarker {
+// Values that overlap are one mask wherever the output is cut, and no piece of
+// one stands beside it.
+func TestTerminalMaskingCoversValuesThatOverlap(t *testing.T) {
+	const text = "x abcdefghijklmnopqr done"
+	for cut := 0; cut <= len(text); cut++ {
+		m := NewMasker([]string{"abcdefghij", "cdefghijklmn", "mnopqrst", "klmnopqr"})
+		got := string(m.Chunk([]byte(text[:cut]))) + string(m.Chunk([]byte(text[cut:]))) + string(m.End())
+		if want := "x " + maskMarker + " done"; got != want {
+			t.Fatalf("cut at %d released %q, want %q", cut, got, want)
+		}
+	}
+}
+
+// What only began a value that overlaps a masked one is released once it is
+// none, and masked where the output ends before that.
+func TestTerminalMaskingHoldsWhatCouldStillOverlap(t *testing.T) {
+	m := NewMasker([]string{"abcdefghij", "cdefghijklmn"})
+	if got := string(m.Chunk([]byte("abcdefghij"))); got != maskMarker {
 		t.Fatalf("first write released %q, want %q", got, maskMarker)
 	}
-	if got := string(m.Chunk([]byte("mnopqr done"))); got != maskMarker+" done" {
-		t.Fatalf("second write released %q, want %q", got, maskMarker+" done")
-	}
 	if got := m.End(); len(got) != 0 {
-		t.Fatalf("end released %q", got)
+		t.Fatalf("with nothing held the end released %q", got)
+	}
+	if got := m.Chunk([]byte("kl")); len(got) != 0 {
+		t.Fatalf("second write released %q", got)
+	}
+	if got := string(m.End()); got != maskMarker {
+		t.Fatalf("the end released %q, want %q", got, maskMarker)
+	}
+	if got := string(m.Chunk([]byte("!"))); got != "kl!" {
+		t.Fatalf("third write released %q", got)
 	}
 }
 
@@ -508,10 +529,10 @@ func TestTerminalMaskingBoundsByteComparisons(t *testing.T) {
 	t.Run("many replacements in one write", func(t *testing.T) {
 		short := strings.Repeat("a", minMaskedBytes)
 		values := append(append([]string(nil), longValues...), short)
-		piece := strings.Repeat("a", 4<<10) + "!"
+		piece := strings.Repeat(strings.Repeat("a", 4*len(short))+"!", 128)
 		compared := 0
 		m := counted(values, &compared)
-		want := strings.Repeat(maskMarker, (len(piece)-1)/len(short)) + "!"
+		want := strings.Repeat(maskMarker+"!", 128)
 		if got := string(m.Chunk([]byte(piece))); got != want {
 			t.Fatalf("the write released %d bytes, want %d", len(got), len(want))
 		}

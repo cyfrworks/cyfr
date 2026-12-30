@@ -105,8 +105,10 @@ operations:
         # The release whose words were seen, where a text of your own is given
         # up for them. Another has come since: this is answered `changed`.
         release: { $ref: "#/$defs/Revision" }
-        # One that is retired begins no answer more, and keeps what it was.
-        # What is said in its threads from then on your Aqua itself answers.
+        # One that is retired begins no turn more, and keeps what it was. A
+        # turn that is under way goes on as it began, also from a card that is
+        # settled later. What is said in its threads from then on your Aqua
+        # itself answers.
         retired: { type: boolean }
     answers:
       # The revision it is at now.

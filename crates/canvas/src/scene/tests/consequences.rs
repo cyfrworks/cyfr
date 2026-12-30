@@ -379,6 +379,110 @@ fn a_part_an_asset_or_a_movement_is_named_only_where_it_is() {
         .applied();
 }
 
+/// A model that is given another file, or none, keeps its movement only where
+/// that is one of what it shows then. Its writer is told whose it was, and
+/// says another or none with the file.
+#[test]
+fn a_movement_is_one_of_the_file_that_is_shown() {
+    let mut board = Board::default();
+    let lid = [(0, Some("lid"))];
+    board.has_moving("data/1.glb", &lid, &["walk"]);
+    board.has_moving("data/2.glb", &lid, &["run"]);
+    board.has_moving("data/3.glb", &lid, &["run", "walk"]);
+    let recipe = json!({ "made_with": "g", "source": "" });
+    let is = json!({ "asset": "one", "plays": "walk", "recipe": recipe });
+    let first = json!([
+        scene("yard"),
+        bring("one", "data/1.glb"),
+        bring("two", "data/2.glb"),
+        bring("three", "data/3.glb"),
+        model("m", "yard", is)
+    ]);
+    let source = {
+        let mut board = board.clone();
+        let is = json!({ "recipe": recipe });
+        let bare = json!([scene("yard"), model("m", "yard", is)]);
+        board.hand(bare).applied();
+        board.view("m").source.unwrap()
+    };
+    let mut first = first;
+    first[4]["add"]["is"]["model"]["made_from"] = json!(source);
+    board.does(By::hand(person(2)), 0, first).applied();
+    let swap = |asset: &str, more: Json| {
+        let mut set =
+            json!({ "node": "m", "to": { "model": { "asset": asset, "made_from": source } } });
+        set["to"]["model"]
+            .as_object_mut()
+            .unwrap()
+            .extend(more["to"].as_object().cloned().unwrap_or_default());
+        if let Some(without) = more.get("without") {
+            set["without"] = without.clone();
+        }
+        json!([{ "set": set }])
+    };
+    let none = json!([{ "set": { "node": "m", "without": ["asset"] } }]);
+    for ops in [swap("two", json!({})), none] {
+        for by in [By::hand(person(1)), By::aqua(person(1))] {
+            let Ok(Outcome::Changed { newer, .. }) = board.tries(by, 1, &ops) else {
+                panic!("{ops} is not done")
+            };
+            let told = newer.iter().map(|it| (it.what.as_str(), it.at, it.by));
+            let told: Vec<_> = told.collect();
+            assert_eq!(told, [("plays", 1, By::hand(person(2)))], "{ops}");
+        }
+    }
+    let plays = |ops: Json| {
+        let mut board = board.clone();
+        board.hand(ops).applied();
+        let m = board.doc.get(&id("m")).unwrap();
+        (
+            m.text("asset").map(str::to_owned),
+            m.text("plays").map(str::to_owned),
+        )
+    };
+    let is = |asset: &str, plays: Option<&str>| (Some(asset.to_owned()), plays.map(str::to_owned));
+    assert_eq!(plays(swap("three", json!({}))), is("three", Some("walk")));
+    assert_eq!(
+        plays(swap("two", json!({ "to": { "plays": "run" } }))),
+        is("two", Some("run"))
+    );
+    assert_eq!(
+        plays(swap("two", json!({ "without": ["plays"] }))),
+        is("two", None)
+    );
+    let neither = json!([{ "set": { "node": "m", "without": ["asset", "plays"] } }]);
+    assert_eq!(plays(neither), (None, None));
+}
+
+/// A part that somebody did something to since is not taken out by a turn that
+/// had not read that, however its key is written: there is one way to.
+#[test]
+fn a_part_is_taken_out_by_the_one_way_it_is_written() {
+    let mut board = held();
+    let hides = json!([{ "set": { "node": "m", "to": { "model": { "parts": [{ "node_index": 4, "hidden": false }] } } } }]);
+    board.hand(hides).applied();
+    let before = board.timeless();
+    let without = |parts: Json| json!([{ "set": { "node": "m", "without": parts } }]);
+    for key in ["parts.04", "parts.+4", "parts.4.0"] {
+        let refused = board.aqua(1, without(json!([key]))).refused();
+        assert_eq!(refused, "part_unreadable", "{key}");
+    }
+    assert_eq!(
+        board
+            .hand(without(json!(["parts.4", "parts.04"])))
+            .refused(),
+        "part_unreadable"
+    );
+    assert_eq!(
+        board.aqua(1, without(json!(["parts.4"]))).changed(),
+        told(&[("m", "parts.4")])
+    );
+    assert_eq!(board.timeless(), before);
+    board.aqua(2, without(json!(["parts.4"]))).applied();
+    board.hand(json!([{ "undo": 3 }])).applied();
+    assert_eq!(board.timeless(), before);
+}
+
 /// An image shows another picture once it is given one, as large as that is.
 #[test]
 fn an_image_shows_the_picture_it_is_given() {

@@ -27,6 +27,15 @@ arca::domain! {
         aqua_memory_outbox_cursors: Home,
         aqua_memory_parked: Home,
     }
+    sources {
+        // What is remembered of it is worked out from this.
+        aqua_memory_items (captured) from sources,
+    }
+    sourceless {
+        aqua_memory_sources: "It is the sources, each set by a number.",
+        aqua_memory_vectors: "It is of an item, which has them.",
+        aqua_memory_forgotten: "Which items there are to be no more.",
+    }
     search { aqua_memory_fts = fts5 over aqua_memory_items (text) }
 }
 

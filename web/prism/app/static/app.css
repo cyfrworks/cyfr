@@ -471,7 +471,7 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-group h2 { padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
 .thread-link > span { min-width: 0; overflow-wrap: anywhere; }
 .thread-link small { display: block; color: var(--ink-secondary); font-size: 12px; font-weight: var(--weight-normal); }
-.thread-link:not(.pair) small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-link:not(.pair) small:not(.begun) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }

@@ -54,7 +54,7 @@ async fn a_part_nothing_calls_is_kept_by_the_home() {
 #[tokio::test]
 async fn what_a_home_began_ends_with_its_scopes_though_nobody_drained_it() {
     let (home, root) = opened();
-    home.start();
+    home.start(None);
     // Each part is at work before it is told to stop.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let began = Instant::now();
@@ -148,7 +148,7 @@ async fn until_it_rests(home: &Home) {
 async fn a_home_rests_while_nothing_but_its_own_upkeep_goes_on() {
     let (home, root) = opened();
     home.settle().await.unwrap();
-    home.start();
+    home.start(None);
     until_it_rests(&home).await;
     assert_eq!(home.next_wake().await, None);
     // Its upkeep goes on, and is no work.
@@ -232,7 +232,7 @@ async fn bytes_that_nobody_holds_go_when_the_home_starts_and_now_and_then_after(
     // They stay for as long as nobody collects them.
     assert_eq!(store.collect().await, Ok(1));
     abandons(&store, "left by the last opening").await;
-    home.start();
+    home.start(None);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(store.collect().await, Ok(0));
 

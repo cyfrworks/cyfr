@@ -11,19 +11,22 @@ use aqua::ops::{
     CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer, ThreadCreate,
     ThreadCreateAnswer, ThreadHandlers,
 };
+use aqua::ports::Capture;
 use aqua::testkit::delivers;
 use arca::testkit::by_hand;
 use arca::{Delivery, Lane, LeaseKeeper};
 use opus::RunState;
 use opus::testkit::Scripted;
 use prima::task::Exit;
-use prima::{Actor, Catalog, EntryRef, RunId, ThreadId, ThreadRef};
+use prima::{
+    Actor, Catalog, EntryRef, RunId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef,
+};
 use sanctum::Caller;
 use sanctum::authority::StandingKind;
 use sanctum::testing::{self, Parts, athanor_of, person};
 use serde_json::json;
 
-use super::assistant::{admitted, fires, hears, owes, schedule, workspace};
+use super::assistant::{admitted, fires, fires_unheard, hears, owes, schedule, workspace};
 use super::pressed::{acts, controls, draws};
 use super::program::{texts, thinking, until_posted};
 use super::seed::{Place, Release};
@@ -55,12 +58,7 @@ async fn comes(home: &Home, thread: ThreadId, what: Comes) {
     match what {
         Comes::Fires => {
             let schedule = schedule(home, thread, "Good morning").await;
-            let fired = json!(opus::ScheduleFired {
-                schedule,
-                due_at: 1,
-                thread,
-            });
-            owes(home, opus::SCHEDULE_FIRED, format!("{schedule}:1"), fired).await;
+            fires_unheard(home, schedule, 1).await;
         }
         Comes::Pressed => {
             let on = ThreadRef::Own(thread);
@@ -77,6 +75,7 @@ async fn comes(home: &Home, thread: ThreadId, what: Comes) {
                 entry: EntryRef::parse("t:local.clock:1.0.0").unwrap(),
                 by: Actor::Turn { id, person: me() },
                 built: true,
+                drew_on: ScopeSet::new(),
             });
             owes(home, compendium::BUILD_ENDED, "build-1".to_owned(), built).await;
         }
@@ -248,10 +247,13 @@ async fn one_who_does_not_read_keeps_no_other_thread_from_beginning() {
         let home = home(script);
         testing::resident(&home.sanctum, me()).await;
         let (hers, other) = (with_ada(&home).await, workspace(&home).await);
-        let schedule = schedule(&home, other, "Water the plants").await;
+        let mut schedules = Vec::new();
+        for thread in [hers, other] {
+            schedules.push(schedule(&home, thread, "Water the plants").await);
+        }
         testing::pauses(&home.sanctum, me()).await;
-        for (nth, thread) in [(1, hers), (2, other)] {
-            fires(&home, schedule, thread, nth).await;
+        for schedule in schedules {
+            fires(&home, schedule, 1).await;
         }
         assert!(home.begun().is_none());
         breaks(&home, how).await;
@@ -281,7 +283,7 @@ async fn what_is_first_said_to_one_who_does_not_read_is_kept() {
     let thread = with_ada(&home).await;
     let schedule = schedule(&home, thread, "Good morning").await;
     breaks(&home, Breaks::Gone).await;
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     assert!(home.begun().is_none());
     let read = async || said(&home, &person(me()), thread).await;
     let told = read().await;
@@ -297,6 +299,40 @@ async fn what_is_first_said_to_one_who_does_not_read_is_kept() {
         read().await[2..],
         ["aqua: Good morning to you.", "Answered"]
     );
+}
+
+/// That nothing begins for what a schedule says tells that it said something:
+/// whoever reads it has read what that was written from.
+#[tokio::test]
+async fn that_nothing_begins_is_from_what_was_asked() {
+    let home = home(Scripted::default());
+    testing::resident(&home.sanctum, me()).await;
+    let thread = with_ada(&home).await;
+    let schedule = schedule(&home, thread, "Good morning").await;
+    breaks(&home, Breaks::Gone).await;
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [9; 10]));
+    let (sanctum, from) = (home.sanctum.clone(), ScopeSet::from_iter([studio]));
+    let fired = home.sanctum.store().write(Lane::Normal, move |tx| {
+        opus::testkit::fires_from(&sanctum, tx, schedule, 1, &from)
+    });
+    fired.await.unwrap();
+    hears(&home, "aqua.wake").await;
+
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let mut told = None;
+    while told.is_none() {
+        if let ThreadEvent::Message(it) = events.next().await.unwrap().data
+            && it.body.starts_with("This is not answered yet")
+        {
+            told = Some(it.id);
+        }
+    }
+    let kept = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me()));
+        Capture::message(tx, &grant, told.unwrap())
+    });
+    let kept = kept.await.unwrap().expect("it is kept");
+    assert!(kept.source_scopes.contains(&studio));
 }
 
 /// Her page and a chat of hers ask in one thread, one behind the other. That the

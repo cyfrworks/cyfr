@@ -21,6 +21,8 @@ export interface Sits {
 
 /** The fewest letters of an id that tell apart two people nothing else does. */
 const TAIL = 4;
+/** How many letters of an account's id a host's own line ends with. */
+const LINE = 8;
 /** How many of those who sit somewhere one line names before it counts the rest. */
 const FEW = 3;
 
@@ -34,6 +36,9 @@ function tail(id: string, others: string[]): string {
   }
   return its.slice(1);
 }
+
+/** An account as a host says who is signed in: by the name it holds, where it holds one, and always by the end of its id, which tells apart two that are called the same and two that are called nothing, unless their ids end alike. */
+export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(…${letters(person).slice(-LINE)})`;
 
 /** What `person` is called among everyone `names` has. Whoever reads it is `mine`, and is taken for nobody else. */
 export function called(person: string, names: Names, mine?: string): string {

@@ -46,13 +46,16 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
     let views = accessor::views(json, beside)?;
     let accessors = accessors(json, &views)?;
     let pictures = pictures(json, &views)?;
-    let texture_bytes = total(pictures.iter().map(|it| it.bytes));
-    TEXTURE_BYTES.holds(texture_bytes)?;
     let textures = textures(json, &pictures)?;
     let materials = counted(json, "materials", MATERIALS)?;
     for material in materials {
         material::check(material, textures)?;
     }
+    let samplers = list(json, "samplers")?;
+    let uploads = material::uploads(materials, textures, samplers, &pictures)?;
+    let each = pictures.iter().zip(uploads);
+    let texture_bytes = total(each.map(|(it, times)| it.bytes.saturating_mul(times)));
+    TEXTURE_BYTES.holds(texture_bytes)?;
     let meshes = meshes(json, &accessors, materials.len())?;
     let geometry_bytes = geometry(json, &accessors, &meshes)?;
     GEOMETRY_BYTES.holds(geometry_bytes)?;
@@ -191,20 +194,21 @@ fn accessors<'a>(json: &Json<'_>, views: &[View<'a>]) -> Read<Vec<Accessor<'a>>>
     Ok(accessors)
 }
 
-/// What of a shape a screen draws by, and what one point of either takes.
+/// What of a shape a screen draws by, and what one point of either takes there:
+/// a texel of four numbers.
 const OF_SHAPES: [&str; 2] = ["POSITION", "NORMAL"];
-const SHAPE_BYTES: u64 = 12;
+const TEXEL_BYTES: u64 = 16;
 
-/// What the geometry of a file takes in memory, as every screen that draws it
-/// is to count it too.
+/// What a desk holds of the geometry of a file, which is what every screen
+/// holds it to as well. No desk that draws the file holds more, but for the
+/// rows of a texture of shapes that its graphics card fills up, which are of
+/// each card and are charged where it is.
 ///
 /// Each accessor counts once, `count` times the size of its element, however
-/// many parts of the file name it and whether or not one does: a screen holds
-/// it once. What only shapes name does not count by itself. A screen lays the
-/// shapes a primitive morphs to out for that primitive alone, whichever share
-/// an accessor, so they count for each primitive: as many times 12 bytes as it
-/// has points and shapes, for where they go as soon as one of its shapes says
-/// that, and as much again for what they look along.
+/// many parts of the file name it and whether or not one does. What only
+/// shapes name does not count by itself: the shapes a primitive morphs to are
+/// laid out for it alone, whichever share an accessor. The order a strip or a
+/// fan is written out to counts beside the one its file has.
 fn geometry(json: &Json<'_>, accessors: &[Accessor<'_>], meshes: &[Mesh<'_, '_>]) -> Read<u64> {
     let mut of_shapes = vec![false; accessors.len()];
     let mut of_others = vec![false; accessors.len()];
@@ -238,9 +242,9 @@ fn geometry(json: &Json<'_>, accessors: &[Accessor<'_>], meshes: &[Mesh<'_, '_>]
     let alone = of_shapes.into_iter().zip(of_others);
     let alone = alone.map(|(shapes, others)| shapes && !others);
     let once = accessors.iter().zip(alone).filter(|(_, alone)| !alone);
-    let shapes = meshes.iter().flat_map(|mesh| &mesh.primitives);
-    let shapes = shapes.map(|it| it.shapes_bytes);
-    Ok(total(once.map(|(it, _)| it.memory()).chain(shapes)))
+    let made = meshes.iter().flat_map(|mesh| &mesh.primitives);
+    let made = made.map(|it| it.made_bytes);
+    Ok(total(once.map(|(it, _)| it.memory()).chain(made)))
 }
 
 /// The pictures of a file, each by its own first bytes. What the file calls
@@ -303,8 +307,9 @@ struct Primitive<'b, 'a> {
     line_indices: u64,
     /// What each shape adds to its points, where it moves them.
     shapes: Vec<Option<&'b Accessor<'a>>>,
-    /// What all of its shapes take on a screen.
-    shapes_bytes: u64,
+    /// What a screen makes for it alone: its shapes, and its triangles where
+    /// it is a strip or a fan.
+    made_bytes: u64,
     /// The four joints that hold each point, and how much each does. A file
     /// may say more sets of four, and a screen draws by the first alone.
     held: Option<(&'b Accessor<'a>, &'b Accessor<'a>)>,
@@ -362,11 +367,10 @@ fn meshes<'b, 'a>(
         PRIMITIVES.holds(primitives)?;
         let read = said.iter().map(|it| primitive(it, accessors, materials));
         let primitives = read.collect::<Read<Vec<_>>>()?;
-        // Those that morph do so between as many shapes, and the others
-        // stay as they are.
+        // All of them morph between as many shapes, or none does.
         let mut counts = primitives.iter().map(|it| it.shapes.len());
-        let morphs = counts.clone().max().unwrap_or(0);
-        if !counts.all(|count| count == 0 || count == morphs) {
+        let morphs = counts.clone().next().unwrap_or(0);
+        if !counts.all(|count| count == morphs) {
             return Err(MALFORMED);
         }
         meshes.push(Mesh {
@@ -402,9 +406,31 @@ fn fits(accessor: &Accessor<'_>, shapes: &[Shape], numbers: &[Number]) -> bool {
         && (accessor.number == Number::F32 || accessor.normalized)
 }
 
+/// What a share of a whole that may be less than none is written as.
+const EITHER_WAY: &[Number] = &[
+    Number::F32,
+    Number::I8,
+    Number::U8,
+    Number::I16,
+    Number::U16,
+];
+
+/// What `name` says of a point, whichever set of it that is.
+fn kind_of(name: &str) -> &str {
+    name.split_once('_').map_or(name, |(kind, _)| kind)
+}
+
+/// Which set of joints or of weights `name` is of. It says one, as the number
+/// that is and nothing before it.
+fn set_of(name: &str) -> Option<&str> {
+    let (_, set) = name.split_once('_')?;
+    let is_number = !set.is_empty() && set.bytes().all(|it| it.is_ascii_digit());
+    (is_number && (set == "0" || !set.starts_with('0'))).then_some(set)
+}
+
 fn is_attribute(name: &str, accessor: &Accessor<'_>) -> bool {
     const SHARES: &[Number] = &[Number::F32, Number::U8, Number::U16];
-    match name.split_once('_').map_or(name, |(kind, _)| kind) {
+    match kind_of(name) {
         "POSITION" | "NORMAL" => fits(accessor, &[Shape::Vec3], &[Number::F32]),
         "TANGENT" => fits(accessor, &[Shape::Vec4], &[Number::F32]),
         "TEXCOORD" => fits(accessor, &[Shape::Vec2], SHARES),
@@ -414,6 +440,16 @@ fn is_attribute(name: &str, accessor: &Accessor<'_>) -> bool {
             accessor.shape == Shape::Vec4 && matches!(accessor.number, Number::U8 | Number::U16)
         }
         // One of the file's own, which nothing draws by.
+        _ => true,
+    }
+}
+
+/// Whether `accessor` is laid as what a shape adds to `name`.
+fn is_moved(name: &str, accessor: &Accessor<'_>) -> bool {
+    match kind_of(name) {
+        "POSITION" | "NORMAL" | "TANGENT" => fits(accessor, &[Shape::Vec3], &[Number::F32]),
+        "TEXCOORD" => fits(accessor, &[Shape::Vec2], EITHER_WAY),
+        "COLOR" => fits(accessor, &[Shape::Vec3, Shape::Vec4], EITHER_WAY),
         _ => true,
     }
 }
@@ -434,12 +470,12 @@ fn primitive<'b, 'a>(
         }
         // Which joints hold a point is nothing without how much, nor that
         // without which.
-        let beside = match name.split_once('_') {
-            Some(("JOINTS", set)) => {
+        let beside = match kind_of(name) {
+            "JOINTS" => {
                 last_joint = last_joint.max(attribute.greatest());
-                format!("WEIGHTS_{set}")
+                format!("WEIGHTS_{}", needed(set_of(name))?)
             }
-            Some(("WEIGHTS", set)) => format!("JOINTS_{set}"),
+            "WEIGHTS" => format!("JOINTS_{}", needed(set_of(name))?),
             _ => continue,
         };
         needed(attributes.get(&beside))?;
@@ -465,20 +501,26 @@ fn primitive<'b, 'a>(
 
     let targets = objects(said, "targets")?;
     MORPHS.holds(many(targets))?;
-    let moves = OF_SHAPES.map(|name| targets.iter().any(|target| target.get(name).is_some()));
-    let moves = moves.into_iter().filter(|it| *it).map(|_| SHAPE_BYTES);
-    let shapes_bytes = total(moves)
-        .saturating_mul(many(targets))
-        .saturating_mul(points.count as u64);
+    let [goes, turns] =
+        OF_SHAPES.map(|name| targets.iter().any(|target| target.get(name).is_some()));
+    // A card draws no shape without places, and is given zeros for them.
+    let texels = match (goes, turns) {
+        (_, true) => 2,
+        (true, false) => 1,
+        (false, false) => 0,
+    };
+    let shapes_bytes = [texels, TEXEL_BYTES, many(targets), points.count as u64]
+        .into_iter()
+        .fold(1, u64::saturating_mul);
+    // Three places for each triangle, in numbers as wide as its points need.
+    let place_bytes = if points.count > 65_535 { 4 } else { 2 };
+    let written = if matches!(mode, 5 | 6) { triangles } else { 0 };
+    let written_bytes = written.saturating_mul(3).saturating_mul(place_bytes);
     let mut shapes = Vec::with_capacity(targets.len());
     for target in targets {
         for (name, moved) in needed(target.as_object())? {
             let moved = needed(as_named(moved, accessors))?;
-            let is_one = match &**name {
-                "POSITION" | "NORMAL" | "TANGENT" => fits(moved, &[Shape::Vec3], &[Number::F32]),
-                _ => true,
-            };
-            if !is_one || moved.count != points.count {
+            if !is_moved(name, moved) || moved.count != points.count {
                 return Err(MALFORMED);
             }
         }
@@ -491,7 +533,7 @@ fn primitive<'b, 'a>(
         points_drawn: if mode == 0 { drawn } else { 0 },
         line_indices: if (1..=3).contains(&mode) { drawn } else { 0 },
         shapes,
-        shapes_bytes,
+        made_bytes: total([shapes_bytes, written_bytes]),
         held,
         last_joint,
     })
@@ -696,17 +738,10 @@ impl<'b, 'a> Course<'b, 'a> {
     /// Its values are such as move `path` of a node whose mesh has `morphs`
     /// shapes, and there is one for every time.
     fn moves(&self, path: &str, morphs: usize) -> Read<()> {
-        const TURNS: &[Number] = &[
-            Number::F32,
-            Number::I8,
-            Number::U8,
-            Number::I16,
-            Number::U16,
-        ];
         let (is_one, each) = match path {
             "translation" | "scale" => (fits(self.values, &[Shape::Vec3], &[Number::F32]), 1),
-            "rotation" => (fits(self.values, &[Shape::Vec4], TURNS), 1),
-            "weights" => (fits(self.values, &[Shape::Scalar], TURNS), morphs),
+            "rotation" => (fits(self.values, &[Shape::Vec4], EITHER_WAY), 1),
+            "weights" => (fits(self.values, &[Shape::Scalar], EITHER_WAY), morphs),
             _ => return Err(MALFORMED),
         };
         let each = self.each.checked_mul(each);

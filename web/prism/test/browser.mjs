@@ -157,8 +157,11 @@ async function opened(profile, isOver, ends) {
   const troubles = [];
   /** What the page's own sockets carried, in order: which way, and the text. */
   const carried = [];
-  /** The requests that are under way, by their ids: the address each asks. */
+  /** The requests that are under way, by their ids: the page's session and the address each asks. A page that is gone, or shows another, waits for none of its own any more, and the browser does not say so of each. */
   const under = new Map();
+  const drops = (session) => {
+    for (const [id, { by }] of under) if (by === session) under.delete(id);
+  };
   /** What each origin that no server has answers with. */
   const served = new Map();
   const send = (method, params = {}, sessionId) =>
@@ -191,19 +194,20 @@ async function opened(profile, isOver, ends) {
     if (method === "Target.attachedToTarget") void attached(params.sessionId);
     else if (method === "Target.detachedFromTarget") {
       contexts.delete(params.sessionId);
+      drops(params.sessionId);
       // A page that is gone answers nothing it was asked.
       for (const [id, { reject, sessionId }] of asked) if (sessionId === params.sessionId) asked.delete(id), reject(new Error("the page is gone"));
     }
     else if (method === "Runtime.executionContextCreated" && params.context.auxData?.isDefault) held?.set(params.context.id, params.context);
     else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
-    else if (method === "Runtime.executionContextsCleared") held?.clear();
+    else if (method === "Runtime.executionContextsCleared") held?.clear(), drops(sessionId);
     else if (method === "Runtime.exceptionThrown") troubles.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
     else if (method === "Fetch.requestPaused") {
       const body = Buffer.from(served.get(new URL(params.request.url).origin) ?? "").toString("base64");
       const responseHeaders = [{ name: "content-type", value: "text/html; charset=utf-8" }];
       send("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200, responseHeaders, body }, sessionId).catch(() => {});
     }
-    else if (method === "Network.requestWillBeSent") under.set(params.requestId, params.request.url);
+    else if (method === "Network.requestWillBeSent") under.set(params.requestId, { by: sessionId, url: params.request.url });
     else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") under.delete(params.requestId);
     else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
     else if (method === "Network.webSocketFrameReceived") carried.push({ sent: false, text: params.response.payloadData });
@@ -243,7 +247,7 @@ async function opened(profile, isOver, ends) {
     troubles,
     carried,
     /** How many requests to `path` are under way. */
-    asking: (path) => [...under.values()].filter((url) => new URL(url).pathname === path).length,
+    asking: (path) => [...under.values()].filter(({ url }) => new URL(url).pathname === path).length,
     /** Asks the browser itself something of the page. */
     devtools: (method, params) => send(method, params, page),
     /** Answers every request of the page's to `origin`, an https one that no server has, with the page `html`. */

@@ -9,6 +9,7 @@
 //! that was changed or disconnected meanwhile enters nothing, and neither
 //! does one of somebody the home lets in no more.
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use tokio::time::Instant;
 
 use super::reach::Whose;
 use super::rows::{self, Server};
-use super::{NO_SERVER, ToolServers, is_a_program, unanswered};
+use super::{ASK_WITHIN, NO_SERVER, NOT_ASKED, ToolServers, is_a_program, unanswered};
 use crate::Opus;
 use crate::core::tools::{self, Declared, Taking};
 use crate::mcp::client::{Client, Greeted, schema_of};
@@ -33,8 +34,6 @@ use crate::tables::OpusTables;
 /// Rises when a server is due to be asked.
 pub(super) const ASKS: Head = Head::new("opus.toolserver.asks");
 
-/// How long a server has to say what it offers.
-const ASK_WITHIN: Duration = Duration::from_secs(15);
 /// How long an asking is its own that has begun: one that was cut off with
 /// the home is due again after it.
 const HELD_MS: u64 = 60_000;
@@ -96,30 +95,37 @@ pub(super) fn entered<'x>(
     opus.sanctum.enter_execution(tx, person, claim, None)
 }
 
+/// The number of a look at `server`, which begins in the transaction that found
+/// it as it is, and is of that and of nothing it is made later. It is due again
+/// should this be cut off.
+fn begins(tx: &WriteTx<'_>, server: &Server) -> Result<u64, Refusal> {
+    let (now, mut look) = (tx.now().0, None);
+    rows::change_ask(&tx.home::<OpusTables>(), server.ask, |ask| {
+        (ask.asked_at, ask.due_at) = (Some(now), Some(now + HELD_MS));
+        ask.looks += 1;
+        look = Some(ask.looks);
+    })?;
+    look.ok_or(GONE)
+}
+
 impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
-    /// Why it does not answer as it should is kept too, and what it offered
-    /// before stays. Asked again meanwhile, it is that which is kept. It fails
-    /// where nothing was asked, or where nothing of it was kept.
+    /// It fails where nothing was asked, or where nothing of it could be kept.
     pub(super) async fn asks(
         &self,
         ask: RunId,
         person: PersonId,
         revision: u64,
     ) -> Result<(), Refusal> {
-        let look = Arc::new(self.opus.links.looks(ask));
-        let (opus, store) = (self.opus.clone(), self.opus.sanctum.store());
-        let begun = store.write(Lane::Normal, move |tx| {
+        let opus = self.opus.clone();
+        let begun = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
             let server = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
-            let now = tx.now().0;
-            rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
-                (ask.asked_at, ask.due_at) = (Some(now), Some(now + HELD_MS));
-            })?;
-            Ok::<_, Refusal>(server)
+            let look = begins(tx, &server)?;
+            Ok::<_, Refusal>((server, look))
         });
-        let server = match begun.await {
-            Ok(server) => server,
+        let (server, look) = match begun.await {
+            Ok(begun) => begun,
             Err(why) => {
                 if !undecided(&why) {
                     self.rests(ask, revision).await;
@@ -127,83 +133,119 @@ impl ToolServers<'_> {
                 return Err(why);
             }
         };
-        let offers = self.offers(&server, person).await;
-        let (offers, greeted) = match offers {
+        self.hears(&server, person, look).await
+    }
+
+    /// Asks `server`, and keeps what comes of the look `look` at it, unless
+    /// something of a later one is kept already: of several at once the one
+    /// that began last is what stays, and one that comes to nothing takes
+    /// nothing from another. Why it does not answer as it should is kept too,
+    /// and what it offered before stays.
+    async fn hears(&self, server: &Server, person: PersonId, look: u64) -> Result<(), Refusal> {
+        let (offers, greeted) = match self.offers(server, person).await {
             Ok((tools, greeted)) => (Ok(tools), Some(greeted)),
             Err(why) => (Err(why), None),
         };
-        let (opus, last, runs) = (self.opus.clone(), look.clone(), server.runs.clone());
-        let kept = store.write(Lane::Normal, move |tx| {
+        let (opus, runs) = (self.opus.clone(), server.runs.clone());
+        let (ask, revision) = (server.ask, server.revision);
+        let kept = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
             let found = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
             // What a program said, or did, is not of the one it is by now.
-            if found.runs != runs || !last.is_last() {
+            if found.runs != runs {
                 return Err(GONE);
+            }
+            let home = tx.home::<OpusTables>();
+            if rows::ask(&home, ask)?.is_none_or(|ask| ask.heard > look) {
+                return Ok(false);
             }
             match &offers {
                 Ok(tools) => rows::connected(&rows, &found, tools, tools::digest_of(tools))?,
                 Err(why) => rows::failing(&rows, &found, failing_for(why, &found.at))?,
             }
             let now = tx.now().0;
-            rows::change_ask(&tx.home::<OpusTables>(), ask, |ask| {
+            rows::change_ask(&home, ask, |ask| {
                 ask.failed = match &offers {
                     Ok(_) => 0,
                     Err(_) => ask.failed.saturating_add(1),
                 };
                 ask.due_at = tools::asked_next(now, ask.used_at, ask.failed);
+                ask.heard = look;
             })?;
-            Ok::<_, Refusal>(())
+            Ok::<_, Refusal>(true)
         });
         let kept = kept.await;
-        if !look.is_last() {
-            return Ok(());
-        }
         match (&kept, greeted) {
-            (Ok(()), Some(greeted)) => self.opus.links.greets(&server, greeted),
-            (Ok(()), None) => {}
-            // It, or the program it is, was changed or removed meanwhile, or
-            // the home let go of whoever it was asked for.
-            (Err(_), _) => self.opus.links.forgets(ask),
+            (Ok(true), Some(greeted)) => self.opus.links.greets(server, greeted),
+            (Ok(false), _) => {}
+            // It does not answer, or it, or the program it is, was changed or
+            // removed meanwhile, or the home let go of whoever it was asked for.
+            (Ok(true), None) | (Err(_), _) => self.opus.links.forgets(server),
         }
-        kept
+        kept.map(drop)
     }
 
     /// Asks a server what it offers, at once and however long nobody used it,
     /// and answers how it stands by then: that very server, and no other that
-    /// it was made meanwhile, which nobody asked.
+    /// it was made meanwhile, which nobody asked. What is kept says whether
+    /// it was heard, and is read again until then, and before any refusal: of
+    /// this look or a later one, whoever began that and whatever became of
+    /// them.
     pub async fn check(
         &self,
         op: Admitted<ToolserverCheck>,
     ) -> Result<ToolserverCheckAnswer, Refusal> {
         let op = Arc::new(op);
         let (store, by) = (self.opus.sanctum.store(), op.clone());
-        let found = store.write(Lane::Normal, move |tx| {
+        let begun = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&by.enter(tx)?);
             let server = rows::server(&rows, &by.args().server)?.ok_or(NO_SERVER)?;
             is_a_program(&rows, &server.at)?;
-            let now = tx.now().0;
-            // It is used from here on, and due should this be cut off.
-            rows::change_ask(&tx.home::<OpusTables>(), server.ask, |ask| {
-                (ask.used_at, ask.due_at) = (now, Some(now + HELD_MS));
-            })?;
-            Ok::<_, Refusal>(server)
+            // It is used from here on.
+            let (now, home) = (tx.now().0, tx.home::<OpusTables>());
+            rows::change_ask(&home, server.ask, |ask| ask.used_at = now)?;
+            let look = begins(tx, &server)?;
+            Ok::<_, Refusal>((server, look))
         });
-        let before = found.await?;
-        let asked = self.asks(before.ask, op.person(), before.revision).await;
-        self.opus.links.is_looked_at(before.ask).await;
-        let stands = store.read(move |tx| {
+        let (server, look) = begun.await?;
+        let mut hears = pin!(self.hears(&server, op.person(), look));
+        loop {
+            let ended = tokio::select! {
+                heard = &mut hears => Some(heard),
+                () = tokio::time::sleep(SOON) => None,
+            };
+            let (heard, answer) = self.stands(&op, &server).await?;
+            if heard >= look {
+                return Ok(answer);
+            }
+            if let Some(heard) = ended {
+                return Err(heard.err().unwrap_or(NOT_ASKED));
+            }
+        }
+    }
+
+    /// How the server that `op` checks stands, and the number of the last look
+    /// at it of which anything was kept, if it is the one it was `before`.
+    async fn stands(
+        &self,
+        op: &Arc<Admitted<ToolserverCheck>>,
+        before: &Server,
+    ) -> Result<(u64, ToolserverCheckAnswer), Refusal> {
+        let as_it_is = |it: &Server| (it.ask, it.revision, it.runs.clone());
+        let (op, was) = (op.clone(), as_it_is(before));
+        let stands = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
-            let as_it_is = |it: &Server| (it.ask, it.revision, it.runs.clone());
-            if as_it_is(&server) != as_it_is(&before) {
+            if as_it_is(&server) != was {
                 return Err(GONE);
             }
-            asked?;
-            Ok::<_, Refusal>(ToolserverCheckAnswer::Checked {
+            let heard = rows::heard(&tx.home::<OpusTables>(), server.ask)?;
+            let answer = ToolserverCheckAnswer::Checked {
                 server: server.name,
                 state: server.state,
                 reason: server.reason,
-            })
+            };
+            Ok::<_, Refusal>((heard, answer))
         });
         stands.await
     }
@@ -242,7 +284,7 @@ impl ToolServers<'_> {
             transport: &*transport,
             numbers: &self.opus.links.numbers,
         };
-        self.opus.links.forgets(server.ask);
+        self.opus.links.forgets(server);
         let (greeted, has_tools) = client.greets(until).await.map_err(unanswered)?;
         let place = server.place();
         let mut taking = Taking::of(server.patterns.as_deref(), &place);

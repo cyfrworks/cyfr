@@ -200,6 +200,30 @@ fn a_shape_is_worked_out_once_and_never_to_undo_anything() {
     }
 }
 
+/// How much there is to work out is told before any of it is: as much as the
+/// largest shape of one takes, however many shapes it is of.
+#[test]
+fn a_batch_fills_no_more_than_one_shape_ever_does() {
+    let mut board = Board::default();
+    board.hand(json!([scene("yard")])).applied();
+    let two = ["a", "b"].map(|node| inside("yard", dense(node)));
+    WORKED_OUT.set(0);
+    assert_eq!(board.hand(json!(two)).refused(), "fills_too_much");
+    assert_eq!(WORKED_OUT.get(), 0);
+    for shape in two {
+        board.hand(json!([shape])).applied();
+    }
+    assert_eq!(WORKED_OUT.get(), 2);
+    let far = json!({ "x": 15, "y": 15, "z": 15 });
+    let fill = json!({ "from": { "x": 0, "y": 0, "z": 0 }, "to": far, "block": "a" });
+    let small = |nth: usize| {
+        let shape = json!({ "edge": 1_000, "blocks": [{ "key": "a" }], "fills": [fill] });
+        let add = json!({ "add": { "node": format!("s{nth}"), "is": { "voxels": shape } } });
+        inside("yard", add)
+    };
+    board.hand((0..200).map(small).collect()).applied();
+}
+
 /// However many nodes and however many properties a batch is of, or an undo,
 /// all of it is gone over a few times, and each node is copied once.
 #[test]

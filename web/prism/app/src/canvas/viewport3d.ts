@@ -744,9 +744,8 @@ export class Viewports {
     const blobs = [...new Set(drawn.map((node) => blobOf(node.node) as Blob))];
     const used = blobs.flatMap((blob) => fileOf(blob) ?? []);
     const sum = checked(() => ({
-      // Of each file, what this screen makes of it or what its home counts, whichever is more.
-      geometry: plus(fit.declared_bytes, ...used.map((file) => Math.max(file.geometry_bytes, file.upload_bytes))),
-      texture: plus(...blobs.map((blob) => shown.models.get(blob)?.model.texture_bytes ?? files.get(blob)?.texture_upload_bytes ?? 0), ...[...shown.textures, ...pictures].map(([blob, { charge }]) => times(charge, uploads(blob)))),
+      geometry: plus(fit.declared_bytes, ...used.map((file) => file.geometry_bytes)),
+      texture: plus(...blobs.map((blob) => shown.models.get(blob)?.model.texture_bytes ?? files.get(blob)?.texture_bytes ?? 0), ...[...shown.textures, ...pictures].map(([blob, { charge }]) => times(charge, uploads(blob)))),
       // Every use of a file counts, and so does what the scene draws without one.
       drawn: plus(fit.drawn, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.drawn ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.drawn ?? 0)))),
     }));
@@ -791,7 +790,7 @@ export class Viewports {
     };
     for (const [blob, file] of files) {
       const users = models.filter((node) => blobOf(node.node) === blob && !skipped.has(node.node));
-      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_upload_bytes, () => stage.model(file, calls.signal), (model) => {
+      const came = await made(`model:${blob}`, file.upload_bytes + file.texture_bytes, () => stage.model(file, calls.signal), (model) => {
         shown.models.set(blob, { model, file });
         // What a picture that could not be read was charged is given back.
         this.#charge(scene, shown, `model:${blob}`, file.upload_bytes + model.texture_bytes);

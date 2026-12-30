@@ -109,16 +109,17 @@ func maskBefore(text string, values []string, end int) string {
 // Masker masks a terminal's output as a stream (Prima's masker/1): a value
 // split across two writes is masked as one, the end of a write that
 // begins a value held until the bytes after it settle whether the value
-// follows. Each value keeps its match state across writes. One masker serves
-// one session for its life and holds the
-// owner's credentials: nothing prints it.
+// follows. Every byte a value covers is masked, and values that overlap are
+// one mask. Each value keeps its match state across writes. One masker serves
+// one session for its life and holds the owner's credentials: nothing prints
+// it.
 type Masker struct {
 	matches []prefixMatch
 	firsts  [256]bool
-	held    string // the prefix that spells the unsettled bytes
+	held    string // the longest prefix the output ends in; its start may be masked already
 	came    uint64
 	settled uint64
-	whole   map[uint64]int // longest complete match at each unsettled start
+	whole   map[uint64]int // longest complete match at each start within held
 }
 
 // NewMasker is a masker of the secrets' masked values, holding nothing.
@@ -168,7 +169,7 @@ func (m *Masker) Chunk(b []byte) []byte {
 // take advances each match by one new byte and releases the settled bytes.
 // The previous prefix and the new byte spell everything that may be released.
 func (m *Masker) take(out []byte, next byte) []byte {
-	previous, from := m.held, m.settled
+	previous, from := m.held, m.came-uint64(len(m.held))
 	m.came++
 	m.held = ""
 	for i := range m.matches {
@@ -186,30 +187,26 @@ func (m *Masker) take(out []byte, next byte) []byte {
 		}
 	}
 
+	// No value can begin before open any more. One that begins within what
+	// is masked is of the same mask.
 	open := m.came - uint64(len(m.held))
-	plain := from
-	for at := from; at < open && len(m.whole) > 0; {
+	for at := from; at < open && len(m.whole) > 0; at++ {
 		n := m.whole[at]
 		if n == 0 {
-			at++
 			continue
 		}
-		out = appendSeen(out, previous, next, plain-from, at-from)
-		out = append(out, maskMarker...)
 		delete(m.whole, at)
-		end := at + uint64(n)
-		for i := at + 1; i < end && len(m.whole) > 0; i++ {
-			delete(m.whole, i)
+		if at >= m.settled {
+			out = appendSeen(out, previous, next, m.settled-from, at-from)
+			out = append(out, maskMarker...)
 		}
-		if end > open {
-			// A prefix begun inside this match is no longer visible.
-			m.keep(int(m.came - end))
-			open = m.came - uint64(len(m.held))
-		}
-		at, plain = end, end
+		m.settled = max(m.settled, at+uint64(n))
 	}
-	m.settled = open
-	return appendSeen(out, previous, next, plain-from, open-from)
+	if m.settled < open {
+		out = appendSeen(out, previous, next, m.settled-from, open-from)
+		m.settled = open
+	}
+	return out
 }
 
 func appendSeen(out []byte, previous string, next byte, start, end uint64) []byte {
@@ -224,27 +221,10 @@ func appendSeen(out []byte, previous string, next byte, start, end uint64) []byt
 	return out
 }
 
-func (m *Masker) keep(left int) {
-	m.held = ""
-	for i := range m.matches {
-		match := &m.matches[i]
-		if left == 0 {
-			match.seen = 0
-		} else {
-			for match.seen > left {
-				match.seen = match.shorter[match.seen-1]
-			}
-		}
-		if match.seen > len(m.held) {
-			m.held = match.value[:match.seen]
-		}
-	}
-}
-
 // End is what the masker holds when the output ends: nothing, or
 // [REDACTED] in place of a value's beginning, which is never released.
 func (m *Masker) End() []byte {
-	if len(m.held) == 0 {
+	if m.settled == m.came {
 		return nil
 	}
 	return []byte(maskMarker)

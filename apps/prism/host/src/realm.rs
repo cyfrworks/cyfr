@@ -9,8 +9,9 @@
 //! **One generation serves one home.** The `main` WebView is made for a home
 //! and destroyed before another is made. A `Realm` is what the host has of
 //! that generation: the bridge, the bytes and the grants. It is dropped with
-//! it, so nothing of one generation is there for the next. The draft alone
-//! outlasts it, and goes back to that same home.
+//! it, so nothing of one generation is there for the next. The draft and the
+//! name of the page its person was on alone outlast it, and go back to that
+//! same home.
 //!
 //! It is rules, as all of this crate is: the caller does each `Act` in order
 //! and tells what came of it.

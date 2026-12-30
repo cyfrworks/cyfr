@@ -11,7 +11,7 @@ export type AthanorEraseAnswer = { erasing: { account: Account } };
 
 /** Who you are here, and how your athanor stands. */
 export type AthanorGetArgs = Record<string, never>;
-export type AthanorGetAnswer = { athanor: { administrator: boolean; athanor: AthanorId; bytes: number; person: PersonId; state: "live" | "archived" | "purging" } };
+export type AthanorGetAnswer = { athanor: { administrator: boolean; athanor: AthanorId; bytes: number; name?: string; name_read: boolean; person: PersonId; state: "live" | "archived" | "purging" } };
 
 export type Account = string;
 

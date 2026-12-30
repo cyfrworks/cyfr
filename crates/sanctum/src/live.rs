@@ -11,8 +11,8 @@ use arca::{Lane, ReadTx, StandingRev, StoreError, WriteTx};
 use prima::op::{CallerClass, CameTo, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, Seq, SharedThreadId, Stage,
-    StandingId, StreamDecl,
+    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, ScopeSet, Seq,
+    SharedThreadId, Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
@@ -344,23 +344,30 @@ fn written(why: &Refusal) -> Option<String> {
 }
 
 /// What an earlier call under the same key says of this one.
-fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Recorded, Refusal> {
+fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Recorded, GateRejection> {
     if earlier.named != row.named || earlier.digest != row.digest {
-        return Err(KEY_TAKEN);
+        return Err(KEY_TAKEN.into());
     }
     if earlier.ended_at.is_none() {
         let at_work = core.at_work.has(RecordId(earlier.id));
-        return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN });
+        return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN }.into());
     }
+    let read = earlier.read_scopes.as_deref();
+    let read: Option<ScopeSet> = read.and_then(|text| serde_json::from_str(text).ok());
     match &earlier.refusal {
         None => {
-            let read = earlier.read_scopes.as_deref();
-            let read = read.and_then(|text| serde_json::from_str(text).ok());
             let read = read.ok_or(NOT_KNOWN)?;
             Ok(Recorded::Again(RecordId(earlier.id), read))
         }
-        // Its owner refused it, and refuses it so again.
-        Some(why) => Err(serde_json::from_str(why).unwrap_or(NOT_KNOWN)),
+        // Another turn may have been asked elsewhere, and what this one was
+        // told of the thread it was in is not for that one.
+        Some(_) if earlier.actor != row.actor => Err(KEY_TAKEN.into()),
+        // Its owner refused it, and refuses it so again: from what that was
+        // told from, which a refusal of before this was kept does not say.
+        Some(why) => {
+            let why: Refusal = serde_json::from_str(why).unwrap_or(NOT_KNOWN);
+            Err(GateRejection::from(why).told_from(read.unwrap_or_default()))
+        }
     }
 }
 
@@ -413,7 +420,7 @@ fn once(
     tx: &WriteTx<'_>,
     mut row: DecisionRow,
     met: &Met,
-) -> Result<Result<Recorded, Refusal>, Refusal> {
+) -> Result<Result<Recorded, GateRejection>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.at = now;
     if met.once
@@ -421,7 +428,7 @@ fn once(
     {
         match holder(core, &rows, row.person, idem, now)? {
             Holder::Nobody | Holder::Over(_) if met.is_forgotten(tx.now()) => {
-                return Ok(Err(NOT_KNOWN));
+                return Ok(Err(NOT_KNOWN.into()));
             }
             Holder::Nobody => {}
             Holder::Over(earlier) => rows.drop_decision(earlier)?,
@@ -544,7 +551,7 @@ impl Judge for Live {
         met: &'a Met,
         basis: &'a Basis,
         footing: &'a Arc<Footing>,
-    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         Box::pin(async move {
             // A read that is not recorded and holds no key writes nothing,
             // and waits for no writer.
@@ -576,7 +583,7 @@ impl Judge for Live {
                 };
             }
             if met.is_forgotten(core.store.now()) {
-                return Err(NOT_KNOWN);
+                return Err(NOT_KNOWN.into());
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
@@ -645,10 +652,8 @@ impl Judge for Live {
                 row.answer_bytes = ended.bytes as u64;
                 row.came_to = ended.came_to;
                 // Told to whoever makes the call again.
-                let repeats = row.keyed && ended.refused.is_none();
-                row.read_scopes = repeats
-                    .then(|| serde_json::to_string(&ended.read).ok())
-                    .flatten();
+                let read = row.keyed.then(|| serde_json::to_string(&ended.read).ok());
+                row.read_scopes = read.flatten();
                 rows.set_decision(&row).map_err(Refusal::from)
             })
         };
