@@ -155,12 +155,12 @@ proptest! {
             text.push_str(between);
             text.push_str(form.get(&forms));
         }
-        let mut stream = mask.stream();
+        let mut lagging = mask.lagging();
         let mut masked = Vec::new();
         for piece in pieces(text.as_bytes(), &cuts) {
-            masked.extend(stream.push(piece));
+            masked.extend(lagging.push(piece));
         }
-        masked.extend(stream.finish());
+        masked.extend(lagging.finish());
         for form in &forms {
             prop_assert!(!holds(&masked, form), "a form of {} bytes is left", form.len());
         }

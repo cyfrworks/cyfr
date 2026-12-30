@@ -18,6 +18,7 @@ use std::net::{SocketAddrV4, TcpListener};
 use opus::EgressPolicy;
 use prima::Activation;
 use prima::dest::{HostPattern, Scheme};
+use prima::mask::MIN_LAG_BYTES;
 use prima::teller::{Binding, Opening};
 use sanctum::Custody;
 use sanctum::ops::{VaultHandlers, VaultPut};
@@ -144,12 +145,14 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
 
     // The provider says the key back to whoever asks, in a header and in what
     // it streams, there cut in two, and goes on only once the driver has what
-    // it said first.
+    // it said first: more than the teller keeps back of an answer that has
+    // not ended.
     let (half, rest) = SECRET.split_at(10);
+    let one = format!("event: one\ndata: {}\n\n", "x".repeat(MIN_LAG_BYTES));
     let answer = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nx-echo: {SECRET}\r\n\
          transfer-encoding: chunked\r\n\r\n{}{}",
-        chunk("event: one\n\n"),
+        chunk(&one),
         chunk(&format!("data: you sent {half}")),
     );
     let asked = tokio::task::spawn_blocking(move || {
@@ -170,7 +173,7 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
 
     let first = of.told("body", 1).await;
     let first = b64::decode(first[0]["data"].as_str().unwrap()).unwrap();
-    assert!(first.starts_with(b"event: one\n\n"));
+    assert!(first.starts_with(b"event: one\n"));
     assert!(of.program.heard("over").is_empty(), "it goes on");
     provider.goes_on(&chunk(rest));
     provider.goes_on(&chunk("\n\nevent: two\n\n"));
@@ -186,7 +189,7 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
     let came = String::from_utf8(came.collect::<Vec<_>>().concat()).unwrap();
     assert_eq!(
         came,
-        "event: one\n\ndata: you sent [REDACTED]\n\nevent: two\n\n"
+        format!("{one}data: you sent [REDACTED]\n\nevent: two\n\n")
     );
     // Neither the program's space nor a word it was told has any of it.
     let start = &of.home.backends.running()[0].1;

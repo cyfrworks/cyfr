@@ -1330,6 +1330,16 @@ proptest! {
         let in_pieces = streamed(&forms, &cut_up(text.as_bytes(), &cuts), Some(&in_one));
         prop_assert_eq!(&in_pieces, &in_one);
 
+        // Kept back behind its end, it comes to the same once it is over.
+        let mut lagging = forms.lagging();
+        let mut kept_back = Vec::new();
+        for piece in cut_up(text.as_bytes(), &cuts) {
+            kept_back.extend(lagging.push(piece));
+            prop_assert!(in_one.starts_with(&kept_back));
+        }
+        kept_back.extend(lagging.finish());
+        prop_assert_eq!(&kept_back, &in_one);
+
         // Stopped short, what is held is masked and never let out.
         let mut stream = forms.stream();
         let pushed = stream.push(text.as_bytes());
