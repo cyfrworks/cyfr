@@ -194,6 +194,7 @@ async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
         on: "std_01a09fee-07cc-791f-a598-e7f90608c9e2".to_owned(),
         entry: None,
         registry: None,
+        elsewhere: false,
     };
     let refused = (403, "verdict_not_allowed_here".to_owned());
     for kind in [

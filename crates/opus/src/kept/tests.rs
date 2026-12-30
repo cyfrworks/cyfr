@@ -41,6 +41,9 @@ fn admitted(
         id,
         entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
         manifest: Digest::of(b"it"),
+        artifact: Digest::of(b"its bytes"),
+        most_output: 1,
+        changes: None,
         function: "api#fetch",
         input: &json::read(b"{}").unwrap(),
         origin: Origin::Interactive,
@@ -155,6 +158,7 @@ impl Kept {
                 entry: &EntryRef::parse("r:local.http").unwrap(),
                 function: "api#fetch",
                 input: &json::read(b"{}").unwrap(),
+                drew_on: &ScopeSet::new(),
                 key: None,
             };
             Ok(opus.begin(rows, new)?.id)

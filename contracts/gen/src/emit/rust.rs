@@ -321,7 +321,7 @@ impl Writer<'_> {
     }
 
     fn bounded(&mut self, name: &str, object: &Object) {
-        let checks: Vec<String> = object
+        let mut checks: Vec<String> = object
             .fields
             .iter()
             .filter_map(|field| {
@@ -333,6 +333,21 @@ impl Writer<'_> {
                 Some(format!("if let Some(value) = &{place} {{ {inner} }}"))
             })
             .collect();
+        if let Some(rule) = &object.message_content {
+            let (words, files) = (ident(&rule.words), ident(&rule.attachments));
+            let ranges = &rule.blank_ranges;
+            self.items.push(format!(
+                "impl {name} {{\n\
+                    pub fn has_words(text: &str) -> bool {{\n\
+                        ::prima::op::has_words(text, &{ranges:?})\n\
+                    }}\n\
+                }}"
+            ));
+            checks.push(format!(
+                "::prima::op::check_message_content({:?}, Self::has_words(&self.{words}), self.{files}.as_ref().is_some_and(|files| !files.is_empty()))?;",
+                rule.words
+            ));
+        }
         self.bounded_by(name, &checks.join("\n"));
     }
 

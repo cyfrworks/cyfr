@@ -18,8 +18,31 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// bodyWithin is how long a home has to send a question, once it has asked.
+// bodyWithin is how long a home has to send a question, once it has asked, the wait for
+// its room among it.
 const bodyWithin = 30 * time.Second
+
+const (
+	// maxKill is the longest kill, whose one id is short, and killHolds what one holds as
+	// it is served, some 8,000 bytes measured.
+	maxKill   = 512
+	killHolds = 9 << 10
+	// waitHolds is what a question holds that waits for its room, unread, 14,000 bytes
+	// measured.
+	waitHolds = 16 << 10
+	// startHolds is what a start holds beside its text, which it has once, while it waits
+	// for a runner, and startSettles how long it may wait in the room it came in.
+	startHolds   = 16 << 10
+	startSettles = 50 * time.Millisecond
+	// The places there are for each: for a home's starts, the longest there may be; for its
+	// kills, one of every runner it may have; and for 16 that wait.
+	startsRoom = 4 * (workerwire.MaxBodyBytes + startHolds)
+	killsRoom  = 4 * 96 * killHolds
+	waitsRoom  = 4 * 16 * waitHolds
+)
+
+// questionValues is the most values a question's envelope has: v, op, args and theirs.
+const questionValues = 16
 
 // askPool is the one question of a home's that is not a WorkerAPI callback:
 // what its runs used of this machine (contracts/vectors/locus_pool.json).
@@ -31,7 +54,8 @@ const askPool = "pool"
 //
 // Whose the question is was settled by the hello of the stream it came by,
 // so what it names is o's home's or nothing's. A question longer than any of
-// its kind is answered 413 malformed unread. One is read as its callback
+// its kind is answered 413 malformed unread, and one that found no room in time, or gave
+// its up as it stood still, 503 unavailable (question). One is read as its callback
 // (400 unknown_version, then malformed; 404 not_found for one there is not).
 // A start is answered 200 ok, or 200 malformed for a start the service does
 // not take; 503 unavailable where no runner ran it, with the keeper's
@@ -45,6 +69,12 @@ const askPool = "pool"
 // Nothing a question carries is logged; a refusal is, by the home, the
 // callback and the reason.
 func (s *Service) Serve(o *Opening, a *stream.Asked) {
+	if a.Header != "" {
+		// A header says whose a call is, and what a home asks is its own.
+		a.Header = ""
+		s.refuse(o, a, http.StatusBadRequest, "malformed")
+		return
+	}
 	if a.Op == askPool {
 		s.servePool(o, a)
 		return
@@ -57,16 +87,96 @@ func (s *Service) Serve(o *Opening, a *stream.Asked) {
 		s.refuse(o, a, http.StatusNotFound, "not_found")
 		return
 	}
+	if a.Op == "kill" && a.Bytes <= maxKill {
+		s.kill(o, a)
+		return
+	}
 	now := time.Now()
-	body, ok := s.question(o, a, workerwire.MaxBodyBytes)
+	body, room, ok := s.question(o, a, workerwire.MaxBodyBytes)
 	if !ok {
 		return
 	}
-	// The body's version is read before its callback.
-	decoded, err := wirejson.Read(body)
+	began := false
+	defer func() {
+		if !began {
+			room.gone()
+		}
+	}()
+	var args map[string]any
+	s.shared.reading(func() { args, ok = s.envelope(o, a, body) })
+	if !ok {
+		return
+	}
+	switch a.Op {
+	case "start":
+		began = s.serveStart(o, a, args, now, room)
+	case "kill":
+		s.serveKill(o, a, args)
+	default:
+		s.serveStatus(o, a, args)
+	}
+}
+
+// question reads what a asks, of max bytes at the most, and answers it with the room it
+// has while it comes, its caller's to give back; or refuses it. All of it is charged
+// before any of it is read. One that finds no room waits for it in one of the places there
+// are for that, and one that has none, or gives up what it has, is answered 503.
+func (s *Service) question(o *Opening, a *stream.Asked, max int) (body []byte, room *request, ok bool) {
+	if a.Bytes > uint64(max) {
+		s.refuse(o, a, http.StatusRequestEntityTooLarge, "malformed")
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
+	defer cancel()
+	asks, gives := s.shared.asks, func(*request) { cancel() }
+	if room = asks.now(o.Home, asks.questionHolds(int(a.Bytes)), gives); room == nil {
+		if waits := s.shared.waits.take(o.Home, waitHolds, cancel); waits != nil {
+			room, _ = asks.take(ctx, o.Home, asks.questionHolds(int(a.Bytes)), gives)
+			waits.gone()
+		}
+		if room == nil {
+			s.unheard(o, a)
+			return nil, nil, false
+		}
+	}
+	body, err := a.Question(ctx, func() { room.goes(nil) })
+	if err != nil {
+		room.gone()
+		s.unheard(o, a)
+		return nil, nil, false
+	}
+	room.stays()
+	return body, room, true
+}
+
+// kill reads a kill and serves it. It has a place of its own and waits for none, so it is
+// served whatever its home sends or runs, and whatever another does.
+func (s *Service) kill(o *Opening, a *stream.Asked) {
+	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
+	defer cancel()
+	place := s.shared.kills.take(o.Home, killHolds, cancel)
+	if place == nil {
+		s.unheard(o, a)
+		return
+	}
+	defer place.gone()
+	body, err := a.Question(ctx, func() {})
+	if err != nil {
+		s.unheard(o, a)
+		return
+	}
+	if args, ok := s.envelope(o, a, body); ok {
+		s.serveKill(o, a, args)
+	}
+}
+
+// envelope is what a question's body asks, its version read before its callback; or false
+// for one that is refused.
+func (s *Service) envelope(o *Opening, a *stream.Asked, body []byte) (map[string]any, bool) {
+	decoded, err := wirejson.Outline(body, 2, questionValues, questionValues)
 	if err != nil {
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
-		return
+		return nil, false
 	}
 	op, args, err := workerwire.ReadRequestBody(workerapi.Callbacks(), decoded)
 	switch {
@@ -74,43 +184,37 @@ func (s *Service) Serve(o *Opening, a *stream.Asked) {
 		s.refuse(o, a, http.StatusBadRequest, "unknown_version")
 	case err != nil || op != a.Op:
 		s.refuse(o, a, http.StatusBadRequest, "malformed")
-	case op == "start":
-		s.serveStart(o, a, args, now)
-	case op == "kill":
-		s.serveKill(o, a, args)
 	default:
-		s.serveStatus(o, a, args)
+		return args, true
 	}
+	return nil, false
 }
 
-// question reads what a asks, of max bytes at the most, or refuses it.
-func (s *Service) question(o *Opening, a *stream.Asked, max int) ([]byte, bool) {
-	ctx, cancel := context.WithTimeout(a.Context(), bodyWithin)
-	defer cancel()
-	body, fits, err := a.Question(ctx, max)
-	switch {
-	case !fits:
-		s.refuse(o, a, http.StatusRequestEntityTooLarge, "malformed")
-	case err != nil:
-		s.o.Log.Warn("%s's %s was not heard whole", o.Home, a.Op)
+// unheard refuses a question that was not read whole, where its home waits for it still.
+func (s *Service) unheard(o *Opening, a *stream.Asked) {
+	if a.Context().Err() == nil {
+		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
+		return
 	}
-	return body, fits && err == nil
+	s.o.Log.Warn("%s's %.32q was not heard whole", o.Home, a.Op)
 }
 
-func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, now time.Time) {
+func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, now time.Time, room *request) (began bool) {
 	token, okToken := args["assignment"].(string)
 	input, okInput := args["input"].(string)
 	sealed, okSealed := args["sealed_keys"].(string)
 	if !okToken || !okInput || !okSealed {
 		s.answer(o, a, http.StatusOK, workerwire.Error("malformed", nil))
-		return
+		return false
 	}
-	work, ok := s.checkStart(o, token, input, sealed, now)
+	var work Work
+	var ok bool
+	s.shared.reading(func() { work, ok = s.checkStart(o, token, input, sealed, now) })
 	if !ok {
 		s.answer(o, a, http.StatusOK, workerwire.Error("malformed", nil))
-		return
+		return false
 	}
-	came := s.Start(a.Context(), work)
+	came := s.Start(a.Context(), work, room)
 	switch {
 	case came.outcome == startOK:
 		s.answer(o, a, http.StatusOK, workerwire.Ok(true))
@@ -125,6 +229,7 @@ func (s *Service) serveStart(o *Opening, a *stream.Asked, args map[string]any, n
 		s.o.Log.Warn("%s's start refused: %s (%s)", o.Home, came.refusal.Reason, came.refusal.Message)
 		s.answer(o, a, http.StatusServiceUnavailable, workerwire.StartRefusal(*came.refusal))
 	}
+	return true
 }
 
 func (s *Service) serveKill(o *Opening, a *stream.Asked, args map[string]any) {
@@ -167,10 +272,11 @@ func (s *Service) serveStatus(o *Opening, a *stream.Asked, args map[string]any) 
 // home alone: the keeper leaves every other's counters out of it. One asked for
 // of a keeper that refuses or does not answer is 503 unavailable.
 func (s *Service) servePool(o *Opening, a *stream.Asked) {
-	body, ok := s.question(o, a, locuspool.MaxRequestBytes)
+	body, room, ok := s.question(o, a, locuspool.MaxRequestBytes)
 	if !ok {
 		return
 	}
+	defer room.gone()
 	rev, err := locuspool.ReadRequestBody(body)
 	switch {
 	case errors.Is(err, locuspool.ErrVersion):

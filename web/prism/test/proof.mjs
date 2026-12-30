@@ -82,7 +82,7 @@ async function slice() {
   step("an invitation is still there when its page is loaded again, and once it is used Back is the application");
 
   // ── the application's frame ──────────────────────────────
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   const { sandbox, allow } = FRAME_POLICY.application_frame;
   assert.deepEqual(await page.call(KERNEL, () => {
     const frame = document.querySelector("iframe[src^='/_app/']");
@@ -110,7 +110,7 @@ async function slice() {
   step("a secret typed in the kernel's form is sealed there, signed for on the account's pages, and opened only by the teller");
 
   // ── a chat, paired with a bot's own credential ─────────────
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   const asked = home.heard.length;
@@ -122,7 +122,7 @@ async function slice() {
 
   await store("chat", "Telegram bot", TOKEN, "api.telegram.org");
   assert.deepEqual(home.opened.map(({ fields, binding }) => [fields.value, binding.kind]), [[SECRET, "api_key"], [TOKEN, "chat"]]);
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
@@ -131,7 +131,7 @@ async function slice() {
   await sign();
   await page.waitFor(KERNEL, "the pairing code", says, FORM, "Send this code to your bot");
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form p").textContent), "PAIR-4729");
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(APP, () => document.documentElement.innerHTML.includes("PAIR-4729")), false);
   await page.call(KERNEL, click, "dialog.form button", "Close");
   const pairings = home.heard.map((text) => JSON.parse(text)).filter(({ op, confirmation }) => op === "channel.pair" && confirmation);
@@ -153,7 +153,7 @@ async function slice() {
   step("back from the account's page without signing, the card is still answered: it is cancelled, and nothing is stored");
 
   // ── no form over a card ────────────────────────────────────
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   const waits = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
@@ -303,7 +303,7 @@ async function slice() {
 
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
-  await page.waitFor(APP, "a new application realm", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "a new application realm", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(KERNEL, () => document.querySelectorAll("dialog.form[open]").length), 0);
   step("signing in again opens a fresh application realm with no open form");
 

@@ -3,19 +3,16 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
-use std::fmt;
-
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::entry::EntryKind;
 use prima::link::PeerKey;
 use prima::op::CameTo;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, Ingress, PersonId, Seq, SessionId, ShareId,
-    SharedThreadId, StandingId,
+    AthanorId, CardId, EntryId, Ingress, PersonId, Seq, SessionId, ShareId, SharedThreadId,
+    StandingId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -407,6 +404,9 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// What their card said of what stands there now, if anything did
+    /// (`instead`).
+    pub(crate) instead: Option<Digest>,
     /// The session that asked, which alone may bring what they come back
     /// with.
     pub(crate) session: SessionId,
@@ -455,45 +455,6 @@ impl EntryRow {
     }
 }
 
-/// What one share is of.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Subject {
-    Entry(EntryId),
-    Reagent(EntryRef),
-}
-
-impl Subject {
-    /// What `text` names, or none where it is no name of anything that is
-    /// shared.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        if let Ok(entry) = EntryId::parse(text) {
-            return Some(Self::Entry(entry));
-        }
-        let entry = EntryRef::parse(text).ok()?;
-        (entry.kind == EntryKind::Reagent).then_some(Self::Reagent(entry))
-    }
-
-    /// Whether what this names holds `other`: the very same thing, or the
-    /// reagent that `other` is one version of.
-    pub(crate) fn holds(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Reagent(all), Self::Reagent(one)) => {
-                all == one || (all.version().is_none() && *all == one.unversioned())
-            }
-            _ => self == other,
-        }
-    }
-}
-
-impl fmt::Display for Subject {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Entry(entry) => entry.fmt(f),
-            Self::Reagent(entry) => entry.fmt(f),
-        }
-    }
-}
-
 /// Whom a share is with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
@@ -510,7 +471,8 @@ pub(crate) struct ShareRow {
     pub(crate) id: ShareId,
     /// The owner's.
     pub(crate) athanor: AthanorId,
-    pub(crate) subject: Subject,
+    /// The credential of theirs it is of.
+    pub(crate) entry: EntryId,
     pub(crate) audience: Audience,
     /// The most uses a day by each person, and by everyone together. None
     /// is no cap, and nothing is used under one of zero.
@@ -518,6 +480,8 @@ pub(crate) struct ShareRow {
     pub(crate) cap_all: Option<u64>,
     pub(crate) live: bool,
     pub(crate) made_at: u64,
+    /// Raised by every change to it.
+    pub(crate) revision: u64,
 }
 
 /// How often one person used one share on one day.
@@ -590,8 +554,9 @@ pub(crate) struct CardRow {
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
-    /// How what a confirmation defines, and each credential it gives, stood as
-    /// its person was asked (`deck::Stands`). None for any other card.
+    /// How that credential stood as it was asked about (`deck::bound`). Of a
+    /// confirmation, how what it defines stood, and each credential that gives
+    /// (`deck::Stands`).
     pub(crate) stood: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.

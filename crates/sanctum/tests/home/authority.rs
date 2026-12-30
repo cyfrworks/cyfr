@@ -136,6 +136,7 @@ impl Answering {
             Asked::LineSecret => LineKind::Secret {
                 need: "Shown".to_owned(),
                 field: "api_key".to_owned(),
+                addresses: Vec::new(),
                 to: sanctum::Reader::Attempt {
                     run,
                     attempt: Generation::FIRST,

@@ -37,7 +37,7 @@ use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
 use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
-use crate::locus::brain::event::Event;
+use crate::locus::brain::event::{Ending, Event};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 
@@ -45,6 +45,18 @@ pub(super) const NO_BRAIN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_no_brain"),
     "The program is not one Aqua can think with.",
+);
+const OUTDATED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_outdated"),
+    "The program is older than what can be used here. Update it.",
+);
+/// Its file is not there, for the most part. What else keeps it from being
+/// made is no more its person's to wait for.
+const UNRUNNABLE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_unrunnable"),
+    "The program is not installed, or cannot be started here. Install it.",
 );
 const NOT_BEGUN: Refusal = Refusal::new(
     Class::Unavailable,
@@ -228,7 +240,14 @@ impl Opus {
     /// Starts the program, once its driver said hello: on the session it had,
     /// or on a new one where the program says that that is gone.
     async fn begins(&self, mind: &mut Mind, enter: &Enter) -> Result<BrainBegan, Refusal> {
-        let gone = |mind: &Mind| over(mind.live.over());
+        // Its driver looks at the program before anything is asked of it.
+        let [outdated, unrunnable] =
+            [Ending::Outdated, Ending::Unrunnable].map(|it| Over::driver(it.word()));
+        let gone = |mind: &Mind| match mind.live.over() {
+            Some(ended) if *ended == outdated => OUTDATED,
+            Some(ended) if *ended == unrunnable => UNRUNNABLE,
+            ended => over(ended),
+        };
         while !mind.is_greeted() {
             if let Came::Over = mind.hears(self).await {
                 return Err(gone(mind));

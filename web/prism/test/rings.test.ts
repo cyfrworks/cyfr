@@ -6,6 +6,7 @@
 //
 //   node build.mjs && node --test "test/*.test.ts"
 
+import { fixtureId } from "./fixture-names.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -81,7 +82,7 @@ function rings(store = new FakeStore()) {
     },
     clock,
   );
-  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
+  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
   const guard = new Guard(() => now);
   const forms = new Forms(confirmations, () => layer.open, guard);
@@ -92,6 +93,7 @@ function rings(store = new FakeStore()) {
       confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
+    isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
@@ -110,7 +112,7 @@ function rings(store = new FakeStore()) {
   sync.sub("system.cards", {}, {
     ev(_seq, item) {
       const card = layer.take(item);
-      if (card) void confirmations.heard(card);
+      if (card) confirmations.heard(card);
     },
     end: () => confirmations.unheard(),
   });
@@ -309,7 +311,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
   const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = "t:local.weather-lookup:0.5.0";
+  what.value = fixtureId("ent", 1);
   who.value = OTHER_PERSON;
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
@@ -320,7 +322,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const second = rings(first.store);
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
-  assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: OTHER_PERSON } });
+  assert.deepEqual(asked?.args, { subject: fixtureId("ent", 1), audience: { person: OTHER_PERSON } });
   assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
   second.forms.done(asked, outcome);
   assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");
