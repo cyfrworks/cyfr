@@ -56,8 +56,8 @@ type Command struct {
 	// Null is an answer of paths alone, each ended by a NUL: whatever a path has in it, a
 	// shell hands it on whole.
 	Null bool `json:"null,omitempty"`
-	// Yes is the word of whoever has a home deleted that it is meant, and
-	// Confirm the hostname they typed for it when they were asked.
+	// Yes is the word of whoever has a home deleted, or taken from another node, that
+	// it is meant, and Confirm the hostname they typed for it when they were asked.
 	Yes     bool   `json:"yes,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
 	// Node is the id of another node of the hosting group, and Key the one that it
@@ -89,8 +89,9 @@ type command struct {
 	// what is on the disk.
 	way, found bool
 	// address is a new home's, asked an answer for a program, and sure the
-	// word that a home is to be deleted.
-	address, asked, sure bool
+	// word that a home is to be deleted. takes is whether it may take a home from
+	// another node, for which the same word is asked where it comes to that.
+	address, asked, sure, takes bool
 	// changes is whether it does anything to a home, or to whom this node trusts,
 	// which is written down by whoever does it.
 	changes    bool
@@ -209,7 +210,8 @@ put back and the home is another node's by now: that may be the other node's sin
 A home that is on its way to another node or from one is not removed: ` + "`transfer list`" + `
 says which. Once it has been open on the other, by its claim, it is: only what is here of
 it is deleted then, and the node that has it is named. That is for where that node does
-not say so itself, since it does not trust this one. Be sure that the home is there. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
+not say so itself, since it does not trust this one. Be sure that the home is there. Where
+that node says that it does not have the home, what is here stays. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -457,7 +459,7 @@ is known to the cyfr-hostd that serves, for as long as it does.
 in Unix milliseconds, and why.`,
 	},
 	{
-		name: "transfer abandon", typed: "transfer abandon TRANSFER", names: []string{"TRANSFER"}, changes: true,
+		name: "transfer abandon", typed: "transfer abandon TRANSFER [--yes]", names: []string{"TRANSFER"}, takes: true, changes: true,
 		does: "have a home stay that was to go to another node",
 		more: `Has nothing come of a transfer: the home is the node's that it was to leave, closed
 until it is asked for, and the other one deletes what it made for it. It is typed on
@@ -471,6 +473,11 @@ other machine must not come back with this home. Where it does, the home stays s
 there. If that node says meanwhile that the home is there, nothing is taken. And if the
 claim does not stand still, somebody is at work on the home: what is here of it is
 barred, and ` + "`home remove`" + ` takes it away.
+
+A node that says nothing may be well, with the home closed, and trust this one no more.
+So before the home is taken from it a terminal asks for the home's hostname. --yes is
+that answer where a program asks, and without either nothing is taken. Where the home is
+there, ` + "`home remove`" + ` takes away what is here of it, and nothing else.
 
 ` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
 that went there long ago, has a transfer by itself where that node says that it has
@@ -703,6 +710,9 @@ func (m *misuse) Error() string { return m.why }
 // its hostname did not type one to the end of its line.
 var ErrNotMeant = errors.New("nothing is removed")
 
+// errNotTaken is the same of a home that is not taken from another node.
+var errNotTaken = errors.New("nothing is taken")
+
 // Changes is whether the command does anything to a home, which is written
 // down where it is done.
 func (c Command) Changes() bool { return commands[c.Do].changes }
@@ -754,7 +764,7 @@ func Read(args []string) (c Command, root string, err error) {
 		flags.BoolVar(&c.OnDisk, "on-disk", false, "")
 		flags.BoolVar(&c.Null, "null", false, "")
 	}
-	if about.sure {
+	if about.sure || about.takes {
 		flags.BoolVar(&c.Yes, "yes", false, "")
 	}
 	if about.to {
@@ -869,7 +879,7 @@ func (c Command) check() error {
 	if c.Null && (!about.found || c.JSON) {
 		return fmt.Errorf("`%s` prints no paths alone", c.Do)
 	}
-	if (c.Yes || c.Confirm != "") && !about.sure {
+	if (c.Yes || c.Confirm != "") && !about.sure && !about.takes {
 		return fmt.Errorf("`%s` asks for no word that it is meant", c.Do)
 	}
 	if !about.address && c.Host != "" {
@@ -963,6 +973,18 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 		return &misuse{fmt.Sprintf("`%s` deletes the home and all it has: --yes says that it is meant, where no terminal asks", c.Do), about.usage()}
 	}
 	fmt.Fprintf(says, "cyfr-hostd: `%s %s` deletes the home and all it has, and nothing but a snapshot brings it back. Of a home that is on another node by its claim only what is here goes.\nType the home's hostname to delete it: ", c.Do, c.Homes[0])
+	return c.typed(ctx, in, says, ErrNotMeant)
+}
+
+// Meant has whoever takes a home from another node say that it is meant, as the node that was asked
+// to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
+func (c *Command) Meant(ctx context.Context, answer Answer, in io.Reader, says io.Writer) error {
+	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname to take it from that node: ", answer.Asks)
+	return c.typed(ctx, in, says, errNotTaken)
+}
+
+// typed reads the hostname that was asked for. nothing is what becomes of it without one.
+func (c *Command) typed(ctx context.Context, in io.Reader, says io.Writer, nothing error) error {
 	type line struct {
 		typed string
 		err   error
@@ -977,14 +999,14 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(says)
-		return fmt.Errorf("it was interrupted before a hostname was typed, and %w", ErrNotMeant)
+		return fmt.Errorf("it was interrupted before a hostname was typed, and %w", nothing)
 	case answer := <-read:
 		if answer.err != nil {
 			fmt.Fprintln(says)
-			return fmt.Errorf("no hostname was typed to the end of its line, and %w", ErrNotMeant)
+			return fmt.Errorf("no hostname was typed to the end of its line, and %w", nothing)
 		}
 		if c.Confirm = strings.TrimSpace(answer.typed); c.Confirm == "" {
-			return fmt.Errorf("no hostname was typed, and %w", ErrNotMeant)
+			return fmt.Errorf("no hostname was typed, and %w", nothing)
 		}
 		return nil
 	}

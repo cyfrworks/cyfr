@@ -567,7 +567,7 @@ func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (st
 	return h.transfers.Begin(ctx, id, to, without)
 }
 
-func (h *hosting) Abandon(ctx context.Context, id string) (is string, err error) {
+func (h *hosting) Abandon(ctx context.Context, id string, meant bool) (is string, err error) {
 	if err := h.going(); errors.Is(err, errWaits) {
 		return is, h.restoring(func(own *identity.Key) error {
 			is, err = transfer.Abandons(ctx, h.transferring(own), id)
@@ -576,7 +576,7 @@ func (h *hosting) Abandon(ctx context.Context, id string) (is string, err error)
 	} else if err != nil {
 		return "", err
 	}
-	return h.transfers.Abandon(ctx, id)
+	return h.transfers.Abandon(ctx, id, meant)
 }
 
 func (h *hosting) Appoint(ctx context.Context, id, node string) error {
