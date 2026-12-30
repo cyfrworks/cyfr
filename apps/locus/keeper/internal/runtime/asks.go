@@ -190,9 +190,19 @@ func (s *Service) envelope(o *Opening, a *stream.Asked, body []byte) (map[string
 	return nil, false
 }
 
-// unheard refuses a question that was not read whole, where its home waits for it still.
+// noRoom is why a start is refused that found no place here, or gave its up before it had
+// a runner: nothing of it ran.
+var noRoom = workerapi.Refusal{Reason: "no_room", Message: "this Locus holds as many starts of the home as it may, and ran nothing of this one"}
+
+// unheard refuses a question that was not read whole, where its home waits for it still. A
+// start is told that it never began, since an answer without a reason says nothing of that.
 func (s *Service) unheard(o *Opening, a *stream.Asked) {
 	if a.Context().Err() == nil {
+		if a.Op == "start" {
+			s.o.Log.Warn("%s's start refused: %s (%s)", o.Home, noRoom.Reason, noRoom.Message)
+			s.answer(o, a, http.StatusServiceUnavailable, workerwire.StartRefusal(noRoom))
+			return
+		}
 		s.refuse(o, a, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
