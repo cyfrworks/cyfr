@@ -358,10 +358,19 @@ async fn a_session_waits_for_so_many_calls_and_every_other_calls_on() {
 async fn what_only_takes_away_has_a_few_places_of_its_own() {
     const TAKES: usize = 8;
     let house = House::taking(TAKES, FakeCustody::default(), Vec::new());
-    house.alice().await;
+    let local = house.alice().await;
     let crowds = house.signs_in_from(ELSEWHERE, &alice()).await;
     let other = house.signs_in_from(ELSEWHERE, &alice()).await;
-    let (chat, _) = house.chat(&crowds).await;
+    let (chat, _) = house.chat(&local).await;
+    // Which session it is its socket says, which is gone before it crowds.
+    let own = sync().header("cookie", &crowds);
+    let mut socket = house.opens_from(ELSEWHERE, own).await.unwrap();
+    socket.says(&json!({ "t": "hello", "v": 1 })).await;
+    let ends = json!({ "session": socket.hears().await["session_id"] });
+    drop(socket);
+    let mut open = house.emissary.open_connections();
+    let gone = open.wait_for(|open| *open == 0);
+    timeout(WITHIN, gone).await.unwrap().unwrap();
     let calls = |cookie: &str, name: &str, args: &serde_json::Value| {
         let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
         from(
@@ -399,7 +408,6 @@ async fn what_only_takes_away_has_a_few_places_of_its_own() {
     // Those that say nothing have the two places there are beside, and no
     // more of the listener than that. They are free again once they were
     // waited for.
-    let ends = house.ends(&crowds).await;
     let mut slow = Vec::new();
     for _ in 0..TAKES {
         slow.push(
