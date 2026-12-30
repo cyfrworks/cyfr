@@ -479,11 +479,12 @@ fn misread(text: &str, why: &serde_json::Error) -> Misread {
     let lines = text.split_inclusive('\n').map(str::len);
     let before: usize = lines.take(why.line().saturating_sub(1)).sum();
     let found = before + why.column();
-    // Each value is a piece of the text.
+    // Each value is a piece of the text. What is of another kind is found
+    // where it begins, before any of it is read.
     let begins = |value: &RawValue| value.get().as_ptr().addr() - text.as_ptr().addr();
     let is_in = |value: &RawValue| {
         let begins = begins(value);
-        begins < found && found <= begins + value.get().len()
+        begins <= found && found <= begins + value.get().len()
     };
     if let Some((name, _)) = members.iter().find(|(_, value)| is_in(value)) {
         return Misread::Unreadable(name.clone());
@@ -788,6 +789,7 @@ mod tests {
     struct Within {
         /// Said to be wrong only once it was read whole.
         #[serde(default)]
+        #[expect(dead_code, reason = "it is only read")]
         run: Option<crate::id::RunId>,
         #[serde(default)]
         note: String,
@@ -916,6 +918,8 @@ mod tests {
             (format!("{{\n {whole},\n \"last\": \"\u{e9}\"\n}}"), "last"),
             (format!(r#"{{{whole}, "last": 256}}"#), "last"),
             (format!(r#"{{{whole}, "within": 7}}"#), "within"),
+            (format!(r#"{{{whole}, "last": [1]}}"#), "last"),
+            (r#"{"last": 1, "run": {}}"#.to_owned(), "run"),
             (
                 format!(r#"{{{whole}, "within": {{"run": "x"}} }}"#),
                 "within",

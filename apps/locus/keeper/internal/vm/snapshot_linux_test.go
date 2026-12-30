@@ -17,6 +17,23 @@ import (
 	"net/netip"
 )
 
+func TestSnapshotMemoryIncludesWholePartiallyPluggedSlots(t *testing.T) {
+	const ceiling = 8192
+	boot := BootMiB(ceiling)
+	for _, tc := range []struct{ plugged, want int }{
+		{0, boot},
+		{plugBlockMiB, boot + PlugMiB + 256},
+		{128, boot + 128 + 256},
+		{1024, boot + 1024 + 256},
+		{2048, boot + 2048 + 256},
+		{ceiling - boot, ceiling},
+	} {
+		if got := SnapshotMemoryMiB(boot, ceiling, tc.plugged); got != tc.want {
+			t.Errorf("with %d MiB plugged, snapshot memory is %d MiB, want %d MiB", tc.plugged, got, tc.want)
+		}
+	}
+}
+
 // A machine is paused, written whole into its own folder and let go on, by the
 // VMM's own API; one with no folder is never written.
 func TestAMachineIsPausedAndWrittenIntoItsFolder(t *testing.T) {
@@ -51,7 +68,7 @@ func TestAMachineIsPausedAndWrittenIntoItsFolder(t *testing.T) {
 func TestAMachineResumedIsLoadedAndStandsStill(t *testing.T) {
 	f := &fakeVMM{answer: says(http.StatusNoContent, "")}
 	m := vmm(t, f)
-	if err := m.configure(Config{Resume: "/ck/machines/40001-a", Disk: "/kept/x.img", VCPUs: 2, MemoryMiB: 1024, BootMiB: 512}); err != nil {
+	if err := m.configure(t.Context(), Config{Resume: "/ck/machines/40001-a", Disk: "/kept/x.img", VCPUs: 2, MemoryMiB: 1024, BootMiB: 512}); err != nil {
 		t.Fatal(err)
 	}
 	want := `PUT /snapshot/load {"mem_backend":{"backend_path":"/ck/machines/40001-a/memory","backend_type":"File"},"resume_vm":false,` +
@@ -60,7 +77,7 @@ func TestAMachineResumedIsLoadedAndStandsStill(t *testing.T) {
 		t.Fatalf("the VMM was asked %q, want %s", f.asked, want)
 	}
 	refuses := vmm(t, &fakeVMM{answer: says(http.StatusBadRequest, `{"fault_message":"the state does not fit"}`)})
-	if err := refuses.configure(Config{Resume: "/x"}); err == nil || !strings.Contains(err.Error(), "does not fit") {
+	if err := refuses.configure(t.Context(), Config{Resume: "/x"}); err == nil || !strings.Contains(err.Error(), "does not fit") {
 		t.Fatalf("a refused load: %v", err)
 	}
 }

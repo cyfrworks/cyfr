@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! However a text is cut, a stream lets out the same bytes, and neither it
-//! nor the whole text masked form by form leaves a credential as it was
-//! given.
+//! However a text is cut, a stream lets out the same bytes, and so in the
+//! end does one that is kept back behind its end. Neither they nor the
+//! whole text masked form by form leave a credential as it was given.
 //!
 //! The input is lines: the first is where the text is cut, the last the
 //! text, and those between are the credentials.
@@ -31,6 +31,19 @@ fn streamed(forms: &Forms, cuts: &[u8], text: &[u8], in_one: Option<&[u8]>) -> V
     out
 }
 
+fn lagged(forms: &Forms, cuts: &[u8], text: &[u8]) -> Vec<u8> {
+    let mut lagging = forms.lagging();
+    let (mut out, mut rest) = (Vec::new(), text);
+    for cut in cuts {
+        let (piece, after) = rest.split_at(usize::from(*cut).min(rest.len()));
+        out.extend(lagging.push(piece));
+        rest = after;
+    }
+    out.extend(lagging.push(rest));
+    out.extend(lagging.finish());
+    out
+}
+
 fuzz_target!(|bytes: &[u8]| {
     let mut lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
     if lines.len() < 3 {
@@ -50,6 +63,7 @@ fuzz_target!(|bytes: &[u8]| {
     ] {
         let in_one = streamed(&forms, &[], text, None);
         assert_eq!(streamed(&forms, cuts, text, Some(&in_one)), in_one);
+        assert_eq!(lagged(&forms, cuts, text), in_one);
         // A credential that shares no byte with the mask is found in what
         // was masked only if it was let through, by either rule.
         let whole = forms.whole(text);
