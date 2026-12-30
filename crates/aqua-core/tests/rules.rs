@@ -989,6 +989,37 @@ fn a_transcript_is_shortened_a_question_at_a_time() {
 }
 
 #[test]
+fn shortening_keeps_the_context_and_calls_of_the_remaining_exchange() {
+    let keep = [
+        Message::Context {
+            body: "The shared thread".to_owned(),
+        },
+        person("What were they discussing?"),
+        Message::Aqua {
+            body: String::new(),
+            calls: vec![call("c1")],
+        },
+        Message::Tool {
+            call: CallId("c1".to_owned()),
+            outcome: ToolOutcome::Uncertain,
+        },
+    ];
+    let mut whole = vec![
+        Message::Note {
+            body: "A webhook".to_owned(),
+        },
+        Message::Aqua {
+            body: "An earlier reply".to_owned(),
+            calls: Vec::new(),
+        },
+    ];
+    whole.extend_from_slice(&keep);
+    let shorter = Transcript(whole).shorter().unwrap();
+    assert_eq!(shorter.0, keep);
+    assert_eq!(shorter.shorter(), None);
+}
+
+#[test]
 fn arguments_that_are_no_object_are_none() {
     for args in ["", "{", "[1]", "null"] {
         let why = asks("c1", "run.start", args).document().unwrap_err();

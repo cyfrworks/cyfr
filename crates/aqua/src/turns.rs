@@ -585,7 +585,10 @@ impl Turns<'_, '_, '_> {
             note.push('\n');
             note.push_str(&line.to_string());
         }
-        turn.state.transcript.0.push(Message::Note { body: note });
+        turn.state
+            .transcript
+            .0
+            .push(Message::Context { body: note });
         Ok(None)
     }
 

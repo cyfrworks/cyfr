@@ -235,7 +235,10 @@ pub(crate) fn showing(idem: &str) -> String {
 fn tool(said: &[Message], id: &CallId) -> String {
     let mut calls = said.iter().rev().flat_map(|message| match message {
         Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. } | Message::Note { .. } | Message::Tool { .. } => &[],
+        Message::Person { .. }
+        | Message::Note { .. }
+        | Message::Context { .. }
+        | Message::Tool { .. } => &[],
     });
     let made = calls.find(|it| it.id == *id);
     made.map_or_else(String::new, |it| aqua_core::to_model(&it.operation))
@@ -265,9 +268,7 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
     let unheard = |before: &[Message]| unheard.map_or(before.len(), |at| at.min(before.len()));
     let Some(at) = called else {
-        let asks = said
-            .iter()
-            .rposition(|message| matches!(message, Message::Person { .. } | Message::Note { .. }));
+        let asks = said.iter().rposition(Message::starts_exchange);
         let (before, question) = match asks {
             Some(at) => (&said[..at], words(&said[at])),
             None => (&said[..], vec![String::new()]),
@@ -287,7 +288,10 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
             outcome,
             is_newest: newest.as_ref().is_some_and(|(newest, _)| *newest == at),
         }),
-        Message::Person { .. } | Message::Note { .. } | Message::Aqua { .. } => None,
+        Message::Person { .. }
+        | Message::Note { .. }
+        | Message::Context { .. }
+        | Message::Aqua { .. } => None,
     });
     Telling {
         next: Next::Results(results.collect()),
@@ -382,7 +386,9 @@ fn words(message: &Message) -> Vec<String> {
             let points = points.iter().map(aqua_core::Pointed::told);
             std::iter::once(body.clone()).chain(points).collect()
         }
-        Message::Note { body } | Message::Aqua { body, .. } => vec![body.clone()],
+        Message::Note { body } | Message::Context { body } | Message::Aqua { body, .. } => {
+            vec![body.clone()]
+        }
         Message::Tool { outcome, .. } => vec![outcome.told(Sight::Older).0],
     }
 }
@@ -399,7 +405,7 @@ fn read(message: &Message, sight: Sight) -> String {
             }
             said
         }
-        Message::Note { body } => format!("The home said:\n{body}"),
+        Message::Note { body } | Message::Context { body } => format!("The home said:\n{body}"),
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");
             for call in calls {
