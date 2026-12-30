@@ -71,8 +71,7 @@ export const elsewhere = () => refused("conflict", "other_tab", "This was starte
 const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */
 export const ELSEWHERE_DONE = () => refused("conflict", "done_elsewhere", "This was done in another window.");
-/** A refusal that says nothing of what was asked: it may be asked again as it is. */
-const PASSING: ReadonlySet<string> = new Set(["unavailable", "timeout", "uncertain", "rate_limited", "internal", "unauthenticated"]);
+
 
 const held = <Value>(store: Store, key: string) => (parsed(() => store.getItem(key) ?? "") ?? undefined) as Value | undefined;
 
@@ -342,14 +341,16 @@ export class Confirmations {
     if (!kept) return { outcome: { refusal: elsewhere() } };
     const { session_id: _, deadline: __, title, ...asked } = kept;
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
-    // A card that was answered already may have been signed in another window, which makes the call or has made it: the home says which.
     if ("refusal" in settled && settled.refusal.reason !== "card_settled") {
-      // What the home refuses for what it is will not be taken later either: the call is kept no longer.
-      if (!PASSING.has(settled.refusal.class)) this.forget(card);
+      // A card there is none of is signed no more: its call is kept no longer. One that only changed, or that the home could not answer for now, may be signed yet.
+      if (settled.refusal.class === "not_found") this.forget(card);
       return { outcome: settled };
     }
+    // A card that was answered already may have been signed in another window, which makes the call or has made it. The home says which, as the call is made.
     const outcome = await this.#again(card, asked);
     this.forget(card);
+    // It was over unsigned, as one that ran out or was taken back: what the home said of the card says why.
+    if ("refusal" in settled && "refusal" in outcome && outcome.refusal.reason === "confirmation_not_signed") return { outcome: settled };
     return { asked, ...(title === undefined ? {} : { title }), outcome };
   }
 

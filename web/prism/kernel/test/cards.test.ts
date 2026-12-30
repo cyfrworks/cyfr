@@ -1025,10 +1025,13 @@ test("the home alone says what is late: whatever the browser's clock says, a sig
     void page.signed(CARD, 3, "c2lnbmVk");
     const settled = later.sent.at(-1) as Json;
     assert.deepEqual([settled.op, settled.args.card], ["system.settle", CARD], String(clock));
-    // What the home refuses for what it is, it will not take later: the call is kept no longer. What it could not answer is kept.
-    later.say({ t: "ret", id: settled.id, refusal: clock < 0 ? { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } : { class: "conflict", reason: "card_expired", message: "This card has expired.", stage: "handler" } });
+    // The home says what became of it. What it could not answer for now is kept. A card that ran out is said so in the home's words, its call is confirmed by nobody, and it is kept no longer.
+    const expired = { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" };
+    later.say({ t: "ret", id: settled.id, refusal: clock < 0 ? { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } : expired });
     await settle();
-    assert.equal(keeps(store, CARD), clock < 0, String(clock));
+    if (clock >= 0) later.say({ t: "ret", id: later.sent.at(-1)?.id, refusal: { class: "conflict", reason: "confirmation_not_signed", message: "This was not confirmed.", stage: "fresh" } });
+    await settle();
+    assert.deepEqual([keeps(store, CARD), later.sent.filter(({ t }) => t === "call").length], clock < 0 ? [true, 1] : [false, 2], String(clock));
   }
 });
 

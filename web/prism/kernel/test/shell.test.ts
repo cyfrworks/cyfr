@@ -312,7 +312,7 @@ test("back from the account's pages, only the tab that asked settles the card an
 /** A tab that comes back from the account's pages with a signature for the call `kept`, into the session `session`. */
 async function comesBack(kept: Json, session = SESSION) {
   const store = new FakeStore();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "program.create", args: { name: "notes" }, idem: "k1", session_id: SESSION, title: "Add this program", ...kept } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION, title: "Remove this device", ...kept } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
   const kernel = await document_({ store, fragment: "c2lnbmVk" });
   kernel.home.greet("app1", "act_1", session);
@@ -327,10 +327,10 @@ test("back with a signature, the kernel says that what was signed for is done, w
   kernel.home.say({ t: "ret", id: settled?.id, ok: {} });
   await settle();
   const again = kernel.calls()[1] as Json;
-  assert.deepEqual([again.op, again.idem, again.confirmation], ["program.create", "k1", CARD]);
-  kernel.home.say({ t: "ret", id: again.id, ok: { created: { program: "notes" } } });
+  assert.deepEqual([again.op, again.idem, again.confirmation], ["pairing.remove", "k1", CARD]);
+  kernel.home.say({ t: "ret", id: again.id, ok: { removed: { device: "key-1" } } });
   await settle();
-  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["Add this program", "It is there now."]]);
+  assert.deepEqual([kernel.form.open, kernel.said()], [true, ["Remove this device", "It was removed."]]);
   kernel.end();
 });
 
@@ -342,7 +342,9 @@ test("a signature that comes back into another session settles nothing and makes
 
   const late = await comesBack({ deadline: Date.now() - 86_400_000 });
   assert.deepEqual(late.calls().map(({ op }) => op), ["system.settle"]);
-  late.home.say({ t: "ret", id: late.calls()[0]?.id, refusal: { class: "conflict", reason: "card_expired", message: "This card has expired.", stage: "handler" } });
+  late.home.say({ t: "ret", id: late.calls()[0]?.id, refusal: { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" } });
+  await settle();
+  late.home.say({ t: "ret", id: late.calls()[1]?.id, refusal: { class: "conflict", reason: "confirmation_not_signed", message: "This was not confirmed.", stage: "fresh" } });
   await settle();
   assert.deepEqual([late.said(), late.store.getItem("cyfr.waiting")], [["That was not done", "This card has expired."], "{}"]);
   late.end();
