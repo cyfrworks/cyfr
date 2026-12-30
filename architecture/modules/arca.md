@@ -246,7 +246,7 @@ Single-writer ownership of the home's SQLite file is enforced by a time-bounded 
 | Parameter | Value |
 |---|---|
 | Lease length | 15 s |
-| Renewal interval | Every 5 s, on the reserved runtime, in the `Control` lane |
+| Renewal interval | Every 5 s, on the reserved runtime, before every lane of the writer (§4.2) |
 | Belief margin | 1 s: the holder stops trusting its local lease belief 1 s before the row's expiry |
 | Clock for belief | `CLOCK_BOOTTIME`, read **before** issuing the write; advances across host suspend, unlike `Instant` |
 
@@ -272,11 +272,12 @@ Lease acquisition, renewal, clean release, and terminal loss follow a one-way fa
 
 One dedicated OS thread owns the sole SQLite write connection and executes closures queued by callers:
 
-1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the record is refused and its owner decides what becomes of it. Sanctum refuses the operation, or counts what it was a record of. It records what takes authority away in `Control`, with the change itself, so a full `Audit` lane holds none of that up ([sanctum.md](sanctum.md) §4.1).
-2. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
-3. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. Lease renewals therefore wait at most one closure deadline, safely inside the 5 s renewal period.
-4. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
-5. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
+1. **What keeps the home comes first.** The lease's renewal waits in a slot of its own, which the writer takes before any lane. So does what the shipping thread asks of a home kept in object storage (§4.10). Each asks for one thing at a time, so at most two wait there, and no number of queued changes delays them.
+2. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the record is refused and its owner decides what becomes of it. Sanctum refuses the operation, or counts what it was a record of. It records what takes authority away in `Control`, with the change itself, so a full `Audit` lane holds none of that up ([sanctum.md](sanctum.md) §4.1).
+3. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
+4. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. A lease renewal therefore waits for at most the closure that is running (2 s for the longest budget there is) and one ask of the shipping thread's, safely inside the 5 s renewal period.
+5. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
+6. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
 
 **The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
 

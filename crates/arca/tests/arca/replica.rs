@@ -2159,3 +2159,30 @@ async fn is_whole(folder: &Folder, storage: &Storage, how: &str) {
         "{how}"
     );
 }
+
+/// What is committed is sent as soon as the writer is done with what it is at,
+/// whatever waits: a home that is kept there is lost without that, as it is
+/// without its lease.
+#[tokio::test]
+async fn what_is_committed_is_sent_before_all_that_waits() {
+    let (folder, clock, storage) = (Folder::new(), testkit::clock(), storage());
+    let opening = kept(&folder, &clock, &storage.replica("one")).await;
+    let store = opening.store.clone();
+    assert!(is_shipped(&store, LONG));
+    let mut first = Holds::then(&store, Lane::Control, |tx| {
+        add(&tx.athanor(&testkit::athanor(tx, ids().0)), 1, "a note")
+    });
+    soon(&mut first.begun).await.unwrap();
+    let next = Holds::the_writer(&store, Lane::Control);
+    waits(&store, 1).await;
+    let mut last = Holds::the_writer(&store, Lane::Control);
+    waits(&store, 2).await;
+    // It commits, and that is to be sent while the next has the writer.
+    first.ends().await;
+    waits(&store, 2).await;
+    next.ends().await;
+    assert!(is_shipped(&store, LONG));
+    soon(&mut last.begun).await.unwrap();
+    last.ends().await;
+    drop((store, opening));
+}

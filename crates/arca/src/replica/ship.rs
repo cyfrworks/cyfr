@@ -15,12 +15,13 @@ use prima::Generation;
 use crate::db::failed;
 use crate::engine::Engine;
 use crate::error::StoreError;
+use crate::queue::Slot;
 use crate::replica::bucket::{Got, If, Put, segment_key};
 use crate::replica::claim::{Held, Place, Unwritten};
 use crate::replica::journal::Changes;
 use crate::replica::segment::{PAGES_BYTES, Segment, chained, no_chain};
 use crate::replica::{Home, SETTLES_WITHIN, Shared, Signals};
-use crate::store::{Lane, LeaseLost};
+use crate::store::LeaseLost;
 
 /// How long the journal grows before the writer waits for a moment at which
 /// all of it is acknowledged, where none came by itself.
@@ -135,7 +136,7 @@ impl Shipper {
             && self.pending.is_none()
             && (sends || shared.standing.owes())
         {
-            let read = || home.workers.ask_now(Lane::Control, false, Engine::changes);
+            let read = || home.workers.ask_now(Slot::Keeps, false, Engine::changes);
             self.reads(last, read)?;
         }
         if let Some(home) = &home {
@@ -271,7 +272,7 @@ impl Shipper {
             engine.fold();
             Ok(())
         };
-        let _ = home.workers.ask_now(Lane::Control, false, folds);
+        let _ = home.workers.ask_now(Slot::Keeps, false, folds);
         Ok(())
     }
 
@@ -286,7 +287,7 @@ impl Shipper {
             let _ = is_done.recv_timeout(PRESSED);
             engine.fold();
         };
-        let asked = home.workers.ask(Lane::Control, false, Box::new(job));
+        let asked = home.workers.ask(Slot::Keeps, false, Box::new(job));
         asked.map_err(|_| Unwritten::Unsettled)?;
         self.reads(false, || read.recv().unwrap_or(Err(StoreError::NotOwner)))?;
         self.sends(home)?;
@@ -319,7 +320,7 @@ impl Shipper {
                 let folds = engine.db.folds_as_it_closes(true);
                 folds.map_err(|why| failed("journal", &why))
             };
-            let _ = home.workers.ask_now(Lane::Control, false, folds);
+            let _ = home.workers.ask_now(Slot::Keeps, false, folds);
         }
         Ok(())
     }

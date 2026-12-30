@@ -398,7 +398,7 @@ A stale process cannot admit work, dispense credentials, emit results, or overwr
 
 ### 6.2 One writer
 
-Each home uses one SQLite database file served by one dedicated writer thread with three priority lanes: **control** (lease renewal, revocation, shutdown) always first, then **normal**, then **audit**. Every write closure runs to completion under a bounded deadline so lease renewal waits at most one bounded write. There is no secondary database engine and no client-server SQL database.
+Each home uses one SQLite database file served by one dedicated writer thread. Lease renewal comes before everything that waits. Three priority lanes follow: **control** (revocation, shutdown), **normal**, and **audit**. Every write closure runs to completion under a bounded deadline, so lease renewal waits for what is running and for no queue. There is no secondary database engine and no client-server SQL database.
 
 ### 6.3 Publication
 
