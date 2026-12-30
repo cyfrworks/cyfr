@@ -54,7 +54,8 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       appearance.reach(live, restarted);
-      if (live) void (people.me ? people.refresh() : begin());
+      if (!live) people.lost();
+      else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);

@@ -1542,17 +1542,120 @@ test("nobody is offered a seat before all who sit in a thread were read, and wha
   reads = (after) => (after ? refusal("unavailable", "Your CYFR is out of reach.") : { people: { more: true, people: [ME] } });
   manage.dispatch("toggle");
   await rests();
-  assert.deepEqual([words(), add.disabled, manage.button("Try again").hidden], [["This list could not be read."], true, false]);
+  assert.deepEqual([words(), add.disabled, manage.button("Try again").parentElement?.hidden], [["This list could not be read."], true, false]);
   assert.match(manage.textContent, /Your CYFR is out of reach\./);
   reads = () => ({ people: { more: false, people: [ME, OTHER_PERSON] } });
   manage.button("Try again").click();
   await rests();
-  assert.deepEqual([words(), add.disabled, manage.button("Try again").hidden], [["Choose one", "@eve"], false, true]);
+  assert.deepEqual([words(), add.disabled, manage.button("Try again").parentElement?.hidden], [["Choose one", "@eve"], false, true]);
   // It was read once, and is not now: whoever sits there since would be offered.
   reads = () => refusal("unavailable", "Your CYFR is out of reach.");
   manage.dispatch("toggle");
   await rests();
   assert.deepEqual([words(), add.disabled, kernel.asked("shared_thread.add")], [["This list could not be read."], true, []]);
+});
+
+test("nobody is added while who sits in a thread is read again, and who was chosen is held to what that comes to", async () => {
+  const EVE = "usr_01a09fee-045b-770b-b745-a62792bb87e1";
+  let reads: () => unknown = () => ({ people: { more: false, people: [ME] } });
+  let come: (answer: unknown) => void = () => {};
+  const later = () => new Promise((resolve) => (come = resolve));
+  const { ground: on, kernel } = await ground({
+    "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE, name: "eve" }] } },
+    "shared_thread.people": () => reads(),
+    "shared_thread.add": { seated: { person: EVE, thread: SHARED } },
+  });
+  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED);
+  const made = await shown(view);
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const rests = async () => {
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  const [who, add] = [manage.tagged("select")[0] as Page, manage.button("Add someone")];
+  const words = () => who.tagged("option").map((option) => option.textContent);
+  const presses = async () => {
+    // A press that a browser would not let through comes to nothing either.
+    add.dispatch("click");
+    await rests();
+  };
+  const opens = () => ((manage.open = true), manage.dispatch("toggle"));
+  opens();
+  await rests();
+  who.value = OTHER_PERSON;
+  who.dispatch("change");
+
+  // Bob was seated by somebody else meanwhile, and the answer that says so takes its time.
+  reads = later;
+  opens();
+  await rests();
+  assert.deepEqual([words(), who.value, add.disabled], [["Loading…", "@bob"], OTHER_PERSON, true]);
+  await presses();
+  come({ people: { more: false, people: [ME, OTHER_PERSON] } });
+  await rests();
+  assert.deepEqual([words(), add.disabled], [["Choose one", "Not in this list any more", "@eve"], false]);
+  await presses();
+  assert.deepEqual([kernel.asked("shared_thread.add"), manage.classed("trouble")[0]?.textContent], [[], "Whoever you chose cannot be chosen any more. Choose again."]);
+
+  // The home goes away while the seats are read: nothing is sent, and who was chosen stays.
+  who.value = EVE;
+  who.dispatch("change");
+  opens();
+  await rests();
+  view.reach(false, false);
+  come({ people: { more: false, people: [ME, OTHER_PERSON] } });
+  await rests();
+  assert.deepEqual([words(), who.value, add.disabled], [["This list could not be read.", "@eve"], EVE, true]);
+  assert.match(manage.textContent, /Your CYFR is out of reach\./);
+  await presses();
+  assert.deepEqual(kernel.asked("shared_thread.add"), []);
+
+  // It is back, and the open list is read again by itself, also where nothing was being read as it went.
+  reads = () => ({ people: { more: false, people: [ME, OTHER_PERSON] } });
+  for (let times = 0; times < 2; times++) {
+    view.reach(true, false);
+    await rests();
+    assert.deepEqual([words(), who.value, add.disabled], [["Choose one", "@eve"], EVE, false]);
+    if (times > 0) break;
+    view.reach(false, false);
+    assert.deepEqual([words(), who.value, add.disabled], [["This list could not be read.", "@eve"], EVE, true]);
+  }
+  await presses();
+  assert.deepEqual(kernel.asked("shared_thread.add"), [{ thread: SHARED, person: EVE }]);
+});
+
+test("where who is here could not be read, nobody is said to have left, and an open list is read once the home is back", async () => {
+  let everyone: unknown = refusal("unavailable", "Your CYFR is out of reach.");
+  const { ground: on, kernel } = await ground({
+    "shared_thread.everyone": () => everyone,
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: "pair", others: [OTHER_PERSON], seated: 2, archived: false }] } },
+    "shared_thread.people": { people: { more: false, people: [ME, OTHER_PERSON] } },
+    "file.offers": { offers: { offers: [] } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  thread.value = SHARED;
+  thread.dispatch("change");
+  await shown(view);
+  const open = form(made, "Offer files to someone");
+  open.open = true;
+  const words = () => (open.tagged("select")[0] as Page).tagged("option").map((option) => option.textContent);
+  assert.deepEqual(words(), ["This list could not be read."]);
+  assert.match(open.textContent, /Your CYFR is out of reach\./);
+  // It can be tried again, and is read by itself as well.
+  open.button("Try again").click();
+  await shown(view);
+  assert.deepEqual(words(), ["This list could not be read."]);
+  everyone = { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON }] } };
+  await on.people.refresh();
+  for (let turn = 0; turn < 3; turn++) await shown(view);
+  assert.deepEqual([words(), thread.value], [["Choose one", "Someone (…8702)"], SHARED]);
+  // Said by a home that knows: the other one left.
+  everyone = { everyone: { more: false, people: [{ person: ME, name: "me" }] } };
+  await on.people.refresh();
+  await shown(view);
+  assert.deepEqual(words(), ["Nobody else sits in this thread."]);
+  assert.deepEqual(kernel.asked("file.offer"), []);
 });
 
 test("nobody is offered a seat while the home is out of reach, and who is not seated is once it is back", async () => {
@@ -1568,7 +1671,8 @@ test("nobody is offered a seat while the home is out of reach, and who is not se
   };
   assert.deepEqual([await words(), manage.button("Add someone").disabled], [["This list could not be read."], true]);
   view.reach(true, false);
-  assert.deepEqual([await words(), manage.button("Add someone").disabled], [["Nobody is left to add."], false]);
+  for (let turn = 0; turn < 8; turn++) await settle();
+  assert.deepEqual([manage.tagged("option").map((option) => option.textContent), manage.button("Add someone").disabled], [["Nobody is left to add."], false]);
 });
 
 test("a title is shown without what nobody sees in it, wherever a thread is named", async () => {
@@ -1880,14 +1984,14 @@ test("a picker shows what it is handed by its words, finds in a long list, and k
   };
   assert.deepEqual([shows(one), shows(other), kept.read()], [["Loading…"], ["Loading…", "Loading…"], "gone"]);
 
-  await choices.offer(Promise.resolve([["a", "Garden"], ["b", "Plans"]]));
+  await choices.offer(() => Promise.resolve([["a", "Garden"], ["b", "Plans"]]));
   assert.deepEqual([shows(one), shows(other)], [["Choose one", "Garden", "Plans"], ["None", "Not in this list any more", "Garden", "Plans"]]);
   assert.deepEqual([free.read(), kept.read(), one.tagged("input")], [undefined, "gone", []]);
   pick("b");
   assert.deepEqual([free.read(), chosen], ["b", 1]);
 
   const many = Array.from({ length: 20 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]);
-  await choices.offer(Promise.resolve([...many, ["b", "Plans"]]));
+  await choices.offer(() => Promise.resolve([...many, ["b", "Plans"]]));
   // A choice is of the list it was made from: of another, none is made yet.
   assert.deepEqual([free.read(), shows(one).length], [undefined, 22]);
   pick("b");
@@ -1900,14 +2004,14 @@ test("a picker shows what it is handed by its words, finds in a long list, and k
 
   // An older reading that comes late is not shown over a newer one, and one that failed does not say that there are none.
   let late: (choices: Choice[]) => void = () => {};
-  const older = choices.offer(new Promise((come) => (late = come)));
-  await choices.offer(Promise.resolve([["a", "Garden"]]));
+  const older = choices.offer(() => new Promise((come) => (late = come)));
+  await choices.offer(() => Promise.resolve([["a", "Garden"]]));
   late([["b", "Plans"]]);
   await older;
   assert.deepEqual([shows(one), free.read()], [["Choose one", "Garden"], undefined]);
-  await choices.offer(Promise.reject(new Error("away")));
+  await choices.offer(() => Promise.reject(new Error("away")));
   assert.deepEqual([shows(one), shows(other), kept.read()], [["This list could not be read."], ["This list could not be read.", "This list could not be read."], "gone"]);
-  await choices.offer(Promise.resolve([]));
+  await choices.offer(() => Promise.resolve([]));
   assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
 });
 
@@ -2065,12 +2169,12 @@ test("a choice keeps apart from others however any of them is called, a number o
   const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
   const shows = () => made.tagged("option").map((option) => option.textContent);
   const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"], ["g", "Caf\u00e9"], ["h", "Cafe\u0301"]];
-  await choices.offer(Promise.resolve(listed));
+  await choices.offer(() => Promise.resolve(listed));
   const words = shows();
   assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim().normalize("NFC"))).size], [9, 9]);
   // Each is called the same whatever order they come in.
   const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
-  await choices.offer(Promise.resolve([...listed].reverse()));
+  await choices.offer(() => Promise.resolve([...listed].reverse()));
   assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
   assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
 });
@@ -2079,7 +2183,7 @@ test("a choice is found by its name however its accents are spelled", async () =
   page();
   const choices = new Choices("You have none.");
   const made = picker("Thread", choices).element as unknown as Page;
-  await choices.offer(Promise.resolve([...Array.from({ length: 12 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]), ["c", "Cafe\u0301"]]));
+  await choices.offer(() => Promise.resolve([...Array.from({ length: 12 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]), ["c", "Cafe\u0301"]]));
   const find = made.tagged("input")[0] as Page;
   for (const asked of ["Cafe\u0301", "caf\u00e9", "  CAFE\u0301 "]) {
     find.value = asked;

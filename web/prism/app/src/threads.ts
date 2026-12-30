@@ -46,8 +46,8 @@ export async function seated({ kernel, people }: Ground, thread: string): Promis
     after = page.people.at(-1);
     more = page.more && after !== undefined;
   }
-  // Whoever came in since is told from one who left: each is here, or is no choice.
-  if (!found.every((person) => people.has(person))) await people.refresh();
+  // Whoever came in since is told from one who left: each is here, or is no choice. Where who is here cannot be read, nobody is taken for gone.
+  if (!found.every((person) => people.has(person))) await people.others();
   return () => found.filter((person) => people.has(person)).map((person) => [person, people.name(person)]);
 }
 
