@@ -354,17 +354,19 @@ mkdir -m 700 /backup
 cyfr-hostd node parts | awk 'NR > 1 { print $NF }' | xargs cp -a --parents -t /backup
 ```
 
-To restore, on the same machine or on a new one that has the same `--root`. A new one has nothing to stop or to delete, so leave the first two lines out there:
+To restore, on the same machine or on a new one that has the same `--root`. This works after a crash too, and where `hostd.db` is damaged or gone. A new machine has nothing to stop or to delete, so leave the first two lines out there:
 
 ```bash
 cyfr-hostd node stop
-cyfr-hostd node parts | awk 'NR > 1 { print $NF }' | xargs rm -rf    # what is here now
+cyfr-hostd node parts --on-disk | awk 'NR > 1 { print $NF }' | xargs rm -rf    # what is here now
 (cd /backup && tar -c --numeric-owner *) | tar -x -p --numeric-owner -C /
 cyfr-hostd serve ...    # as before
 cyfr-hostd node unbar
 ```
 
 `cyfr-hostd` finds out by itself that its database was put back. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. Leave `hostd.run` in `--root` out of your backups: it is how that is found out.
+
+If the files of one CYFR are lost, its restore cannot be declared, and no new CYFR is made on the machine while it waits. `cyfr-hostd home remove <id or name>` takes it away, and the others go on.
 
 A CYFR that is kept in a bucket too belongs to the machine it was on, which the bucket knows by `node.key` in `--root`. Restore it there, with that file still in place. On a machine with another key it does not open.
 

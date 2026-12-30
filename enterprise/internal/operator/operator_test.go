@@ -783,7 +783,7 @@ func TestANodeSaysHowItStands(t *testing.T) {
 		t.Errorf("it printed\n%s", out)
 	}
 	// Whoever has the node stop is told whether one was there to.
-	if out := itself(t, &node{is: &stopped}, Command{Do: "node stop"}).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
+	if out := Idle(Command{Do: "node stop"}, "/srv/hostd.db", nil, nil).Out; out != "nothing to stop: no cyfr-hostd serves these homes\n" {
 		t.Errorf("it printed %q", out)
 	}
 	if out := itself(t, &node{is: &down}, Command{Do: "node stop"}).Out; !strings.HasPrefix(out, "stopped: ") {

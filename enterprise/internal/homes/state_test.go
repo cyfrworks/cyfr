@@ -37,6 +37,7 @@ func TestAHomeMovesAsItsTableHasIt(t *testing.T) {
 		{store.Open, Ended}:             store.Closed,
 		{store.Draining, Ended}:         store.Closed,
 		{store.Barred, RestoreDeclared}: store.Closed,
+		{store.Barred, Deleted}:         store.Removed,
 		{store.Moving, Answered}:        store.Open,
 		{store.Moving, Ended}:           store.Moving,
 		{store.Moving, Arrived}:         store.Removed,

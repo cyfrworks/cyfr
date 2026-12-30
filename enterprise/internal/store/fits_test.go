@@ -5,7 +5,6 @@ package store
 
 import (
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -133,52 +132,52 @@ func TestAFileThatIsRefusedIsAsItWas(t *testing.T) {
 				does(t, db, wal)
 				does(t, db, third[:2]...)
 				does(t, db, "PRAGMA wal_checkpoint(TRUNCATE)", third[2])
-			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 8",
+			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 9",
 		},
 		"of a layout that is in its log alone": {
 			func(db *sql.DB) { does(t, db, wal); does(t, db, third...) },
-			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 8",
+			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 9",
 		},
 		"of layout 3, with no log": {
-			func(db *sql.DB) { does(t, db, third...) }, nil, "layout is 3, and this release reads 8",
+			func(db *sql.DB) { does(t, db, third...) }, nil, "layout is 3, and this release reads 9",
 		},
 		"of layout 3, in the middle of a change": {
 			func(db *sql.DB) {
 				does(t, db, third...)
-				does(t, db, "PRAGMA cache_size = 1", "BEGIN IMMEDIATE", "PRAGMA user_version = 8", "CREATE TABLE more (x BLOB)", fifty+"INSERT INTO more SELECT randomblob(4000) FROM n")
-			}, []string{"hostd.db-journal"}, "layout is 3, and this release reads 8",
+				does(t, db, "PRAGMA cache_size = 1", "BEGIN IMMEDIATE", "PRAGMA user_version = 9", "CREATE TABLE more (x BLOB)", fifty+"INSERT INTO more SELECT randomblob(4000) FROM n")
+			}, []string{"hostd.db-journal"}, "layout is 3, and this release reads 9",
 		},
 		"of a later layout": {
-			func(db *sql.DB) { does(t, db, wal, "PRAGMA user_version = 9") },
-			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 9, and this release reads 8",
+			func(db *sql.DB) { does(t, db, wal, "PRAGMA user_version = 10") },
+			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 10, and this release reads 9",
 		},
 		"of no layout, with a table": {
-			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)") }, nil, "layout is 0, and this release reads 8",
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)") }, nil, "layout is 0, and this release reads 9",
 		},
 		"of no layout, with a table in its log": {
 			func(db *sql.DB) { does(t, db, wal, "CREATE TABLE theirs (x)") },
-			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 0, and this release reads 8",
+			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 0, and this release reads 9",
 		},
 		"of no layout, with tables that say it has one": {
 			func(db *sql.DB) {
-				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (8)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
-			}, nil, "layout is 0, and this release reads 8",
+				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (9)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
+			}, nil, "layout is 0, and this release reads 9",
 		},
 		"of layout 3, with tables in its log that say it is new": {
 			func(db *sql.DB) {
 				does(t, db, wal)
 				does(t, db, third...)
 				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (0)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
-			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 8",
+			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 9",
 		},
 		"that says it is of this layout, and is another's": {
-			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "PRAGMA user_version = 8") }, nil, "is not as this release makes that",
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "PRAGMA user_version = 9") }, nil, "is not as this release makes that",
 		},
 		"that has a table more than this layout": {
 			func(db *sql.DB) { does(t, db, schema, "CREATE TABLE theirs (x)") }, nil, "is not as this release makes that",
 		},
 		"of no layout, with a page and no table": {
-			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "DROP TABLE theirs") }, nil, "layout is 0, and this release reads 8",
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "DROP TABLE theirs") }, nil, "layout is 0, and this release reads 9",
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -208,7 +207,7 @@ func TestAFileThatIsRefusedIsAsItWas(t *testing.T) {
 // A log or a journal is the last there is of a file that is gone or empty.
 func TestWhatIsNoDatabaseAndWhatIsLeftOfOneAreAsTheyWere(t *testing.T) {
 	third := []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}
-	journal, err := os.ReadFile(torn(t, third, "PRAGMA user_version = 8") + "-journal")
+	journal, err := os.ReadFile(torn(t, third, "PRAGMA user_version = 9") + "-journal")
 	must(t, err)
 	log, err := os.ReadFile(left(t, func(db *sql.DB) { does(t, db, wal); does(t, db, third...) }) + "-wal")
 	must(t, err)
@@ -260,34 +259,61 @@ func TestWhatIsNoDatabaseAndWhatIsLeftOfOneAreAsTheyWere(t *testing.T) {
 	}
 }
 
-// A change that was being written as its writer ended is undone, before it is
-// looked at what the file is as well as after.
+// A change that was being written as its writer ended is undone before it is
+// looked at what the file is. That is so of a file by another release: one that this
+// makes has a log, and never a journal, so what is beside one that is not known here
+// is none of it. Either is refused, and as it was.
 func TestAFileIsWhatItWasBeforeAChangeThatIsNotWhole(t *testing.T) {
-	path := torn(t, []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}, "PRAGMA user_version = 8")
-	was := folder(t, path)
-	if _, err := New(path); err == nil || !strings.Contains(err.Error(), "layout is 3, and this release reads 8") {
-		t.Errorf("it is refused: %v", err)
+	for why, path := range map[string]string{
+		"layout is 3, and this release reads 9":  torn(t, []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}, "PRAGMA user_version = 9"),
+		"layout is 10, and this release reads 9": torn(t, []string{schema}, "PRAGMA user_version = 10"),
+	} {
+		was := folder(t, path)
+		if _, err := New(path); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("it is refused: %v, and not since its %s", err, why)
+		}
+		if is := folder(t, path); !reflect.DeepEqual(is, was) {
+			t.Error("it is another")
+		}
 	}
-	if is := folder(t, path); !reflect.DeepEqual(is, was) {
-		t.Error("it is another")
+}
+
+// crashed is what there is of the file and beside it as whoever has it open ends at once,
+// after change: in a folder of its own.
+func crashed(t *testing.T, change func(*Store)) (path string) {
+	t.Helper()
+	from, to := t.TempDir(), t.TempDir()
+	s := open(t, filepath.Join(from, "hostd.db"))
+	change(s)
+	there, err := os.ReadDir(from)
+	must(t, err)
+	for _, one := range there {
+		text, err := os.ReadFile(filepath.Join(from, one.Name()))
+		must(t, err)
+		writes(t, filepath.Join(to, one.Name()), string(text))
 	}
-	path = torn(t, []string{schema, "INSERT INTO nodes VALUES ('" + silent("one").ID + "', x'" + hex.EncodeToString(public("one")) + "', '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'offline', 0, 0)"}, "PRAGMA user_version = 9", "DELETE FROM nodes")
-	if got := nodes(t, open(t, path)); !reflect.DeepEqual(got, []Node{silent("one")}) {
-		t.Errorf("it holds %+v", got)
-	}
+	must(t, s.Close())
+	return filepath.Join(to, "hostd.db")
 }
 
 // The other way around: what is of this layout is opened with all that was
 // written, also what a crash left in its log, and is its user's alone then.
 func TestAFileOfThisLayoutOpensAsItWasLeft(t *testing.T) {
-	add := fmt.Sprintf("INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder) VALUES ('%s', 'home-01.example', 'standby', 20002, 20003, '/srv/homes/01')", home(1).ID)
-	want := home(1)
-	want.State = Standby
-	for what, by := range map[string]func(*sql.DB){
-		"with a log": func(db *sql.DB) { does(t, db, wal, schema, add) },
-		"with none":  func(db *sql.DB) { does(t, db, schema, add) },
+	adds := func(s *Store) { must(t, s.Add(home(1))) }
+	logged := crashed(t, adds)
+	if about, err := os.Stat(logged + "-wal"); err != nil || about.Size() == 0 {
+		t.Fatalf("a crash leaves no log: %v", err)
+	}
+	for what, path := range map[string]string{
+		"with a log": logged,
+		"with none": left(t, func(db *sql.DB) {
+			does(t, db, schema, fmt.Sprintf("INSERT INTO homes (id, host, state, uid_cyfrd, uid_teller, folder) VALUES ('%s', 'home-01.example', 'removed', 20002, 20003, '/srv/homes/01')", home(1).ID))
+		}),
 	} {
-		path := left(t, by)
+		want := home(1)
+		if what == "with none" {
+			want.State = Removed
+		}
 		s := open(t, path)
 		if got := rows(t, s); !reflect.DeepEqual(got, []Home{want}) {
 			t.Errorf("%s: it holds %+v", what, got)
@@ -301,11 +327,12 @@ func TestAFileOfThisLayoutOpensAsItWasLeft(t *testing.T) {
 			t.Errorf("%s: its journal is %s, %v", what, mode, err)
 		}
 	}
-	// A name that leads to it is as good, and so is what is beside the file.
-	path := left(t, func(db *sql.DB) { does(t, db, wal, schema, add) })
+	// A name that leads to it is as good, and so is what is beside the file. What was left
+	// here is said beside the name.
+	path := crashed(t, adds)
 	link := filepath.Join(t.TempDir(), "hostd.db")
-	must(t, os.Symlink(path, link))
-	if got := rows(t, open(t, link)); !reflect.DeepEqual(got, []Home{want}) {
+	must(t, errors.Join(os.Symlink(path, link), os.Rename(numbersOf(path), numbersOf(link))))
+	if got := rows(t, open(t, link)); !reflect.DeepEqual(got, []Home{home(1)}) {
 		t.Errorf("by a link it holds %+v", got)
 	}
 }
@@ -425,7 +452,7 @@ func TestSQLiteCannotWriteToThePlaceholderBeforePublication(t *testing.T) {
 	must(t, err)
 	s := &Store{file: empty}
 	t.Cleanup(func() { lets(s.file) })
-	fresh, err := fits(empty)
+	fresh, err := fits(empty, false)
 	if !fresh || err != nil {
 		t.Fatalf("empty file answered %v, %v", fresh, err)
 	}
@@ -464,7 +491,7 @@ func TestThePlaceholderIsCheckedAgainBeforePublication(t *testing.T) {
 			must(t, err)
 			s := &Store{file: empty}
 			defer func() { lets(s.file) }()
-			fresh, err := fits(empty)
+			fresh, err := fits(empty, false)
 			if !fresh || err != nil {
 				t.Fatalf("empty file answered %v, %v", fresh, err)
 			}

@@ -226,12 +226,8 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node status":
 		return status(node.Status(), c.JSON), nil
 	case "node stop":
-		out := "stopped: every home is closed, and the cyfr-hostd that served them ends\n"
-		if !node.Status().Serving {
-			out = "nothing to stop: no cyfr-hostd serves these homes\n"
-		}
 		// A node that has begun to stop opens nothing any more, whoever waits.
-		return said(out, node.Stop(context.WithoutCancel(ctx))), nil
+		return said("stopped: every home is closed, and the cyfr-hostd that served them ends\n", node.Stop(context.WithoutCancel(ctx))), nil
 	case "node bar":
 		// Each home is barred by itself: where one is not, others may be, and
 		// what that comes to is said of those all the same.
@@ -270,7 +266,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		if err != nil {
 			return Refusal(err), nil
 		}
-		return parts(all, database, c.JSON), nil
+		return parts(all, database, nil, c.JSON), nil
 	case "home transfer":
 		id, err := node.Transfer(ctx, of[0], c.Node, c.Without)
 		if err != nil {
@@ -516,7 +512,9 @@ func status(is Status, asJSON bool) Answer {
 // copied is what a snapshot is made of, as a program reads it.
 type copied struct {
 	Database string `json:"database"`
-	Homes    []part `json:"homes"`
+	// Beside is what is beside it, of a list of what is on the disk.
+	Beside []string `json:"beside,omitempty"`
+	Homes  []part   `json:"homes"`
 }
 
 type part struct {
@@ -527,9 +525,28 @@ type part struct {
 	Programs string `json:"programs,omitempty"`
 }
 
-func parts(all []homes.Part, database string, asJSON bool) Answer {
-	whole := copied{Database: database, Homes: make([]part, 0, len(all))}
+// Unopened is whether the command is answered without hostd.db where no cyfr-hostd serves: it
+// is typed where that may be damaged, or gone.
+func (c Command) Unopened() bool { return c.Do == "node stop" || c.OnDisk }
+
+// Idle is the answer to a command that is Unopened, once no cyfr-hostd serves: all is what is
+// on the disk of homes, and beside what is there beside hostd.db.
+func Idle(c Command, database string, beside []string, all []homes.Part) Answer {
+	if err := c.check(); err != nil {
+		return Refusal(err)
+	}
+	if c.Do == "node stop" {
+		return Answer{Out: "nothing to stop: no cyfr-hostd serves these homes\n"}
+	}
+	return parts(all, database, beside, c.JSON)
+}
+
+func parts(all []homes.Part, database string, beside []string, asJSON bool) Answer {
+	whole := copied{Database: database, Beside: beside, Homes: make([]part, 0, len(all))}
 	cells := [][]string{{"HOME", "HOST", "PART", "PATH"}, {"-", "-", "database", database}}
+	for _, path := range beside {
+		cells = append(cells, []string{"-", "-", "database", path})
+	}
 	for _, one := range all {
 		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept})
 		cells = append(cells, []string{one.ID, one.Host, "home", one.Home}, []string{one.ID, one.Host, "teller", one.Teller})

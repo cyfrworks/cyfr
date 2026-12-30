@@ -234,7 +234,30 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 		b.enter().Leave()
 		b.rows.breaks()
 	}, lives)
-	for state, says := range map[store.State]string{store.Barred: "the home is barred: `cyfr-hostd node unbar` ends that", store.Moving: errMoving.Error()} {
+	// One that is barred goes as any does, which may be all that is left to do with it. What it
+	// keeps here stays where it was put back, and is another node's by its claim.
+	for what, one := range map[string]struct {
+		home   store.Home
+		others bool
+		did    string
+	}{
+		"barred":                           {store.Home{State: store.Barred}, false, "unmake, disks too"},
+		"barred, and another's":            {store.Home{State: store.Barred}, true, "unmake, disks too"},
+		"put back":                         {store.Home{State: store.Barred, Held: true}, false, "unmake, disks too"},
+		"put back, and another's":          {store.Home{State: store.Barred, Held: true}, true, "unmake"},
+		"put back, declared and another's": {store.Home{State: store.Closed, Declared: true}, true, "unmake"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			one.home.ID, one.home.Host = "one", host
+			b := with(t, []store.Home{one.home}, lives)
+			b.machine.others = one.others
+			if err := b.node.Remove(t.Context(), "one"); err != nil {
+				t.Errorf("%s: %v", what, err)
+			}
+			b.did("row removed", one.did, "row gone")
+		})
+	}
+	for state, says := range map[store.State]string{store.Moving: errMoving.Error()} {
 		synctest.Test(t, func(t *testing.T) {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: state}}, lives)
 			if err := b.node.Remove(t.Context(), "one"); err == nil || err.Error() != says {

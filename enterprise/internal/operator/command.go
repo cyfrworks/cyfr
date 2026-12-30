@@ -51,6 +51,8 @@ type Command struct {
 	Homes []string `json:"homes,omitempty"`
 	// JSON is an answer for a program to read.
 	JSON bool `json:"json,omitempty"`
+	// OnDisk is of what is on the disk, whatever hostd.db says or whether it reads.
+	OnDisk bool `json:"on_disk,omitempty"`
 	// Yes is the word of whoever has a home deleted that it is meant, and
 	// Confirm the hostname they typed for it when they were asked.
 	Yes     bool   `json:"yes,omitempty"`
@@ -80,8 +82,9 @@ type command struct {
 	// to is whether it is of a node that a home goes to or that stands by for it, and
 	// leaves whether something of the home may be left behind by that.
 	to, leaves bool
-	// way is whether it may be said where the node is asked.
-	way bool
+	// way is whether it may be said where the node is asked, and found whether it may be of
+	// what is on the disk.
+	way, found bool
 	// address is a new home's, asked an answer for a program, and sure the
 	// word that a home is to be deleted.
 	address, asked, sure bool
@@ -196,9 +199,12 @@ At a terminal it asks for the home's hostname before anything is deleted.
 --yes is that answer where a program asks, and without either nothing is
 removed. It prints the id and the hostname of the home it removed.
 
-A barred home is not removed: ` + "`node unbar`" + ` ends that. Nor is one that is on
-its way to another node or from one: ` + "`transfer list`" + ` says which. Nor is one that
-a node stands by for: ` + "`standby clear`" + ` ends that.`,
+A barred home is removed as any other is: that is the way out where its files are lost,
+and no other home waits for it any more. What it keeps here stays, where hostd.db was
+put back and the home is another node's by now: that may be the other node's since.
+
+A home that is on its way to another node or from one is not removed: ` + "`transfer list`" + `
+says which. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -281,12 +287,16 @@ it on again. That is so whether or not the home's files were changed while it
 was barred, which cyfr-hostd cannot know.`,
 	},
 	{
-		name: "node parts", typed: "node parts [--json]", asked: true,
+		name: "node parts", typed: "node parts [--on-disk] [--json]", asked: true, found: true,
 		does: "print the paths a snapshot is made of, once nothing serves the homes",
 		more: `Prints the paths a snapshot of the node is made of: hostd.db and, for each
 home, its folder, its teller's, and what its programs kept. It answers only
 while no cyfr-hostd serves the homes and none of it can change: ` + "`node stop`" + `
 first.
+
+--on-disk is for deleting what is here before a snapshot is put back. It goes by what is
+on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
+beside hostd.db as well, and "-" for each hostname. It is no list for a snapshot.
 
 --json prints the same for a program.`,
 	},
@@ -692,6 +702,9 @@ func Read(args []string) (c Command, root string, err error) {
 	if about.asked {
 		flags.BoolVar(&c.JSON, "json", false, "")
 	}
+	if about.found {
+		flags.BoolVar(&c.OnDisk, "on-disk", false, "")
+	}
 	if about.sure {
 		flags.BoolVar(&c.Yes, "yes", false, "")
 	}
@@ -800,6 +813,9 @@ func (c Command) check() error {
 	}
 	if c.JSON && !about.asked {
 		return fmt.Errorf("`%s` has no answer for a program", c.Do)
+	}
+	if c.OnDisk && !about.found {
+		return fmt.Errorf("`%s` is not of what is on the disk", c.Do)
 	}
 	if (c.Yes || c.Confirm != "") && !about.sure {
 		return fmt.Errorf("`%s` asks for no word that it is meant", c.Do)

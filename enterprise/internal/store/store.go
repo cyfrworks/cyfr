@@ -207,6 +207,11 @@ type Store struct {
 	// is on the disk.
 	file *os.File
 	at   place
+	// path leads to it, number is the one that it was given as it was opened, and where the
+	// place that this has in it.
+	path   string
+	number string
+	where  int64
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
@@ -233,7 +238,7 @@ func New(path string) (*Store, error) {
 
 // begin is called with ours.
 func begin(path string) (_ *Store, err error) {
-	numbered := numbersOf(path)
+	numbers := numbersOf(path)
 	path, err = destination(path)
 	if err != nil {
 		return nil, err
@@ -242,7 +247,7 @@ func begin(path string) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{file: file}
+	s := &Store{file: file, path: path}
 	defer func() {
 		if err != nil {
 			if s.db != nil {
@@ -251,7 +256,16 @@ func begin(path string) (_ *Store, err error) {
 			err = errors.Join(err, lets(s.file))
 		}
 	}()
-	isNew, err := fits(file)
+	said, err := numbersAt(numbers)
+	if err != nil {
+		return nil, err
+	}
+	was, _, err := numbered(file, said)
+	if err != nil {
+		return nil, err
+	}
+	left := was != ""
+	isNew, err := fits(file, left)
 	if err != nil {
 		return nil, err
 	}
@@ -259,8 +273,15 @@ func begin(path string) (_ *Store, err error) {
 		if err := s.makes(); err != nil {
 			return nil, err
 		}
-	} else if err := sqliteLock(file, unix.F_UNLCK); err != nil {
-		return nil, err
+	} else {
+		if !left {
+			if err := clears(path); err != nil {
+				return nil, err
+			}
+		}
+		if err := sqliteLock(file, unix.F_UNLCK); err != nil {
+			return nil, err
+		}
 	}
 	// It is nobody else's to read. What SQLite puts beside it has its mode.
 	if err := s.file.Chmod(0o600); err != nil {
@@ -279,7 +300,7 @@ func begin(path string) (_ *Store, err error) {
 	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
 		return nil, err
 	}
-	return s, s.runs(numbered)
+	return s, s.runs(numbers, said, left)
 }
 
 // opens has SQLite open the file at path, by one connection: a lock is a
@@ -294,7 +315,7 @@ func opens(path string, by url.Values) (*sql.DB, error) {
 
 // prepare has SQLite take the file, and has it have a log.
 func (s *Store) prepare() error {
-	err := s.write(func(tx *sql.Tx) error {
+	err := s.writes(func(tx *sql.Tx) error {
 		var version int
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			return err
@@ -328,14 +349,17 @@ func syncFolder(path string) error {
 
 // Close gives the file back, with all that was written in it: whoever copies
 // it then needs no other file beside it.
+//
+// Where another was put in its place it is ErrReplaced, and what was written since is in
+// nothing. SQLite writes its log into the file as it lets go of that, and nothing keeps it
+// from doing so: it does not let go of it before this process ends.
 func (s *Store) Close() error {
 	s.closes.Do(func() {
-		var busy, inLog, moved int
-		err := s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &inLog, &moved)
-		if err == nil && busy != 0 {
-			err = errors.New("what was written last is not in the file")
+		if err := s.isHere(); errors.Is(err, ErrReplaced) {
+			s.closed = errors.Join(err, lets(s.file))
+			return
 		}
-		s.closed = errors.Join(err, s.db.Close(), lets(s.file))
+		s.closed = errors.Join(s.folds(), s.db.Close(), lets(s.file))
 		// Only now may this process open it again, or anything of it.
 		ours.Lock()
 		defer ours.Unlock()
@@ -344,7 +368,15 @@ func (s *Store) Close() error {
 	return s.closed
 }
 
+// write changes something, unless the file is another by now.
 func (s *Store) write(change func(*sql.Tx) error) error {
+	if err := s.isHere(); err != nil {
+		return err
+	}
+	return s.writes(change)
+}
+
+func (s *Store) writes(change func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -454,8 +486,8 @@ func (s *Store) Move(id string, to State) error {
 	return s.change(id, "state = ?", to)
 }
 
-// Delete writes down that a home which is closed is removed, and may be asked again of
-// one that is, and of which something is left. It is ErrTransferring while a transfer of
+// Delete writes down that a home which is closed or barred is removed, and may be asked
+// again of one that is, and of which something is left. It is ErrTransferring while a transfer of
 // the home is not over: what the home has is what is moved, or came by that. And it is
 // ErrStandby while this node stands by for the home, or another does, which would take
 // it for one that is silent.
@@ -467,7 +499,7 @@ func (s *Store) Delete(id string) error {
 		if err := isAlone(tx, id); err != nil {
 			return err
 		}
-		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1 WHERE id = ?2 AND state IN (?1, ?3)", Removed, id, Closed)
+		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1 WHERE id = ?2 AND state IN (?1, ?3, ?4)", Removed, id, Closed, Barred)
 	})
 }
 

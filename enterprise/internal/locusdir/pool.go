@@ -286,6 +286,16 @@ func (l *Locus) KeepsOf(id string) (bool, error) {
 	return true, nil
 }
 
+// KeptAt is the folder of what is kept here at the home's name, or empty where nothing is.
+func (l *Locus) KeptAt(id string) (string, error) {
+	if kept, err := l.KeepsOf(id); errors.Is(err, fs.ErrNotExist) || err == nil && !kept {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return filepath.Join(l.Folder, privatePart.name, keptPart.name, id), nil
+}
+
 // Erase takes away what the programs of a home kept here, and answers once that is so after
 // a power cut too. Whoever asks knows whose it is, and that the Locus has ended all it had
 // of the home (GoneWithin): of one that is known to it still nothing is taken.

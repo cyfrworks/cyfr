@@ -153,6 +153,8 @@ type machine struct {
 	// recalls has what the home keeps on other nodes be deleted, or is nil where that is
 	// nothing.
 	recalls func(store.Home) error
+	// others is a home that is another node's by its claim.
+	others bool
 	// unmakesOf is told of each home that is taken away.
 	unmakesOf func(store.Home)
 	// stored is what object storage has of the home each time that is asked, or
@@ -245,12 +247,12 @@ func (m *machine) Unmake(ctx context.Context, home store.Home, disks bool) error
 	return m.unmakes(ctx)
 }
 
-func (m *machine) Recall(_ context.Context, home store.Home) error {
+func (m *machine) Recall(_ context.Context, home store.Home) (bool, error) {
 	if m.recalls == nil {
-		return nil
+		return !m.others, nil
 	}
 	m.did("recall")
-	return m.recalls(home)
+	return !m.others, m.recalls(home)
 }
 
 func (m *machine) Clear(ctx context.Context, home store.Home) error {

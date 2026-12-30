@@ -283,7 +283,8 @@ func (h *Home) replicate(ctx context.Context, is bool) error {
 }
 
 // Remove takes a home away with all there is of it, and closes one that is
-// awake for that. That it is removed is written down first, and its row goes
+// awake for that. One that is barred goes too: its files may be lost, and it would hold the
+// restore of every other up for good. That it is removed is written down first, and its row goes
 // last: one that was not taken away whole is removed by asking again. One that is
 // in a transfer is not removed, nor is what a transfer or a standby left of one: what
 // there is of it is on its way, or is another node's.
@@ -292,9 +293,9 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return home.put(ctx, []store.State{store.Closed, store.Removed}, func(ctx context.Context) error {
+	return home.put(ctx, []store.State{store.Closed, store.Barred, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
-		leased := time.Until(home.leased.over)
+		leased, restored := time.Until(home.leased.over), home.held || home.declared
 		home.mu.Unlock()
 		if leased > 0 {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
@@ -305,10 +306,13 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 		n.unnames(home)
 		// While all of the home is here still: what another node keeps of it is found by
 		// that, and whoever has it be removed is told which does not let go of it.
-		if err := n.Machine.Recall(ctx, home.told()); err != nil {
+		own, err := n.Machine.Recall(ctx, home.told())
+		if err != nil {
 			return partly(err)
 		}
-		return n.takesAway(ctx, home, home.told(), true)
+		// Of one that was put back, and is another node's by its claim, what is kept here may
+		// be what that one has had it keep here since.
+		return n.takesAway(ctx, home, home.told(), own || !restored)
 	})
 }
 
@@ -473,7 +477,9 @@ func (n *Node) Parts(ctx context.Context) ([]Part, error) {
 	}
 	var parts []Part
 	for _, home := range all {
-		part, err := n.Machine.Part(ctx, home.row)
+		row := home.told()
+		row.State = home.listed().State
+		part, err := n.Machine.Part(ctx, row)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", home.row.ID, err)
 		}

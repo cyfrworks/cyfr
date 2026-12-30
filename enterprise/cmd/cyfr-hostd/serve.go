@@ -702,9 +702,39 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 	}
 }
 
+// idle is the answer to what is asked where hostd.db may be damaged, or gone, once no
+// cyfr-hostd has it open: one that begins or ends is waited for.
+func idle(root string, c operator.Command) (operator.Answer, error) {
+	database := databaseOf(root)
+	if err := store.Idle(database); err != nil {
+		return operator.Answer{}, err
+	}
+	var all []homes.Part
+	if c.OnDisk {
+		locus := &locusdir.Locus{Folder: filepath.Join(root, "locus")}
+		had, err := last(root)
+		if err == nil && had.Serve != nil {
+			var o options
+			if o, err = kept(root); o.locusDir != "" {
+				locus.Folder = o.locusDir
+			}
+		}
+		if err == nil {
+			all, err = homes.OnDisk(root, locus.KeptAt)
+		}
+		if err != nil {
+			return operator.Answer{}, err
+		}
+	}
+	return operator.Idle(c, database, store.Beside(database), all), nil
+}
+
 // alone does the command in this process, while no cyfr-hostd serves the
 // homes. What it cannot begin is the error.
 func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
+	if c.Unopened() {
+		return idle(root, c)
+	}
 	o, err := kept(root)
 	if err != nil {
 		return operator.Answer{}, err
