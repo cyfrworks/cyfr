@@ -43,37 +43,6 @@ export function destinationOf(hosts: string, paths: string, methods: string) {
   };
 }
 
-/**
- * Where in a request a secret goes, from what was typed, in the one form the
- * home holds it in (`prima::placement`), with `{}` for the secret: a header
- * by its name in lower case, `authorization: Bearer {}`; a member of the
- * query, `?key={}`; or what the path begins with, `/bot{}`. A bot's token
- * that opens a socket too says which member of its first message it is:
- * `socket /d/token + authorization: Bot {}`.
- */
-export function placementOf(typed: string): string {
-  const text = typed.trim();
-  const [, socket = "", name, value] = /^(socket\s+\/\S*\s+\+\s+)?([^?/:][^:]*):(.*)$/i.exec(text) ?? [];
-  if (name === undefined || value === undefined) return text;
-  const [, member] = socket.trim().split(/\s+/);
-  return `${member ? `socket ${member} + ` : ""}${name.trim().toLowerCase()}: ${value.trim()}`;
-}
-
-const HEADER = /^(socket (\/[\w-]+)+ \+ )?[a-z\d!#$%&'*+.^_`|~-]{1,256}: (?! ).*(?<! )$/;
-const MEMBER = /^\?[\w.~-]+=[^&;#]*$/;
-const PATH = /^(\/(?!\.{1,2}(\/|$))[^\s/?#%\\]+)+$/;
-
-/**
- * Whether `placement` reads as one of those, for a secret of `kind`: a bot's
- * token alone goes in a path or a socket. Which headers no secret goes in is
- * the home's to say.
- */
-export function isPlacement(placement: string, kind: Credential["kind"]): boolean {
-  const isOne = /^[ -~]{3,512}$/.test(placement) && placement.split("{}").length === 2;
-  const others = kind === "chat" || !/^(\/|socket )/.test(placement);
-  return isOne && others && [HEADER, MEMBER, PATH].some((form) => form.test(placement));
-}
-
 /** `answer` as the intake it names, or nothing. */
 export function readIntake(answer: unknown): Intake | undefined {
   const intake = isObject(answer) ? answer.intake : undefined;

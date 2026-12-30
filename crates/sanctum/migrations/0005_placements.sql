@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 CYFR Works Inc.
 
--- Where in a request a credential goes, as it is sealed for. One without it
--- goes in none.
+-- Where in a request a credential goes, as it is sealed for. No request that
+-- the home asks for is given one that says no place.
 ALTER TABLE sanctum_vault_entries ADD COLUMN placement TEXT;
 
 -- An account whose person is at its provider's page was asked for without

@@ -801,7 +801,7 @@ async fn a_definition_says_how_its_credential_is_to_be_given_again() {
     const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     let post = (Method::Post, PROVIDER);
     for (kind, again) in [
-        (CredentialKind::ApiKey, "Add that credential again"),
+        (CredentialKind::ApiKey, "Enter that credential again"),
         (CredentialKind::Oauth, "Connect that account again"),
     ] {
         let two = Two::new().await;

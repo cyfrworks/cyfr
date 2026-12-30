@@ -117,8 +117,9 @@ pub struct Binding {
     pub revision: u64,
     pub kind: CredentialKind,
     pub destination: Destination,
-    /// The one place of a request it goes in. A credential without one goes
-    /// in none.
+    /// The one place of a request it goes in. One without it goes in none
+    /// that the home asks for: a client's secret goes to its provider alone,
+    /// in what the teller asks there itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
     pub disclosable: bool,

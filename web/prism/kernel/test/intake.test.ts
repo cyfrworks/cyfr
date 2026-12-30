@@ -9,7 +9,8 @@ import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { Guard } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
-import { type Credential, destinationOf, isPlacement, newEntry, placementOf, readIntake, sealedPut } from "../src/intake.ts";
+import { type Credential, destinationOf, newEntry, readIntake, sealedPut } from "../src/intake.ts";
+import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
 import { canonical } from "../src/jcs.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
@@ -108,16 +109,41 @@ test("a destination is held in the home's one form of it before it is shown, sea
   await assert.rejects(opened(key, { ...args, destination: { ...args.destination, paths: ["/v1/"] } }));
 });
 
-test("where in a request a secret goes is held in the home's one form of it, and read before it is sealed", () => {
+test("where in a request a secret goes is held in the home's one form of it, and is judged as the home judges it", () => {
   const { comment: _, cases, refused: others, typed, ...more } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/placements.json", import.meta.url), "utf8")) as Record<"comment" | "cases" | "refused" | "typed", Json[]>;
   assert.deepEqual(more, {});
   for (const { typed: said, held } of typed) assert.equal(placementOf(said), held);
-  // One that is held already is typed as it is.
-  for (const { placement } of cases) assert.deepEqual([placementOf(placement), isPlacement(placement, "chat")], [placement, true]);
-  for (const { placement, in: where, socket } of cases) assert.equal(isPlacement(placement, "api_key"), where !== "path" && !socket, placement);
-  // Which headers the home sets itself, it says itself.
-  const itsOwn = others.filter(({ placement }) => isPlacement(placement, "chat")).map(({ placement }) => placement.split(":")[0]);
-  assert.deepEqual(itsOwn.sort(), ["accept-encoding", "content-length", "host", "x-forwarded-host", "x-host", "x-http-method-override"]);
+  for (const { placement, in: where, socket } of cases) {
+    // One that is held already is typed as it is.
+    assert.equal(placementOf(placement), placement);
+    assert.equal(misplaced(placement, "chat"), undefined, placement);
+    // A bot's token alone goes in a path or a socket.
+    for (const kind of ["api_key", "registry", "oauth"]) assert.equal(misplaced(placement, kind) === undefined, where !== "path" && !socket, `${placement} of ${kind}`);
+  }
+  for (const { placement, why } of others) assert.ok(misplaced(placement, "chat"), why);
+  assert.deepEqual(["api_key", "bundle", "chat", "oauth", "oauth_client", "registry", "signing"].filter(isPlaced), ["api_key", "chat", "oauth", "registry"]);
+});
+
+test("a secret goes where the service at its hosts reads it", () => {
+  for (const [kind, host, placement] of [
+    ["chat", "api.telegram.org", "/bot{}"],
+    ["chat", "slack.com", "authorization: Bearer {}"],
+    ["chat", "graph.facebook.com", "authorization: Bearer {}"],
+    ["chat", "discord.com", "socket /d/token + authorization: Bot {}"],
+    ["chat", "*.discord.gg", "socket /d/token + authorization: Bot {}"],
+    ["api_key", "api.anthropic.com", "x-api-key: {}"],
+    ["api_key", "generativelanguage.googleapis.com", "x-goog-api-key: {}"],
+    ["api_key", "api.openai.com", "authorization: Bearer {}"],
+    // It is the host that says so, and the kind: no name that only ends alike.
+    ["api_key", "notapi.anthropic.com.example", "authorization: Bearer {}"],
+    ["api_key", "api.telegram.org", "authorization: Bearer {}"],
+    ["chat", "nodiscord.com", ""],
+    ["chat", "chat.example", ""],
+  ] as const) {
+    const fits = placeAt(kind, ["other.example", host]);
+    assert.equal(fits.placement, placement, `${kind} at ${host}`);
+    if (placement) assert.equal(misplaced(placement, kind), undefined);
+  }
 });
 
 test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {
@@ -205,28 +231,42 @@ test("a signing secret is asked for no place in a request, and is sealed for non
   assert.deepEqual(await opened(key, args), { value: SECRET });
 });
 
-test("a bot's token is asked for the place its chat app reads it in, and what is no place is said before anything is sealed", async () => {
+test("the form fills in the place that fits, and says what is none as it is typed, before anything is sealed", async () => {
   const { key, intake } = await teller();
   const { forms, dialog, home, submit } = forms_();
   void forms.secret();
   const [name, secret, hosts, , , placement] = dialog.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
   const [kind] = dialog.querySelectorAll("select") as [FakeElement];
-  const readers = () => dialog.querySelectorAll("p").at(-2)?.textContent ?? "";
-  assert.match(readers(), /x-api-key: \{\} for Anthropic/);
+  const says = () => dialog.querySelectorAll("p").find((it) => it.getAttribute("role") === "status" && it !== (forms.status as unknown as FakeElement))?.textContent ?? "";
+  const types = (field: FakeElement, value: string) => {
+    field.value = value;
+    field.dispatch("input");
+  };
+  types(hosts, "API.Anthropic.com");
+  assert.deepEqual([placement.value, says()], ["x-api-key: {}", "Anthropic reads it there."]);
   kind.value = "chat";
   kind.dispatch("change");
   assert.equal(placement.value, "");
-  assert.equal(readers(), "/bot{} for Telegram · authorization: Bearer {} for Slack, WhatsApp · socket /d/token + authorization: Bot {} for Discord");
-  [name.value, secret.value, hosts.value] = ["Bot", SECRET, "discord.com, *.discord.gg"];
+  types(hosts, "api.telegram.org");
+  assert.deepEqual([placement.value, says()], ["/bot{}", "Telegram reads it there."]);
+  types(hosts, "discord.com, *.discord.gg");
+  assert.equal(placement.value, "socket /d/token + authorization: Bot {}");
+
+  [name.value, secret.value] = ["Bot", SECRET];
   const before = home.sent.length;
-  for (const wrong of ["", "Bearer {}", "authorization: Bot"]) {
-    placement.value = wrong;
+  for (const [wrong, why] of [["Bearer {}", /^Say one place in a request/], ["authorization: Bot", /^Say one place/], ["Host: {}", /^Your CYFR sets the header host itself/], ["", /^Say one place/]] as const) {
+    types(placement, wrong);
+    assert.match(says(), why);
     submit();
     await settle();
-    assert.match(forms.status.textContent ?? "", /^Say one place for the secret/, wrong);
+    assert.match(forms.status.textContent ?? "", why, wrong);
     assert.deepEqual([secret.value, home.sent.length], [SECRET, before], wrong);
   }
-  placement.value = "Socket /d/token + Authorization: Bot {}";
+  // What its person says stays, whatever hosts they name after it.
+  types(placement, "Socket /d/token + Authorization: Bot {}");
+  assert.equal(says(), "");
+  types(hosts, "discord.com");
+  assert.equal(placement.value, "Socket /d/token + Authorization: Bot {}");
   submit();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake } });
   await until(() => home.sent.at(-1)?.op === "vault.put");

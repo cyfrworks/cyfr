@@ -10,19 +10,25 @@ import { type Ground, type Listing, type Page, asks, part, row, several } from "
 
 type Listed = { kind: string; hosts: readonly string[]; placement?: string | undefined; disclosable: boolean };
 
-/** Whether a credential says no place in a request, though its kind goes in them and code does not see it: it is of no use until it is given again. */
+/** Whether a credential says no place in a request, though its kind goes in them and code does not see it: it is of no use until its person enters it again. */
 const lacksAPlace = ({ kind, placement, disclosable }: Listed) => !placement && !disclosable && !["bundle", "signing", "oauth_client"].includes(kind);
 
+/** What its person does with one that lacks it: an account is connected, and anything else is typed. */
+const again = (kind: string) => (kind === "oauth" ? "connected again" : "entered again");
+
 /** Where a credential goes, in a few words. */
-const goes = ({ kind, hosts, placement }: Listed) => (placement || kind === "oauth_client" ? `sent to ${hosts.join(", ") || "nowhere"}` : "sent in no request");
+function goes(of: Listed): string {
+  if (lacksAPlace(of)) return `not sent until it is ${again(of.kind)}`;
+  return of.placement || of.kind === "oauth_client" ? `sent to ${of.hosts.join(", ") || "nowhere"}` : "sent in no request";
+}
 
 /** How it goes there, or what has to be done before it does. */
 function sentAs(kind: string, placement?: string): string {
   if (placement) return `Sent as ${placement}`;
-  if (kind === "oauth_client") return "Sent to its provider alone, as accounts are connected there.";
+  if (kind === "oauth_client") return "Its secret goes to the address its accounts’ tokens are fetched from, and in no other request.";
   if (kind === "signing") return "It checks what is posted to your CYFR, and is sent to nobody.";
   if (kind === "bundle") return "Sent in no request. Code you let see it reads it.";
-  return `Sent in no request: it does not say where in one it goes. To have it sent, ${kind === "oauth" ? "connect the account" : "add it"} again.`;
+  return `It does not say where in a request it goes, so it goes in none until it is ${again(kind)}.`;
 }
 
 export function credentials(ground: Ground, page: Page): void {
@@ -35,17 +41,17 @@ export function credentials(ground: Ground, page: Page): void {
       const { entries, more } = answer.entries;
       return { items: entries, next: more ? entries.at(-1)?.entry : undefined };
     },
-    ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, again) =>
+    ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, read) =>
       row(
         name,
         [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement, disclosable }), first && "used first", disclosable && "code may see it"].filter(Boolean).join(" · "),
-        state !== "revoked" && kind !== "oauth" && lacksAPlace({ kind, hosts, placement, disclosable }) && asks(ground, page, "Add it again", "secret_form", list),
-        button("Change", () => change(entry, again)),
-        state !== "revoked" && page.act("vault.revoke", { entry }, again),
+        state !== "revoked" && kind !== "oauth" && lacksAPlace({ kind, hosts, placement, disclosable }) && asks(ground, page, "Enter it again", "secret_form", list),
+        button("Change", () => change(entry, read)),
+        state !== "revoked" && page.act("vault.revoke", { entry }, read),
       ),
     "You stored none.",
   );
-  const change = async (entry: string, again: () => unknown) => {
+  const change = async (entry: string, read: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));
     if (!answer || !("entry" in answer)) return;
     const { name, kind, destination, placement, default: first } = answer.entry.entry;
@@ -57,7 +63,7 @@ export function credentials(ground: Ground, page: Page): void {
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
         return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === first ? {} : { default: filled.default }), ...(isSame ? {} : { destination: narrowed }) };
       },
-      () => (details.replaceChildren(), again()),
+      () => (details.replaceChildren(), read()),
       `Change ${name}`,
     );
     form.setAttribute("open", "");
