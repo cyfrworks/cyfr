@@ -86,7 +86,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":
-      return { listed: { devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
+      return { listed: { more: false, devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
     case "pairing.waiting":
       return { waiting: { devices: [] } };
     case "system.answers":

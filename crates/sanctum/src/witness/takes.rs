@@ -259,6 +259,7 @@ mod tests {
             kid: Digest::of(b"device"),
             person: person(1),
             name: "a phone".to_owned(),
+            calls_itself: None,
             certificate: None,
             signer: None,
             state: DeviceState::Waiting,

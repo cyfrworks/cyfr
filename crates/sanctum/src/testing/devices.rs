@@ -53,6 +53,7 @@ pub async fn has_device(
             kid,
             person,
             name: "device".to_owned(),
+            calls_itself: None,
             certificate: None,
             signer: None,
             state,

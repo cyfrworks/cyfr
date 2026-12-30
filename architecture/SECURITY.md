@@ -272,7 +272,7 @@ A fresh confirmation is an account-key signature over the digest of the stored c
 | Re-enabling any authority suspended by a declared restore | Prevents untrusted restored state from reactivating silently |
 | Erasing an archived athanor or its disk storage | Irreversible data destruction |
 
-This table is immutable across all homes—no setting disables any row. Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table.
+This table is immutable across all homes—no setting disables any row. One thing a restore put out needs no confirmation to come back: a device, through the `cyfr-link` installation it had come by (§1.3, item 12). Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table.
 
 ## 7. What a turn has read, and who may hear it
 

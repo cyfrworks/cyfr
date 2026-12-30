@@ -148,10 +148,10 @@ arca::statements! { SanctumTables;
     ADD_SESSION = insert sanctum_sessions (session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended);
     SET_SESSION = update sanctum_sessions set "expires_at = :expires_at, ended = :ended" where "session_id = :session_id";
 
-    DEVICE = query "SELECT device_kid, person_id, name, certificate, signing_kid, state, at FROM sanctum_devices WHERE device_kid = :device_kid";
-    DEVICES_OF = query "SELECT device_kid, person_id, name, certificate, signing_kid, state, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
-    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, certificate, signing_kid, state, at);
-    SET_DEVICE = update sanctum_devices set "name = :name, certificate = :certificate, signing_kid = :signing_kid, state = :state, at = :at" where "device_kid = :device_kid";
+    DEVICE = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, at FROM sanctum_devices WHERE device_kid = :device_kid";
+    DEVICES_OF = query "SELECT device_kid, person_id, name, calls_itself, certificate, signing_kid, state, at FROM sanctum_devices WHERE person_id = :person_id ORDER BY device_kid";
+    ADD_DEVICE = insert sanctum_devices (device_kid, person_id, name, calls_itself, certificate, signing_kid, state, at);
+    SET_DEVICE = update sanctum_devices set "name = :name, calls_itself = :calls_itself, certificate = :certificate, signing_kid = :signing_kid, state = :state, at = :at" where "device_kid = :device_kid";
 
     STANDING = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE standing_id = :standing_id";
     STANDINGS_OF = query "SELECT standing_id, athanor_id, kind, state, reason, signing_entry, security_rev, made_at FROM sanctum_standings WHERE athanor_id = :athanor_id ORDER BY standing_id";
@@ -235,8 +235,12 @@ arca::statements! { SanctumTables;
     DROP_ALLOWING_ANSWERS = delete sanctum_answers where "verdict = 'allow'";
     DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
-    REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL, signing_kid = NULL" where "state <> 'removed'";
-    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "state = 'standing'";
+    // The key that let one in stays with it: what takes that away takes its way
+    // back, too.
+    REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL" where "state <> 'removed'";
+    // One that an earlier restore suspended is of this one's snapshot, too.
+    SUSPEND_LINK_PEERS = update sanctum_link_peers
+        set "state = 'suspended', read_before = (SELECT read_at FROM sanctum_people p WHERE p.person_id = sanctum_link_peers.person_id)" where "1";
     // An installation that stood for nobody the home lets in, or by a device
     // it does not.
     DROP_STALE_LINK_PEERS = delete sanctum_link_peers
@@ -265,10 +269,10 @@ arca::statements! { SanctumTables;
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
     SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
 
-    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
-    WAYS_BACK = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE device_kid = :device_kid AND state = 'suspended'";
-    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
-    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
+    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, read_before, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    WAYS_BACK = query "SELECT tunnel_key, person_id, device_kid, state, read_before, at FROM sanctum_link_peers WHERE device_kid = :device_kid AND state = 'suspended'";
+    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, read_before, at);
+    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, read_before = :read_before, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1";
@@ -1169,6 +1173,7 @@ impl Record for DeviceRow {
             kid: read.parsed("device_kid", Digest::parse)?,
             person: read.parsed("person_id", PersonId::parse)?,
             name: read.text("name")?.to_owned(),
+            calls_itself: read.maybe_text("calls_itself")?.map(str::to_owned),
             certificate: read.maybe_text("certificate")?.map(str::to_owned),
             signer: read.maybe_parsed("signing_kid", Digest::parse)?,
             state: read.parsed("state", device_state_of)?,
@@ -1182,6 +1187,7 @@ fn device(row: &DeviceRow) -> Binds {
         ("device_kid", text(row.kid)),
         ("person_id", text(row.person)),
         ("name", text(&row.name)),
+        ("calls_itself", maybe(row.calls_itself.as_ref(), text)),
         ("certificate", maybe(row.certificate.as_ref(), text)),
         ("signing_kid", maybe(row.signer, text)),
         ("state", text(device_state_word(row.state))),
@@ -1219,6 +1225,7 @@ impl Record for LinkPeerRow {
             person: read.parsed("person_id", PersonId::parse)?,
             device: read.maybe_parsed("device_kid", Digest::parse)?,
             suspended,
+            read_before: read.maybe_number("read_before")?,
             at: read.number("at")?,
         })
     }
@@ -1235,6 +1242,7 @@ fn link_peer(row: &LinkPeerRow) -> Binds {
         ("person_id", text(row.person)),
         ("device_kid", maybe(row.device, text)),
         ("state", text(state)),
+        ("read_before", maybe(row.read_before, number)),
         ("at", number(row.at)),
     ])
 }

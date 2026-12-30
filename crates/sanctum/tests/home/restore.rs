@@ -123,7 +123,6 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_devices" => {
             set(&mut row, "state", "removed");
             set(&mut row, "certificate", "NULL");
-            set(&mut row, "signing_kid", "NULL");
         }
         "sanctum_standings" => {
             raised(&mut row, "security_rev");
@@ -159,6 +158,8 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
                 return None;
             }
             set(&mut row, "state", "suspended");
+            // As the snapshot had it of everyone's account.
+            set(&mut row, "read_before", "0");
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {

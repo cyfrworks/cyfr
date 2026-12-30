@@ -574,6 +574,13 @@ pub(crate) struct Reading {
     began: Arc<Began>,
 }
 
+impl Reading {
+    /// When its directory last answered.
+    pub(crate) fn at(&self) -> u64 {
+        self.at
+    }
+}
+
 /// `person`'s account as its directory's log leaves it now, read and
 /// written nowhere.
 async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result<Reading, Unread> {

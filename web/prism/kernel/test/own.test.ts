@@ -16,7 +16,7 @@ import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } f
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
-  "session.list": { listed: { devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", state: "suspended" }], sessions: [] } },
+  "session.list": { listed: { more: false, devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }], sessions: [] } },
   "vault.list": { entries: { entries: [{ entry: "ent_1", name: "OpenAI", state: "suspended" }, { entry: "ent_2", name: "Live key", state: "live" }], more: false } },
   "channel.list": {
     channels: {
@@ -94,7 +94,7 @@ test("the page says who acts for its person and how each stands, every page of i
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
-      ["Tablet put out by a restore, and may come back by itself", ["Remove", "Let back in"]],
+      ["Tablet, which calls itself Kitchen now, put out by a restore, and may come back by itself", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
       ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],

@@ -266,7 +266,12 @@ impl Home {
     }
 
     pub(super) async fn listed(&self, caller: &Caller) -> Value {
-        let args = raw(json!({}));
+        self.lists(caller, json!({})).await
+    }
+
+    /// One page of it.
+    pub(super) async fn lists(&self, caller: &Caller, args: Value) -> Value {
+        let args = raw(args);
         let listed = call!(self, caller, SessionList, SessionHandlers::list, args);
         answer(listed)["listed"].clone()
     }

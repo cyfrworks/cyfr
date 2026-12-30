@@ -66,6 +66,13 @@ const NOT_LET_IN: Refusal = Refusal::new(
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
 );
+/// Said to a device that a restore put out, until the home has read its
+/// person's account since: its key may have been taken away meanwhile.
+const UNREAD_SINCE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("account_unread_since"),
+    "This CYFR was restored and has not read your account since. This device waits until it has.",
+);
 /// Said to a device that calls itself what its person could not be shown,
 /// wherever it stands with the home. What the home calls it stays.
 const NOT_A_NAME: Refusal = Refusal::new(
@@ -365,16 +372,18 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     Ok(())
 }
 
-/// Ends every device of `person` that waits or is let in and that `ends`
-/// says.
+/// Ends every device of `person` that waits, is let in or may come back by
+/// itself, and that `ends` says.
 pub(crate) fn end_where(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     person: PersonId,
     ends: impl Fn(&DeviceRow) -> bool,
 ) -> Result<(), Refusal> {
-    for device in core.rows(tx).devices_of(person)? {
-        if device.state != DeviceState::Removed && ends(&device) {
+    let rows = core.rows(tx);
+    for device in rows.devices_of(person)? {
+        let is_out = device.state == DeviceState::Removed && !may_return(&rows, &device)?;
+        if !is_out && ends(&device) {
             end(core, tx, device)?;
         }
     }
@@ -936,8 +945,10 @@ impl Devices {
     /// A key a declared restore suspended is a way back for the device that
     /// said hello through it before (`may_return`): that device, its person's
     /// account read afresh, is let in again though the restore removed it,
-    /// and the installation is theirs as it was. Anyone else the home knows,
-    /// and any other device of theirs, is let in through that key by nothing.
+    /// and the installation is theirs as it was. That is once the account was
+    /// read since the restore, and until then it waits. Nobody else, and no other
+    /// device of theirs, is let in through that key by anything: what somebody
+    /// new brought, as an invitation, is good at another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -956,6 +967,7 @@ impl Devices {
         if !is_its {
             return Err(NOT_LET_IN);
         }
+        let read_at = reading.at();
         let arrival = Arrival {
             account: asking.account.clone(),
             reading,
@@ -981,8 +993,13 @@ impl Devices {
             let returns = suspended
                 .as_ref()
                 .is_some_and(|row| row.person == id && row.device == Some(asking.kid));
-            if suspended.is_some() && !returns && !begins {
-                return Err(NOT_LET_IN);
+            if suspended.is_some() && !returns {
+                return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
+            }
+            if let Some(row) = &suspended
+                && row.read_before.is_none_or(|before| read_at <= before)
+            {
+                return Err(UNREAD_SINCE);
             }
             let known = rows.device(&asking.kid)?;
             let is_new = known.is_none();
@@ -990,6 +1007,7 @@ impl Devices {
                 kid: asking.kid,
                 person: id,
                 name: String::new(),
+                calls_itself: None,
                 certificate: None,
                 signer: None,
                 state: DeviceState::Waiting,
@@ -998,7 +1016,13 @@ impl Devices {
             if device.person != id || (device.state == DeviceState::Removed && !returns) {
                 return Err(NOT_LET_IN);
             }
-            device.name = asking.name;
+            // Its person knows it by the name they let it in by, and whatever it
+            // calls itself later is told beside that.
+            if device.state == DeviceState::Waiting {
+                device.name = asking.name;
+            } else {
+                device.calls_itself = Some(asking.name).filter(|name| *name != device.name);
+            }
             if is_new {
                 rows.add_device(&device)?;
             }

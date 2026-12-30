@@ -454,6 +454,7 @@ fn things(
             kid: digest(&format!("device {at}")),
             person: me,
             name: format!("Phone {at}"),
+            calls_itself: None,
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
             state,
@@ -481,6 +482,7 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
+            read_before: None,
             at: 2,
         })?;
     }

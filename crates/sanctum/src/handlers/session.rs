@@ -22,7 +22,7 @@ use crate::rows::{DeviceRow, DeviceState, Kept};
 use crate::tables::Rows;
 use crate::{Admitted, Sanctum};
 
-/// The most sessions, and the most devices, one listing says.
+/// The most sessions, and the most devices, one page says.
 pub(super) const MAX_LISTED: usize = 64;
 
 const NO_SESSION: Refusal = Refusal::new(
@@ -60,6 +60,7 @@ fn listed(rows: &Rows<'_, '_>, row: DeviceRow) -> Kept<Option<Device>> {
     };
     Ok(Some(Device {
         at: row.at,
+        calls_itself: row.calls_itself,
         device: row.kid.to_string(),
         name: row.name,
         state,
@@ -104,12 +105,25 @@ impl SessionHandlers for Sanctum {
                 opened_at: row.opened_at,
                 session: row.id,
             });
-            let mut devices = rows.devices_of(call.person())?;
-            devices.sort_by_key(|row| std::cmp::Reverse(row.at));
-            let devices = devices.into_iter();
+            let devices = rows.devices_of(call.person())?.into_iter();
             let devices = devices.filter_map(|row| listed(&rows, row).transpose());
+            let mut devices = devices.collect::<Kept<Vec<_>>>()?;
+            // What may act, or may again, is before what is only history.
+            devices.sort_by(|one, other| {
+                let place = |it: &Device| (it.state == State::Removed, std::cmp::Reverse(it.at));
+                let (one_, other_) = (place(one), place(other));
+                one_.cmp(&other_)
+                    .then_with(|| one.device.cmp(&other.device))
+            });
+            if let Some(after) = &call.args().after {
+                let last = devices.iter().position(|it| it.device == *after);
+                devices.drain(..last.map_or(0, |at| at + 1));
+            }
+            let more = devices.len() > MAX_LISTED;
+            devices.truncate(MAX_LISTED);
             Ok(SessionListAnswer::Listed {
-                devices: devices.take(MAX_LISTED).collect::<Kept<_>>()?,
+                devices,
+                more,
                 sessions: sessions.collect(),
             })
         }))

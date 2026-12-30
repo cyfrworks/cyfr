@@ -22,9 +22,11 @@ operations:
     words:
       title: Sign out
 
-  # The person's sessions that go on, the newest first, and the devices they
-  # let in or removed here, the last of each that one frame holds. A device that waits is in `pairing.waiting`. No
-  # part of a session's token is said.
+  # The person's sessions that go on, the newest first, the last that one
+  # frame holds, and a page of their devices here: first those that are let in
+  # or may come back, then those that were removed, each the newest first. A
+  # device that waits is in `pairing.waiting`. No part of a session's token is
+  # said.
   session.list:
     summary: Where you are signed in, and your devices here.
     effect: read
@@ -35,14 +37,21 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: false
-    args: { type: object, additionalProperties: false, properties: {} }
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last device of the page before.
+        after: { $ref: "#/$defs/DeviceKey" }
     answers:
       listed:
         type: object
         additionalProperties: false
-        required: [devices, sessions]
+        required: [devices, more, sessions]
         properties:
           devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Device" } }
+          # Whether there are devices after these.
+          more: { type: boolean }
           sessions: { type: array, maxItems: 64, items: { $ref: "#/$defs/Session" } }
     words:
       title: Where you are signed in
@@ -130,7 +139,10 @@ $defs:
       # When it came to stand as it does.
       at: { $ref: "#/$defs/Time" }
       device: { $ref: "#/$defs/DeviceKey" }
+      # What it called itself as its person let it in, and where it calls
+      # itself something else since, that.
       name: { type: string, minLength: 1, maxLength: 64 }
+      calls_itself: { type: string, minLength: 1, maxLength: 64 }
       # Suspended is one that a restore put out and that may come back by
       # itself, through the installation it came by, until its person removes
       # it.
