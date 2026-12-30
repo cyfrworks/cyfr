@@ -180,6 +180,8 @@ func TestAMovedFolderKeepsItsStack(t *testing.T) {
 			if _, err := e.Stop(bg, "down", true); err != nil || len(docker.runningServices()) != 0 {
 				t.Errorf("its stop answered %v, with %v running", err, docker.runningServices())
 			}
+			// Windows copies no lock that is held.
+			e.unlock()
 			os.RemoveAll(h.dir)
 			if err := os.CopyFS(h.dir, os.DirFS(moved)); err != nil {
 				t.Fatal(err)
@@ -232,9 +234,12 @@ func TestTheFirstChangeWritesTheProjectsName(t *testing.T) {
 	if err := os.Rename(h.dir, nameless); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := locks(t, nameless, h.fake.beside(nameless, "home")); err != nil || e.Project() != "home" {
+	e, err := locks(t, nameless, h.fake.beside(nameless, "home"))
+	if err != nil || e.Project() != "home" {
 		t.Errorf("renamed, its project is %q (%v)", e.Project(), err)
 	}
+	// Windows copies no lock that is held.
+	e.unlock()
 	if err := EditEnvFile(filepath.Join(nameless, ".env"), nil, []string{ProjectVar}); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +248,7 @@ func TestTheFirstChangeWritesTheProjectsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.RemoveAll(filepath.Join(other, stateDir))
-	e, err := locks(t, other, h.fake.beside(other, ""))
+	e, err = locks(t, other, h.fake.beside(other, ""))
 	if err != nil || !strings.HasPrefix(e.Project(), "cyfr-") || envValue(t, other) != e.Project() {
 		t.Errorf("a folder of no name has the project %q, and .env states %q (%v)", e.Project(), envValue(t, other), err)
 	}

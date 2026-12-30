@@ -67,7 +67,13 @@ type testHome struct {
 
 func newHome(t *testing.T) *testHome {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "home")
+	// By the path the engine marks it by (realDir): the temporary folder has a
+	// short name on Windows, and is behind a link on a Mac.
+	temp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(temp, "home")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
