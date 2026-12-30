@@ -142,19 +142,24 @@ func (g *Group) Back(ctx context.Context, home, to string) error {
 	})
 }
 
-// Retake has the home be offered to this node by the node to, which has claimed it and says,
-// signed, that it does not have it: it was put back to before that. So the home comes back as
-// any that is handed over, in the place of the very claim that is there.
-func (g *Group) Retake(ctx context.Context, home, to string) error {
-	return g.rewrites(ctx, home, "having the home back", nil, func(c *Claim) (next Claim, done bool, err error) {
-		switch {
-		case c.Retired || c.Owner != to || c.OfferedTo != "" && c.OfferedTo != g.Node:
-			return next, false, ErrElsewhere
-		case c.OfferedTo == g.Node:
-			return next, true, nil
-		}
-		return c.offered(g.Node), false, nil
-	})
+// ErrMoved is of a home whose claim is another by now than the one that was looked at.
+var ErrMoved = errors.New("the home's claim was written anew meanwhile: somebody is at work on the home")
+
+// Take has the home be offered to this node, in the place of that version of its claim and of no
+// other, by which another node has it. Whoever asks knows that nobody has the home open by that
+// one: it has stood for as long as a takeover waits (Watch). So the home comes here as any that is
+// handed over, and the node that had it has it no more, whatever it has of it still.
+func (g *Group) Take(ctx context.Context, home, version string) error {
+	claim, is, err := g.Claim(ctx, home)
+	switch {
+	case err != nil:
+		return err
+	case claim == nil || claim.Retired || claim.Owner == g.Node:
+		return ErrElsewhere
+	case is != version:
+		return ErrMoved
+	}
+	return g.puts(ctx, home, "taking the home", claim.offered(g.Node), version)
 }
 
 // Decline has the home not come here from the node from, which was told so before this. It is
@@ -208,16 +213,28 @@ func (g *Group) rewrites(ctx context.Context, home, what string, asks func(conte
 			return err
 		}
 	}
-	text, err := to.text()
+	if err := g.puts(ctx, home, what, to, version); !errors.Is(err, ErrMoved) {
+		return err
+	}
+	return failed(what, Unmet) // It is asked again, and goes by what is there then.
+}
+
+// puts has the claim be there, in the place of that version.
+func (g *Group) puts(ctx context.Context, home, what string, claim Claim, version string) error {
+	text, err := claim.text()
 	if err != nil {
 		return err
 	}
 	put, over := context.WithTimeout(ctx, smallWithin)
 	defer over()
-	if is, _ := g.of(home).Put(put, claimKey, bodyOf(text), If{Is: version}); is != Done {
+	switch is, _ := g.of(home).Put(put, claimKey, bodyOf(text), If{Is: version}); is {
+	case Done:
+		return nil
+	case Unmet:
+		return ErrMoved
+	default:
 		return failed(what, is)
 	}
-	return nil
 }
 
 // What every key begins with of what nodes say to each other: of a home that goes

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -72,23 +73,10 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		e.since(row, "hostd.db was put back since, and the home is this node's by its claim")
 		return e.ends(ctx, t, next, here, homes.Closed)
 	case restored.Theirs:
-		// Nothing is signed for it: that is done. It opens here no more from this moment on.
-		// What this node sent is there until that node has said that the home is open there:
-		// that one may need it yet, and goes on by it. Where it is gone it is asked.
-		id, sent, err := e.sent(ctx, row, is)
-		if err != nil {
-			return "", err
-		}
-		next.From, next.To, next.State, next.Predecessor, next.Claimed, next.KID = e.self, is.Node, store.TransferHandedOff, is.Opening, 0, ""
-		if sent != nil {
-			next.ID, next.KID = id, sent.KID
-		} else if here == "" {
-			next.State = store.TransferRouted // Nothing of it is here that could be missed there.
-		} else if next.To, err = e.whom(ctx, row.Home, is.Node); err != nil {
-			return "", err
-		} else {
-			next.ID, next.State = newID(), store.TransferClaimed
-		}
+		// Nothing is signed for it: that is done. It opens here no more from this moment on, and
+		// what is here stays until the node that its claim names has said that it has the home
+		// (lets). What this node sent stays as well: that one may go on by it.
+		next.From, next.To, next.State, next.Predecessor, next.Claimed, next.KID = e.self, is.Owner, store.TransferClaimed, is.Opening, 0, ""
 		if err := e.becomes(ctx, t, row, next, is, here); err != nil {
 			return "", err
 		}
@@ -118,22 +106,40 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 				break // Nobody is heard yet.
 			}
 			// Nothing of the home is given away, or deleted, by the claim alone. The node that it
-			// names is asked whether it has the home.
-			next.ID, next.From, next.To, next.State, next.Claimed, next.KID = newID(), e.self, is.Node, store.TransferClaimed, 0, ""
+			// names is asked whether it has the home, as in the other case.
+			next.From, next.To, next.State, next.Claimed, next.KID = e.self, is.Node, store.TransferClaimed, 0, ""
 			if err := e.becomes(ctx, t, row, next, is, here); err != nil {
 				return "", err
 			}
-			if !word {
-				return "", nil
-			}
-			return "", fmt.Errorf("%w: %s. That node is asked whether it has the home, and `cyfr-hostd transfer list` says what it answers. Where it does not, this ends the transfer once it is typed again", errAsked, is.Why)
+			return "", replica.ErrHanded
 		}
 		if here != "" && here != store.Moving {
-			// It came, and has been open here: it is another's by something else.
+			// It came, and has been open here: it is another's by something else, and is asked for
+			// as any that is here and has nothing under way (misses).
 			next.State = store.TransferDone
 			return NotOurs, e.is(t, next, e.Rows.MoveTransfer)
 		}
-		return NotHere, e.stops(ctx, t, next, false, "hostd.db of the node that it was to come to was put back, and the home had not been handed over")
+		if word {
+			return NotHere, e.stops(ctx, t, next, false, "its operator has it not come")
+		}
+		// What was made here for the home may open it, and is taken away only once the node that
+		// has it by its claim says that it does.
+		if is.Node == "" || is.Node == e.self {
+			return "", fmt.Errorf("hostd.db was put back, and %s: `cyfr-hostd transfer abandon %s` takes away what was made here for the home", is.Why, row.ID)
+		}
+		says, why, err := e.wonders(ctx, t, is.Node, max(row.Predecessor, 1))
+		if err != nil {
+			return "", err
+		}
+		if says != has {
+			more := "it is asked whether it has the home"
+			if says == hasNot {
+				more = "it says that it does not have the home: " + why
+			}
+			e.waits(t, "hostd.db was put back, and %s: %s. `cyfr-hostd transfer abandon %s` has the home not come here", is.Why, more, row.ID)
+			return "", nil
+		}
+		return NotHere, e.stops(ctx, t, next, false, "hostd.db of the node that it was to come to was put back, and another has the home")
 	}
 	if !word {
 		return "", fmt.Errorf("hostd.db was put back, and whose the home is by now is not to be told: %s. It opens here for nobody before `cyfr-hostd transfer abandon %s`, which has it be this node's if the claim names this one, and ends the transfer in any case", is.Why, row.ID)
@@ -173,7 +179,7 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 		// The other node has all that opens it still, and is to know that nothing of that is
 		// here: its operator has the home open there again.
 		e.since(row, "hostd.db of that node was put back to before it had the home, and nothing there opens it")
-		if err := e.refuses(ctx, row); err != nil {
+		if err := errors.Join(e.refuses(ctx, row), e.lacks(ctx, row.Home, row.From)); err != nil {
 			return "", err
 		}
 		return NotHere, e.withdraws(ctx, t, next)
@@ -195,29 +201,13 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 	return "", fmt.Errorf("hostd.db was put back, and %s: what is here does not open it, since the key to what the node %s sent was made after the backup, or that node is not heard here. `cyfr-hostd node trust` has it be heard, and `cyfr-hostd transfer abandon %s` gives the home back to it", is.Why, row.From, row.ID)
 }
 
-// errAsked is of a home that another node is asked about.
-var errAsked = errors.New("the home is another node's by its claim alone")
-
-// whom is the node to ask whether a home is where it is to be that this one signed over to the
-// node to: the one that its claim names, or where this node does not know that one, the other,
-// which had it before.
-func (e *Transfers) whom(ctx context.Context, home, to string) (string, error) {
-	claim, _, err := e.Group.Claim(ctx, home)
-	if err != nil || claim == nil {
-		return to, err
-	}
-	if _, err := e.Rows.Trusted(claim.Owner); errors.Is(err, store.ErrUntrusted) {
-		return to, nil
-	} else if err != nil {
-		return "", err
-	}
-	return claim.Owner, nil
-}
-
-// misses looks once, since hostd.db was put back, for each home that is on the one of two nodes
-// and that the other one has by its claim. Of one that is here the other is asked whether it has
-// it. Of one that is this node's, and of which there is nothing here, whoever had it before is
-// told so: that may have been put back too, or have been taken the home over from.
+// misses looks, since hostd.db was put back, for each home that is on the one of two nodes and
+// that the other one has by its claim. Of one that is here the other is asked whether it has it.
+// Of one that is this node's, and of which there is nothing here, whoever had it before is told
+// so: that may have been put back too, or have been taken the home over from.
+//
+// Each is by itself: one whose claim does not read, or that is settled yet by what was under way
+// with it, is looked at again, and holds up no other.
 func (e *Transfers) misses() error {
 	if is, err := e.Rows.Misses(); err != nil || !is {
 		return err
@@ -226,46 +216,72 @@ func (e *Transfers) misses() error {
 	if err != nil {
 		return err
 	}
-	here := map[string]bool{}
-	for _, row := range rows {
-		here[row.ID] = true
-		if row.State == store.Barred && row.Replicated {
-			if _, err := e.asksOf(row); err != nil {
-				return err
-			}
-		}
-	}
-	paged, err := e.Group.Paged(e.ctx)
+	moves, err := e.Rows.Transfers()
 	if err != nil {
 		return err
 	}
-	for _, home := range paged {
-		if here[home] || !homes.IsID(home) {
+	again := slices.ContainsFunc(moves, func(row store.Transfer) bool { return row.Restored == store.Before && !row.State.Finished() })
+	var failed error
+	here := map[string]bool{}
+	for _, row := range rows {
+		here[row.ID] = true
+		if row.State != store.Barred || !row.Replicated || e.looked[row.ID] {
 			continue
 		}
-		claim, _, err := e.Group.Claim(e.ctx, home)
-		if err != nil {
-			return err
-		}
-		if claim == nil || claim.Retired || claim.Owner != e.self || claim.OfferedTo != "" {
+		if _, err := e.asksOf(row); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", row.ID, err))
 			continue
 		}
-		e.Log.Warn("a home is this node's by its claim, and nothing of it is here since hostd.db was put back", "home", home)
-		had, err := e.Book.Had(e.ctx, home)
+		e.looked[row.ID] = true
+	}
+	if !e.paged {
+		paged, err := e.Group.Paged(e.ctx)
 		if err != nil {
-			return err
+			return errors.Join(failed, err)
 		}
-		if err := e.lacks(e.ctx, home, had...); err != nil {
-			return err
+		all := true
+		for _, home := range paged {
+			if here[home] || e.looked[home] || !homes.IsID(home) {
+				continue
+			}
+			if err := e.isLacked(home); err != nil {
+				all, failed = false, errors.Join(failed, fmt.Errorf("%s: %w", home, err))
+				continue
+			}
+			e.looked[home] = true
 		}
+		e.paged = all
+	}
+	if failed != nil || again {
+		return failed
 	}
 	return e.Rows.Missed()
 }
 
-// lacks tells the nodes that had the home that nothing which opens it is here, though it is this
+// isLacked is of a home of which there is nothing here: whoever had it is told so if it is this
 // node's by its claim.
-func (e *Transfers) lacks(ctx context.Context, home string, had ...string) error {
-	for _, node := range had {
+func (e *Transfers) isLacked(home string) error {
+	claim, _, err := e.Group.Claim(e.ctx, home)
+	if err != nil {
+		return err
+	}
+	if claim == nil || claim.Retired || claim.Owner != e.self || claim.OfferedTo != "" {
+		return nil
+	}
+	e.Log.Warn("a home is this node's by its claim, and nothing of it is here since hostd.db was put back", "home", home)
+	return e.lacks(e.ctx, home)
+}
+
+// lacks tells each node that had the home that nothing which opens it is here, though it is this
+// node's by its claim: those that its page names, and from where that one is known here.
+func (e *Transfers) lacks(ctx context.Context, home string, from ...string) error {
+	had, err := e.Book.Had(ctx, home)
+	if err != nil {
+		return err
+	}
+	had = append(had, from...)
+	slices.Sort(had)
+	for _, node := range slices.Compact(had) {
 		if err := e.box.Say(ctx, node, newID(), missing, said{Home: home}); err != nil {
 			return err
 		}
@@ -298,7 +314,7 @@ func (e *Transfers) isMissed(id string) error {
 }
 
 // asksOf has there be a transfer of a home that is here, to the node that has it by its claim, if
-// nothing else is under way with it. That one is asked by it whether it has the home.
+// nothing else is under way with it. That one is asked by it whether it has the home (lets).
 func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 	if home.State != store.Barred && home.State != store.Closed {
 		return false, nil // It is on its way already, or stood by for.
@@ -314,10 +330,7 @@ func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	row := store.Transfer{ID: newID(), Home: home.ID, Host: home.Host, From: e.self, To: claim.Owner, State: store.TransferClaimed, Predecessor: max(home.Generation, signed.Opening), Without: true, Started: time.Now().UnixMilli()}
-	if home.State == store.Barred {
-		row.Restored = store.Known
-	}
+	row := store.Transfer{ID: newID(), Home: home.ID, Host: home.Host, From: e.self, To: claim.Owner, State: store.TransferClaimed, Predecessor: max(home.Generation, signed.Opening), Without: true, Started: time.Now().UnixMilli(), Restored: store.Known}
 	err = e.Homes.Gone(e.ctx, home.ID, func(from store.State) error { return e.Rows.Resume(row, from, store.Moving) })
 	if errors.Is(err, store.ErrTransferring) {
 		return false, nil
@@ -331,42 +344,66 @@ func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 }
 
 // confirms answers the node that asks whether this one has a home that is this one's by its
-// claim: it has if the home has been open here, and it had if it signed the home over itself.
-// One that is on its way here, or that this node stands by for, may be yet, and is not answered
-// before that. What it answered before is not what counts, but what is so now.
-func (e *Transfers) confirms(row store.Transfer, there []string) error {
+// claim: it has if the home has been open here, by that opening or a later one, and what opens it
+// is here still. One that is on its way here, or that this node stands by for, may be yet, and is
+// not answered before that. Of one that is another's by now it says nothing. What it answered
+// before is not what counts, but what is so now.
+func (e *Transfers) confirms(id, from string, asked *said, there []string) error {
+	row := store.Transfer{ID: id, Home: asked.Home, Host: asked.Host, From: from, To: e.self}
 	rows, err := e.Rows.Homes()
 	if err != nil {
 		return err
 	}
-	has, why := int64(0), "nothing of the home is there"
-	if i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home }); i < 0 {
+	yes, why := int64(0), "nothing of the home is there"
+	if i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home }); i >= 0 {
+		home := rows[i]
+		switch {
+		case home.Activation != "" && home.Generation >= asked.Generation:
+			if slices.Contains(there, routed) && !slices.Contains(there, refused) {
+				return nil
+			}
+			err := e.Homes.Keys(e.ctx, home.ID)
+			if errors.Is(err, homes.ErrAwake) {
+				return nil // It is asked again.
+			}
+			if yes = home.Generation; err != nil {
+				yes, why = 0, "nothing that opens the home is there: "+letters.Printed(err.Error())
+			}
+		case home.State == store.Moving || home.State == store.Standby:
+			return nil
+		case home.Activation != "":
+			why = fmt.Sprintf("what is there of the home is of opening %d", home.Generation)
+		default:
+			why = "nothing that opens the home is there"
+		}
+	} else {
 		claim, _, err := e.Group.Claim(e.ctx, row.Home)
 		if err != nil {
 			return err
 		}
-		signed, err := e.Book.Signed(e.ctx, row.Home)
-		if err != nil {
-			return err
+		if claim == nil || claim.Retired {
+			// It came here, and its operator had it removed since.
+			moves, err := e.Rows.Transfers()
+			if err != nil {
+				return err
+			}
+			for _, one := range moves {
+				if one.Home == row.Home && one.To == e.self && one.Claimed >= asked.Generation {
+					yes = one.Claimed
+				}
+			}
+		} else if claim.Owner != e.self {
+			return nil
 		}
-		if claim == nil || claim.Owner != e.self {
-			has = signed.Opening
-		}
-	} else if home := rows[i]; home.Activation != "" {
-		has = max(home.Generation, 1)
-	} else if home.State == store.Moving || home.State == store.Standby {
-		return nil
-	} else {
-		why = "nothing that opens the home is there"
 	}
-	if has > 0 {
+	if yes > 0 {
 		if slices.Contains(there, refused) {
 			return e.box.Delete(e.ctx, row.ID, refused)
 		}
 		if slices.Contains(there, routed) {
 			return nil
 		}
-		return e.says(e.ctx, row, routed, said{Generation: has})
+		return e.says(e.ctx, row, routed, said{Generation: yes})
 	}
 	if slices.Contains(there, refused) {
 		return nil

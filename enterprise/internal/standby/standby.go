@@ -166,7 +166,7 @@ type under struct {
 	shut   string
 	now    store.Custody
 	covers int64
-	watch  watch
+	watch  replica.Watch
 
 	// These are whoever's who is at it: what the other node was told by this process,
 	// of each kind, and the key that this node waits by.
@@ -206,7 +206,7 @@ func still(config Config) *Standbys {
 		e.Looks = looksEach
 	}
 	if e.Silent == 0 {
-		e.Silent = SilentFor
+		e.Silent = replica.SilentFor
 	}
 	if e.Now == nil {
 		e.Now = time.Now
@@ -748,7 +748,7 @@ func (e *Standbys) looksAt(ctx context.Context, t *under, home string) (*replica
 	answered := e.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t.watch.sees(version, began, answered)
+	t.watch.Sees(version, began, answered)
 	return claim, version, nil
 }
 
@@ -1007,7 +1007,7 @@ func (e *Standbys) needs(ctx context.Context, t *under, row store.Stand) (_ stor
 		return no(errors.New("no whole copy of the home is in the object storage yet, and no other node can have it"))
 	}
 	e.mu.Lock()
-	stood := t.watch.stood()
+	stood := t.watch.Stood()
 	e.mu.Unlock()
 	if left := e.Silent - stood; left > 0 {
 		return no(fmt.Errorf("the node %s may be at work on the home still: its claim has stood unchanged for %s since this node began to watch, and has to for %s. Ask again in %s", row.Primary, stood.Truncate(time.Second), e.Silent, (left + time.Second - 1).Truncate(time.Second)))

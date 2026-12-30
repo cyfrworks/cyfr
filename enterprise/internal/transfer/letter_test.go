@@ -136,23 +136,21 @@ func TestABodyIsOfItsKind(t *testing.T) {
 	right := map[string]said{
 		prepare: {Bytes: 5}, bundle: {KID: "kid", Bundle: []byte("sealed"), Generation: 7, AuthorityRev: &some}, handedOff: {KID: "kid", Generation: 7, AuthorityRev: &some}, abandon: {},
 		refused: {Why: "no room"}, importKey: {Key: key}, claimed: {Generation: 8}, routed: {Generation: 8},
-		confirm: {}, missing: {},
+		confirm: {Generation: 8}, missing: {},
 	}
 	if len(right) != len(kinds) {
 		t.Fatalf("there are %d kinds", len(kinds))
 	}
-	same := [][2]string{{claimed, routed}}
+	same := []string{claimed, routed, confirm}
 	for kind, body := range right {
 		body.Home, body.Host = home, host
 		if kind == missing {
 			body.Host = "" // Whoever says that does not know it.
 		}
 		for _, other := range kinds {
-			alike := other == kind || kind == same[0][0] && other == same[0][1] || kind == same[0][1] && other == same[0][0]
-			// Two have nothing but the home. And one that has nothing on the disk yet is asked a
-			// place for all the same.
-			bare := []string{abandon, confirm}
-			alike = alike || slices.Contains(bare, kind) && (slices.Contains(bare, other) || other == prepare)
+			alike := other == kind || slices.Contains(same, kind) && slices.Contains(same, other)
+			// A home that has nothing on the disk yet is asked a place for all the same.
+			alike = alike || kind == abandon && other == prepare
 			if body.Has(other) != alike {
 				t.Errorf("the body of %q is one of %q: %v", kind, other, !alike)
 			}

@@ -443,7 +443,7 @@ func (e *Standbys) List() ([]Listed, error) {
 	for i, one := range all {
 		// By the state that was read, which may be another by now.
 		if t := e.under[one.ID]; t != nil {
-			all[i].Stood, all[i].Why = t.watch.stood(), cmp.Or(t.why, t.shut)
+			all[i].Stood, all[i].Why = t.watch.Stood(), cmp.Or(t.why, t.shut)
 		} else if one.State.Finished() {
 			all[i].Why = e.lately[one.ID]
 		}

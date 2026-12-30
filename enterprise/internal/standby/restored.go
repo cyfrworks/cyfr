@@ -114,15 +114,17 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 		}
 	case restored.Offered:
 		return ours(putBack + "this node took the home over, and handed it on to the node " + is.Node)
-	case restored.Theirs:
-		if err := e.Rows.Follows(row.Home, e.self, is.Node, is.Opening, true); err != nil {
-			return err
+	case restored.Theirs, restored.Elsewhere:
+		// What is here may be the last that opens the home: neither the claim nor what this node
+		// signed says that anybody else has it. So it is its operator's to take away.
+		if !word {
+			return fmt.Errorf("hostd.db was put back, and this node stands by for the home no more: %s. What it has of it stays until `cyfr-hostd standby clear %s` takes it away", is.Why, row.Home)
 		}
-		if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
-			return err
+		if is.What == restored.Theirs {
+			if err := e.Rows.Follows(row.Home, e.self, is.Node, is.Opening, true); err != nil {
+				return err
+			}
 		}
-		row.State, row.Pinned = store.StandbyTaken, ""
-		return e.ends(t, row, putBack+"this node took the home over, and handed it on to the node "+is.Node)
 	case restored.Unclear:
 		if !word {
 			more := ""

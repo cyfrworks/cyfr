@@ -281,12 +281,20 @@ func (h *home) run() (why string, err error) {
 		h.stir(func() { h.due = &due })
 	}
 	h.stir(func() {})
+	var lost <-chan error
+	if h.claim != nil {
+		open := make(chan struct{})
+		defer close(open)
+		lost = h.claim.renews(h.told.Folder, open)
+	}
 
 	why = "drained"
 	select {
 	case <-stop:
 	case <-gone:
 		why = "supervisor_gone"
+	case err := <-lost:
+		return "claim_lost", err
 	case err := <-served:
 		return "corrupt", err
 	}

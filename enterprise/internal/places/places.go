@@ -339,6 +339,44 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 	})
 }
 
+// Regains has the list be this node's word again, of a home that it has in the place of a node
+// that is gone, or has nothing of the home: by what that one said last, if it is trusted here, and
+// by what is written down here. What this node signed over is over with that.
+func (b *Book) Regains(ctx context.Context, home string) error {
+	b.forgets(home)
+	return b.turns(ctx, home, true, func(p *page, claim *replica.Claim) (*page, error) {
+		if claim == nil || claim.Retired || claim.Owner != b.self() {
+			return nil, replica.ErrElsewhere
+		}
+		if p == nil {
+			p = &page{Home: home}
+		}
+		by := p.signer()
+		is, err := b.lists(p, by)
+		switch {
+		case p.Listed == nil || errors.Is(err, ErrNoPage):
+			is = listed{}
+		case errors.Is(err, store.ErrUntrusted):
+			b.Log.Warn("a home is this node's again, and the node that had it is not trusted: where it had the home keep something is not known here", "home", home, "node", by)
+			is = listed{}
+		case err != nil:
+			return nil, err
+		}
+		if by != b.self() {
+			is.Came = came{by, is.Opening}
+		}
+		if err := b.Rows.Inherit(home, b.self(), is.Nodes); err != nil {
+			return nil, fmt.Errorf("where the home keeps something is not written down here: %w", err)
+		}
+		b.drops(p)
+		nodes, err := b.kept(home, is.Nodes...)
+		if err != nil {
+			return nil, err
+		}
+		return p, b.signs(p, listed{Nodes: nodes, Came: is.Came})
+	})
+}
+
 // Passes signs a home over that this node had, after that opening, to the node that it went
 // to by its claim: by an offer, or as that one took it over. It is there once this is nil,
 // whichever of the two writes first, whoever has the home by then, and whatever is there

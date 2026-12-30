@@ -435,6 +435,20 @@ func (h *hosting) Identity() (operator.Identity, error) {
 // Trusts has the other nodes be trusted again that are held for a restore.
 func (h *hosting) Trusts() ([]string, error) { return h.rows.Trusts() }
 
+// Unbar has the node be asked, too, that has a home by its claim which is here and is not declared
+// for that. While a restore is under way nobody is: each is asked for once that is over.
+func (h *hosting) Unbar(ctx context.Context, ids ...string) (is homes.Unbarred, err error) {
+	if is, err = h.Node.Unbar(ctx, ids...); h.transfers == nil {
+		return is, err
+	}
+	for _, one := range is.Elsewhere {
+		if failed := h.transfers.Ask(one.Home); failed != nil {
+			err = errors.Join(err, fmt.Errorf("%s: the node that has the home by its claim is not asked for it: %w", one.Home, failed))
+		}
+	}
+	return is, err
+}
+
 func (h *hosting) Nodes() ([]place.Listed, error) {
 	if h.pool != nil {
 		return h.pool.List()

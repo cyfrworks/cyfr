@@ -463,8 +463,8 @@ func (s *side) stands(bucket *replicatest.Bucket, home string, d time.Duration) 
 		s.Standbys.mu.Lock()
 		defer s.Standbys.mu.Unlock()
 		for _, t := range s.under {
-			if t.Home == home && t.watch.until.After(t.watch.since) {
-				version = t.watch.version
+			if t.Home == home && t.watch.Stood() > 0 {
+				version = t.watch.Version()
 			}
 		}
 		return version
