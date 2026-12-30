@@ -119,7 +119,7 @@ func addStand(tx *sql.Tx, b Stand) error {
 // A home that this node takes over by it is known to the Locus by no other's word from then
 // on (gives).
 func (s *Store) MoveStand(b Stand) error {
-	return s.gives(b.Home, b.Node, func(tx *sql.Tx) error { return moveStand(tx, b) })
+	return s.gives(b.Home, func(tx *sql.Tx) error { return moveStand(tx, b) })
 }
 
 func moveStand(tx *sql.Tx, b Stand) error {

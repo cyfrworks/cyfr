@@ -156,7 +156,7 @@ func (s *Store) comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]
 // the step is written, and where it does not go nothing is. So whoever opens the home finds
 // nothing of the other's, and that one may take what it withdraws for ended, whether or not
 // the home comes to open here.
-func (s *Store) gives(home, node string, step func(*sql.Tx) error) error {
+func (s *Store) gives(home string, step func(*sql.Tx) error) error {
 	return s.write(func(tx *sql.Tx) error {
 		_, has, err := whose(tx, home)
 		if err != nil {
@@ -172,7 +172,7 @@ func (s *Store) gives(home, node string, step func(*sql.Tx) error) error {
 		if err := s.unknown(home); err != nil {
 			return err
 		}
-		_, err = tx.Exec("UPDATE credentials SET live = 0 WHERE home_id = ? AND node_id = ?", home, node)
+		_, err = tx.Exec("UPDATE credentials SET live = 0 WHERE home_id = ? AND by_node = ?", home, has)
 		return err
 	})
 }

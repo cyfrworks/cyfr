@@ -105,7 +105,7 @@ func addTransfer(tx *sql.Tx, t Transfer) error {
 // A home that is handed to this node by it is known to the Locus by no other's word from
 // then on (gives).
 func (s *Store) MoveTransfer(t Transfer) error {
-	return s.gives(t.Home, t.To, func(tx *sql.Tx) error { return moveTransfer(tx, t) })
+	return s.gives(t.Home, func(tx *sql.Tx) error { return moveTransfer(tx, t) })
 }
 
 func moveTransfer(tx *sql.Tx, t Transfer) error {

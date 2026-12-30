@@ -399,7 +399,7 @@ func TestAHomeIsAnothersUntilItIsHandedToThisNode(t *testing.T) {
 			t.Errorf("%s: a third's word is heeded", what)
 		}
 		if one.theirs {
-			if err := errors.Join(s.Ended(other, "here"), s.Rebind(other, "here", node("two").ID)); !errors.As(err, new(*Elses)) {
+			if err := errors.Join(s.Ended(other, "here"), s.Rebind(other, "here", node("two").ID)); !errors.As(err, new(*Awaited)) {
 				t.Errorf("%s: it is a third's by its operator's word: %v", what, err)
 			}
 		}
