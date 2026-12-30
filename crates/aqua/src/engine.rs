@@ -831,8 +831,9 @@ impl Engine {
             }
             let (of, session) = (open.clone(), began.session.clone());
             let (named, fresh) = (posts.clone(), mind.fresh);
+            let given = mind.brain.drew_on();
             let noted = self.write(turn, move |_, _, turns| {
-                turns.note_session(&of, &session, named, fresh)
+                turns.note_session(&of, &session, named, fresh, &given)
             });
             let noted = match noted.await {
                 Err(why) if why == SESSION_LOST => return failed(why).await,

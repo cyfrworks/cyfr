@@ -249,7 +249,7 @@ impl Opus {
             for event in said {
                 rows::tell(&live.rows, of.run, &rows::Told::Said(event))?;
             }
-            let most = live.runnable(&of)?.limits.max_response_size;
+            let most = live.run.most_output.ok_or(rows::CORRUPT)?;
             let (ended, answer) = match &end {
                 End::Completed { .. } if unmasked => {
                     (RunEnd::Failed(UNMASKED), CloseAnswer::Unmasked)

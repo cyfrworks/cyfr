@@ -326,6 +326,7 @@ async fn whoever_ordered_a_build_is_told_that_it_ended() {
                 person: me(),
             },
             built: true,
+            drew_on: prima::ScopeSet::new(),
         };
         let source = "build-1".to_owned();
         owes(&home, compendium::BUILD_ENDED, source, json!(built)).await;

@@ -593,6 +593,7 @@ impl Opus {
             facts: Vec::new(),
             written: vec![stored.path.clone()],
             stands,
+            moved: None,
         };
         Ok((path, guarded))
     }

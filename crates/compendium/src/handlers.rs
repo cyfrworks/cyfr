@@ -13,7 +13,7 @@ use prima::{Class, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
 
 use crate::activation::Follows;
-use crate::asking::Acted;
+use crate::asking::{Acted, has_read};
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::bundle;
 use crate::entries;
@@ -224,6 +224,7 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
+    let changes = rows::last(rows, &name, activated.as_ref())?.changes;
     // Without a version, the page is of the source.
     let after = after.filter(|_| asked.version().is_some());
     let describe = |held: Held| {
@@ -249,8 +250,8 @@ fn described(
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
-        changes: match rows::last(rows, &name, activated.as_ref())?.changes {
-            Some(changes) => Some(document(&changes)?),
+        changes: match &changes {
+            Some(changes) => Some(document(&changes.text)?),
             None => None,
         },
         follows: active.map(|it| it.follows.into()),
@@ -290,11 +291,14 @@ async fn inspect(
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
             let row = row.filter(|row| row.view.entry.unversioned() == asked.unversioned());
-            return Ok(Read::Log(build, row.ok_or(NO_BUILD)?.log));
+            let row = row.ok_or(NO_BUILD)?;
+            has_read(&call, &row.drew_on);
+            return Ok(Read::Log(build, row.log));
         }
         if let Some(path) = &call.args().file {
             if let Some(version) = asked.version() {
                 let held = of.held(&rows, asked)?;
+                has_read(&call, &held.drew_on);
                 let goes_on = from.is_some_and(|from| from > 0);
                 let files = files_of(&held, digest, goes_on)?;
                 if !files.iter().any(|it| it.path == *path) {
@@ -304,14 +308,17 @@ async fn inspect(
                 return Ok(Read::Held(version.to_owned(), path.clone(), archive));
             }
             let tree = sources::needed(&rows, asked)?;
+            has_read(&call, &tree.drew_on);
             return Ok(Read::File(path.clone(), tree));
         }
         if call.args().functions == Some(true) {
             let held = of.held(&rows, asked)?;
+            has_read(&call, &held.drew_on);
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
+        has_read(&call, &entries::drew_on(&rows, asked)?);
         let (answer, source) = described(&of, &rows, asked, page)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
@@ -403,7 +410,10 @@ impl EntryHandlers for Compendium {
                 entry::Kind::Scroll => EntryKind::Scroll,
             });
             let found = entries::search(&rows, args.text.as_deref(), kind, args.after.as_ref());
-            let (found, more) = found?;
+            let (found, next) = found?;
+            // That there is more says that the next one matches too.
+            let told = found.iter().chain(&next);
+            told.for_each(|it| has_read(&call, &it.drew_on));
             let found = found.into_iter().map(|it| {
                 let (active, follows) = it.active.unzip();
                 entry::Found {
@@ -416,7 +426,7 @@ impl EntryHandlers for Compendium {
             });
             Ok(EntrySearchAnswer::Entries {
                 entries: found.collect(),
-                more,
+                more: next.is_some(),
             })
         }))
     }
@@ -553,7 +563,9 @@ impl BuildHandlers for Compendium {
             let (named, core) = (entry.clone(), self.core.clone());
             let tree = core.store().read(move |tx| {
                 let rows = tx.athanor(&call.enter(tx)?);
-                sources::needed(&rows, &named)
+                let tree = sources::needed(&rows, &named)?;
+                has_read(&call, &tree.drew_on);
+                Ok::<_, Refusal>(tree)
             });
             let tree = tree.await?;
             match self.builds().validate(&entry, &tree.files).await {

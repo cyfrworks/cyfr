@@ -15,7 +15,8 @@ type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
-const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const kindOf = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "list" : typeof value);
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
 /** What a version that is another by now is refused with. */
@@ -124,7 +125,12 @@ export function entry(ground: Ground, named: string): View {
       parts.push(reader);
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
-    if (changes) parts.push(part("Changed defaults", facts(changes)));
+    if (changes) {
+      // What another version has and this one has not, or as another kind of value, does nothing here.
+      const own = (described?.manifest.defaults ?? {}) as Record<string, unknown>;
+      const idle = Object.keys(changes).filter((name) => !Object.hasOwn(own, name) || kindOf(own[name]) !== kindOf(changes[name]));
+      parts.push(part("Changed defaults", facts(changes), described !== undefined && idle.length > 0 && el("p", { class: "quiet" }, `Not used by version ${described.version}: ${idle.join(", ")}.`)));
+    }
     // A scroll has no defaults, and nothing runs one.
     if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults"));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF));

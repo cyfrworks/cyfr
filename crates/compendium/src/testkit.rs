@@ -8,17 +8,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use arca::{AthanorRead, Lane};
+use arca::{AthanorRead, Lane, RowQuota};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal};
+use prima::{AthanorId, EntryRef, Refusal, Revision, ScopeId, ScopeSet};
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, Sanctum};
 
+use crate::activation::Active;
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
-use crate::rows::Held;
+use crate::rows::{self, Activated, Changes, Held};
 use crate::scroll::{self, SCROLL_BOUNDS};
 use crate::seed::FETCHED;
 use crate::version::{Content, Provenance, Version, page_files};
@@ -131,6 +132,7 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             functions: None,
             scroll,
             provenance: Provenance::Seed {},
+            drew_on: ScopeSet::new(),
         },
         bytes: Arc::new(bytes),
     }
@@ -264,6 +266,63 @@ pub async fn uses(
     });
     removed.await?;
     fill(compendium, athanor, shipped).await.map(drop)
+}
+
+/// Removes the entry of `made`, as its person does, and has `made` run by its
+/// name, as one does that was built again from what `drew_on` names.
+pub async fn made_anew(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    made: Shipped,
+    drew_on: ScopeSet,
+) -> Result<(), Refusal> {
+    let bytes = made.0.artifact.clone();
+    let scope = ScopeId::Athanor(athanor);
+    let put = compendium.core.stage(scope, athanor, bytes).await?;
+    let made = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let (rows, version) = (tx.athanor(&grant), &made.0.manifest);
+        entries::removes(tx, &rows, &version.entry.unversioned())?;
+        rows::store(&rows, &made.0, put, &Provenance::Seed {}, &drew_on)?;
+        let number = version.entry.version().unwrap_or_default();
+        let next = Activated {
+            active: Active::shipped(number, Revision(0)),
+            changes: None,
+        };
+        rows::activate(&rows, version, None, &next)
+    });
+    made.await
+}
+
+/// Has `changes` stand of the defaults of `entry`, which runs, as a turn that
+/// had read `sources` writes them.
+pub async fn changed(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    entry: &EntryRef,
+    changes: &str,
+    sources: ScopeSet,
+) -> Result<(), Refusal> {
+    let (entry, text) = (entry.unversioned(), changes.to_owned());
+    let allowance = compendium.core.blobs.allowance(athanor).await?;
+    let changed = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        let rows = tx.athanor(&grant);
+        let before = rows::activated(&rows, &entry)?
+            .ok_or(rows::NOT_FOUND)?
+            .changes;
+        let active = rows::find(&rows, &entry)?.ok_or(rows::NOT_FOUND)?.manifest;
+        let versions = rows::manifests(&rows, &entry)?;
+        let changes = Changes::of(text, sources, &active, &versions)?;
+        rows::change(
+            &rows,
+            &entry,
+            before.as_ref(),
+            Some(&changes),
+            RowQuota::Within(&allowance),
+        )
+    });
+    changed.await
 }
 
 /// Builds that end at once: each source tree has the output or the refusal a

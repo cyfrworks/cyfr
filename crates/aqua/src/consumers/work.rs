@@ -43,7 +43,11 @@ impl Consumer for Work {
             turns.run_ended(run)?.into_iter().collect()
         } else {
             let BuildEnded {
-                entry, by, built, ..
+                entry,
+                by,
+                built,
+                drew_on,
+                ..
             } = record.read()?;
             let Actor::Turn { id, person } = by else {
                 return Ok(Reaction::Done);
@@ -64,13 +68,17 @@ impl Consumer for Work {
             };
             let thread = ThreadRef::Own(ordered.thread);
             let key = format!("home:build:{}", record.source_id());
-            // Whoever answers it has read what the turn that ordered it did.
+            // Whoever answers it has read what the turn that ordered it did, and
+            // what the build was made from: that turn may have ended before it
+            // was told.
+            let mut read = ordered.state.read_scopes.clone();
+            read.absorb(&drew_on);
             let by = By::Home {
                 person,
                 via: ordered.via,
                 surface,
                 key: &key,
-                read: &ordered.state.read_scopes,
+                read: &read,
                 asked: Some(ordered.record),
             };
             let came = if built {

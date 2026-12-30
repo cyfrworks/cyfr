@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use arca::{BlobRef, Record, Row, ScopedRead, StoreError};
 use prima::digest::Digest;
 use prima::json::{self, Value};
-use prima::{Class, EntryRef, Reason, Refusal};
+use prima::{Class, EntryRef, Reason, Refusal, ScopeSet};
 use saphyr_parser::{Event, Parser, Tag};
 use serde::{Deserialize, Serialize};
 
@@ -172,6 +172,8 @@ pub struct ActiveScroll {
     /// Its files as one, which `unpack` reads.
     pub archive: BlobRef,
     pub files: Vec<ScrollFile>,
+    /// What it was written from: so has whoever is given it.
+    pub drew_on: ScopeSet,
 }
 
 impl ActiveScroll {
@@ -190,6 +192,7 @@ struct Active {
     entry: EntryRef,
     archive: (Digest, u64),
     files: Vec<ScrollFile>,
+    drew_on: ScopeSet,
 }
 
 impl Record for Active {
@@ -199,6 +202,7 @@ impl Record for Active {
             entry: EntryRef::parse(&entry).map_err(|_| CORRUPT)?,
             archive: (row.digest("artifact_digest")?, row.count("artifact_bytes")?),
             files: read(row.text("scroll_files")?)?,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -215,6 +219,7 @@ pub(crate) fn active(rows: &impl ScopedRead) -> Result<Vec<ActiveScroll>, Refusa
         },
         entry: it.entry,
         files: it.files,
+        drew_on: it.drew_on,
     };
     Ok(found.into_iter().map(scroll).collect())
 }

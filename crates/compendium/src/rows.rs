@@ -4,12 +4,14 @@
 //! The entries an athanor holds, their versions and which one runs, as its
 //! rows say.
 
+use std::collections::BTreeSet;
+
 use arca::{
-    BlobRef, Charge, HolderId, HomeTx, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError,
-    Value,
+    AthanorTx, BlobRef, Charge, HolderId, HomeTx, Record, Row, RowQuota, ScopedRead, ScopedTx,
+    StagedBlob, StoreError, Value,
 };
 use prima::digest::Digest;
-use prima::{Class, EntryRef, Reason, Refusal, Revision};
+use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
 
 use crate::activation::{Active, Follows};
 use crate::events::{
@@ -18,9 +20,10 @@ use crate::events::{
 use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
-    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED, ADD_VERSION,
-    CompendiumTables, DIGESTS, DROP_ACTIVATION, ENTRIES, ENTRY, SEEDED, SET_ACTIVATION, SET_ASIDE,
-    SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
+    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED,
+    ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES, ENTRIES, ENTRY,
+    MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY,
+    VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version, wit_text};
 
@@ -52,6 +55,8 @@ pub(crate) trait Columns {
     fn digest(&self, name: &str) -> Result<Digest, StoreError>;
     fn maybe(&self, name: &str) -> Result<Option<String>, StoreError>;
     fn entry(&self, name: &str) -> Result<EntryRef, StoreError>;
+    /// What was made from: `source_scopes`, as every table here calls it.
+    fn drew_on(&self) -> Result<ScopeSet, StoreError>;
 }
 
 impl Columns for Row<'_> {
@@ -74,6 +79,15 @@ impl Columns for Row<'_> {
     fn entry(&self, name: &str) -> Result<EntryRef, StoreError> {
         EntryRef::parse(self.text(name)?).map_err(|_| CORRUPT)
     }
+
+    fn drew_on(&self) -> Result<ScopeSet, StoreError> {
+        serde_json::from_str(self.text("source_scopes")?).map_err(|_| CORRUPT)
+    }
+}
+
+/// `drew_on` as a row keeps it.
+pub(crate) fn source_scopes(drew_on: &ScopeSet) -> Result<String, Refusal> {
+    Ok(serde_json::to_string(drew_on).map_err(|_| CORRUPT)?)
 }
 
 /// How many of something there are.
@@ -95,6 +109,9 @@ pub(crate) struct Held {
     pub(crate) functions: Option<String>,
     pub(crate) scroll: Option<Vec<ScrollFile>>,
     pub(crate) provenance: Provenance,
+    /// What it was made from beside what its athanor has: every scope that a
+    /// turn which wrote it had read.
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Held {
@@ -126,11 +143,8 @@ fn provenance(row: &Row<'_>) -> Result<Provenance, StoreError> {
 
 impl Record for Held {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let entry = versioned(row.text("entry")?, row.text("version")?)?;
-        // What was stored was read whole once, and reads so again.
-        let manifest = Manifest::read(&entry, row.text("manifest")?.as_bytes());
         Ok(Self {
-            manifest: manifest.map_err(|_| CORRUPT)?,
+            manifest: Record::read(row)?,
             artifact: row.digest("artifact_digest")?,
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
@@ -140,8 +154,26 @@ impl Record for Held {
                 None => None,
             },
             provenance: provenance(row)?,
+            drew_on: row.drew_on()?,
         })
     }
+}
+
+impl Record for Manifest {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let entry = versioned(row.text("entry")?, row.text("version")?)?;
+        // What was stored was read whole once, and reads so again.
+        Self::read(&entry, row.text("manifest")?.as_bytes()).map_err(|_| CORRUPT)
+    }
+}
+
+/// What every version of `entry` says of itself.
+pub(crate) fn manifests(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<Vec<Manifest>, Refusal> {
+    let name = entry.unversioned().to_string();
+    Ok(rows.many(MANIFESTS, [("entry", Value::Text(&name))])?)
 }
 
 /// The version `entry` names in `rows`: the one named, or the active one.
@@ -160,6 +192,8 @@ pub(crate) struct Listed {
     pub(crate) manifest: Digest,
     pub(crate) origin: Origin,
     pub(crate) stored_at: u64,
+    /// As the version it is of (`Held`).
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Record for Listed {
@@ -169,6 +203,7 @@ impl Record for Listed {
             manifest: row.digest("manifest_digest")?,
             origin: provenance(row)?.origin(),
             stored_at: row.count("stored_at")?,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -187,6 +222,8 @@ pub(crate) struct Found {
     pub(crate) origin: Origin,
     pub(crate) description: String,
     pub(crate) active: Option<(String, Follows)>,
+    /// As the version that says what it is (`Held`).
+    pub(crate) drew_on: ScopeSet,
 }
 
 impl Record for Found {
@@ -205,6 +242,7 @@ impl Record for Found {
             origin: Origin::of(row.text("origin")?).ok_or(CORRUPT)?,
             description: manifest.map_err(|_| CORRUPT)?.description,
             active,
+            drew_on: row.drew_on()?,
         })
     }
 }
@@ -349,13 +387,14 @@ pub(crate) fn holder(entry: &EntryRef) -> HolderId {
     HolderId(format!("version:{entry}"))
 }
 
-/// Stores `version`, whose artifact is `staged`, unless it is stored
-/// already.
+/// Stores `version`, whose artifact is `staged` and which was made from what
+/// `drew_on` names, unless it is stored already.
 pub(crate) fn store(
     rows: &impl ScopedTx,
     version: &Version,
     (staged, charge): (StagedBlob, Charge),
     provenance: &Provenance,
+    drew_on: &ScopeSet,
 ) -> Result<(), Refusal> {
     if holds(rows, version)? {
         return Ok(());
@@ -390,6 +429,7 @@ pub(crate) fn store(
     );
     let wit_digest = version.wit_digest.map(|it| it.to_string());
     let scroll = version.scroll.as_deref().map(scroll::text).transpose()?;
+    let sources = source_scopes(drew_on)?;
     rows.run(
         ADD_VERSION,
         [
@@ -408,6 +448,7 @@ pub(crate) fn store(
             ("functions", text_or_null(functions.as_deref())),
             ("scroll_files", text_or_null(scroll.as_deref())),
             ("provenance", Value::Text(&from)),
+            ("source_scopes", Value::Text(&sources)),
             ("stored_at", Value::Integer(number(rows.now().0)?)),
         ],
     )?;
@@ -422,14 +463,80 @@ pub(crate) fn text_or_null(text: Option<&str>) -> Value<'_> {
 
 /// The version of an entry that runs, with what its person changed of its
 /// defaults.
+#[derive(Clone)]
 pub(crate) struct Activated {
     pub(crate) active: Active,
-    pub(crate) changes: Option<String>,
+    pub(crate) changes: Option<Changes>,
+}
+
+/// What was changed of an entry's defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Changes {
+    /// As RFC 8785 writes it.
+    pub(crate) text: String,
+    /// What it was written from: every scope that a turn which wrote it had
+    /// read, and none for what its person wrote.
+    pub(crate) sources: ScopeSet,
+    /// Those that are addresses of the version that runs, or that ran last
+    /// where none does.
+    pub(crate) used: BTreeSet<String>,
+    /// Those that are addresses of any version that could run as they were
+    /// changed: all that their person was told of.
+    pub(crate) told: BTreeSet<String>,
+}
+
+impl Changes {
+    /// `text` made of the defaults, written from `sources`, where `active` is
+    /// to run and its entry has `versions`.
+    pub(crate) fn of(
+        text: String,
+        sources: ScopeSet,
+        active: &Manifest,
+        versions: &[Manifest],
+    ) -> Result<Self, Refusal> {
+        let mut changes = Self {
+            used: active.addressed(&text)?,
+            told: BTreeSet::new(),
+            sources,
+            text,
+        };
+        // One that is not run so sends nowhere, and nobody is told where it
+        // would.
+        let mut told = BTreeSet::new();
+        for version in versions {
+            changes.told = version.addressed(&changes.text)?;
+            if version.reaches(Some(&changes))?.is_some() {
+                told.append(&mut changes.told);
+            }
+        }
+        changes.told = told;
+        Ok(changes)
+    }
+
+    /// Whether it changes the same, whatever each was written from.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        (&self.text, &self.used, &self.told) == (&other.text, &other.used, &other.told)
+    }
+
+    fn read(row: &Row<'_>) -> Result<Option<Self>, StoreError> {
+        let Some(text) = row.maybe("changes")? else {
+            return Ok(None);
+        };
+        let names = |column: &str| -> Result<BTreeSet<String>, StoreError> {
+            serde_json::from_str(row.text(column)?).map_err(|_| CORRUPT)
+        };
+        Ok(Some(Self {
+            text,
+            sources: row.drew_on()?,
+            used: names("used_addresses")?,
+            told: names("told_addresses")?,
+        }))
+    }
 }
 
 impl Record for Activated {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let changes = row.maybe("changes")?;
+        let changes = Changes::read(row)?;
         Ok(Self {
             active: Active {
                 version: row.text("version")?.to_owned(),
@@ -455,14 +562,14 @@ pub(crate) fn activated(
 /// defaults.
 pub(crate) struct Last {
     pub(crate) revision: Revision,
-    pub(crate) changes: Option<String>,
+    pub(crate) changes: Option<Changes>,
 }
 
 impl Record for Last {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             revision: Revision(row.count("activation_revision")?),
-            changes: row.maybe("changes")?,
+            changes: Changes::read(row)?,
         })
     }
 }
@@ -503,16 +610,56 @@ pub(crate) fn deactivate(
         entry: entry.unversioned(),
         manifest: ran.ok_or(CORRUPT)?.manifest,
     };
-    let changes = ("changes", text_or_null(before.changes.as_deref()));
     let revision = before.active.revision;
     let stood = ("activation_revision", Value::Integer(number(revision.0)?));
-    rows.run(SETS_ASIDE, [at, changes, stood])?;
+    rows.run(SETS_ASIDE, [at, stood])?;
     rows.run(DROP_ACTIVATION, [at])?;
     owe(rows, ENTRY_DEACTIVATED, &name, revision, &deactivated)
 }
 
+/// Has what was changed of the defaults of `entry` be `next`, where it is
+/// `stood` until now, whichever version runs. Its person is charged for it.
+pub(crate) fn change(
+    rows: &AthanorTx<'_, '_>,
+    entry: &EntryRef,
+    stood: Option<&Changes>,
+    next: Option<&Changes>,
+    quota: RowQuota<'_>,
+) -> Result<(), Refusal> {
+    let name = entry.unversioned().to_string();
+    let at = ("entry", Value::Text(&name));
+    let Some(next) = next else {
+        rows.run(DROP_CHANGES, [at])?;
+        return Ok(());
+    };
+    if stood != Some(next) {
+        let sources = source_scopes(&next.sources)?;
+        let used = serde_json::to_string(&next.used).map_err(|_| CORRUPT)?;
+        let told = serde_json::to_string(&next.told).map_err(|_| CORRUPT)?;
+        let row = [
+            at,
+            ("changes", Value::Text(&next.text)),
+            ("source_scopes", Value::Text(&sources)),
+            ("used_addresses", Value::Text(&used)),
+            ("told_addresses", Value::Text(&told)),
+            (
+                "stored_bytes",
+                Value::Integer(number(next.text.len() as u64)?),
+            ),
+        ];
+        let change = if stood.is_some() {
+            SET_CHANGES
+        } else {
+            ADD_CHANGES
+        };
+        rows.run_charged(change, row, quota)?;
+    }
+    Ok(())
+}
+
 /// Has `version`, which `rows` hold, run as `next` says, in place of
-/// `before`. Whoever answered for another version is owed word of it.
+/// `before`. Whoever answered for another version is owed word of it. What was
+/// changed of the defaults stays as it is (`change`).
 pub(crate) fn activate(
     rows: &impl ScopedTx,
     version: &Manifest,
@@ -524,7 +671,6 @@ pub(crate) fn activate(
         ("entry", Value::Text(&name)),
         ("version", Value::Text(&next.active.version)),
         ("follows", Value::Text(next.active.follows.word())),
-        ("changes", text_or_null(next.changes.as_deref())),
         ("revision", Value::Integer(number(next.active.revision.0)?)),
     ];
     let change = if before.is_some() {

@@ -582,6 +582,7 @@ pub(crate) fn about(
             on,
             entry,
             registry: None,
+            elsewhere: false,
         },
         facts,
     })

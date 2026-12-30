@@ -238,6 +238,30 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   assert.throws(() => made.button("People"));
 });
 
+test("a run says what its person had changed of the reagent's defaults as it began", async () => {
+  const ran = { entry: "r:local.asks:1.0.0", function: "api#go", state: "completed", origin: "interactive", started_at: 1, ended_at: 2 };
+  const { ground: on } = await ground({
+    "run.get": ({ run }: Json) => ({ run: { run: { run, ...ran }, uncertain: [], ...(run === "exec_changed" ? { changes: { base_url: "https://gw.example" } } : {}) } }),
+  });
+  const said = async (named: string) => {
+    const parts = (await shown(run(on, named))).classed("part");
+    return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent;
+  };
+  assert.match((await said("exec_changed")) ?? "", /https:\/\/gw\.example/);
+  assert.equal(await said("exec_plain"), undefined);
+});
+
+test("an entry says which of the changed defaults its version does not use", async () => {
+  const of = (changes: Json) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes, described: { version: "1.0.0", digest: "sha256:0", manifest: { defaults: { at: "https://a.example", days: 3 } } }, versions: [] } });
+  const said = async (changes: Json) => {
+    const { ground: on } = await ground({ "entry.inspect": of(changes) });
+    const parts = (await shown(entry(on, "r:local.asks"))).classed("part");
+    return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent ?? "";
+  };
+  assert.match(await said({ at: "https://gw.example", weeks: 1, days: "3" }), /Not used by version 1\.0\.0: weeks, days\./);
+  assert.doesNotMatch(await said({ at: "https://gw.example" }), /Not used/);
+});
+
 test("whoever is let in may be made an administrator or removed, and what someone left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
   const known = [["live", true], ["archived", false], ["purging", false], ["erased", false], ["erased", true]] as const;

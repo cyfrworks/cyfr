@@ -27,10 +27,10 @@ use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
 use super::{Address, LOCAL, Place};
 use crate::Core;
-use crate::asking::{Acted, about, goes_out};
+use crate::asking::{Acted, about, goes_out, has_read};
 use crate::bundle;
 use crate::component::{self, MAX_FUNCTIONS_BYTES, MAX_REAGENT_BYTES, WIT_BOUNDS};
-use crate::entries::{NO_VERSION, publishable, tincture_files};
+use crate::entries::{NO_VERSION, drew_on, publishable, tincture_files};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
 use crate::ops::{EntryPublish, EntryPull};
 use crate::rows::{self, CORRUPT};
@@ -552,7 +552,11 @@ pub(crate) async fn pull(
         .await?;
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);
-        rows::store(&rows, &version, staged, &provenance)
+        // It may be told that this version is stored already, and is another.
+        has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
+        // Which one it is was chosen from whatever a turn has read.
+        let read = op.read_scopes(tx)?;
+        rows::store(&rows, &version, staged, &provenance, &read)
     });
     stored.await?;
     Ok(Acted::Done(pulled))
@@ -634,6 +638,7 @@ pub(crate) async fn publish(
         move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let held = core.held(&rows, &entry)?;
+            has_read(&op, &held.drew_on);
             let blob = held.blob(&rows);
             Ok::<_, Refusal>((held, blob))
         }

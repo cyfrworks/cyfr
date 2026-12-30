@@ -132,7 +132,7 @@ impl Opus {
         }
         let run = rows::run(&live.rows, known.run)?.ok_or(rows::CORRUPT)?;
         let entries = of.compendium.entries();
-        let runnable = entries.runnable(&live.rows, &run.entry)?;
+        let runnable = run.runnable(&entries, &live.rows)?;
         let deadline = rows::live(&live.home, known.run)?.and_then(|it| it.deadline);
         let deadline = deadline.ok_or(rows::CORRUPT)?;
         self.handed_over(of, live, &run, &runnable, child, deadline)
@@ -175,13 +175,20 @@ impl Opus {
             let message = "A run is only so deep under another.";
             return answered(Answer::guest("resource_limit", message));
         }
-        let runnable = match of.compendium.entries().runnable(&live.rows, &entry) {
+        let entries = of.compendium.entries();
+        let runnable = match entries.runnable(&live.rows, &entry) {
             Ok(runnable) => runnable,
             Err(why) if undecided(&why) => return Err(why.into()),
-            Err(why) => return answered(Answer::guest("dispatch_error", &why.message)),
+            Err(why) => {
+                // Why it is not run says something of what there is of it.
+                let drew_on = entries.drew_on(&live.rows, &entry)?;
+                rows::reads(&live.rows, &live.run, &drew_on)?;
+                return answered(Answer::guest("dispatch_error", &why.message));
+            }
         };
         let bytes = usize::try_from(runnable.artifact.size);
         if !bytes.is_ok_and(deliverable) {
+            rows::reads(&live.rows, &live.run, &runnable.sources)?;
             let message = &UNDELIVERABLE.message;
             return answered(Answer::guest("dispatch_error", message));
         }
@@ -195,12 +202,16 @@ impl Opus {
         // called with.
         let mut read_scopes = run.read_scopes.clone();
         read_scopes.insert(live.rows.scope());
+        read_scopes.absorb(&runnable.sources);
         rows::admit(
             &live.rows,
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                artifact: runnable.artifact.digest,
+                most_output: runnable.limits.max_response_size,
+                changes: runnable.changes.as_deref(),
                 function,
                 input: &child.args,
                 origin: run.origin,
@@ -243,7 +254,7 @@ impl Opus {
         child: &Child,
         deadline: u64,
     ) -> Step<Answer> {
-        let input = call_document(&child.function, &child.args);
+        let input = call_document(runnable, &child.function, &child.args);
         let endpoint = of.locus.endpoint()?;
         let assigned = self.assign(&Given {
             endpoint,
