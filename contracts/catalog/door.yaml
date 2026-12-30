@@ -209,8 +209,9 @@ $defs:
       # is let in again has nothing here until they sign in.
       admitted: { type: boolean }
       administrator: { type: boolean }
-      # Of their athanor. Erased says that it is gone, and all they kept here
-      # with it.
+      # Of their athanor. Erased says that it is gone, and that this CYFR has
+      # nothing of what they kept. The disk of their programs goes as soon as
+      # Locus answers, which may be later.
       state: { type: string, enum: [live, archived, purging, erased] }
       bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Rule:
