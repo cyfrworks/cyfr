@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -59,7 +60,8 @@ const (
 // shared out, most being how many it said that is. All peers' requests
 // together have all but an eighth of them, and one at least is left, so that
 // however many peers there are the control channel finds a place. One peer has
-// at most each, an eighth, or up to four where that is no more than half.
+// at most each, an eighth, or up to four where that is no more than half. A
+// number that becomes smaller holds at once for what is open already (fits).
 func shares(most int) (all, each int) {
 	return most - max(1, most/8), max(1, most/8, min(most, 8)/2)
 }
@@ -188,10 +190,13 @@ type Service struct {
 	poll    stopper // the next look at the peers
 	conns   map[key.NodePublic]map[*peerConn]struct{}
 	// most is how many connections the endpoint takes of the service, as it
-	// said when the channel last opened, and forwards how many of them peers'
-	// requests have. No peer is admitted before the first.
+	// said when the channel last opened, and forwards those that peers'
+	// requests have. No peer is admitted before the first. While the channel
+	// is down the endpoint may be another that takes fewer: a new one is made
+	// for peers only while they have none, so that the channel finds a place.
 	most     int
-	forwards int
+	forwards map[*homeConn]struct{}
+	forward  *http.Transport // what peers' requests go over
 	// admitted is the keys allow said yes to and nothing dropped since,
 	// and the one gate: a connection is served only while its key is
 	// here, and a key the tailcat server holds that
@@ -247,6 +252,8 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		nudge:  make(chan struct{}, 1),
 		conns:  map[key.NodePublic]map[*peerConn]struct{}{},
 
+		forwards: map[*homeConn]struct{}{},
+
 		admitted: map[key.NodePublic]bool{},
 		parting:  map[key.NodePublic]bool{},
 	}
@@ -297,6 +304,11 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 				return context.WithValue(ctx, peerKey{}, pc.key)
 			}
 			return ctx
+		},
+		ConnState: func(c net.Conn, state http.ConnState) {
+			if pc, ok := c.(*peerConn); ok {
+				pc.idle.Store(state == http.StateNew || state == http.StateIdle)
+			}
 		},
 	}
 	s.wg.Add(3)
@@ -486,6 +498,7 @@ func (s *Service) keepControl() {
 			s.grace = nil
 		}
 		s.mu.Unlock()
+		s.fits()
 		s.logf("the control channel is open")
 		s.poke()
 		err = c.run(s.ctx)
@@ -679,38 +692,90 @@ var errHomeFull = errors.New("peers have every connection to the endpoint they m
 // dialForPeer is dialHome for a peer's request: one of those peers share until
 // it is closed, and refused at once while there is none.
 func (s *Service) dialForPeer(ctx context.Context) (*homeConn, error) {
+	hc := &homeConn{s: s}
 	s.mu.Lock()
 	all, _ := shares(s.most)
-	full := s.forwards >= all
+	if s.ctl == nil {
+		all = min(all, 1)
+	}
+	full := len(s.forwards) >= all
 	if !full {
-		s.forwards++
+		s.forwards[hc] = struct{}{}
 	}
 	s.mu.Unlock()
 	if full {
 		return nil, errHomeFull
 	}
-	leave := sync.OnceFunc(func() {
-		s.mu.Lock()
-		s.forwards--
-		s.mu.Unlock()
-	})
 	c, err := s.dialHome(ctx)
 	if err != nil {
-		leave()
+		hc.leave()
 		return nil, err
 	}
-	return &homeConn{UnixConn: c, leave: leave}, nil
+	s.mu.Lock()
+	hc.UnixConn = c
+	all, _ = shares(s.most)
+	over := len(s.forwards) > all
+	s.mu.Unlock()
+	if over {
+		// The endpoint said a smaller number while this was dialed.
+		hc.Close()
+		return nil, errHomeFull
+	}
+	return hc, nil
 }
 
 // homeConn is a connection of peers' requests to the endpoint.
 type homeConn struct {
 	*net.UnixConn
-	leave func()
+	s *Service
+}
+
+func (c *homeConn) leave() {
+	c.s.mu.Lock()
+	delete(c.s.forwards, c)
+	c.s.mu.Unlock()
 }
 
 func (c *homeConn) Close() error {
 	defer c.leave()
 	return c.UnixConn.Close()
+}
+
+// fits holds what is open to the shares of what the endpoint takes now: each
+// peer has no more than its own, and all of them no more than theirs. What is
+// over is closed, what carries no request first.
+func (s *Service) fits() {
+	s.mu.Lock()
+	all, each := shares(s.most)
+	var over []io.Closer
+	for _, held := range s.conns {
+		var idle, busy []io.Closer
+		for pc := range held {
+			if pc.idle.Load() {
+				idle = append(idle, pc)
+			} else {
+				busy = append(busy, pc)
+			}
+		}
+		over = append(over, append(idle, busy...)[:max(0, len(held)-each)]...)
+	}
+	s.mu.Unlock()
+	for _, c := range over {
+		c.Close()
+	}
+	s.forward.CloseIdleConnections()
+	s.mu.Lock()
+	over = nil
+	for hc := range s.forwards {
+		// One that is still being dialed is looked at once it is open.
+		if len(s.forwards)-len(over) > all && hc.UnixConn != nil {
+			over = append(over, hc)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range over {
+		c.Close()
+	}
 }
 
 // socketTransport sends every request over what dial dials, whatever the
@@ -737,8 +802,9 @@ type peerKey struct{}
 // that finds no connection to the endpoint free is answered 503.
 func (s *Service) proxy() http.Handler {
 	upstream := &url.URL{Scheme: "http", Host: "link"}
+	s.forward = socketTransport(s.dialForPeer)
 	rp := &httputil.ReverseProxy{
-		Transport: socketTransport(s.dialForPeer),
+		Transport: s.forward,
 		ErrorLog:  log.New(logWriter(s.logf), "", 0),
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if errors.Is(err, errHomeFull) {
@@ -856,6 +922,7 @@ type peerConn struct {
 	s       *Service
 	once    sync.Once
 	dropped atomic.Bool
+	idle    atomic.Bool // whether it carries no request
 }
 
 func (c *peerConn) Read(b []byte) (int, error) {

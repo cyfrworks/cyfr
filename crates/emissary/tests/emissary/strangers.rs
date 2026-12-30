@@ -55,6 +55,7 @@ fn is_crowded(reply: &Reply) {
     assert_eq!(reply.status, 429, "{reply:?}");
     let why = ("rate_limited".to_owned(), "too_many_at_once".to_owned());
     assert_eq!(reply.why(), why);
+    assert_eq!(reply.header("retry-after"), None);
 }
 
 impl House {
@@ -268,6 +269,23 @@ async fn what_is_left_of_a_refused_request_is_waited_for_by_so_many_alone() {
     assert_eq!(began.elapsed(), Duration::ZERO);
     is_crowded(&Reply::next(&mut first).await);
     assert_eq!(began.elapsed().as_secs(), 1);
+}
+
+/// Whoever was heard too often is told when they are heard again. It is another
+/// thing than to find no place, for which nothing was heard.
+#[tokio::test]
+async fn who_asks_too_often_is_told_for_how_long() {
+    let house = House::new();
+    let often = loop {
+        let asked = house.asks(PROXY, from(CROWDS, asks_to_sign_in())).await;
+        if asked.status != 200 {
+            break asked;
+        }
+    };
+    let why = ("rate_limited".to_owned(), "rate_limited".to_owned());
+    assert_eq!((often.status, often.why()), (429, why));
+    let after: u64 = often.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&after), "{after}");
 }
 
 #[tokio::test]

@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 /** The kernel document opened at `page` over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number } = {}) {
+async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
   const clock = with_.clock ?? new FakeClock();
@@ -63,8 +63,10 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
       posts.push([path, body, headers]);
       shown.push([address, [...store.held.values()]]);
       if (with_.unreached) return undefined;
-      const status = busy-- > 0 ? 429 : with_.refuses ? 403 : 200;
-      return { ok: status === 200, status, json: async () => ({ request: "cmVxdWVzdA" }) };
+      const unread = busy-- > 0;
+      const status = unread || with_.often ? 429 : with_.refuses ? 403 : 200;
+      const said = status === 200 ? { request: "cmVxdWVzdA" } : { class: "rate_limited", reason: unread ? "too_many_at_once" : "rate_limited" };
+      return { ok: status === 200, status, headers: { get: (name: string) => (name === "retry-after" && !unread && with_.often ? `${with_.often}` : null) }, json: async () => said };
     },
     room: 1_000_000,
     arrived: () => void arrivals++,
@@ -523,6 +525,34 @@ test("a home that is busy is handed a link again until it reads it, and one that
     await settle();
     assert.deepEqual([stayed.posts.at(-1), stayed.left.length, store.getItem("cyfr.handoff")], [[door, "{}", {}], 1, handoff]);
   }
+});
+
+test("a link that was read and refused for coming too often is not handed over again, and is asked for anew once the home takes more", async () => {
+  for (const { page, door, word, name, says } of links) {
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word }));
+    const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", often: 37 });
+    assert.deepEqual([kernel.posts.map(([path]) => path), kernel.home.sockets.length], [[door], 0]);
+    assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden, kernel.signIn.disabled], [says, false, true]);
+    assert.equal(kernel.status.textContent, "That was too often. Try again in 37 seconds.");
+    kernel.clock.advance(36_000);
+    await settle();
+    assert.deepEqual([kernel.signIn.disabled, kernel.posts.length], [true, 1]);
+    kernel.clock.advance(1_000);
+    assert.deepEqual([kernel.signIn.disabled, kernel.status.textContent, kernel.posts.length], [false, "", 1]);
+    kernel.signIn.click();
+    await settle();
+    // What was signed is spent: it asks for something new to sign, at the link's own door.
+    assert.deepEqual(kernel.posts.at(-1), [door, "{}", {}]);
+  }
+});
+
+test("signing out is asked once for a press, however busy the home is", async () => {
+  const kernel = await document_({ busy: 1 });
+  kernel.home.greet();
+  kernel.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
+  await waits(kernel.clock, 3);
+  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in: your CYFR could not be reached."]);
 });
 
 test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
