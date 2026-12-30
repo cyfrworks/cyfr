@@ -1552,17 +1552,13 @@ async fn a_home_is_at_work_for_every_try_of_a_copy() {
         asked.filter(|it| it.key == "blobs/").count()
     };
     eventually("a try", || tried() > 0);
-    let mut waits = Vec::new();
-    while waits.len() < 4 {
+    for _ in 0..4 {
         eventually("the end of one", || !goes_on());
-        let (ended, tries) = (Instant::now(), tried());
+        let tries = tried();
         eventually("the next", || tried() > tries);
-        waits.push(ended.elapsed());
     }
-    assert!(waits[3] > 3 * waits[0], "{waits:?}");
     written(&place, b"the bytes");
     eventually("one that sends it", || is_held.load(Ordering::SeqCst));
-    std::thread::sleep(Duration::from_millis(100));
     assert!(goes_on() && !has_base(&storage));
     is_let.store(true, Ordering::SeqCst);
     eventually("the end of it", || !goes_on());

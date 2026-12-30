@@ -62,8 +62,6 @@ type Refusal struct {
 // classes are the classes of the codes the settings are refused with; the
 // vectors hold them.
 var classes = map[string]string{
-	"access_source_conflict":        "conflict",
-	"access_assertion_from_file":    "forbidden",
 	"access_missing":                "setup_required",
 	"access_unknown_browser":        "invalid_argument",
 	"access_none_mismatch":          "invalid_argument",
@@ -73,7 +71,6 @@ var classes = map[string]string{
 	"access_public_url_mismatch":    "invalid_argument",
 	"access_key_outside_browser":    "invalid_argument",
 	"access_setting_invalid":        "invalid_argument",
-	"access_bind_not_loopback":      "forbidden",
 	"access_proxy_trust_missing":    "setup_required",
 	"access_link_missing":           "setup_required",
 	"access_link_invalid":           "invalid_argument",

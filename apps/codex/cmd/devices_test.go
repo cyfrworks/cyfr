@@ -6,7 +6,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -289,14 +288,12 @@ func TestUpdateWritesTheDevicesThisMachineHas(t *testing.T) {
 // What an update says of the devices, before it changes anything: the
 // update that first gives the Locus services both devices, which only an
 // update does, that each person signs their programs in again, in the
-// change it shows before its question, in the change the CYFR app's page
-// shows, and on a home on its release before its question; the update
+// change it shows before its question, a home on its release's too; the update
 // that takes them away, since the machine no longer has them, that a
 // program kept in a person's own computer does not start, said and not
 // asked. No other update says either. At a terminal or with --yes, a
 // device setting this machine does not have is emptied first, both
-// together, and said at once, whatever the update is then answered: the
-// app's offer empties nothing.
+// together, and said at once, whatever the update is then answered.
 func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	const on, off, neither = "on", "off", ""
 	strayKVM := kvmEnv + " in .env was not a device this machine has for CYFR, so cyfr emptied it.\n"
@@ -361,15 +358,6 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 				t.Errorf("a declined update left .env as %q, want %q", got, left)
 			}
 
-			s.edit(".env", scenarioEnv+c.env)
-			out.Reset()
-			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-				t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-			}
-			if got := said(offered(t, out.String()).Change); got != c.says {
-				t.Errorf("the app's offer says %q of the devices, want %q:\n%s", got, c.says, out.String())
-			}
-
 			s = newUpdateScenario(t, switched(shippedCompose(t)), nil)
 			s.edit(".env", scenarioEnv+c.env)
 			got, err := s.run(context.Background())
@@ -389,17 +377,6 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 	}
 }
 
-// offered is the app's offer an --offer run printed last.
-func offered(t *testing.T, out string) shownChange {
-	t.Helper()
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	var shown shownChange
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &shown); err != nil {
-		t.Fatalf("the app's offer is %q (%v)", out, err)
-	}
-	return shown
-}
-
 // cyfr update makes the device settings true whatever it is then asked or
 // refused: at a terminal or with --yes it empties a device setting this
 // machine does not have, both together, and says so at once, before the
@@ -407,8 +384,8 @@ func offered(t *testing.T, out string) shownChange {
 // it says that from this update on programs run in spaces; for a value cyfr
 // never writes, on a machine that has both, that it emptied it, and then
 // asks to give them as any update does. Declined, it changed that and
-// nothing else, and cyfr up starts. With no terminal and no --yes, and for
-// the CYFR app's offer, it changes nothing.
+// nothing else, and cyfr up starts. With no terminal and no --yes it changes
+// nothing.
 func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) {
 	for name, c := range map[string]struct {
 		has          bool
@@ -431,20 +408,11 @@ func TestADeclinedUpdateStillEmptiesADeviceThisMachineDoesNotHave(t *testing.T) 
 				t.Fatal("the test's premise: cyfr up is refused for .env's devices")
 			}
 
-			// The app's offer empties nothing, even run at a terminal.
-			askWith(t, true, strings.NewReader(""))
 			var out bytes.Buffer
-			if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-				t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-			}
-			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env {
-				t.Fatalf("the app's offer changed .env to %q:\n%s", got, out.String())
-			}
 			askWith(t, false, strings.NewReader(""))
-			out.Reset()
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			if got := read(t, filepath.Join(s.project, ".env")); got != scenarioEnv+c.env || strings.Contains(out.String(), "emptied") {
-				t.Fatalf("the app's offer, or an update with no terminal and no --yes (%v), changed .env to %q:\n%s", err, got, out.String())
+				t.Fatalf("an update with no terminal and no --yes (%v), changed .env to %q:\n%s", err, got, out.String())
 			}
 
 			askWith(t, true, strings.NewReader("no\n"))
@@ -623,57 +591,5 @@ func TestTheUpdateWritesTheDevicesItShowed(t *testing.T) {
 				t.Errorf("the update read the machine's devices %d times, want once", reads)
 			}
 		})
-	}
-}
-
-// The CYFR app's confirmed update holds to the devices its offer showed:
-// where this machine's devices, or .env's, changed since, it changes
-// nothing and the app offers again; where neither did, it is made, the
-// devices with it. On a home on its release, the offer that would first
-// give the devices shows that change.
-func TestTheAppsConfirmedUpdateHoldsToTheDevicesItShowed(t *testing.T) {
-	refused := "What updating this CYFR changes is not the change the CYFR app showed, so nothing was changed. Press Update CYFR in the app again to see the change as it is now"
-	for release, compose := range map[string]func(*testing.T) []byte{
-		"switch":         shippedCompose,
-		"on its release": func(t *testing.T) []byte { return switched(shippedCompose(t)) },
-	} {
-		for name, change := range map[string]func(t *testing.T, s *updateScenario){
-			"the machine's devices changed": func(t *testing.T, s *updateScenario) { devicesHere(t, false) },
-			".env's devices changed":        func(t *testing.T, s *updateScenario) { s.edit(".env", scenarioEnv+deviceLines("", "/dev/net/tun")) },
-			"nothing changed":               func(t *testing.T, s *updateScenario) {},
-		} {
-			t.Run(release+", "+name, func(t *testing.T) {
-				devicesHere(t, true)
-				s := newUpdateScenario(t, compose(t), nil)
-				var out bytes.Buffer
-				if err := runHomeUpdate(context.Background(), &out, &out, updateOptions{offer: true}); err != nil {
-					t.Fatalf("the app's offer answered %v:\n%s", err, out.String())
-				}
-				shown := offered(t, out.String())
-				if shown.Confirmation == "" || !strings.Contains(shown.Change, devicesSignInAgain+"\n") {
-					t.Fatalf("the app's offer shows %+v, want a change that says what giving the devices removes", shown)
-				}
-				if shown.OnRelease != (release == "on its release") {
-					t.Fatalf("the app's offer says it is on its release: %t, at its %s", shown.OnRelease, release)
-				}
-				change(t, s)
-				before := read(t, filepath.Join(s.project, ".env"))
-				out.Reset()
-				err := runHomeUpdate(context.Background(), &out, &out, updateOptions{confirmed: shown.Confirmation})
-				if name == "nothing changed" {
-					if err != nil {
-						t.Fatalf("the confirmed update answered %v:\n%s", err, out.String())
-					}
-					devicesAre(t, "/dev/kvm", "/dev/net/tun")
-					return
-				}
-				if err == nil || err.Error() != refused {
-					t.Fatalf("the confirmed update answered %v, want %q:\n%s", err, refused, out.String())
-				}
-				if got := read(t, filepath.Join(s.project, ".env")); got != before {
-					t.Errorf("the refused update left .env as %q, want %q", got, before)
-				}
-			})
-		}
 	}
 }
