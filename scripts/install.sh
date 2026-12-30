@@ -18,23 +18,16 @@ set -eu
 #                               or while none is published the newest
 #                               pre-release)
 #   CYFR_INSTALL_DIR          - installation directory (default: /usr/local/bin or ~/.local/bin)
-#   CYFR_ALLOW_UNVERIFIED     - set to 1 to install without cosign, or without the
-#                               release's signature bundle: checksums.txt's
-#                               signature is then NOT verified (the checksum is)
-#   CYFR_INSECURE_SKIP_VERIFY - set to 1 to skip checksum/signature verification
-#                               (NOT recommended; for airgapped/bootstrap edge cases)
 #
-# Integrity: checksums.txt must carry the release workflow's keyless cosign
-# signature for the version installed (the certificate identity exactly
-# https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/<version>,
-# GitHub Actions' OIDC issuer), as `cyfr update` verifies it in process;
-# without cosign or the signature the install refuses unless
-# CYFR_ALLOW_UNVERIFIED=1. The archive's SHA-256 checksum is then verified
-# against checksums.txt, and the install fails on any mismatch or missing
-# tooling. CYFR_INSECURE_SKIP_VERIFY=1 skips both.
+# The installer uses curl over HTTPS. Before extracting the archive, it
+# verifies the release workflow's cosign signature for this version on
+# checksums.txt and matches the archive's SHA-256 against its entry.
 
 GITHUB_REPO="cyfrworks/cyfr"
 BINARY_NAME="cyfr"
+
+# A bare release tag follows the grammar in contracts/vectors/release_manifest.json.
+RELEASE_VERSION_PATTERN='^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)([.](0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
 
 main() {
     os="$(detect_os)"
@@ -61,7 +54,7 @@ main() {
     if [ "$os" = "windows" ]; then
         binary="${BINARY_NAME}.exe"
     fi
-    refuse_owned_cyfr "$install_dir/$binary"
+    install_target="$(resolve_install_target "$install_dir/$binary")"
 
     printf "Installing cyfr v%s, %s (%s/%s), to %s\n" "$version" "$(which_release "$version")" "$os" "$arch" "$install_dir"
 
@@ -80,7 +73,7 @@ main() {
     printf "Extracting...\n"
     extract "$tmpdir/$archive" "$tmpdir" "$ext"
 
-    install_binary "$tmpdir/$binary" "$install_dir/$binary"
+    install_binary "$tmpdir/$binary" "$install_target"
 
     printf "\ncyfr v%s installed successfully to %s/%s\n" "$version" "$install_dir" "$binary"
 
@@ -88,7 +81,7 @@ main() {
     up_words="$(words "$@")"
     check_path "$install_dir" || cyfr="$install_dir/$binary"
 
-    set_up "$cyfr" "$install_dir/$binary" "$@"
+    set_up "$cyfr" "$install_target" "$@"
 }
 
 # has_tty is whether /dev/tty opens: a terminal to ask at, though the
@@ -190,6 +183,11 @@ resolve_version() {
     # deleted.
     if [ -n "${CYFR_VERSION:-}" ]; then
         named="${CYFR_VERSION#v}"
+        if ! RELEASE_VERSION="$named" LC_ALL=C awk -v pattern="$RELEASE_VERSION_PATTERN" \
+            'BEGIN { exit (ENVIRON["RELEASE_VERSION"] !~ pattern) }' </dev/null; then
+            printf "Error: CYFR_VERSION must be a release version such as 1.2.3 or 1.2.3-rc.1; nothing was installed.\n" >&2
+            exit 1
+        fi
         if [ "$(http_status "https://github.com/${GITHUB_REPO}/releases/download/${named}/checksums.txt")" = 404 ]; then
             printf "Error: there is no release %s of CYFR, so nothing was installed; https://github.com/%s/releases lists them.\n" "$named" "$GITHUB_REPO" >&2
             exit 1
@@ -218,14 +216,7 @@ resolve_version() {
     page=1
     while :; do
         api_url="https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=100&page=${page}"
-        if command -v curl >/dev/null 2>&1; then
-            listed="$(curl -fsSL "$api_url")"
-        elif command -v wget >/dev/null 2>&1; then
-            listed="$(wget -qO- "$api_url")"
-        else
-            printf "Error: curl or wget is required\n" >&2
-            exit 1
-        fi
+        listed="$(release_curl -fsSL "$api_url")"
         # A shell cannot parse JSON, so a page is held to what is taken
         # from it: release tags. It is the empty list, which ends the
         # listing, or it yields at least one tag; a page with fewer than
@@ -251,7 +242,7 @@ $listed"
 
     version="$(printf '%s\n' "$response" | tr -d '\n' |
         grep -oE '"(tag_name|draft|prerelease)":[[:space:]]*("[^"]*"|true|false)' |
-        LC_ALL=C awk '
+        LC_ALL=C awk -v pattern="$RELEASE_VERSION_PATTERN" '
             # SemVer 2.0 precedence: -1, 0 or 1. Numeric identifiers by
             # length, then digit by digit, below alphanumeric ones, which
             # compare as strings; a shorter run of equal identifiers is lower,
@@ -281,7 +272,7 @@ $listed"
                 return cmp_list(x, nx, y, ny)
             }
             function flush() {
-                if (tag ~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$/ &&
+                if (tag ~ pattern &&
                     draft == "false" && (pre == "false" || pre == "true")) {
                     if (pre == "false" && index(tag, "-") == 0) {
                         if (release == "" || cmp(tag, release) > 0) release = tag
@@ -310,65 +301,49 @@ $listed"
     echo "$version"
 }
 
+release_curl() {
+    if ! command -v curl >/dev/null 2>&1; then
+        printf "Error: curl is required to download CYFR releases over HTTPS.\n" >&2
+        return 1
+    fi
+    # -q keeps curl's configuration file out of release requests.
+    curl -q --proto '=https' --proto-redir '=https' "$@"
+}
+
 # The HTTP status $1 answers, after its redirects, or nothing where none
 # was read.
 http_status() {
-    if command -v curl >/dev/null 2>&1; then
-        curl -sL -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true
-    elif command -v wget >/dev/null 2>&1; then
-        wget -S --spider -q "$1" 2>&1 | awk '$1 ~ /^HTTP\// { code = $2 } END { print code }'
-    fi
+    release_curl -sL -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true
 }
 
 download() {
-    url="$1"
-    dest="$2"
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL -o "$dest" "$url"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dest" "$url"
-    else
-        printf "Error: curl or wget is required\n" >&2
-        exit 1
-    fi
-}
-
-skip_verify() {
-    [ "${CYFR_INSECURE_SKIP_VERIFY:-}" = "1" ]
-}
-
-allow_unverified() {
-    [ "${CYFR_ALLOW_UNVERIFIED:-}" = "1" ]
+    release_curl -fsSL -o "$2" "$1"
 }
 
 verify_checksum() {
     dir="$1"
     file="$2"
 
-    if skip_verify; then
-        printf "WARNING: CYFR_INSECURE_SKIP_VERIFY=1 — checksum verification SKIPPED.\n" >&2
-        printf "         The downloaded binary has NOT been verified.\n" >&2
-        return
-    fi
-
-    # -F: the filename is a literal, not a regex — its dots would otherwise
-    # match any character, and the version comes from user-settable input.
-    expected="$(grep -F "$file" "$dir/checksums.txt" | awk '{print $1}')"
-    if [ -z "$expected" ]; then
-        printf "Error: no checksum found for %s in checksums.txt — refusing to install.\n" "$file" >&2
-        printf "Set CYFR_INSECURE_SKIP_VERIFY=1 to bypass (NOT recommended).\n" >&2
+    if ! expected="$(LC_ALL=C awk -v file="$file" '
+        $2 == file {
+            if (++matches == 1 && NF == 2 && length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/)
+                sum = tolower($1)
+        }
+        END { if (matches != 1 || sum == "") exit 1; print sum }
+    ' "$dir/checksums.txt")"; then
+        printf "Error: checksums.txt must contain exactly one SHA-256 entry for %s — refusing to install.\n" "$file" >&2
         exit 1
     fi
 
     if command -v sha256sum >/dev/null 2>&1; then
-        actual="$(sha256sum "$dir/$file" | awk '{print $1}')"
+        actual="$(sha256sum <"$dir/$file")"
     elif command -v shasum >/dev/null 2>&1; then
-        actual="$(shasum -a 256 "$dir/$file" | awk '{print $1}')"
+        actual="$(shasum -a 256 <"$dir/$file")"
     else
         printf "Error: sha256sum or shasum is required for checksum verification — refusing to install.\n" >&2
-        printf "Install one of them, or set CYFR_INSECURE_SKIP_VERIFY=1 to bypass (NOT recommended).\n" >&2
         exit 1
     fi
+    actual="${actual%% *}"
 
     if [ "$expected" != "$actual" ]; then
         printf "Error: checksum mismatch for %s\n" "$file" >&2
@@ -432,21 +407,11 @@ ubuntu_2604() {
 # Verify the cosign keyless signature over checksums.txt as the release
 # workflow's for this version: the certificate identity is exactly
 # release.yml at the version's tag, under GitHub Actions' OIDC issuer — the
-# identity `cyfr up` and `cyfr update` verify (internal/release). Without
-# cosign or the bundle the install refuses unless CYFR_ALLOW_UNVERIFIED=1,
-# which installs on the checksum alone. A cosign on PATH that does not run
-# (`cosign version` fails) is said as that, with its own words, and is
-# treated as a cosign missing: only a verification cosign ran and refused
-# is a failed signature.
+# identity `cyfr up` and `cyfr update` verify (internal/release).
 verify_signature() {
     dir="$1"
     bundle_url="$2"
     version="$3"
-
-    if skip_verify; then
-        printf "WARNING: CYFR_INSECURE_SKIP_VERIFY=1 — signature verification SKIPPED.\n" >&2
-        return
-    fi
 
     command -v cosign >/dev/null 2>&1 || install_cosign
     cosign_lacks=" is not installed"
@@ -460,11 +425,6 @@ verify_signature() {
         fi
     fi
     if [ -n "$cosign_lacks" ]; then
-        if allow_unverified; then
-            printf "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign%s — checksums.txt's\n" "$cosign_lacks" >&2
-            printf "         signature is NOT verified; only the archive's checksum is.\n" >&2
-            return
-        fi
         if [ "$cosign_lacks" = " is not installed" ]; then
             printf "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.\n" >&2
             commands="$(cosign_commands)"
@@ -474,23 +434,16 @@ verify_signature() {
 "*) printf "These commands install it, then run the install again:\n%s\n" "$commands" >&2 ;;
                 *) printf "This command installs it, then run the install again:\n%s\n" "$commands" >&2 ;;
             esac
-            printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
+            printf "Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/).\n" >&2
         else
             printf "Error: cosign%s, so it cannot verify that checksums.txt is the release workflow's — refusing to install.\n" "$cosign_lacks" >&2
-            printf "Repair or reinstall that cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set\n" >&2
+            printf "Repair or reinstall that cosign (https://docs.sigstore.dev/cosign/system_config/installation/).\n" >&2
         fi
-        printf "CYFR_ALLOW_UNVERIFIED=1 to install on the checksum alone.\n" >&2
         exit 1
     fi
 
     if ! download "$bundle_url" "$dir/checksums.txt.sigstore.json"; then
-        if allow_unverified; then
-            printf "WARNING: CYFR_ALLOW_UNVERIFIED=1 and the signature bundle could not be downloaded —\n" >&2
-            printf "         checksums.txt's signature is NOT verified; only the archive's checksum is.\n" >&2
-            return
-        fi
         printf "Error: the signature bundle for checksums.txt could not be downloaded — refusing to install.\n" >&2
-        printf "Set CYFR_ALLOW_UNVERIFIED=1 to install on the checksum alone.\n" >&2
         exit 1
     fi
 
@@ -544,34 +497,35 @@ resolve_install_dir() {
     fi
 }
 
-# The path $1 leads to through every link, its folders' and its own, as
-# far as 40 of them: each folder is read where it really is (cd -P), so a
-# link to a folder is followed as cp follows it.
+# The physical path $1 leads to, through at most 40 links at its leaf.
 resolve_path() {
     p="$1"
     n=0
-    while [ "$n" -lt 40 ]; do
-        d="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd)" || break
-        p="$d/$(basename "$p")"
-        [ -L "$p" ] || break
-        t="$(readlink "$p")"
+    while [ "$n" -le 40 ]; do
+        d="$(CDPATH= cd -P -- "$(dirname -- "$p")" 2>/dev/null && pwd)" || return 1
+        p="${d%/}/$(basename -- "$p")"
+        if [ ! -L "$p" ]; then
+            printf '%s\n' "$p"
+            return
+        fi
+        t="$(readlink "$p")" || return 1
         case "$t" in
             /*) p="$t" ;;
-            *) p="$d/$t" ;;
+            *) p="${d%/}/$t" ;;
         esac
         n=$((n + 1))
     done
-    echo "$p"
+    return 1
 }
 
-# A cyfr inside an installed app, or one a package of the system's owns, is
-# not this script's to replace: one at $1, or a link at $1 or among its
-# folders that leads to one or into an app's folder, is refused before
-# anything is downloaded, since copying over a link writes into what it
-# leads to, and a cyfr rewritten inside an app breaks the app's signature.
-refuse_owned_cyfr() {
+# The binary goes where the destination leads. Refuse a path inside an
+# installed app or owned by a system package before any downloads.
+resolve_install_target() {
     dest="$1"
-    real="$(resolve_path "$dest")"
+    if ! real="$(resolve_path "$dest")"; then
+        printf 'Error: could not resolve the installation path %s; nothing was installed.\n' "$dest" >&2
+        exit 1
+    fi
     case "$real" in
         *.app/Contents/*|*/Caskroom/*|/opt/cyfr/*|*/cyfr-desktop/resources/*)
             printf "Error: %s is %s, inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
@@ -582,27 +536,35 @@ refuse_owned_cyfr() {
         printf "Error: %s is %s, which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
         exit 1
     fi
+    printf '%s\n' "$real"
 }
 
-install_binary() {
+install_binary() (
     src="$1"
     dest="$2"
-    dest_dir="$(dirname "$dest")"
+    dest_dir="$(dirname -- "$dest")"
+    name="$(basename -- "$dest")"
 
-    if [ -w "$dest_dir" ]; then
-        cp "$src" "$dest"
-        chmod +x "$dest"
-    elif command -v sudo >/dev/null 2>&1; then
+    elevate=
+    if [ ! -w "$dest_dir" ]; then
+        if ! command -v sudo >/dev/null 2>&1; then
+            printf "Error: cannot write to %s and sudo is not available\n" "$dest_dir" >&2
+            printf "Set CYFR_INSTALL_DIR to a writable directory and try again.\n" >&2
+            exit 1
+        fi
         printf "Elevated permissions required to install to %s\n" "$dest_dir"
         say_password
-        sudo cp "$src" "$dest"
-        sudo chmod +x "$dest"
-    else
-        printf "Error: cannot write to %s and sudo is not available\n" "$dest_dir" >&2
-        printf "Set CYFR_INSTALL_DIR to a writable directory and try again.\n" >&2
-        exit 1
+        elevate=sudo
     fi
-}
+
+    # Stage on the destination filesystem and rename the completed file.
+    stage_dir="$($elevate mktemp -d -- "$dest_dir/.cyfr-install.XXXXXXXX")"
+    trap '$elevate rm -rf -- "$stage_dir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    $elevate install -m 0755 -- "$src" "$stage_dir/$name"
+    $elevate mv -f -- "$stage_dir/$name" "$dest_dir/"
+)
 
 # A script cannot change the PATH of the shell that started it, so a cyfr
 # that lands outside PATH is linked into /usr/local/bin, which PATH holds

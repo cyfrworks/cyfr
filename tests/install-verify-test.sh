@@ -1,10 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-# Unit tests for scripts/install.sh: its verification (fail-closed
-# checksum, the release workflow's cosign signature required unless
-# CYFR_ALLOW_UNVERIFIED=1, explicit skip escape hatch), the release it
-# takes, and its ending, under dash with no terminal and on a terminal.
+# Tests for scripts/install.sh: its release selection, required signature
+# and checksum, binary replacement, and ending with or without a terminal.
 # Needs dash, setsid and script (util-linux).
 #
 # Usage: sh tests/install-verify-test.sh
@@ -126,12 +124,22 @@ run_case "missing checksum line fails closed" fail \
     "printf '%s  some-other-file.tar.gz\n' '$sum' > '$fixture/checksums.txt'
      verify_checksum '$fixture' 'cyfr_test.tar.gz'"
 
+run_case "a checksum for a filename containing the archive name is refused" fail \
+    "printf '%s  %s\n' '$sum' 'cyfr_test.tar.gz.old' > '$fixture/checksums.txt'
+     verify_checksum '$fixture' 'cyfr_test.tar.gz'"
+
+run_case "a checksum line with trailing fields is refused" fail \
+    "printf '%s  %s\n' '$sum' 'cyfr_test.tar.gz extra' > '$fixture/checksums.txt'
+     verify_checksum '$fixture' 'cyfr_test.tar.gz'"
+
+run_case "duplicate checksum entries are refused" fail \
+    "printf '%s  cyfr_test.tar.gz\n' '$sum' '$sum' > '$fixture/checksums.txt'
+     verify_checksum '$fixture' 'cyfr_test.tar.gz'"
+
 # Restore checksums.txt
 printf '%s  cyfr_test.tar.gz\n' "$sum" > "$fixture/checksums.txt"
 
-# verify_checksum reads checksums.txt with grep and awk before it looks for a
-# sha tool, so this case's PATH keeps those and lacks only sha256sum and
-# shasum; an empty PATH would stop at "no checksum found" instead.
+# Keep the checksum parser on PATH and leave out both SHA-256 tools.
 no_sha_path="$fixture/no-sha-path"
 mkdir "$no_sha_path"
 for tool in sh grep awk cat printf; do
@@ -147,11 +155,12 @@ run_case "missing sha tool fails closed" fail \
      verify_checksum '$fixture' 'cyfr_test.tar.gz'" \
     "sha256sum or shasum is required"
 
-run_case "CYFR_INSECURE_SKIP_VERIFY=1 bypasses with a warning" ok \
+run_case "a tampered archive is refused even with CYFR_INSECURE_SKIP_VERIFY=1" fail \
     "CYFR_INSECURE_SKIP_VERIFY=1
      export CYFR_INSECURE_SKIP_VERIFY
      printf 'garbage' > '$fixture/cyfr_test.tar.gz'
-     verify_checksum '$fixture' 'cyfr_test.tar.gz'"
+     verify_checksum '$fixture' 'cyfr_test.tar.gz'" \
+    "checksum mismatch"
 
 # Restore the fixture
 printf 'binary-bytes-v1' > "$fixture/cyfr_test.tar.gz"
@@ -163,23 +172,17 @@ run_case "cosign absent refuses" fail \
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "cosign is required"
 
-run_case "cosign absent with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum, with a warning" ok \
+run_case "missing cosign is refused even with CYFR_ALLOW_UNVERIFIED=1" fail \
     "CYFR_ALLOW_UNVERIFIED=1
-     PATH='/nonexistent'
-     verify_signature '$fixture' '$bundle_url' 1.2.3" \
-    "signature is NOT verified"
-
-run_case "CYFR_ALLOW_UNVERIFIED set to anything but 1 still refuses" fail \
-    "CYFR_ALLOW_UNVERIFIED=yes
      PATH='/nonexistent'
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "cosign is required"
 
-run_case "CYFR_INSECURE_SKIP_VERIFY=1 skips the signature with a warning" ok \
+run_case "missing cosign is refused even with CYFR_INSECURE_SKIP_VERIFY=1" fail \
     "CYFR_INSECURE_SKIP_VERIFY=1
      PATH='/nonexistent'
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
-    "signature verification SKIPPED"
+    "cosign is required"
 
 # A cosign on PATH that writes its arguments one per line to cosign.args,
 # the folder TUF_ROOT names to cosign.tuf, and exits with the status in
@@ -258,12 +261,6 @@ case "$output" in
         failures=$((failures + 1))
         ;;
 esac
-run_case "a cosign that does not run with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum, with a warning" ok \
-    "CYFR_ALLOW_UNVERIFIED=1
-     $with_cosign
-     $bundle_ok
-     verify_signature '$fixture' '$bundle_url' 1.2.3" \
-    "WARNING: CYFR_ALLOW_UNVERIFIED=1 and cosign, at $cosign_bin/cosign, does not run (mise ERROR no version is set for cosign) — checksums.txt's"
 # One that does not run and says nothing is said without empty brackets.
 : > "$fixture/cosign.broken"
 run_case "a cosign that does not run and says nothing refuses without empty brackets" fail \
@@ -279,12 +276,18 @@ run_case "a signature bundle that does not download refuses" fail \
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "could not be downloaded"
 
-run_case "a missing bundle with CYFR_ALLOW_UNVERIFIED=1 installs on the checksum, with a warning" ok \
+run_case "a missing bundle is refused even with CYFR_ALLOW_UNVERIFIED=1" fail \
     "CYFR_ALLOW_UNVERIFIED=1
      $with_cosign
      $bundle_missing
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
-    "signature is NOT verified"
+    "could not be downloaded"
+
+run_case "release downloads require HTTPS on the initial request and every redirect" ok \
+    "curl() {
+         [ \"\$*\" = '-q --proto =https --proto-redir =https -fsSL -o $fixture/archive https://example.invalid/archive' ]
+     }
+     download https://example.invalid/archive '$fixture/archive'"
 
 # resolve_version reads the releases API through a curl on PATH that prints
 # a listing, and takes from each of contracts/vectors/release_manifest.json's
@@ -448,18 +451,28 @@ ln -s "$dests/CYFR.app/Contents/Resources" "$dests/to-resources"
 ln -s "../CYFR.app/Contents" "$dests/bin/to-contents"
 for dest in to-app to-cask to-link-to-app ../to-resources/cyfr to-contents/Resources/cyfr to-contents/Resources/absent; do
     run_case "a link into an app's cyfr ($dest) is refused" fail \
-        "refuse_owned_cyfr '$dests/bin/$dest'" \
+        "resolve_install_target '$dests/bin/$dest'" \
         "inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder."
 done
 run_case "a package's cyfr is refused" fail \
     "PATH='$dests/records:'\"\$PATH\"
-     refuse_owned_cyfr '$dests/bin/owned'" \
+     resolve_install_target '$dests/bin/owned'" \
     "which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder."
-for dest in mine to-mine absent; do
-    run_case "a destination of the person's own ($dest) is installed over" ok \
+for dest in mine absent; do
+    run_case "a destination of the person's own ($dest) can be replaced" ok \
         "PATH='$dests/records:'\"\$PATH\"
-         refuse_owned_cyfr '$dests/bin/$dest'"
+         [ \"\$(resolve_install_target '$dests/bin/$dest')\" = '$dests/bin/$dest' ]"
 done
+mkdir "$fixture/bin"
+run_case "a relative installation directory is resolved from the working directory" ok \
+    "cd '$dests'
+     CDPATH='$fixture'
+     export CDPATH
+     [ \"\$(resolve_install_target 'bin/mine')\" = '$dests/bin/mine' ]"
+ln -s loop "$dests/bin/loop"
+run_case "an installation destination with a symlink loop is refused" fail \
+    "resolve_install_target '$dests/bin/loop'" \
+    "could not resolve the installation path"
 
 # A Mac is Apple silicon, asked of the processor (a shell under Rosetta
 # reads x86_64 from uname there); an Intel Mac is refused in one sentence.
@@ -522,6 +535,20 @@ run_case "a version whose tag stands and whose release is deleted is refused as 
      resolve_version" \
     "Error: there is no release 0.6.0-alpha.15 of CYFR, so nothing was installed; https://github.com/cyfrworks/cyfr/releases lists them."
 
+rm -f "$fixture/status.asked"
+for invalid in latest 01.2.3 1.2.3-rc.01 1.2.3+build v1.2.3-rc/1 '1.2.3
+1.2.4'; do
+    run_case "invalid CYFR_VERSION is refused before any request ($(printf '%s' "$invalid" | tr '\n' ' '))" fail \
+        "PATH='$status_curl:$PATH'
+         CYFR_VERSION='$invalid'
+         resolve_version" \
+        "CYFR_VERSION must be a release version"
+done
+if [ -e "$fixture/status.asked" ]; then
+    printf 'FAIL: invalid CYFR_VERSION made a request\n'
+    failures=$((failures + 1))
+fi
+
 # The whole install, its downloads and checks stood in for: the cyfr it
 # installs is a stand-in that notes each run, whether a terminal was its
 # input, and answers folder-holds-cyfr from holds; where up.int is, its
@@ -533,24 +560,46 @@ run_case "a version whose tag stands and whose release is deleted is refused as 
 fake_cyfr="$fixture/fake-cyfr"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/cyfr.runs"\n[ -t 0 ] && echo "(a terminal)" >> "%s/cyfr.runs"\n[ "$*" = "internal folder-holds-cyfr" ] && cat "%s/holds"\nif [ "$1" = up ] && [ -f "%s/up.int" ]; then\n    trap "sleep 1; echo Interrupted, as cyfr says it.; exit 130" INT\n    kill -INT 0\n    while :; do sleep 1; done\nfi\nexit 0\n' "$fixture" "$fixture" "$fixture" "$fixture" >"$fake_cyfr"
 chmod +x "$fake_cyfr"
+printf 'old binary' >"$dests/bin/cyfr"
+ln "$dests/bin/cyfr" "$dests/bin/old-cyfr"
+run_case "a failed staging write leaves the installed binary intact" fail \
+    "install() { return 1; }
+     install_binary '$fake_cyfr' '$dests/bin/cyfr'"
+if [ "$(cat "$dests/bin/cyfr")" != 'old binary' ] || [ -n "$(find "$dests/bin" -name '.cyfr-install.*' -print)" ]; then
+    printf 'FAIL: a failed staging write touched the installed binary or left a staging directory\n'
+    failures=$((failures + 1))
+fi
+run_case "a successful installation replaces the binary by rename" ok \
+    "install_binary '$fake_cyfr' '$dests/bin/cyfr'
+     [ -x '$dests/bin/cyfr' ]
+     cmp '$fake_cyfr' '$dests/bin/cyfr'
+     [ \"\$(cat '$dests/bin/old-cyfr')\" = 'old binary' ]"
+
+run_case "installation through an existing symlink replaces its binary" ok \
+    "target=\$(resolve_install_target '$dests/bin/to-mine')
+     install_binary '$fake_cyfr' \"\$target\"
+     [ -L '$dests/bin/to-mine' ]
+     cmp '$fake_cyfr' '$dests/bin/mine'"
+
 sudo_bin="$fixture/sudo-bin"
 mkdir "$sudo_bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/sudo.runs"\n[ -f "%s/sudo.int" ] && kill -INT "$PPID"\nexit "$(cat "%s/sudo.exit" 2>/dev/null || echo 0)"\n' "$fixture" "$fixture" "$fixture" >"$sudo_bin/sudo"
 chmod +x "$sudo_bin/sudo"
 install_case() {
-    rm -rf "$fixture/home" "$fixture/tmp" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/sudo.int" "$fixture/up.int"
+    rm -rf "$fixture/home" "$fixture/tmp" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/sudo.int" "$fixture/up.int" "$fixture/verification.runs"
     mkdir "$fixture/home" "$fixture/tmp"
     printf '%s\n' "${holds:-no}" >"$fixture/holds"
     run_case "$1" "$2" "HOME='$fixture/home'
          export TMPDIR='$fixture/tmp'
          PATH='$sudo_bin:/usr/local/bin:/usr/bin:/bin'
          unset CYFR_INSTALL_DIR
+         fail_check=''
          $3
          [ -n \"\${CYFR_VERSION:-}\" ] || resolve_version() { echo 1.2.3; }
          download() { :; }
-         verify_signature() { :; }
-         verify_checksum() { :; }
-         extract() { :; }
+         verify_signature() { echo signature >> '$fixture/verification.runs'; [ \"\$fail_check\" != signature ]; }
+         verify_checksum() { echo checksum >> '$fixture/verification.runs'; [ \"\$fail_check\" != checksum ]; }
+         extract() { echo extract >> '$fixture/verification.runs'; }
          resolve_install_dir() { mkdir -p \"\$HOME/.local/bin\"; echo \"\$HOME/.local/bin\"; }
          install_binary() { cp '$fake_cyfr' \"\$2\"; }
          main ${script_args:-}" "$4"
@@ -571,6 +620,24 @@ if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || [ -n "$(runs sudo)" ]; 
     printf 'FAIL: with no terminal cyfr ran as\n%s\nand sudo as\n%s\n' "$(runs cyfr)" "$(runs sudo)"
     failures=$((failures + 1))
 fi
+if [ "$(runs verification)" != "signature
+checksum
+extract" ]; then
+    printf 'FAIL: installation did not verify signature and checksum before extracting, in order\n%s\n' "$(runs verification)"
+    failures=$((failures + 1))
+fi
+for check in signature checksum; do
+    install_case "a failed $check stops the installation before extraction" fail "fail_check=$check" ""
+    expected=signature
+    if [ "$check" = checksum ]; then
+        expected="signature
+checksum"
+    fi
+    if [ "$(runs verification)" != "$expected" ] || [ -e "$bin/cyfr" ] || [ -n "$(runs cyfr)" ]; then
+        printf 'FAIL: installation went on after %s failed\n' "$check"
+        failures=$((failures + 1))
+    fi
+done
 script_args="--enterprise --no-pull" install_case "with no terminal its line names the script's arguments" ok "" \
     "Next: at a terminal, run $bin/cyfr up --enterprise --no-pull to set CYFR up and start it."
 run_case "has_tty answers no terminal under dash and ends nothing" ok \
@@ -588,7 +655,7 @@ run_case "with no terminal, on Ubuntu 26.04, a missing cosign is refused, showin
     "Error: cosign is required to verify that checksums.txt is the release workflow's — refusing to install.
 These commands install it, then run the install again:
 $cosign_install_lines
-Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
+Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/)."
 run_case "on macOS a missing cosign is refused, showing Homebrew's command" fail \
     "PATH='/nonexistent'
      ubuntu_2604() { return 1; }
@@ -597,14 +664,14 @@ run_case "on macOS a missing cosign is refused, showing Homebrew's command" fail
     "refusing to install.
 This command installs it, then run the install again:
   brew install cosign
-Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
+Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/)."
 run_case "elsewhere a missing cosign is refused, naming sigstore's page alone" fail \
     "PATH='/nonexistent'
      ubuntu_2604() { return 1; }
      uname() { echo Linux; }
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "refusing to install.
-Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/), or set"
+Install cosign (https://docs.sigstore.dev/cosign/system_config/installation/)."
 
 # On Ubuntu 26.04 at a terminal, a missing cosign is installed with a
 # notice, asking nothing of the script's own: what is installed and why,
