@@ -686,6 +686,46 @@ async fn whoever_a_restore_put_out_comes_back_through_the_installation_that_was_
     assert_eq!(why(denied), not_admitted());
 }
 
+/// A device a restore put out, which would come back by itself, is told to its
+/// person: on their checklist and in the list of their devices. Once they
+/// remove it, it comes back only by their letting it in.
+#[tokio::test]
+async fn a_device_that_would_come_back_after_a_restore_is_listed_and_can_be_refused() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    let Ok(Greeted::LetIn(first)) = home.greets_through(peer(1), &alice(), set_up).await else {
+        panic!("the device that set the home up is let in")
+    };
+    drop(first);
+    let home = restored(home).await;
+    let me = home.alice().await;
+    let kid = json!(alice().device_kid());
+    let stands = async || {
+        let device = home.listed(&me).await["devices"][0].clone();
+        assert_eq!(device["device"], kid);
+        (device["state"].clone(), device["name"].clone())
+    };
+    let (state, name) = stands().await;
+    assert_eq!(state, "suspended");
+    let [told] = restore::waiting(&home, &me).await;
+    let facts = told.facts.iter();
+    let device = facts.filter(|fact| fact.label == "Devices that may come back");
+    let device: Vec<_> = device.map(|fact| json!(fact.value)).collect();
+    assert_eq!(device, [name]);
+
+    // Its person signs for removing it, as for one that is let in.
+    home.removes_device(&me, &alice()).await;
+    assert_eq!(stands().await.0, "removed");
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let back = home.greets_through(peer(1), &alice(), None).await;
+    assert_eq!(why(back), not_let_in());
+    // Nothing is left of it to remove.
+    let again = home.asks_removal(&me, raw(json!({ "device": kid }))).await;
+    let not_found = at(Class::NotFound, "device_not_found", Stage::Fresh);
+    assert_eq!(super::why(again), not_found);
+}
+
 #[tokio::test]
 async fn a_home_that_closes_to_newcomers_ends_at_once_what_a_stranger_holds() {
     let home = home_with(None, everyone(), &[]);

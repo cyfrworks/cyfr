@@ -11,7 +11,7 @@ export interface Device {
   at: Time;
   device: DeviceKey;
   name: string;
-  state: "admitted" | "removed";
+  state: "admitted" | "suspended" | "removed";
 }
 
 export type DeviceKey = string;

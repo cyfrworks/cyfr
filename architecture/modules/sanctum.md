@@ -506,10 +506,13 @@ A live seat says that a person may be in a thread. It does not say that this tur
 - marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation;
 - **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**
 - raises every `security_rev` and advances the home's `authority_rev` past both its stored value and the witness's value (the lease generation was already raised past everything known when the lease was taken);
+- keeps each `cyfr-link` installation through which a device it put out said hello, suspended, as that device's own way back;
 - raises one `RestoreChecklist` for each person who has suspended items to review, visible to that person alone (an administrator's checklist also lists everyone currently admitted to the restored home);
 - records the restore ID **and clears the restore marker as its final statement.**
 
 **All or nothing.** Because the restore marker is a row in the same database file, it clears in the same commit as everything above, or not at all. If the transaction cannot commit—for example, on a full disk even after releasing the reserve file—the marker stands, nothing changes, and startup fails with remediation steps so the next opening retries cleanly.
+
+**A device that may come back.** A device the snapshot let in is put out like any other, and keeps one way back: the installation it said hello through. When it says hello there again, its key signs the home's challenge, and the account's log, read afresh, still lists that key, it is let in with a new certificate and nobody is asked. Nobody else, and no other device, comes in through that installation. Until then `session.list` answers it as `suspended`, its person's checklist names it, and `pairing.remove` takes it and its installation away, after which it comes back only by `pairing.readmit`. A device its person removed after the snapshot was taken is such a one: the home cannot tell, so the person is told.
 
 **What a restore cannot know.** Someone removed after the snapshot was taken is a member again in the restored file. Restore leaves them with no session, key, device, share, or channel, but the restored door still admits them if they sign in again, and their seats remain intact when they do. Without an external membership log—the rollback witness records *that* authority was reduced since the snapshot, not *from whom*—the home cannot detect post-snapshot removals automatically. Consequently, the administrator is shown everyone currently admitted so they can remove anyone who should no longer have access. An optional override suspending every non-administrator account until explicitly re-admitted is deferred *(Not built yet)*.
 

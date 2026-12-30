@@ -6,6 +6,9 @@
 import { el } from "../dom.ts";
 import { type Ground, type Page, empty, part, pill, row, when } from "../parts.ts";
 
+/** How a device stands, as its row says it. */
+const STANDS = { admitted: "Paired", suspended: "May come back", removed: "Removed" };
+
 export function devices(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const sessions = el("div", { class: "rows" });
@@ -18,7 +21,7 @@ export function devices(ground: Ground, page: Page): void {
       sessions.replaceChildren(...(rows.length > 0 ? rows : [empty("No active sessions.")]));
       return { items: listed.devices };
     },
-    ({ device, name, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(state === "admitted" ? "Paired" : "Removed"), when(at)), state === "admitted" && page.act("pairing.remove", { device }, again)),
+    ({ device, name, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(STANDS[state]), when(at)), state !== "removed" && page.act("pairing.remove", { device }, again)),
     "No device of yours is paired.",
   );
   const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.");

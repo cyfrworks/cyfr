@@ -665,7 +665,7 @@ async fn a_home_opened_on_a_full_disk_is_restored_all_the_same() {
 
 /// The first `count` cards that wait for `caller`, in a home whose rows
 /// another thread reads.
-async fn waiting<const COUNT: usize>(home: &Home, caller: &Caller) -> [Card; COUNT] {
+pub(super) async fn waiting<const COUNT: usize>(home: &Home, caller: &Caller) -> [Card; COUNT] {
     let mut cards = home.cards(caller).await;
     let mut waiting = Vec::new();
     while waiting.len() < COUNT {
@@ -713,6 +713,8 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
                 "Mail, OpenAI, Put away, Telegram bot",
                 false
             ),
+            // The one the home let in until then, through its installation.
+            a_fact("Devices that may come back", "Phone 2", true),
             a_fact(
                 "Suspended chats",
                 "Chat app 1, Chat app 2, Telegram chat-7",

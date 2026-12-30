@@ -481,19 +481,40 @@ fn signs_for<O: Operation>(
     Ok((session.signer, home))
 }
 
-/// `person`'s device that they name `named`, as it stands where `state` is
-/// what it has to be. One that is anyone else's, or stands otherwise, is
-/// there no more than one nobody has.
+/// `person`'s device that they name `named`, however it stands. One that is
+/// anyone else's is there no more than one nobody has.
+fn theirs(rows: &Rows<'_, '_>, person: PersonId, named: &str) -> Result<DeviceRow, Refusal> {
+    let kid = Digest::parse(named).map_err(|_| NO_DEVICE)?;
+    let device = rows.device(&kid)?.filter(|row| row.person == person);
+    device.ok_or(NO_DEVICE)
+}
+
+/// The same where `state` is how it has to stand. One that stands otherwise
+/// is not there either.
 fn named(
     rows: &Rows<'_, '_>,
     person: PersonId,
     named: &str,
     state: DeviceState,
 ) -> Result<DeviceRow, Refusal> {
-    let kid = Digest::parse(named).map_err(|_| NO_DEVICE)?;
-    let device = rows.device(&kid)?;
-    let theirs = device.filter(|row| row.person == person && row.state == state);
-    theirs.ok_or(NO_DEVICE)
+    let device = theirs(rows, person, named)?;
+    (device.state == state).then_some(device).ok_or(NO_DEVICE)
+}
+
+/// Whether `device`, which a declared restore put out, may come back by
+/// itself: the installation it said hello through waits for it
+/// (`Devices::answer`), until its person removes it.
+pub(crate) fn may_return(rows: &Rows<'_, '_>, device: &DeviceRow) -> Kept<bool> {
+    Ok(device.state == DeviceState::Removed && !rows.ways_back(&device.kid)?.is_empty())
+}
+
+/// `person`'s device that they name `named`, where removing it takes
+/// anything away: it is let in, or may come back by itself.
+fn removable(rows: &Rows<'_, '_>, person: PersonId, named: &str) -> Result<DeviceRow, Refusal> {
+    let device = theirs(rows, person, named)?;
+    let is_in = device.state == DeviceState::Admitted;
+    let is_removable = is_in || may_return(rows, &device)?;
+    is_removable.then_some(device).ok_or(NO_DEVICE)
 }
 
 /// The same for one that is to be let in, whose account still lists its key.
@@ -525,17 +546,41 @@ pub(crate) fn lets_in<O: Operation>(
     admit(core, &rows, &person, &mut device, signed, tx.now().0).map(drop)
 }
 
-/// Lets in no more the device `person` names `device`, which stands as
-/// `from`.
-pub(crate) fn lets_go(
+/// Removes the device `person` names `device`: it is let in no more, and
+/// comes back by nothing but their letting it in.
+pub(crate) fn removes(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     person: PersonId,
     device: &str,
-    from: DeviceState,
 ) -> Result<(), Refusal> {
-    let device = named(&core.rows(tx), person, device, from)?;
+    let device = removable(&core.rows(tx), person, device)?;
     end(core, tx, device)
+}
+
+/// Refuses the device `person` names `device`, which waits for them.
+pub(crate) fn refuses(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    person: PersonId,
+    device: &str,
+) -> Result<(), Refusal> {
+    let device = named(&core.rows(tx), person, device, DeviceState::Waiting)?;
+    end(core, tx, device)
+}
+
+/// Whether the device `person` names `device` was removed, for a call that is
+/// made again.
+pub(crate) fn is_removed(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    device: &str,
+) -> Result<bool, Refusal> {
+    match theirs(rows, person, device) {
+        Ok(device) => Ok(device.state == DeviceState::Removed && !may_return(rows, &device)?),
+        Err(why) if why == NO_DEVICE => Ok(false),
+        Err(why) => Err(why),
+    }
 }
 
 /// Whether the device `person` names `device` stands as `state`, for a call
@@ -569,7 +614,7 @@ pub(crate) fn confirming(
     let found = if decl.name == PairingReadmit::NAME {
         listed(rows, person, device, DeviceState::Removed).map(|(_, device)| device)
     } else if decl.name == PairingRemove::NAME {
-        named(rows, person, device, DeviceState::Admitted)
+        removable(rows, person, device)
     } else {
         return Ok(Vec::new());
     };
@@ -889,10 +934,10 @@ impl Devices {
     /// then it has another certificate.
     ///
     /// A key a declared restore suspended is a way back for the device that
-    /// said hello through it before: that device, its person's account read
-    /// afresh, is let in again though the restore removed it, and the
-    /// installation is theirs as it was. Anyone else the home knows, and
-    /// any other device of theirs, is let in through that key by nothing.
+    /// said hello through it before (`may_return`): that device, its person's
+    /// account read afresh, is let in again though the restore removed it,
+    /// and the installation is theirs as it was. Anyone else the home knows,
+    /// and any other device of theirs, is let in through that key by nothing.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {

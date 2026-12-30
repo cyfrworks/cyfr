@@ -312,6 +312,8 @@ pub mod session {
     pub enum DeviceState {
         #[serde(rename = "admitted")]
         Admitted,
+        #[serde(rename = "suspended")]
+        Suspended,
         #[serde(rename = "removed")]
         Removed,
     }

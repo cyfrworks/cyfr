@@ -131,7 +131,10 @@ $defs:
       at: { $ref: "#/$defs/Time" }
       device: { $ref: "#/$defs/DeviceKey" }
       name: { type: string, minLength: 1, maxLength: 64 }
-      state: { type: string, enum: [admitted, removed] }
+      # Suspended is one that a restore put out and that may come back by
+      # itself, through the installation it came by, until its person removes
+      # it.
+      state: { type: string, enum: [admitted, suspended, removed] }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }
   Session:

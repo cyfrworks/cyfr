@@ -265,7 +265,7 @@ impl Home {
         self.probe(caller, raw(json!({}))).await.is_ok()
     }
 
-    async fn listed(&self, caller: &Caller) -> Value {
+    pub(super) async fn listed(&self, caller: &Caller) -> Value {
         let args = raw(json!({}));
         let listed = call!(self, caller, SessionList, SessionHandlers::list, args);
         answer(listed)["listed"].clone()
@@ -277,7 +277,7 @@ impl Home {
         answer(waiting)["waiting"]["devices"].clone()
     }
 
-    async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
+    pub(super) async fn asks_removal(&self, me: &Caller, args: RawCall) -> Outcome {
         call!(
             self,
             me,

@@ -70,6 +70,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   if (called?.aborted || !may()) return { state: "closed" };
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name }) => row(name, "put out by a restore, and may come back by itself", ["Remove", "pairing.remove", { device }], ["Let back in", "pairing.readmit", { device }])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name }) => row(name, "removed", ["Let back in", "pairing.readmit", { device }])),
   ];
   const answered = (answers ?? []).map(({ answer, verdict, caller, about }) => {

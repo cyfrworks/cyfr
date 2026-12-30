@@ -10,7 +10,7 @@ use prima::json::{self, Document, Value, object};
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
-use crate::devices::{begins, locks, proves};
+use crate::devices::{begins, locks, may_return, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Session};
 use crate::ops::{
@@ -18,7 +18,8 @@ use crate::ops::{
     SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
 };
 use crate::people::end_session;
-use crate::rows::{DeviceRow, DeviceState};
+use crate::rows::{DeviceRow, DeviceState, Kept};
+use crate::tables::Rows;
 use crate::{Admitted, Sanctum};
 
 /// The most sessions, and the most devices, one listing says.
@@ -48,20 +49,21 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, or was removed. One that waits is asked about
-/// elsewhere.
-fn listed(row: DeviceRow) -> Option<Device> {
+/// A device that is let in, may come back or was removed. One that waits is
+/// asked about elsewhere.
+fn listed(rows: &Rows<'_, '_>, row: DeviceRow) -> Kept<Option<Device>> {
     let state = match row.state {
-        DeviceState::Waiting => return None,
+        DeviceState::Waiting => return Ok(None),
         DeviceState::Admitted => State::Admitted,
+        DeviceState::Removed if may_return(rows, &row)? => State::Suspended,
         DeviceState::Removed => State::Removed,
     };
-    Some(Device {
+    Ok(Some(Device {
         at: row.at,
         device: row.kid.to_string(),
         name: row.name,
         state,
-    })
+    }))
 }
 
 impl SessionHandlers for Sanctum {
@@ -104,9 +106,10 @@ impl SessionHandlers for Sanctum {
             });
             let mut devices = rows.devices_of(call.person())?;
             devices.sort_by_key(|row| std::cmp::Reverse(row.at));
-            let devices = devices.into_iter().filter_map(listed);
+            let devices = devices.into_iter();
+            let devices = devices.filter_map(|row| listed(&rows, row).transpose());
             Ok(SessionListAnswer::Listed {
-                devices: devices.take(MAX_LISTED).collect(),
+                devices: devices.take(MAX_LISTED).collect::<Kept<_>>()?,
                 sessions: sessions.collect(),
             })
         }))

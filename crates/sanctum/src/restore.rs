@@ -12,16 +12,18 @@
 use std::time::Duration;
 
 use arca::{Lane, ReserveState, StoreError, WriteTx};
+use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
+use crate::devices::may_return;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::rows::{
-    AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, EntryState, Kept,
-    PersonRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, DeviceRow,
+    EntryState, Kept, PersonRow, StandingRow, StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
@@ -135,12 +137,33 @@ impl Group {
     }
 }
 
+/// What `device` calls itself, or the id of its key for one whose name
+/// cannot be shown.
+fn called(device: DeviceRow) -> String {
+    if is_name(&device.name) {
+        device.name
+    } else {
+        device.kid.to_string()
+    }
+}
+
 /// What of `person`'s is suspended, by its kind and its name.
 fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -> Kept<Vec<Group>> {
     let entries = rows.entries(athanor.id)?.into_iter();
     let entries = entries.filter(|entry| entry.state == EntryState::Suspended);
     let entries = entries.map(|entry| entry.name).collect();
     let mut groups = vec![Group::of("Suspended credentials", entries)];
+
+    let mut devices = Vec::new();
+    for device in rows.devices_of(person.id)? {
+        if may_return(rows, &device)? {
+            devices.push(called(device));
+        }
+    }
+    groups.push(Group {
+        untrusted: true,
+        ..Group::of("Devices that may come back", devices)
+    });
 
     let of_a_kind = |kind| match kind {
         StandingKind::Channel => Group {

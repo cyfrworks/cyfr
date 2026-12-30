@@ -266,6 +266,7 @@ arca::statements! { SanctumTables;
     SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
 
     LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    WAYS_BACK = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE device_kid = :device_kid AND state = 'suspended'";
     ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
     SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
@@ -1715,6 +1716,12 @@ impl Rows<'_, '_> {
     /// The installation that came through the link by `key`.
     pub(crate) fn link_peer(&self, key: &PeerKey) -> Kept<Option<LinkPeerRow>> {
         self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
+    }
+
+    /// The installations a declared restore suspended through which the device
+    /// `kid` said hello.
+    pub(crate) fn ways_back(&self, kid: &Digest) -> Kept<Vec<LinkPeerRow>> {
+        self.many(WAYS_BACK, Binds(vec![("device_kid", text(kid))]))
     }
 
     /// How many invitations would let someone in at `now`.
