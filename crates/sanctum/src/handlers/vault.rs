@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
-use crate::deck::inert;
+use crate::deck::{inert, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
 use crate::instead::{GONE, instead};
@@ -216,16 +216,13 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
 /// shown both, or both are this CYFR's client; and both say the same of whose
 /// they are, or neither says it.
 fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
-    use CredentialKind::{ApiKey, Bundle, Oauth, OauthClient};
     let both = |is: fn(&EntryRow) -> bool| is(one) && is(other);
-    let is_sent =
-        both(|row| matches!(row.kind, ApiKey | Oauth)) && one.destination.meets(&other.destination);
+    let are_sent = both(is_sent) && one.destination.meets(&other.destination);
     // Code asks for what it is shown by whose it is, or by its own name.
-    let is_shown = both(|row| {
-        row.disclosable && row.provider.is_some() && matches!(row.kind, ApiKey | Bundle | Oauth)
-    });
+    let are_read = both(|row| is_read(row) && row.provider.is_some());
+    let are_clients = both(|row| row.kind == CredentialKind::OauthClient);
     let provider = |row: &EntryRow| row.provider.as_ref().map(|it| it.to_ascii_lowercase());
-    provider(one) == provider(other) && (is_sent || is_shown || both(|row| row.kind == OauthClient))
+    provider(one) == provider(other) && (are_sent || are_read || are_clients)
 }
 
 /// The credential `entry`, if it is one of `athanor`'s that it has.
