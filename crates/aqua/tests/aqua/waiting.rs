@@ -270,7 +270,7 @@ async fn what_waits_for_the_thread_waits_for_its_persons_account_too() {
         .then(ended(&says("Watered.")));
     let home = home(script);
     let (_, thread, first, carried) = waits_behind(&home).await;
-    testing::pauses(&home.sanctum, me(), false).await;
+    testing::pauses(&home.sanctum, me()).await;
     home.stop(me(), thread).await.unwrap();
     assert_eq!(carried.await, Exit::Done);
     hears(&home, "aqua.next").await;
@@ -278,7 +278,7 @@ async fn what_waits_for_the_thread_waits_for_its_persons_account_too() {
     assert_eq!(home.fence(me(), first).await, None);
 
     keeps(&home);
-    testing::pauses(&home.sanctum, me(), true).await;
+    testing::resumes(&home.sanctum, me()).await;
     hears(&home, "aqua.next").await;
     assert_eq!(home.fence(me(), first).await, Some(2));
     home.carry().await;

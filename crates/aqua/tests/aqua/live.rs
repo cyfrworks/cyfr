@@ -563,14 +563,14 @@ async fn a_turn_waits_for_its_persons_account_and_keeps_nobody_elses() {
     drop(carried);
 
     let person = alice.person().unwrap();
-    testing::pauses(&home.sanctum, person, false).await;
+    testing::pauses(&home.sanctum, person).await;
     aqua::testkit::recovers(&home.aqua).await;
     home.answers(1, &says("Hello, Bob.")).await;
     home.carry().await;
     assert_eq!(read(&home, &bob, his).await.pop().unwrap().1, "Answered");
 
     home.answers(0, &says("Hello, Alice.")).await;
-    testing::pauses(&home.sanctum, person, true).await;
+    testing::resumes(&home.sanctum, person).await;
     hears(&home, "aqua.next").await;
     home.carry().await;
     let said = read(&home, &alice, hers).await;

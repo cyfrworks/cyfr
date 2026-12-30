@@ -97,7 +97,7 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, pauses, read_before, resident, seat, unseat};
+pub use shares::{lend, let_in, pauses, read_before, resident, resumes, seat, unseat};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -1195,26 +1195,6 @@ pub async fn stop(sanctum: &Sanctum, standing: StandingId, for_good: bool) {
         }
     });
     stopped.await.expect("the standing's row is written");
-}
-
-/// Has all of `person`'s wait, as their account could not be read for too
-/// long, or, with `is_read`, go on as it was read again.
-pub async fn pauses(sanctum: &Sanctum, person: PersonId, is_read: bool) {
-    let core = sanctum.core.clone();
-    let written = sanctum.core.store.write(Lane::Control, move |tx| {
-        let rows = core.rows_mut(tx);
-        let Some(mut row) = rows.person(person)? else {
-            return Err(NOBODY);
-        };
-        if is_read {
-            row.read_at = tx.now().0;
-            crate::people::resume(&rows, row)
-        } else {
-            row.paused = crate::rows::Paused::All;
-            Ok(rows.set_person(&row)?)
-        }
-    });
-    written.await.expect("the home knows them");
 }
 
 /// Hands the consumer that erases what is being erased the next record it is

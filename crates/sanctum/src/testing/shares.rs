@@ -221,6 +221,22 @@ pub async fn pauses(sanctum: &Sanctum, person: PersonId) {
     paused.await.expect("the person's row is written");
 }
 
+/// `person`'s account is read again and believed, and what waited goes on.
+pub async fn resumes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let resumed = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        match rows.person(person)? {
+            Some(mut row) => {
+                row.read_at = tx.now().0;
+                crate::people::resume(&rows, row)
+            }
+            None => Ok(()),
+        }
+    });
+    resumed.await.expect("the person's row is written");
+}
+
 /// The home last read `person`'s account `ago_ms` before now.
 pub async fn read_before(sanctum: &Sanctum, person: PersonId, ago_ms: u64) {
     let core = sanctum.core.clone();
