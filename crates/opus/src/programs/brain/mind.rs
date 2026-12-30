@@ -28,6 +28,7 @@ use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 use crate::programs::held::Holds;
 use crate::programs::output::Line;
+use crate::programs::queue;
 use crate::programs::rows::Session as Row;
 use crate::programs::sessions::{Enter, over};
 use crate::programs::{BROKEN, NOT_KNOWN};
@@ -137,16 +138,11 @@ impl Unheard {
     /// more than is held: whether it was kept. One that was not is gone.
     fn keeps(&mut self, said: BrainSaid) -> bool {
         let beside = self.beside + said.held_bytes();
-        let mut places = self.kept.capacity();
-        if places == self.kept.len() {
-            places = (2 * places).max(4);
-        }
-        if places * size_of::<BrainSaid>() + beside > MAX_HELD_BYTES {
+        if queue::places(&self.kept) * size_of::<BrainSaid>() + beside > MAX_HELD_BYTES {
             return false;
         }
-        self.kept.reserve_exact(places - self.kept.len());
         self.beside = beside;
-        self.kept.push_back(said);
+        queue::keeps(&mut self.kept, said);
         true
     }
 

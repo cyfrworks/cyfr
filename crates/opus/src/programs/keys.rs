@@ -40,7 +40,8 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::BROKEN;
 use super::held::{Live, lock};
-use super::output::{Line, Written};
+use super::output::{LONGEST_LINE_BYTES, Line, Written};
+use super::queue;
 use super::rows::CORRUPT;
 use super::sessions::{Enter, SESSION_OVER, entering, stands};
 use crate::Opus;
@@ -85,8 +86,8 @@ const FOUND_WITHIN: Duration = Duration::from_secs(10);
 const MAX_WAITING_BYTES: usize = 256 << 10;
 /// The most bytes that what a program says itself is kept in while nobody
 /// asks for it, and what keeping a line takes beside its own bytes and its
-/// place. Past them no more is read, of its requests either, until somebody
-/// does.
+/// place. While its longest line might go past them no more is read, of its
+/// requests either.
 const MAX_KEPT_BYTES: usize = 8 << 20;
 const LINE_BYTES: usize = 32;
 
@@ -157,7 +158,14 @@ impl Lines {
 
     fn keeps(&mut self, line: Vec<u8>) {
         self.beside += line.len() + LINE_BYTES;
-        self.next.push_back(line.into());
+        queue::keeps(&mut self.next, line.into());
+    }
+
+    /// Whether the longest line there is would still fit, with the place it
+    /// takes.
+    fn has_room(&self) -> bool {
+        let places = queue::places(&self.next) * size_of::<Box<[u8]>>();
+        places + self.beside + LONGEST_LINE_BYTES + LINE_BYTES <= MAX_KEPT_BYTES
     }
 
     fn takes(&mut self) -> Option<Vec<u8>> {
@@ -202,11 +210,12 @@ impl Kept {
         self.more.notify_one();
     }
 
-    /// Once there is room for more.
+    /// Once there is room for whatever comes next. Nothing is lost by the wait:
+    /// the process is not read meanwhile, and waits as well.
     async fn has_room(&self) {
         loop {
             let taken = self.taken.notified();
-            if lock(&self.lines).held_bytes() <= MAX_KEPT_BYTES {
+            if lock(&self.lines).has_room() {
                 return;
             }
             taken.await;
@@ -775,25 +784,38 @@ mod tests {
         }
     }
 
-    /// Lines that say nothing are kept in as much as any, so nobody has more
-    /// than there is room for of them either.
+    /// Lines that say nothing are kept in as much as any, and the last that
+    /// there is room for may be the longest there is.
     #[tokio::test]
-    async fn a_line_that_says_nothing_takes_room_all_the_same() {
-        for bytes in [0, 100, 1 << 20] {
+    async fn what_waits_for_its_reader_is_held_to_the_byte() {
+        let longest = LONGEST_LINE_BYTES;
+        for bytes in [0, 100, 1 << 20, longest] {
             let kept = Kept::default();
+            let says = |bytes| kept.keeps(Line::Said(vec![b'x'; bytes]));
+            let held = || lock(&kept.lines).held_bytes();
             let mut lines = 0;
             while has_room(&kept).await {
-                kept.keeps(Line::Said(vec![b'x'; bytes]));
+                says(bytes);
                 lines += 1;
-                // The last of them may go past it.
-                assert!((lines - 1) * (bytes + 32) <= MAX_KEPT_BYTES, "{lines}");
+                assert!(held() <= MAX_KEPT_BYTES, "{lines} of {bytes}");
             }
+            // It waits for the first that is taken away, or for as many as
+            // make room for the longest.
+            let waits = async {
+                kept.has_room().await;
+                says(longest);
+                assert!(held() <= MAX_KEPT_BYTES, "{lines} of {bytes}");
+            };
+            let reads = async {
+                for _ in 0..=lines {
+                    assert!(matches!(kept.line().await, Line::Said(_)));
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::join!(waits, reads);
             // Once somebody read them there is all of it again.
-            for _ in 0..lines {
-                assert!(matches!(kept.line().await, Line::Said(_)));
-            }
             assert!(has_room(&kept).await);
-            assert_eq!(lock(&kept.lines).held_bytes(), 0);
+            assert_eq!(held(), 0);
         }
     }
 }

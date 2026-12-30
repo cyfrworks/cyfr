@@ -26,6 +26,7 @@ mod held;
 mod keys;
 mod output;
 mod packs;
+mod queue;
 mod resume;
 pub(crate) mod rows;
 mod server;

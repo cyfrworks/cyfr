@@ -559,12 +559,11 @@ impl Hearing {
         let own = |post: &String| self.posts.contains(post);
         match said {
             BrainSaid::Said { text, .. } => {
-                if self.said.len() + text.len() > MAX_SAID_BYTES {
+                let apart = if self.said.is_empty() { "" } else { "\n\n" };
+                if self.said.len() + apart.len() + text.len() > MAX_SAID_BYTES {
                     return done(BrainEnd::Failed(SAID_TOO_MUCH));
                 }
-                if !self.said.is_empty() {
-                    self.said.push_str("\n\n");
-                }
+                self.said.push_str(apart);
                 self.said.push_str(&text);
                 None
             }
@@ -1023,6 +1022,44 @@ mod tests {
             let failed = BrainEnd::Failed(SAID_TOO_MUCH);
             assert_eq!(ended, [TurnEvent::BrainDone(failed)]);
         }
+    }
+
+    /// What stands between two parts of an answer is as much of it as they
+    /// are.
+    #[test]
+    fn an_answer_in_parts_is_held_to_the_byte() {
+        let says = |bytes: usize| BrainSaid::Said {
+            message: "m".to_owned(),
+            text: "x".repeat(bytes),
+        };
+        let calls = BrainSaid::Calls(opus::BrainCall {
+            call: "c".to_owned(),
+            tool: "files".to_owned(),
+            arguments: prima::json::Members::new(),
+        });
+        let rests = BrainSaid::Rests {
+            answered: vec!["p".to_owned()],
+            stop: BrainStop::EndTurn,
+            from: None,
+        };
+        let half = MAX_SAID_BYTES / 2;
+        for ends in [calls, rests] {
+            let mut hearing = Hearing::of(vec!["p".to_owned()], None);
+            assert!(hearing.hears(says(half)).is_none());
+            assert!(hearing.hears(says(half - 2)).is_none());
+            let ended = hearing.hears(ends).unwrap();
+            let (TurnEvent::BrainDelta(Delta(said)) | TurnEvent::BrainDone(BrainEnd::Said(said))) =
+                &ended[0]
+            else {
+                panic!("{ended:?}")
+            };
+            assert_eq!(said.len(), MAX_SAID_BYTES);
+        }
+        let mut hearing = Hearing::of(Vec::new(), None);
+        assert!(hearing.hears(says(half)).is_none());
+        let ended = hearing.hears(says(half - 1)).unwrap();
+        let failed = BrainEnd::Failed(SAID_TOO_MUCH);
+        assert_eq!(ended, [TurnEvent::BrainDone(failed)]);
     }
 
     /// A program that goes on with its session answers first what an
