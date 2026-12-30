@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:dad22101481bbcd3780251841f467cf9e84f8b6eaaa6b8bcaa92f107c81f3f70";
+    "sha256:6aa88a0ef201c7c71c7f883074359e26db9c37a163348a92ed9ce3f7b0b5cf1d";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -661,6 +661,12 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+    },
+    Operation {
+        name: "toolserver.check",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
     },
     Operation {
         name: "toolserver.create",

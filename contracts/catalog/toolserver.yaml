@@ -133,7 +133,7 @@ operations:
       tools:
         type: object
         additionalProperties: false
-        required: [tools, state]
+        required: [tools, count, state]
         properties:
           # Those it last said it has, of those it may offer.
           tools:
@@ -141,7 +141,11 @@ operations:
             maxItems: 64
             items: { $ref: "#/$defs/Offered" }
           next: { $ref: "#/$defs/ToolName" }
-          # What there being none of them comes from.
+          # How many there are in all, and of which list: a piece that is of
+          # another goes with none of the pieces before it.
+          count: { type: integer, minimum: 0, maximum: 1000 }
+          of: { $ref: "#/$defs/Digest" }
+          # How it stands, as the list of servers says it.
           state: { $ref: "#/$defs/ServerState" }
           reason: { $ref: "#/$defs/FailingFor" }
       tool:
@@ -156,6 +160,38 @@ operations:
     words:
       title: Tool servers
       labels: { server: Server, tool: Tool, after: After }
+
+  # At once, however long nobody used it, and it is answered once that is
+  # known. It counts as a use: the server is asked now and then from here on.
+  toolserver.check:
+    summary: Ask a tool server of yours again what it offers.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: server, kind: toolserver }
+    args:
+      type: object
+      additionalProperties: false
+      required: [server]
+      properties:
+        server: { $ref: "#/$defs/Name" }
+    answers:
+      checked:
+        type: object
+        additionalProperties: false
+        required: [server, state]
+        properties:
+          server: { $ref: "#/$defs/Name" }
+          state: { $ref: "#/$defs/ServerState" }
+          reason: { $ref: "#/$defs/FailingFor" }
+    words:
+      title: Ask this server again
+      labels: { server: Server }
 
   toolserver.delete:
     summary: Disconnect a tool server.
@@ -324,8 +360,14 @@ $defs:
       tools: { type: integer, minimum: 0, maximum: 1000 }
   # Unasked until it answers for the first time as it is set up now.
   ServerState: { type: string, enum: [unasked, connected, failing] }
-  # What a server, or this CYFR, last said of why it is failing.
-  FailingFor: { type: string, minLength: 1, maxLength: 1024 }
+  # Why it is failing, as this CYFR found it: nothing answers there in time; it
+  # says that it cannot; it does not take its credential, or there is none to
+  # send; CYFR sends nothing to its address; it sends whoever asks to another;
+  # what it answers is not read; it has more tools than are kept; or the program
+  # it is did not run.
+  FailingFor:
+    type: string
+    enum: [unreachable, troubled, credential, address, moved, unreadable, too_many, program]
   Offered:
     type: object
     additionalProperties: false

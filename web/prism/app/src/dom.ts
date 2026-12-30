@@ -95,4 +95,6 @@ export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
 export interface View {
   element: HTMLElement;
   end?(): void;
+  /** The home is in reach, or out of it, and may have begun again since. */
+  reach?(live: boolean, restarted: boolean): void;
 }

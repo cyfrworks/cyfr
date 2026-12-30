@@ -1013,24 +1013,80 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   assert.deepEqual(made.classed("pill").map((label) => label.textContent), Array(5).fill("Active"));
 });
 
-test("a server that has not answered, or that fails, is not said to offer nothing", async () => {
-  let offers: Json = {};
-  const { ground: on } = await ground({ "toolserver.list": ({ server }: Json) => server ? { tools: offers } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "unasked", tools: 0, revision: 1 }] } } });
-  const made = await shown(settings(on, "servers"));
-  assert.equal(made.classed("pill")[0]?.textContent, "Connecting");
-  const said = async (press: string, is: Json) => {
-    offers = is;
-    const presses = made.tagged("button").filter((it) => it.textContent === press && !it.hidden);
-    presses.at(-1)?.click();
-    await settle();
-    const part = made.classed("part").at(-1) as Page;
-    return [part.classed("row").length, part.classed("empty")[0]?.textContent, part.classed("list-error")[0]?.tagged("span")[0]?.textContent, part.button("Retry").hidden];
+/** The page of tool servers over one that stands as `is`, with what it offers. */
+async function offering(is: Json, more: Json = {}) {
+  const stands = { state: "connected", names: [] as string[], ...is };
+  const { ground: on, kernel } = await ground({
+    "toolserver.list": ({ server, after }: Json) => {
+      const { state, reason, names, count = names.length } = stands as Json;
+      if (!server) return { servers: { servers: [{ server: "search", reached: { url: MCP }, state, reason, tools: count, revision: 1 }] } };
+      const from = after ? names.indexOf(after) + 1 : 0;
+      return { tools: { state, reason, count, of: names.join(), tools: names.slice(from, from + 64).map((tool: string) => ({ tool })), next: names[from + 64] && names[from + 63] } };
+    },
+    ...more,
+  });
+  const view = settings(on, "servers");
+  const made = await shown(view);
+  const says = () => {
+    const [summary, part] = [made.classed("setting-meta")[0] as Page, made.classed("part").at(-1) as Page];
+    return { pill: summary.classed("pill")[0]?.textContent, summary: summary.textContent, rows: part.classed("row").length, empty: part.classed("empty")[0]?.textContent, notice: part.classed("list-error")[0]?.tagged("span")[0]?.textContent, retry: !part.button("Retry").hidden };
   };
-  assert.deepEqual(await said("Its tools", { state: "unasked", tools: [] }), [0, undefined, "It has not answered yet. What it offers is listed once it has.", false]);
-  assert.deepEqual(await said("Retry", { state: "failing", reason: "Nobody is there.", tools: [] }), [0, undefined, "It is failing, and what it offers now is not known: Nobody is there.", false]);
-  assert.deepEqual(await said("Retry", { state: "failing", tools: [{ tool: "search" }] }), [1, undefined, "It is failing, and what it offers now is not known.", false]);
-  assert.deepEqual(await said("Retry", { state: "connected", tools: [{ tool: "search" }] }), [1, undefined, "", true]);
-  assert.deepEqual(await said("Its tools", { state: "connected", tools: [] }), [0, "This server offers no tools, or none of those it may.", "", true]);
+  const presses = async (label: string) => {
+    made.tagged("button").filter((it) => it.textContent === label && !it.hidden).at(-1)?.click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return says();
+  };
+  return { stands: stands as Json, view, kernel, says, presses };
+}
+
+test("a server that has not answered, or that fails, is not said to offer nothing, and is asked again by Retry", async () => {
+  const { stands, kernel, presses } = await offering({ state: "unasked" }, { "toolserver.check": () => ({ checked: Object.assign(stands, becomes) && { server: "search", state: stands.state } }) });
+  let becomes: Json = {};
+  const unasked = await presses("Its tools");
+  assert.deepEqual([unasked.pill, unasked.empty, unasked.notice, unasked.retry], ["Connecting", undefined, "It has not answered yet. What it offers is listed once it has.", true]);
+  becomes = { state: "failing", reason: "unreachable" };
+  const failing = await presses("Retry");
+  assert.deepEqual(kernel.asked("toolserver.check"), [{ server: "search" }]);
+  assert.deepEqual([failing.pill, failing.rows, failing.empty], ["Failing", 0, undefined]);
+  for (const said of [failing.summary, failing.notice]) assert.match(said ?? "", /Nothing answers at its address\. See that it runs/);
+  // The two say the same once it is back.
+  becomes = { state: "connected", reason: undefined, names: ["search"] };
+  const back = await presses("Retry");
+  assert.deepEqual([back.pill, back.rows, back.notice, back.retry], ["Connected", 1, "", false]);
+  assert.match(back.summary, /1 tool$/);
+  Object.assign(stands, { names: [] });
+  assert.equal((await presses("Its tools")).empty, "This server offers no tools, or none of those it may.");
+});
+
+test("more of a server's tools stands with those before it only where they are of one list", async () => {
+  const names = Array.from({ length: 65 }, (_, n) => `t${String(n).padStart(2, "0")}`);
+  const { stands, presses } = await offering({ state: "failing", reason: "troubled", names });
+  const first = await presses("Its tools");
+  assert.deepEqual([first.rows, first.retry], [64, true]);
+  const all = await presses("More");
+  assert.deepEqual([all.rows, all.retry, all.notice], [65, true, first.notice]);
+  await presses("Its tools");
+  Object.assign(stands, { state: "connected", reason: undefined, names: [] });
+  const none = await presses("More");
+  assert.deepEqual([none.rows, none.pill, none.retry, none.empty], [0, "Connected", false, "This server offers no tools, or none of those it may."]);
+});
+
+test("what is shown of a server is read again once the home is back", async () => {
+  const { stands, view, says, presses } = await offering({});
+  await presses("Its tools");
+  const comes = async (live: boolean, restarted = false) => {
+    view.reach?.(live, restarted);
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return says().pill;
+  };
+  Object.assign(stands, { state: "failing", reason: "program" });
+  assert.equal(await comes(true), "Connected", "it was never gone");
+  assert.equal(await comes(false), "Connected");
+  assert.equal(await comes(true), "Failing");
+  assert.match(says().notice ?? "", /Its program did not start, or ended/);
+  Object.assign(stands, { state: "connected", reason: undefined });
+  assert.equal(await comes(true, true), "Connected");
+  assert.equal(says().retry, false);
 });
 
 test("a list refusal stays with that list, and Retry reads it again", async () => {

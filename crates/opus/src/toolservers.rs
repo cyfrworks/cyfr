@@ -47,7 +47,7 @@ use crate::locus::random;
 use crate::mcp::client::{Client, Greeted, Use, Used};
 use crate::mcp::message::TOO_LONG;
 use crate::mcp::{Unanswered, marks};
-use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
+use crate::ops::toolserver::{Address, At, Attached, FailingFor, Kept, ServerState};
 use crate::ops::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
     ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
@@ -577,6 +577,8 @@ impl ToolServers<'_> {
         Ok(ToolserverListAnswer::Tools {
             tools: tools.collect(),
             next,
+            count: server.tools,
+            of: server.offers.map(|digest| digest.to_string()),
             state: server.state,
             reason: server.reason,
         })
@@ -775,7 +777,7 @@ impl ToolServers<'_> {
             let goes = match server.state {
                 ServerState::Connected => goes(&opus, &op, (&server, tool)),
                 ServerState::Unasked => Goes::Refused(NOT_ASKED),
-                ServerState::Failing => Goes::Refused(not_now(server.reason.clone())),
+                ServerState::Failing => Goes::Refused(not_now(server.reason)),
             };
             Ok::<_, Refusal>(Found {
                 server,
@@ -909,20 +911,21 @@ struct Found {
     just_asked: bool,
 }
 
-/// Why a server is not used now, in the home's own words.
-fn not_now(reason: Option<String>) -> Refusal {
-    const FAILING: Refusal = Refusal::new(
-        Class::Unavailable,
-        Reason::new("tool_server_failing"),
-        "The server does not answer as it should.",
-    );
-    match reason {
-        Some(reason) => Refusal {
-            message: reason.into(),
-            ..FAILING
-        },
-        None => FAILING,
-    }
+/// Why a server is not used now, for whoever would use it.
+fn not_now(reason: Option<FailingFor>) -> Refusal {
+    let message = match reason {
+        Some(FailingFor::Unreachable) => "Nothing answers at the server's address.",
+        Some(FailingFor::Troubled) => "The server says that it cannot answer now.",
+        Some(FailingFor::Credential) => "The server does not take the credential it is sent.",
+        Some(FailingFor::Address) => "The server is at an address CYFR does not send to.",
+        Some(FailingFor::Moved) => "The server sends whoever asks it to another address.",
+        Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
+        Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
+        Some(FailingFor::Program) => "The program that the server is does not run.",
+        None => "The server does not answer as it should.",
+    };
+    let reason = Reason::new("tool_server_failing");
+    Refusal::new(Class::Unavailable, reason, message)
 }
 
 impl From<Server> for toolserver::Server {
