@@ -87,7 +87,7 @@ func cat(lists ...[]string) []string {
 
 // The guard installs every metadata and private row of its table and the
 // island's own rows, in this order: for the namespace's own processes,
-// Azure's resolver before the refusals, the control plane, the island's subnets, the service's own loopback and the
+// the control plane, the island's subnets, the service's own loopback and the
 // deployment's private hosts; and for the spaces, what every route is held
 // to (the metadata, the control plane and the island's subnets; then the
 // private rows), the jumps to each route's chain and to its replies, the
@@ -118,13 +118,11 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 			"ip6tables -A CYFR_GUARD -o sp+ -j REJECT --reject-with icmp6-adm-prohibited",
 			"iptables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
 			"ip6tables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
-			"iptables -A CYFR_GUARD -d 168.63.129.16/32 -p udp --dport 53 -j ACCEPT",
-			"iptables -A CYFR_GUARD -d 168.63.129.16/32 -p tcp --dport 53 -j ACCEPT",
 		},
-		rejects("CYFR_GUARD", metadataV4),
-		rejects("CYFR_GUARD", metadataV6),
 		rejects("CYFR_GUARD", []string{"172.16.230.2/32", "172.18.0.2/32"}),
 		rejects("CYFR_GUARD", []string{"172.18.0.0/16", "192.168.5.0/24", "fd00:0000:0000:0000:0000:0000:0000:0000/64"}),
+		rejects("CYFR_GUARD", metadataV4),
+		rejects("CYFR_GUARD", metadataV6),
 		[]string{
 			"iptables -A CYFR_GUARD -o lo -j RETURN",
 			"ip6tables -A CYFR_GUARD -o lo -j RETURN",
@@ -260,7 +258,7 @@ func TestTheGuardRefusesToStartWithNoFreeSlash16(t *testing.T) {
 		t.Fatalf("a guard with no free /16 started: %d rules", len(st.rules))
 	}
 	for _, want := range []string{
-		"[cyfr-guard] error: no /16 of 10.0.0.0/8 is free for the routes of the spaces: the routes of this namespace and the private hosts overlap every one (10.213.0.0/16: 10.0.0.0/8; ",
+		"[cyfr-guard] error: no /16 of 10.0.0.0/8 is free for the routes of the spaces: the routes of this namespace, the private hosts and the resolvers overlap every one (10.213.0.0/16: 10.0.0.0/8; ",
 		"; 10.212.0.0/16: 10.0.0.0/8)\n",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -549,42 +547,104 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 	}
 }
 
-// A guard given a resolver, a person's VM's guard given the host's guard
-// at a link-local address, lets its own processes reach that one address
-// and port, before the metadata and private refusals would refuse it; a
-// guard given none, as every host's, lets them reach Azure's in its place.
-func TestAGivenResolverIsTheOneOwnDestinationPastTheRefusals(t *testing.T) {
+// The namespace's own processes reach the DNS servers Docker asks from it, a
+// private one and a metadata one too, at port 53 alone and before the rules that
+// would refuse them; a guard given a resolver, a person's VM's given the host's
+// guard at a link-local address, that one address and port in their place. What
+// refuses every address of a home comes before either, and what refuses the
+// island's before Docker's servers, so a server at one of those is not reached;
+// the given one is reached though its own route makes it one of the island's.
+// A space is refused what it was.
+func TestTheResolversAreTheOnlyOwnDestinationsPastTheRefusals(t *testing.T) {
 	log, _ := logged()
-	plain, err := staticRules(log, anIsland())
+	island := func() island {
+		isl := anIsland()
+		isl.subnets = append(isl.subnets, "169.254.0.53/32")
+		return isl
+	}
+	plain, err := staticRules(log, island())
 	if err != nil {
 		t.Fatal(err)
 	}
-	isl := anIsland()
-	isl.resolver = "169.254.0.53:53"
-	given, err := staticRules(log, isl)
-	if err != nil {
-		t.Fatal(err)
+	home := []string{"172.16.230.2/32", "172.18.0.2/32"}
+	servers := dockerServers("nameserver 127.0.0.11\n# ExtServers: [192.168.1.1 168.63.129.16 fd12::53 172.16.230.2 host(10.0.0.2)]\n")
+	passes := func(tool, address, port string) []string {
+		return []string{tool + " -A CYFR_GUARD -d " + address + " -p udp --dport " + port + " -j ACCEPT", tool + " -A CYFR_GUARD -d " + address + " -p tcp --dport " + port + " -j ACCEPT"}
 	}
-	lines := commands(given.rules)
-	at := func(want string) int {
-		for i, l := range lines {
-			if l == want {
-				return i
-			}
+	for name, c := range map[string]struct {
+		resolver string
+		refused  []string
+		want     []string
+	}{
+		"Docker's servers": {"", cat(home, []string{"172.18.0.0/16", "192.168.5.0/24", "169.254.0.53/32", "fd00:0000:0000:0000:0000:0000:0000:0000/64"}),
+			cat(passes("iptables", "192.168.1.1/32", "53"), passes("iptables", "168.63.129.16/32", "53"),
+				passes("ip6tables", "fd12::53/128", "53"), passes("iptables", "172.16.230.2/32", "53"))},
+		"a given resolver": {"169.254.0.53:53", home, passes("iptables", "169.254.0.53/32", "53")},
+	} {
+		isl := island()
+		isl.servers, isl.resolver = servers, c.resolver
+		with, err := staticRules(log, isl)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return -1
+		lines := commands(with.rules)
+		first := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, " CYFR_GUARD -d ") })
+		at := first + len(c.refused)
+		if want := cat(rejects("CYFR_GUARD", c.refused), c.want); at+len(c.want) > len(lines) || !slices.Equal(lines[first:at+len(c.want)], want) {
+			t.Fatalf("%s: the namespace's own processes are held to\n%s\nwant first\n%s", name, strings.Join(lines[first:], "\n"), strings.Join(want, "\n"))
+		}
+		if rest := slices.Delete(slices.Clone(lines), at, at+len(c.want)); !slices.Equal(rest, commands(plain.rules)) {
+			t.Errorf("%s changed more than those rules:\n%s", name, strings.Join(lines, "\n"))
+		}
 	}
-	udp := at("iptables -A CYFR_GUARD -d 169.254.0.53/32 -p udp --dport 53 -j ACCEPT")
-	tcp := at("iptables -A CYFR_GUARD -d 169.254.0.53/32 -p tcp --dport 53 -j ACCEPT")
-	refused := at("iptables -A CYFR_GUARD -d 169.254.0.0/16 -j REJECT --reject-with icmp-admin-prohibited")
-	if udp < 0 || tcp < 0 || refused < 0 || udp > refused || tcp > refused {
-		t.Fatalf("the resolver's rules at %d and %d, the metadata's refusal at %d:\n%s", udp, tcp, refused, strings.Join(lines, "\n"))
+}
+
+// No space takes the address of a DNS server Docker asks from the guard's
+// namespace, or of a resolver the guard was given: the routes take another
+// range, and what the spaces are refused stays as it was.
+func TestTheRoutesTakeNoResolversAddress(t *testing.T) {
+	for name, set := range map[string]func(*island){
+		"Docker's server":  func(isl *island) { isl.servers = dockerServers("# ExtServers: [10.213.0.2]\n") },
+		"a given resolver": func(isl *island) { isl.resolver = "10.213.7.7:53" },
+	} {
+		log, _ := logged()
+		plain, err := staticRules(log, anIsland())
+		if err != nil {
+			t.Fatal(err)
+		}
+		isl := anIsland()
+		set(&isl)
+		with, err := staticRules(log, isl)
+		if err != nil || plain.rng != "10.213.0.0/16" || with.rng != "10.214.0.0/16" {
+			t.Fatalf("%s: the routes take %s, and %s beside it (%v)", name, plain.rng, with.rng, err)
+		}
+		spaces := func(rules []rule) (out []string) {
+			for _, l := range commands(rules) {
+				if strings.Contains(l, "CYFR_GUARD_REFUSE") || strings.Contains(l, "CYFR_GUARD_PRIVATE") {
+					out = append(out, l)
+				}
+			}
+			return out
+		}
+		if !slices.Equal(spaces(with.rules), spaces(plain.rules)) || !slices.Equal(with.targets, plain.targets) {
+			t.Errorf("%s changed what the spaces are refused", name)
+		}
 	}
-	azures := slices.Clone(lines)
-	for i, l := range azures {
-		azures[i] = strings.Replace(l, "169.254.0.53/32", "168.63.129.16/32", 1)
-	}
-	if !slices.Equal(azures, commands(plain.rules)) {
-		t.Fatalf("a given resolver changed more than whose the two rules are:\n%s", strings.Join(lines, "\n"))
+}
+
+// Docker lists beside its own resolver which servers it asks and from where.
+func TestTheServersDockerAsksFromHereAreTheOnesItLists(t *testing.T) {
+	for text, want := range map[string]string{
+		"# ExtServers: [host(127.0.0.53)]\n":                    "[]",
+		"# ExtServers: [host(192.168.10.1)]\n":                  "[]",
+		"# ExtServers: [192.168.10.1]\n":                        "[192.168.10.1:53]",
+		"# ExtServers: [192.168.10.1 host(10.0.0.2) 1.1.1.1]\n": "[192.168.10.1:53 1.1.1.1:53]",
+		"# ExtServers: [fe80::1%2 fd00::53 127.0.0.53 name]\n":  "[[fd00::53]:53]",
+		"nameserver 192.168.10.1\n# Overrides: [nameservers]\n": "[]",
+		"": "[]",
+	} {
+		if got := fmt.Sprint(dockerServers(text)); got != want {
+			t.Errorf("%q lists %s, want %s", text, got, want)
+		}
 	}
 }

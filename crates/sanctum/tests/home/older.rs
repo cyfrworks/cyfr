@@ -9,14 +9,24 @@ use arca::{Table, TableScope};
 
 use super::*;
 
-/// Sanctum's domain as its first `many` migrations leave a home, with
-/// `tables` it has no more. It is written to by hand alone, and has no
+/// Sanctum's domain as its first `many` migrations leave a home, with the
+/// tables that are `gone` since. It is written to by hand alone, and has no
 /// statement of now's: those are of tables as they are now.
-fn before(many: usize, tables: &[Table]) -> DomainSpec {
+fn before(many: usize, gone: &[&'static str]) -> DomainSpec {
     let now = sanctum::DOMAIN;
+    let gone = gone.iter().map(|&name| Table {
+        name,
+        scope: TableScope::Security,
+    });
     DomainSpec {
         migrations: &now.migrations[..many],
-        tables: [now.tables, tables].concat().leak(),
+        tables: now
+            .tables
+            .iter()
+            .copied()
+            .chain(gone)
+            .collect::<Vec<_>>()
+            .leak(),
         statements: &[],
         ..now
     }
@@ -38,7 +48,8 @@ fn named(folder: &Folder, column: &str, table: &str) -> Vec<String> {
 }
 
 /// One of each kind of card there was, two of them a frame's; a share of each
-/// kind of thing, used once; and an answer that names each share, or none.
+/// kind of thing, used once; an answer that names each share, or none; and a
+/// decision, with how often its caller called.
 const HELD: &str = "
     INSERT INTO sanctum_people VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
     INSERT INTO sanctum_athanors VALUES ('ath', 'usr', 'Mine', 'live', 1, NULL);
@@ -62,17 +73,18 @@ const HELD: &str = "
             named, about)
         SELECT share_id, 'ath', '', share_id, 'credential', 'allow', share_id, '', ''
         FROM sanctum_shares
-        UNION ALL SELECT 'none', 'ath', '', 'none', 'http', 'allow', NULL, '', '';";
+        UNION ALL SELECT 'none', 'ath', '', 'none', 'http', 'allow', NULL, '', '';
+    INSERT INTO sanctum_rates VALUES ('usr', 'call_write', 1, 1);
+    INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes, keyed,
+            admitted, at, answer_bytes)
+        VALUES (1, 'usr', 'door.list', 0, '', 0, 0, 1, 1, 0);";
 
 #[tokio::test]
 async fn a_home_from_when_frames_were_opened_keeps_all_that_was_not_a_frames() {
     let (folder, clock) = (Folder::new(), clock());
     let named = |column: &str, table: &str| named(&folder, column, table);
-    let frames = Table {
-        name: "sanctum_frames",
-        scope: TableScope::Security,
-    };
-    opens(&folder, &clock, before(3, &[frames])).await;
+    let had = before(3, &["sanctum_frames", "sanctum_rates"]);
+    opens(&folder, &clock, had).await;
     by_hand(&folder.0, HELD);
     assert_eq!(named("card_id", "sanctum_cards").len(), 4);
 
@@ -86,7 +98,9 @@ async fn a_home_from_when_frames_were_opened_keeps_all_that_was_not_a_frames() {
     let answers = named("answer_id", "sanctum_answers");
     assert_eq!(answers, ["none", "of-code", "of-key"]);
     assert_eq!(named("session_id", "sanctum_sessions"), ["ses"]);
-    let gone = "sqlite_schema WHERE name LIKE '%frame%'";
+    // It stands for one call, as every decision did.
+    assert_eq!(named("more", "sanctum_decisions"), ["0"]);
+    let gone = "sqlite_schema WHERE name LIKE '%frame%' OR name LIKE '%rates%'";
     assert_eq!(named("name", gone), [] as [String; 0]);
 }
 
@@ -126,7 +140,7 @@ const LEFT: &str = "
 #[tokio::test]
 async fn a_home_whose_owners_left_their_threads_ends_what_they_shared_there() {
     let (folder, clock) = (Folder::new(), clock());
-    opens(&folder, &clock, before(4, &[])).await;
+    opens(&folder, &clock, before(4, &["sanctum_rates"])).await;
     by_hand(&folder.0, LEFT);
     opens(&folder, &clock, sanctum::DOMAIN).await;
     let states = |state: &str| {

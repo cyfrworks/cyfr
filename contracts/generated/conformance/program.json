@@ -2467,6 +2467,104 @@
         }
       ]
     },
+    "program.refusals": {
+      "answers": {
+        "refusals": {
+          "least": {
+            "refusals": {
+              "refusals": []
+            }
+          },
+          "most": {
+            "refusals": {
+              "refusals": {
+                "$repeat": [
+                  [
+                    {
+                      "at": 9007199254740991,
+                      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "reason": "no_ipv4"
+                    }
+                  ],
+                  16
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "program left out"
+        },
+        {
+          "args": {
+            "program": null
+          },
+          "expect": "refused",
+          "why": "program null"
+        },
+        {
+          "args": {
+            "program": ""
+          },
+          "expect": "refused",
+          "why": "program empty"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "program one character past its most"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "program at its most"
+        },
+        {
+          "args": {
+            "program": 1
+          },
+          "expect": "refused",
+          "why": "program a number"
+        }
+      ]
+    },
     "program.session": {
       "answers": {
         "done": {

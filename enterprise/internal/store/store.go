@@ -81,7 +81,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 7
+const layout = 8
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -170,6 +170,7 @@ CREATE TABLE credentials (
 	by_node TEXT NOT NULL CHECK (by_node NOT IN ('', node_id)),
 	epoch INTEGER NOT NULL CHECK (epoch > 0),
 	live INTEGER NOT NULL CHECK (live IN (0, 1)),
+	opening INTEGER NOT NULL DEFAULT 0 CHECK (opening >= 0),
 	PRIMARY KEY (home_id, node_id)
 ) STRICT;
 CREATE TABLE pool (
@@ -178,7 +179,7 @@ CREATE TABLE pool (
 	report_epoch INTEGER NOT NULL CHECK (report_epoch >= 0)
 ) STRICT;
 INSERT INTO pool VALUES (1, 'ready', 0);
-PRAGMA user_version = 7;`
+PRAGMA user_version = 8;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
@@ -442,10 +443,11 @@ func (s *Store) Move(id string, to State) error {
 	return s.change(id, "state = ?", to)
 }
 
-// Delete writes down that a home which is closed is removed. It is
-// ErrTransferring while a transfer of the home is not over: what the home has is
-// what is moved, or came by that. And it is ErrStandby while a node stands by for
-// the home, which would take it for one that is silent.
+// Delete writes down that a home which is closed is removed, and may be asked again of
+// one that is, and of which something is left. It is ErrTransferring while a transfer of
+// the home is not over: what the home has is what is moved, or came by that. And it is
+// ErrStandby while this node stands by for the home, or another does, which would take
+// it for one that is silent.
 func (s *Store) Delete(id string) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := staysPut(tx, id); err != nil {
@@ -454,7 +456,7 @@ func (s *Store) Delete(id string) error {
 		if err := isAlone(tx, id); err != nil {
 			return err
 		}
-		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ? WHERE id = ? AND state = ?", Removed, id, Closed)
+		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1 WHERE id = ?2 AND state IN (?1, ?3)", Removed, id, Closed)
 	})
 }
 

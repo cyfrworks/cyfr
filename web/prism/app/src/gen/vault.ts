@@ -10,6 +10,12 @@ export interface VaultListArgs {
 }
 export type VaultListAnswer = { entries: { entries: Array<Listed>; more: boolean } } | { entry: { entry: Entry } };
 
+/** The providers you can connect an account at. */
+export interface VaultProvidersArgs {
+  after?: Provider;
+}
+export type VaultProvidersAnswer = { providers: { more: boolean; providers: Array<ProviderHere> } };
+
 /** End a credential for good. */
 export interface VaultRevokeArgs {
   entry: EntryId;
@@ -35,7 +41,7 @@ export interface Destination {
 
 export interface Entry {
   default: boolean;
-  destination: Destination;
+  destination?: Destination;
   disclosable: boolean;
   entry: EntryId;
   kind: EntryKind;
@@ -65,8 +71,13 @@ export interface Listed {
 
 export type Provider = string;
 
+export interface ProviderHere {
+  provider: Provider;
+}
+
 export interface Operations {
   "vault.list": { args: VaultListArgs; answer: VaultListAnswer };
+  "vault.providers": { args: VaultProvidersArgs; answer: VaultProvidersAnswer };
   "vault.revoke": { args: VaultRevokeArgs; answer: VaultRevokeAnswer };
   "vault.update": { args: VaultUpdateArgs; answer: VaultUpdateAnswer };
 }
@@ -80,6 +91,13 @@ export const operations = {
     "words": {
       "labels": {},
       "title": "Credentials"
+    }
+  },
+  "vault.providers": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Providers"
     }
   },
   "vault.revoke": {

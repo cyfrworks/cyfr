@@ -937,12 +937,13 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     // What she signed stands: the call that was refused used none of it up.
     let erasing = json!({ "erasing": { "account": bob().identifier } });
     assert_eq!(answer(erase(with(card, named())).await), erasing);
-    let shown = door(&home, &admin, "people").await;
-    let his = |shown: &Value| {
+    let shown = async || {
+        let shown = door(&home, &admin, "people").await;
         let mut people = shown.as_array().unwrap().iter();
-        people.find(|it| it["person"] == json!(person)).cloned()
+        let his = people.find(|it| it["person"] == json!(person)).unwrap();
+        ["state", "admitted", "bytes"].map(|name| his[name].clone())
     };
-    assert_eq!(his(&shown).unwrap()["state"], "purging");
+    assert_eq!(shown().await[..2], [json!("purging"), json!(false)]);
     // While it is being erased he is not let in again.
     let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
     assert_eq!(
@@ -958,16 +959,24 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
 
     // Sanctum deletes its own rows of it last, and the athanor with them.
     while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
-    let shown = door(&home, &admin, "people").await;
-    assert_eq!(his(&shown).unwrap()["bytes"], 0);
-    // Let in again, he has an athanor that is another, and nothing in it.
-    answer(call!(
-        home,
-        &admin,
-        DoorAllow,
-        DoorHandlers::allow,
-        raw(named())
-    ));
+    // It is said to be over, and there is nothing left to erase.
+    let erased = |admitted: bool| [json!("erased"), json!(admitted), json!(0)];
+    assert_eq!(shown().await, erased(false));
+    let card = asked(erase(raw(named())).await);
+    answer(home.signs(&admin, &alice(), card).await);
+    let nobody = at(Class::NotFound, "person_not_found", Stage::Handler);
+    assert_eq!(why(erase(with(card, named())).await), nobody);
+    // Let in again, he has nothing here until he signs in, and may be kept out
+    // again before he does.
+    for admitted in [true, false, true] {
+        answer(if admitted {
+            call!(home, &admin, DoorAllow, DoorHandlers::allow, raw(named()))
+        } else {
+            call!(home, &admin, DoorDeny, DoorHandlers::deny, raw(named()))
+        });
+        assert_eq!(shown().await, erased(admitted));
+    }
+    // He has an athanor then that is another, and nothing in it.
     let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
     let back = caller_of(&home, opened).await;
     let who = answer(call!(
@@ -979,6 +988,7 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     ));
     assert_eq!(who["athanor"]["state"], "live");
     assert_eq!(person_of(&back), person);
+    assert_eq!(shown().await[..2], [json!("live"), json!(true)]);
 }
 
 /// Every row of every table that is an athanor's, or its person's by what

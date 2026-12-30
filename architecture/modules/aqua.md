@@ -20,7 +20,7 @@ Aqua is a single person's assistant, split into three independent Rust crates at
 
 - **Lower-layer coupling.** No table in `arca`, no row in `sanctum`, no default entry in the CLI catalog, and no code in Locus names any Aqua crate—neither does `emissary`, and `aqua` and `aqua-memory` never depend on each other.
 - **Authority or credentials.** A turn's tool list grants nothing; Sanctum's Gate admits every call, and Aqua sees vault entry names, never secret material.
-- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session.
+- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session. What a program says in one answer, or before it calls something, is held to 1 MiB: past that the turn fails (`program_said_too_much`) and the program is ended.
 - **Shared thread metadata.** A shared thread's identity, kind (pair or group), title, and members belong solely to Sanctum. Aqua stores no row for a shared thread: it keys content by thread ID and accesses it only through a `SharedTx`.
 - **What a thread's canvas holds.** The document, its assets, and what people did with its controls belong to [Canvas](canvas.md). A turn reads and draws it with ordinary tool calls.
 - **The UI or system cards.** `sanctum::cards` alone spawns, stores, formats, and settles every card that carries authority.
@@ -302,7 +302,8 @@ When a home starts up, each own thread whose turn is non-terminal receives `Reco
 ### 4.6 Authority inside a turn
 
 - **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing is suspended.
-- **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`, and calls inside a turn can see only that turn's runs.
+- **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`.
+- **Runs.** A turn lists, reads, and stops any run of its person, one that a schedule or another turn started among them: it acts for that person, and a stop asks nobody. What it is told of a run, by a stop too, brings that run's `read_scopes` into the turn's own.
 
 ### 4.7 Acting in a shared thread
 
