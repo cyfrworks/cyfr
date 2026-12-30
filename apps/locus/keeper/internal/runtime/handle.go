@@ -717,9 +717,13 @@ func unwritten(err error) bool {
 		errors.Is(err, keeperclient.ErrSpawnDone) || errors.Is(err, keeperclient.ErrChannelLost)
 }
 
-// write writes a control line to the runner, within the client's own bound.
+// write writes a control line to the runner, within the client's own bound, the
+// wait behind what its relay is writing included: a runner that takes nothing of
+// that takes no order either.
 func (s *handleState) write(line []byte) error {
-	return s.spawn.Write(context.Background(), frame.StreamControl, line)
+	ctx, cancel := context.WithTimeout(context.Background(), keeperclient.WriteBound)
+	defer cancel()
+	return s.spawn.Write(ctx, frame.StreamControl, line)
 }
 
 // hold makes the work's root the subtree the runner holds, and arms its

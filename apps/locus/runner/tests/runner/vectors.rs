@@ -863,6 +863,7 @@ fn incoming(frame: &Value) -> Incoming {
             seq,
             re: n(&frame["re"]),
             status: status(&frame["status"]),
+            left: n(&frame["left"]) as usize,
             body: body(&frame["body"]),
         },
         "fetch_chunk" => Incoming::FetchChunk {
@@ -967,6 +968,7 @@ fn relay_bounds_are_the_vectors() {
     let v = fixture("runner_relay.json");
     assert_eq!(relay::VERSION, n(&v["version"]));
     assert_eq!(relay::MAX_BODY_BYTES as u64, n(&v["max_body_bytes"]));
+    assert_eq!(relay::MAX_PIECE_BYTES as u64, n(&v["max_piece_bytes"]));
     assert_eq!(relay::MAX_FRAME_BYTES as u64, n(&v["max_frame_bytes"]));
     assert_eq!(relay::INITIAL_CREDIT, n(&v["initial_credit"]));
     assert_eq!(host_api::MAX_HEADERS as u64, n(&v["max_headers"]));

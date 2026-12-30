@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
@@ -23,21 +22,25 @@ import (
 )
 
 // RelayVersion is the version every relay frame carries as v.
-const RelayVersion = 1
+const RelayVersion = 2
 
 const (
 	// MaxBodyBytes is the most bytes a body carries, decoded: the host
 	// API's answer bound.
 	MaxBodyBytes = hostapi.MaxAnswerBytes
+	// MaxPieceBytes is the most of a host call's answer that one host_answer
+	// carries: a service hands an answer on as it comes, and holds no more of
+	// it than that.
+	MaxPieceBytes = 64 << 10
 	// MaxFrameBytes is the most bytes a frame's JSON spans, its length
 	// prefix excluded: the largest body in base64 and, beside it, the
 	// envelope and a fetch's head, whose own bounds keep them under the
 	// margin.
 	MaxFrameBytes = 8 << 20
-	// InitialCredit is the credit a fetch starts with: four chunks of
-	// ChunkBytes, 1 MiB, the most of a fetch's body its runner holds unread
-	// beside its head (Prima.RunnerRelay.initial_credit/0).
-	InitialCredit = 4 * ChunkBytes
+	// InitialCredit is the credit a fetch starts with, 1 MiB, the most of a
+	// fetch's body its runner holds unread beside its head
+	// (Prima.RunnerRelay.initial_credit/0).
+	InitialCredit = 1 << 20
 	// MaxHeaders, MaxHeaderNameBytes and MaxHeaderValueBytes bound a
 	// fetch's head, its request's and its answer's: Prima.AttachedRequest's
 	// bounds, wherever a head travels.
@@ -69,10 +72,6 @@ const (
 	// 256 characters, each escaped, and a seq and an re of 16 digits) and
 	// the base64's padding.
 	EnvelopeBytes = 1024
-	// ChunkBytes is the most body bytes one fetch_chunk a service sends
-	// carries: a slice of the credit, so no one chunk holds the channel's
-	// writer for long.
-	ChunkBytes = 262_144
 )
 
 // Kind is a relay frame's kind.
@@ -81,10 +80,12 @@ type Kind string
 const (
 	// KindHostCall is a runner's host call, signed and sealed under the
 	// attempt's keys, which the service verifies, posts unchanged to the
-	// member the attempt's assignment names and answers once.
+	// member the attempt's assignment names and answers.
 	KindHostCall Kind = "host_call"
-	// KindHostAnswer is CYFR's answer to the call Re, with a status 0 when
-	// no answer reached the service.
+	// KindHostAnswer is CYFR's answer to the call Re as it comes: its first
+	// piece carries the Status, each says how many bytes are Left after it,
+	// and with none left the answer is whole. One with a status 0 and no Body
+	// says that no answer reached the service, or no more of it does.
 	KindHostAnswer Kind = "host_answer"
 	// KindFetch is a guest's request: pinned, naming a pin CYFR granted
 	// the frame's attempt, or attached, naming the Connection it is made
@@ -170,6 +171,8 @@ type Frame struct {
 	Purpose    string
 	URL        string
 
+	// Left is how many bytes of an answer come after a host_answer's Body.
+	Left   uint64
 	Error  string
 	Bytes  uint64
 	Reason string
@@ -216,6 +219,8 @@ const (
 	signedHeaderValue
 	bodyValue
 	statusValue
+	leftValue
+	pieceValue
 	headersValue
 	pinValue
 	methodValue
@@ -244,8 +249,9 @@ type kindSpec struct {
 // kinds are each kind's sender and members in wire order, after v,
 // attempt, seq and kind; a fetch's are a pinned fetch's.
 var kinds = map[Kind]kindSpec{
-	KindHostCall:   {Runner, []relayMember{{"op", opValue, false}, {"header", signedHeaderValue, false}, {"body", bodyValue, false}}},
-	KindHostAnswer: {Service, []relayMember{{"re", seqValue, false}, {"status", statusValue, true}, {"body", bodyValue, false}}},
+	KindHostCall: {Runner, []relayMember{{"op", opValue, false}, {"header", signedHeaderValue, false}, {"body", bodyValue, false}}},
+	KindHostAnswer: {Service, []relayMember{{"re", seqValue, false}, {"status", statusValue, true},
+		{"left", leftValue, false}, {"body", pieceValue, false}}},
 	KindFetch: {Runner, []relayMember{{"pin", pinValue, false}, {"method", methodValue, false}, {"path", pathValue, false},
 		{"headers", headersValue, false}, {"body", bodyValue, false}}},
 	KindFetchChunk: {Service, []relayMember{{"re", seqValue, false}, {"status", statusValue, true},
@@ -310,6 +316,8 @@ func (f *Frame) field(name string) any {
 		return &f.Re
 	case "status":
 		return &f.Status
+	case "left":
+		return &f.Left
 	case "headers":
 		return &f.Headers
 	case "pin":
@@ -392,8 +400,8 @@ func zero(field any) bool {
 }
 
 // Channel is one side's view of a relay channel: the attempts it carries,
-// the frames each direction has numbered, the host calls unanswered, by
-// seq, and the fetches open, by seq, each with its credit. Encode numbers
+// the frames each direction has numbered, the host calls not answered whole,
+// by seq, and the fetches open, by seq, each with its credit. Encode numbers
 // what the side sends and Decode checks what it receives against the same
 // state. A Channel is one goroutine's.
 type Channel struct {
@@ -401,8 +409,16 @@ type Channel struct {
 	attempts map[string]bool
 	sent     uint64
 	received uint64
-	calls    map[uint64]string
+	calls    map[uint64]callState
 	fetches  map[uint64]fetchState
+}
+
+// callState is a host call whose answer is not whole: answered once its status
+// came, when left bytes of it are to come.
+type callState struct {
+	attempt  string
+	answered bool
+	left     uint64
 }
 
 type fetchState struct {
@@ -431,7 +447,7 @@ func NewChannel(side Side, attempt string) (*Channel, error) {
 	if !macenvelope.Text(attempt) {
 		return nil, refuse(InvalidField, "attempt")
 	}
-	return &Channel{side: side, attempts: map[string]bool{attempt: true}, calls: map[uint64]string{},
+	return &Channel{side: side, attempts: map[string]bool{attempt: true}, calls: map[uint64]callState{},
 		fetches: map[uint64]fetchState{}}, nil
 }
 
@@ -635,6 +651,8 @@ func readRelay(m relayMember, v any) (any, error) {
 		return int(n), nil
 	case creditValue:
 		return readInteger(v, name, 1, MaxBodyBytes)
+	case leftValue:
+		return readInteger(v, name, 0, MaxBodyBytes)
 	case askNoValue:
 		return readInteger(v, name, 1, wirejson.MaxSafeInteger)
 	case headersValue:
@@ -645,17 +663,18 @@ func readRelay(m relayMember, v any) (any, error) {
 		return nil, refuse(WrongType, name)
 	}
 	switch m.value {
-	case bodyValue:
+	case bodyValue, pieceValue:
 		// A text longer than the largest body's base64 is refused before
 		// it is decoded.
-		if len(s) > (MaxBodyBytes+2)/3*4 {
+		most := mostOf(m.value)
+		if len(s) > (most+2)/3*4 {
 			return nil, refuse(BodyTooLarge, "")
 		}
 		b, ok := macenvelope.DecodeStd(s)
 		switch {
 		case !ok:
 			return nil, refuse(InvalidField, name)
-		case len(b) > MaxBodyBytes:
+		case len(b) > most:
 			return nil, refuse(BodyTooLarge, "")
 		}
 		return b, nil
@@ -673,6 +692,14 @@ func readRelay(m relayMember, v any) (any, error) {
 		return nil, refuse(InvalidField, name)
 	}
 	return s, nil
+}
+
+// mostOf is the most bytes a body of type t carries.
+func mostOf(t relayValue) int {
+	if t == pieceValue {
+		return MaxPieceBytes
+	}
+	return MaxBodyBytes
 }
 
 func readHeaders(v any, name string) ([][2]string, error) {
@@ -709,6 +736,8 @@ func writeRelay(m relayMember, v any) (any, bool) {
 			return v, v <= wirejson.MaxSafeInteger
 		case creditValue:
 			return v, v >= 1 && v <= MaxBodyBytes
+		case leftValue:
+			return v, v <= MaxBodyBytes
 		case askNoValue:
 			return v, v >= 1 && v <= wirejson.MaxSafeInteger
 		}
@@ -719,8 +748,8 @@ func writeRelay(m relayMember, v any) (any, bool) {
 		return v, v >= 100 && v <= 599
 	case []byte:
 		switch m.value {
-		case bodyValue:
-			return base64.StdEncoding.EncodeToString(v), len(v) <= MaxBodyBytes
+		case bodyValue, pieceValue:
+			return base64.StdEncoding.EncodeToString(v), len(v) <= mostOf(m.value)
 		case frameValue:
 			return base64.StdEncoding.EncodeToString(v), len(v) >= 2 && len(v) <= workerauth.MaxFrameBytes
 		}
@@ -851,7 +880,7 @@ func headerValue(s string) bool {
 
 // step is f's effect on the channel, the same whichever side sent it, to
 // apply once the frame is sent or read, or the refusal of it: a call or a
-// fetch opens, an answer or an end closes what it names, a chunk or an
+// fetch opens, an answer's last piece or an end closes what it names, a chunk or an
 // attached frame spends its fetch's credit, and a credit grants more.
 func (c *Channel) step(f *Frame) (func(), error) {
 	if !c.attempts[f.Attempt] {
@@ -859,16 +888,9 @@ func (c *Channel) step(f *Frame) (func(), error) {
 	}
 	switch f.Kind {
 	case KindHostCall:
-		return func() { c.calls[f.Seq] = f.Attempt }, nil
+		return func() { c.calls[f.Seq] = callState{attempt: f.Attempt} }, nil
 	case KindHostAnswer:
-		attempt, open := c.calls[f.Re]
-		switch {
-		case !open:
-			return nil, refuse(UnknownReference, "")
-		case attempt != f.Attempt:
-			return nil, refuse(UnknownAttempt, "")
-		}
-		return func() { delete(c.calls, f.Re) }, nil
+		return c.answer(f)
 	case KindFetch:
 		fetch := fetchState{attempt: f.Attempt, attached: f.Connection != "", credit: InitialCredit}
 		return func() { c.fetches[f.Seq] = fetch }, nil
@@ -916,6 +938,32 @@ func (c *Channel) step(f *Frame) (func(), error) {
 		fetch.refused = true
 	}
 	return func() { c.fetches[f.Re] = fetch }, nil
+}
+
+// answer is step for a host_answer.
+func (c *Channel) answer(f *Frame) (func(), error) {
+	call, open := c.calls[f.Re]
+	n := uint64(len(f.Body))
+	switch {
+	case !open:
+		return nil, refuse(UnknownReference, "")
+	case call.attempt != f.Attempt:
+		return nil, refuse(UnknownAttempt, "")
+	case f.Status == 0 && n == 0:
+		// No more of it comes, or none came.
+		if f.Left != 0 {
+			return nil, refuse(InvalidField, "left")
+		}
+	case (f.Status != 0) == call.answered:
+		return nil, refuse(InvalidField, "status")
+	case !call.answered && n+f.Left > MaxBodyBytes, call.answered && n+f.Left != call.left:
+		return nil, refuse(InvalidField, "left")
+	}
+	if f.Left == 0 {
+		return func() { delete(c.calls, f.Re) }, nil
+	}
+	call.answered, call.left = true, f.Left
+	return func() { c.calls[f.Re] = call }, nil
 }
 
 // open is the open fetch f answers.
@@ -980,10 +1028,10 @@ func CloseCodes() []Code {
 		{string(BadVersion), "a frame's v is not the version"},
 		{string(UnknownKind), "a frame's kind is none of the nine"},
 		{string(WrongDirection), "a frame of a kind its sender does not send"},
-		{string(BodyTooLarge), "a body past max_body_bytes"},
+		{string(BodyTooLarge), "a body past max_body_bytes, or an answer's piece past max_piece_bytes"},
 		{string(OutOfOrder), "a seq other than the next"},
 		{string(UnknownAttempt), "an attempt the channel does not carry"},
-		{string(UnknownReference), "an re naming no unanswered call or open fetch"},
+		{string(UnknownReference), "an re naming no call left to answer or open fetch"},
 		{string(WrongAnswer), "an answer its fetch does not take"},
 		{string(CreditExceeded), "a chunk or frame past its fetch's credit"},
 		{string(Done), "the channel's work is over"},
@@ -1037,9 +1085,9 @@ func PinWhy(code string) (string, bool) {
 	return why, isPin && word(pinWhys(), why)
 }
 
-// Held is what a service holds of bytes of a body it writes to a runner
-// in frames frames, one at least (Prima.RunnerRelay.held/2): the bytes,
-// their base64 in the frames and each frame's envelope. No body holds
+// Held is what a service holds of bytes of a body it reads whole and writes to
+// a runner in frames frames, one at least (Prima.RunnerRelay.held/2): the
+// bytes, their base64 in the frames and each frame's envelope. No body holds
 // nothing.
 func Held(bytes, frames int) int {
 	if bytes == 0 {
@@ -1047,39 +1095,3 @@ func Held(bytes, frames int) int {
 	}
 	return bytes + 4*((bytes+2)/3) + frames*EnvelopeBytes
 }
-
-// PieceHeld is what a service holds of a fetch's piece of bytes, written
-// in fetch_chunk frames of at most ChunkBytes body bytes each, one frame
-// at least (Prima.RunnerRelay.piece_held/1).
-func PieceHeld(bytes int) int { return Held(bytes, max((bytes+ChunkBytes-1)/ChunkBytes, 1)) }
-
-// RefusalHeld is what a service holds of CYFR's refusal of an attached
-// fetch, bytes long (Prima.RunnerRelay.refusal_held/1): its one frame,
-// and the call's signed header beside it, at most
-// workerauth.MaxCallHeaderBytes and as long again escaped.
-func RefusalHeld(bytes int) int { return Held(bytes, 1) + 2*workerauth.MaxCallHeaderBytes }
-
-// HeadHeld is what a service holds of a pinned fetch's head it writes to a
-// runner, headers as it filters them (Prima.RunnerRelay.head_held/1): each
-// name and value at most three times over (its bytes, and in the frame's
-// JSON escaped as long again twice), each pair's punctuation, and the
-// frame's envelope.
-func HeadHeld(headers [][2]string) int {
-	bytes := 0
-	for _, h := range headers {
-		bytes += len(h[0]) + len(h[1])
-	}
-	return 3*bytes + 8*len(headers) + EnvelopeBytes
-}
-
-// AnswerRoom is the room a pinned fetch's read-ahead, held for as long as its
-// upstream takes, leaves free in a service's count for the answers
-// (Prima.RunnerRelay.answer_room/0): the largest one ask a service makes of
-// it, CYFR's refusal of an attached fetch at the host answer bound.
-var AnswerRoom = RefusalHeld(hostapi.MaxAnswerBytes)
-
-// ReadAheadRoom is what a pinned fetch's piece holds when it is read
-// ahead, the runtime role's fetch_read_ahead_bytes at once, which a
-// read-ahead leaves free beside AnswerRoom so a fetch holding it can hand
-// its next piece on.
-var ReadAheadRoom = PieceHeld(int(*locusroles.Runtime.Memory.FetchReadAheadBytes))

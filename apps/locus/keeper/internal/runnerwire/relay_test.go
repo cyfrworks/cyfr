@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -33,11 +32,6 @@ type codeRow struct {
 	Why  string `json:"why"`
 }
 
-type heldRow struct {
-	Bytes int `json:"bytes"`
-	Held  int `json:"held"`
-}
-
 // relayVectors is contracts/vectors/runner_relay.json, the vectors of
 // Prima.RunnerRelay, but its call_checks, which the service's relay
 // plays.
@@ -45,6 +39,7 @@ type relayVectors struct {
 	Version               int      `json:"version"`
 	Attempt               string   `json:"attempt"`
 	MaxBodyBytes          int      `json:"max_body_bytes"`
+	MaxPieceBytes         int      `json:"max_piece_bytes"`
 	MaxFrameBytes         int      `json:"max_frame_bytes"`
 	InitialCredit         int      `json:"initial_credit"`
 	MaxHeaders            int      `json:"max_headers"`
@@ -68,22 +63,12 @@ type relayVectors struct {
 	Refusals       json.RawMessage `json:"refusals"`
 	EncodeRefusals json.RawMessage `json:"encode_refusals"`
 	Counted        struct {
-		AnswerRoom int `json:"answer_room"`
-		Bodies     []struct {
+		Bodies []struct {
 			Bytes  int `json:"bytes"`
 			Frames int `json:"frames"`
 			Held   int `json:"held"`
 		} `json:"bodies"`
-		ChunkBytes     int       `json:"chunk_bytes"`
-		EnvelopeBytes  int       `json:"envelope_bytes"`
-		Pieces         []heldRow `json:"pieces"`
-		ReadAheadBytes uint64    `json:"read_ahead_bytes"`
-		ReadAheadRoom  int       `json:"read_ahead_room"`
-		Refusals       []heldRow `json:"refusals"`
-		Heads          []struct {
-			Headers [][2]string `json:"headers"`
-			Held    int         `json:"held"`
-		} `json:"heads"`
+		EnvelopeBytes int `json:"envelope_bytes"`
 	} `json:"counted"`
 }
 
@@ -154,6 +139,7 @@ func frameOf(t *testing.T, data []byte) Frame {
 		Purpose    string       `json:"purpose"`
 		URL        string       `json:"url"`
 		Error      *string      `json:"error"`
+		Left       uint64       `json:"left"`
 		Bytes      uint64       `json:"bytes"`
 		Reason     string       `json:"reason"`
 		Frame      *string      `json:"frame"`
@@ -165,7 +151,7 @@ func frameOf(t *testing.T, data []byte) Frame {
 	}
 	f := Frame{Kind: Kind(w.Kind), Attempt: w.Attempt, Seq: w.Seq, Op: w.Op, Header: w.Header, Re: w.Re, Pin: w.Pin,
 		Method: w.Method, Path: w.Path, CallID: w.CallID, AskNo: w.AskNo, Connection: w.Connection, Purpose: w.Purpose, URL: w.URL,
-		Bytes: w.Bytes, Reason: w.Reason}
+		Left: w.Left, Bytes: w.Bytes, Reason: w.Reason}
 	decoded := func(text *string) []byte {
 		if text == nil {
 			return nil
@@ -260,10 +246,10 @@ func (p played) after(count int, side Side) *Channel { return clone(p[count][sid
 
 func TestTheRelayFiguresAreTheVectorsAndTheirOwners(t *testing.T) {
 	v := loadRelay(t)
-	got := []int{RelayVersion, MaxBodyBytes, MaxFrameBytes, InitialCredit, MaxHeaders, MaxHeaderNameBytes,
+	got := []int{RelayVersion, MaxBodyBytes, MaxPieceBytes, MaxFrameBytes, InitialCredit, MaxHeaders, MaxHeaderNameBytes,
 		MaxHeaderValueBytes, workerauth.MaxCallHeaderBytes, workerauth.MaxFrameBytes, MaxPathBytes, MaxURLBytes,
 		MaxCalls, MaxFetches, MaxCallDepth}
-	want := []int{v.Version, v.MaxBodyBytes, v.MaxFrameBytes, v.InitialCredit, v.MaxHeaders, v.MaxHeaderNameBytes,
+	want := []int{v.Version, v.MaxBodyBytes, v.MaxPieceBytes, v.MaxFrameBytes, v.InitialCredit, v.MaxHeaders, v.MaxHeaderNameBytes,
 		v.MaxHeaderValueBytes, v.MaxSignedHeaderBytes, v.MaxAttachedFrameBytes, v.MaxPathBytes, v.MaxURLBytes,
 		v.MaxCalls, v.MaxFetches, v.MaxCallDepth}
 	if !slices.Equal(got, want) || MaxBodyBytes != hostapi.MaxAnswerBytes {
@@ -291,36 +277,14 @@ func TestTheRelayFiguresAreTheVectorsAndTheirOwners(t *testing.T) {
 	}
 }
 
-func TestWhatAServiceHoldsOfTheFramesItWritesIsTheCountedVectors(t *testing.T) {
+func TestWhatAServiceHoldsOfABodyItReadsWholeIsTheCountedVectors(t *testing.T) {
 	v := loadRelay(t).Counted
-	if len(v.Bodies) < 10 || len(v.Pieces) < 8 || len(v.Refusals) < 4 {
-		t.Fatalf("%d bodies, %d pieces, %d refusals", len(v.Bodies), len(v.Pieces), len(v.Refusals))
-	}
-	if EnvelopeBytes != v.EnvelopeBytes || ChunkBytes != v.ChunkBytes || AnswerRoom != v.AnswerRoom ||
-		*locusroles.Runtime.Memory.FetchReadAheadBytes != v.ReadAheadBytes || ReadAheadRoom != v.ReadAheadRoom {
-		t.Errorf("envelope %d, chunk %d, answer room %d, read-ahead room %d", EnvelopeBytes, ChunkBytes, AnswerRoom, ReadAheadRoom)
+	if len(v.Bodies) < 10 || EnvelopeBytes != v.EnvelopeBytes {
+		t.Fatalf("%d bodies, an envelope of %d", len(v.Bodies), EnvelopeBytes)
 	}
 	for _, r := range v.Bodies {
 		if got := Held(r.Bytes, r.Frames); got != r.Held {
 			t.Errorf("%d bytes in %d frames hold %d", r.Bytes, r.Frames, got)
-		}
-	}
-	for _, r := range v.Pieces {
-		if got := PieceHeld(r.Bytes); got != r.Held {
-			t.Errorf("a piece of %d bytes holds %d", r.Bytes, got)
-		}
-	}
-	for _, r := range v.Refusals {
-		if got := RefusalHeld(r.Bytes); got != r.Held {
-			t.Errorf("a refusal of %d bytes holds %d", r.Bytes, got)
-		}
-	}
-	if len(v.Heads) < 6 {
-		t.Fatalf("%d heads", len(v.Heads))
-	}
-	for _, r := range v.Heads {
-		if got := HeadHeld(r.Headers); got != r.Held {
-			t.Errorf("a head of %d headers holds %d; the vector's %d", len(r.Headers), got, r.Held)
 		}
 	}
 }
@@ -717,7 +681,7 @@ func TestAnAttachedFetchIsAnsweredByFramesWithinItsCreditOrOneRefusal(t *testing
 func TestTheDecodersRefusalsComeInTheirOrder(t *testing.T) {
 	v := loadRelay(t)
 	call := func(change func(map[string]any)) map[string]any {
-		m := map[string]any{"v": 1, "attempt": v.Attempt, "seq": 0, "kind": "host_call", "op": "renew", "header": "h", "body": ""}
+		m := map[string]any{"v": RelayVersion, "attempt": v.Attempt, "seq": 0, "kind": "host_call", "op": "renew", "header": "h", "body": ""}
 		change(m)
 		return m
 	}
@@ -739,7 +703,7 @@ func TestTheDecodersRefusalsComeInTheirOrder(t *testing.T) {
 		object map[string]any
 		want   Refusal
 	}{
-		{Service, call(func(m map[string]any) { m["v"] = 2 }), Refusal{BadVersion, ""}},
+		{Service, call(func(m map[string]any) { m["v"] = 1 }), Refusal{BadVersion, ""}},
 		{Service, call(func(m map[string]any) { m["kind"] = "exec" }), Refusal{UnknownKind, ""}},
 		{Runner, call(func(map[string]any) {}), Refusal{WrongDirection, ""}},
 		{Service, call(func(m map[string]any) { m["extra"] = 1 }), Refusal{UnknownField, "extra"}},
@@ -755,8 +719,8 @@ func TestTheDecodersRefusalsComeInTheirOrder(t *testing.T) {
 			t.Errorf("%d: %v where %v is due", i, err, c.want)
 		}
 	}
-	answer := map[string]any{"v": 1, "attempt": v.Attempt, "seq": 0, "kind": "host_answer", "re": 0, "status": 200, "body": ""}
-	chunk := map[string]any{"v": 1, "attempt": v.Attempt, "seq": 0, "kind": "fetch_chunk", "re": 0, "status": 200, "headers": []any{}, "body": ""}
+	answer := map[string]any{"v": RelayVersion, "attempt": v.Attempt, "seq": 0, "kind": "host_answer", "re": 0, "status": 200, "left": 0, "body": ""}
+	chunk := map[string]any{"v": RelayVersion, "attempt": v.Attempt, "seq": 0, "kind": "fetch_chunk", "re": 0, "status": 200, "headers": []any{}, "body": ""}
 	for _, object := range []map[string]any{answer, chunk} {
 		if err := one(Runner, object); refusal(err) != (Refusal{UnknownReference, ""}) {
 			t.Errorf("a %s naming nothing open: %v", object["kind"], err)
@@ -826,8 +790,14 @@ func TestAChannelRebindsToTheNextAttemptOnceNothingIsOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var sent uint64
+	for _, c := range exchange(t, v) {
+		if Side(c.From) == Runner {
+			sent++
+		}
+	}
 	frames, _, err := service.Decode(data)
-	if err != nil || len(frames) != 1 || frames[0].Seq != 6 {
+	if err != nil || len(frames) != 1 || frames[0].Seq != sent {
 		t.Fatalf("%v, %v", frames, err)
 	}
 	call.Attempt = v.Attempt

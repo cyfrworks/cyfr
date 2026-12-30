@@ -82,8 +82,7 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 }
 
 func exited(o *Opening, refusal string, memory *string) (reported, string) {
-	return o.runnerExited(context.Background(), "runner_1", []string{o.Home + "/att_1"}, refusal, memory,
-		answeringCount(), &testLog{})
+	return o.runnerExited(context.Background(), "runner_1", []string{o.Home + "/att_1"}, refusal, memory, &testLog{})
 }
 
 // A runner's exit is reported to the opening that started it, naming it; one

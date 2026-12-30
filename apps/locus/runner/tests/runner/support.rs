@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 use cyfr_runner::boundary::{VAL_BYTES, held};
 use cyfr_runner::control::{self, Message};
 use cyfr_runner::host::{Caller, Keyed, Place, Post, Reached};
+use cyfr_runner::relay::{MAX_PIECE_BYTES, VERSION};
 
 pub const RUNNER: &str = "run_test-runner";
 pub const SERVICE: &str = "wrk_testservice";
@@ -1050,11 +1051,9 @@ pub fn relay_fetching(
             });
             let re = frame["seq"].as_u64().expect("a seq");
             let mut writing = out.lock().expect("the writer");
-            let answer = json!({"v": 1, "attempt": fields.attempt.attempt, "seq": writing.1,
-                "kind": "host_answer", "re": re, "status": 401,
-                "body": b64::encode(b"{\"v\":5,\"error\":\"bad_mac\"}")});
-            writing.1 += 1;
-            if write_frame(&mut writing.0, &answer).is_err() {
+            let attempt = &fields.attempt.attempt;
+            let refused = b"{\"v\":5,\"error\":\"bad_mac\"}";
+            if write_answer(&mut writing, attempt, re, Some(401), refused).is_err() {
                 return;
             }
             continue;
@@ -1082,11 +1081,7 @@ pub fn relay_fetching(
                 std::thread::spawn(move || {
                     eventually(holds);
                     let mut writing = out.lock().expect("the writer");
-                    let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1,
-                        "kind": "host_answer", "re": re, "status": 200,
-                        "body": b64::encode(&body)});
-                    writing.1 += 1;
-                    let _ = write_frame(&mut writing.0, &answer);
+                    let _ = write_answer(&mut writing, &call.attempt, re, Some(200), &body);
                     // Logged once it is written: a test can wait for what
                     // the runner has been sent.
                     calls.lock().expect("the calls").push(Call {
@@ -1102,23 +1097,20 @@ pub fn relay_fetching(
                 std::thread::spawn(move || {
                     std::thread::sleep(after); // sleep-ok: CYFR's answer comes this much later, as the test scripts it
                     let mut writing = out.lock().expect("the writer");
-                    let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1,
-                        "kind": "host_answer", "re": re, "status": 200,
-                        "body": b64::encode(&body)});
-                    writing.1 += 1;
+                    let attempt = call.attempt.clone();
                     // Logged before it is written: the runner's next call
                     // can arrive before this thread runs again.
                     calls.lock().expect("the calls").push(Call {
                         op: format!("answered:{}", call.op),
                         ..call
                     });
-                    let _ = write_frame(&mut writing.0, &answer);
+                    let _ = write_answer(&mut writing, &attempt, re, Some(200), &body);
                 });
                 continue;
             }
             Reply::Close => {
                 let mut writing = out.lock().expect("the writer");
-                let close = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "close",
+                let close = json!({"v": VERSION, "attempt": call.attempt, "seq": writing.1, "kind": "close",
                                    "reason": "malformed"});
                 let _ = write_frame(&mut writing.0, &close);
                 return;
@@ -1133,34 +1125,52 @@ pub fn relay_fetching(
                 let _ = write_raw(&mut writing.0, &json);
                 return;
             }
-            Reply::Dropped => (Value::Null, Vec::new()),
+            Reply::Dropped => (None, Vec::new()),
             Reply::OkThenEnd(value) => {
                 let body = seal(&keyed, &fields, ok(&call, &fields, value));
                 let mut writing = out.lock().expect("the writer");
-                let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "host_answer",
-                                    "re": re, "status": 200, "body": b64::encode(&body)});
-                let _ = write_frame(&mut writing.0, &answer);
+                let _ = write_answer(&mut writing, &call.attempt, re, Some(200), &body);
                 return;
             }
-            Reply::Ok(value) => (json!(200), seal(&keyed, &fields, ok(&call, &fields, value))),
+            Reply::Ok(value) => (Some(200), seal(&keyed, &fields, ok(&call, &fields, value))),
             Reply::Error(name, extra) => {
                 let mut answer = json!({"v": 5, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
                 (
-                    json!(200),
+                    Some(200),
                     seal(&keyed, &fields, answer.to_string().into_bytes()),
                 )
             }
-            Reply::Plain(plain) => (json!(200), seal(&keyed, &fields, plain)),
+            Reply::Plain(plain) => (Some(200), seal(&keyed, &fields, plain)),
         };
         let mut writing = out.lock().expect("the writer");
-        let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "host_answer",
-                            "re": re, "status": status, "body": b64::encode(&body)});
-        writing.1 += 1;
-        if write_frame(&mut writing.0, &answer).is_err() {
+        if write_answer(&mut writing, &call.attempt, re, status, &body).is_err() {
             return;
+        }
+    }
+}
+
+/// Write an answer to the call `re` as the service hands one on, in pieces; with no
+/// status, that none arrived.
+fn write_answer(
+    writing: &mut (UnixStream, u64),
+    attempt: &str,
+    re: u64,
+    mut status: Option<u16>,
+    mut body: &[u8],
+) -> std::io::Result<()> {
+    loop {
+        let (piece, rest) = body.split_at(body.len().min(MAX_PIECE_BYTES));
+        let frame = json!({"v": VERSION, "attempt": attempt, "seq": writing.1,
+            "kind": "host_answer", "re": re, "status": status.take(), "left": rest.len(),
+            "body": b64::encode(piece)});
+        writing.1 += 1;
+        write_frame(&mut writing.0, &frame)?;
+        body = rest;
+        if body.is_empty() {
+            return Ok(());
         }
     }
 }
@@ -1222,7 +1232,7 @@ fn answer_fetch(
             Upstream::Close => json!({"kind": "close", "reason": "malformed"}),
         };
         let closing = members["kind"] == "close";
-        let mut sent = json!({"v": 1, "attempt": attempt, "seq": writing.1, "re": re});
+        let mut sent = json!({"v": VERSION, "attempt": attempt, "seq": writing.1, "re": re});
         sent.as_object_mut()
             .expect("an object")
             .extend(members.as_object().expect("an object").clone());

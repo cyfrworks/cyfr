@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +93,9 @@ type Answer struct {
 	after  time.Duration
 	// midway, when set, holds a sealed answer after half its body.
 	midway <-chan struct{}
+	// parts, when set, has a sealed answer written in so many, every apart.
+	parts int
+	every time.Duration
 }
 
 type answerKind int
@@ -150,6 +154,13 @@ func After(d time.Duration, a Answer) Answer { a.after = d; return a }
 // Midway answers a, sealed, its length declared, writing half its body and
 // the rest once until closes: an answer whose reading has begun.
 func Midway(until <-chan struct{}, a Answer) Answer { a.midway = until; return a }
+
+// Paced answers a, sealed, its length declared, in so many parts, every apart: an
+// answer that comes steadily.
+func Paced(parts int, every time.Duration, a Answer) Answer {
+	a.parts, a.every = parts, every
+	return a
+}
 
 // Call is a call a script answers: its header's fields.
 type Call struct {
@@ -485,6 +496,18 @@ func (h *Host) write(a *stream.Asked, seal func([]byte) ([]byte, error), answer 
 	sealed, err := seal(plain)
 	if err != nil {
 		h.t.Errorf("an answer to %s does not seal: %v", a.Op, err)
+		return
+	}
+	if answer.parts > 0 {
+		if a.Begin(http.StatusOK, locusstream.Counted(len(sealed))) != nil {
+			return
+		}
+		for part := range slices.Chunk(sealed, (len(sealed)+answer.parts-1)/answer.parts) {
+			time.Sleep(answer.every) // sleep-ok: the pace the test's answer comes at
+			if a.Write(ctx, part) != nil {
+				return
+			}
+		}
 		return
 	}
 	if answer.midway == nil {

@@ -33,10 +33,7 @@ import (
 // have waiting beside, though each holds nothing at the moment that it gives back
 // what it had.
 //
-// Room that is held for as long as somebody outside the count takes is not asked
-// for but spared (SpareOf): given at once or not at all, never ahead of an ask
-// that waits, and only while the count and its home's share both keep what it
-// leaves. An ask larger than the bound or than its home's share can never be
+// An ask larger than the bound or than its home's share can never be
 // granted and is refused at once. An ask whose context has ended is granted only
 // if it fits at once; one whose context ends before its room came is refused and
 // holds nothing. A grant is its holder's until Return, which every holder makes on
@@ -105,20 +102,6 @@ func (c *Count) Ask(ctx context.Context, bytes int64) (*Grant, bool) {
 // AskOf is Ask for home, within its share.
 func (c *Count) AskOf(ctx context.Context, home string, bytes int64) (*Grant, bool) {
 	return c.ask(ctx, &countAsk{home: home, bytes: bytes})
-}
-
-// SpareOf is bytes of room for home that its holder keeps for as long as somebody
-// outside the count takes, an upstream among them: given at once, or nil. It leaves
-// leave bytes free beside it, of the bound and of home's share alike, so that what
-// home and the others ask for goes on however long it is held; and it is not given
-// while an ask of home's waits, or any ask for the count's own room.
-func (c *Count) SpareOf(home string, bytes, leave int64) *Grant {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.asks[home] != nil || c.nextLocked() != nil || c.held+bytes+leave > c.bound || c.homes[home]+bytes+leave > c.share {
-		return nil
-	}
-	return c.giveLocked(home, bytes)
 }
 
 func (c *Count) ask(ctx context.Context, a *countAsk) (*Grant, bool) {

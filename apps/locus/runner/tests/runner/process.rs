@@ -1321,7 +1321,7 @@ async fn a_refused_frames_close_is_written_before_anything_hears_the_relay_close
     assert_eq!(frames[0]["kind"], "host_call", "{frames:?}");
     assert_eq!(
         frames[1],
-        json!({"v": 1, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
+        json!({"v": cyfr_runner::relay::VERSION, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
     );
     assert!(wire.is_empty(), "{} bytes after the close", wire.len());
     drop(held);

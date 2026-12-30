@@ -4,10 +4,10 @@
 package runtime
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"sync"
 	"time"
 
@@ -187,117 +187,76 @@ func (o *Opening) ask(ctx context.Context, op, header string, body []byte) (*str
 type Posted struct {
 	// Status is the home's status, 0 when none reached the service.
 	Status int
-	// Body is the answer's bytes, read up to hostapi.MaxAnswerBytes; none
-	// for a refusal past that bound.
+	// Body is the answer's bytes, at most smallAnswer; none for a refusal
+	// past that bound.
 	Body []byte
 	// Unsent is a call of which nothing was sent: the home had no stream
 	// before the call's context ended, so nothing of it happened.
 	Unsent bool
 }
 
-// Room is what an answer asks of the count as its first piece is read, for
-// the whole answer: the length it declares, or the answer bound when it
-// declares none or more. True keeps the answer; false stops its read, and
-// the answer is then one that did not arrive.
-type Room func(bytes int64) bool
-
-// comesWithin is how long the rest of an answer has to come once it has its
-// room: a home that says how long its answer is, and then nothing, holds what the
-// others wait for no longer. It leaves of the 15 seconds that anybody may be kept
-// waiting what a runner has that takes nothing (keeperclient.WriteBound).
-const comesWithin = 10 * time.Second
+// smallAnswer is the longest answer the service reads for itself: to its own calls
+// and reports, and to a runner's for a pin, which it keeps.
+const smallAnswer = 64 << 10
 
 // Post asks the home for one host call of callback, its signed header ("" for
 // the service's own) and its body, once, by ctx's deadline (the callback's
 // timeout): the home's status and the answer's bytes; no status where the
-// home cannot say, for a 200 answer past the bound, one room refused, or an
-// answer whose read failed (its stream lost, or not read whole by the
-// deadline, or within comesWithin of its room), whatever its status; and Unsent
-// where nothing was sent. A
-// refusal, any status but 200, keeps its status where its body was past the
-// bound or room refused it, with none of its body: its status is what a
-// refusal says. room, when not nil, is asked once, before any of the answer
-// is kept; an answer with no body asks for nothing.
+// home cannot say, for a 200 answer past smallAnswer, or an answer whose read
+// failed (its stream lost, or not read whole by the deadline), whatever its
+// status; and Unsent where nothing was sent. A refusal, any status but 200,
+// keeps its status where its body was past the bound, with none of its body:
+// its status is what a refusal says. reads, when not nil, is given the reading
+// once the answer began to come, to make it when there is room for it or not at
+// all: an answer it did not read did not arrive.
 //
 // Nothing a call carries (its header, its body, its answer) is logged or
 // shows in any error the opening answers.
-func (o *Opening) Post(ctx context.Context, callback, header string, body []byte, room Room) Posted {
-	if !hostapi.Known(callback) {
-		return Posted{Unsent: true}
-	}
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
-	reply, err := o.ask(ctx, callback, header, body)
+func (o *Opening) Post(ctx context.Context, callback, header string, body []byte, reads func(read func()) bool) Posted {
+	reply, err := o.Open(ctx, callback, header, body)
 	if err != nil {
 		return Posted{Unsent: errors.Is(err, stream.ErrUnsent)}
 	}
 	defer reply.Close()
-	answer, reading := readAnswer(reply, stop, room)
-	switch {
-	case reading == answerRead:
-		return Posted{Status: reply.Status, Body: answer}
-	case reading == answerUnkept && reply.Status != 200:
-		return Posted{Status: reply.Status}
-	default:
+	if n := reply.Bytes; n != nil && *n > smallAnswer {
+		return past(reply)
+	}
+	var answer []byte
+	if err = reply.Body.Await(); err != nil {
 		return Posted{}
 	}
+	read := func() { answer, err = io.ReadAll(io.LimitReader(reply.Body, smallAnswer+1)) }
+	if reads == nil {
+		read()
+	} else if !reads(read) {
+		return Posted{}
+	}
+	switch {
+	case err != nil:
+		return Posted{}
+	case len(answer) > smallAnswer:
+		return past(reply)
+	}
+	return Posted{Status: reply.Status, Body: answer}
 }
 
-// Open asks as Post does and answers the home's reply as it begins, whose
-// body is the caller's to read and close; an error where no status reached
+// past is what a call came to whose answer is longer than is read: a refusal's
+// status still says what it is, and any other answer did not arrive.
+func past(reply *stream.Reply) Posted {
+	if reply.Status != http.StatusOK {
+		return Posted{Status: reply.Status}
+	}
+	return Posted{}
+}
+
+// Open asks once, by ctx's deadline, and answers the home's reply as it begins,
+// whose body is the caller's to read and close; an error where no status reached
 // the service, whether or not anything of the call was sent.
 func (o *Opening) Open(ctx context.Context, callback, header string, body []byte) (*stream.Reply, error) {
 	if !hostapi.Known(callback) {
 		return nil, stream.ErrUnsent
 	}
 	return o.ask(ctx, callback, header, body)
-}
-
-// answerReading is how an answer's body read.
-type answerReading int
-
-const (
-	// answerRead: whole, within the bound.
-	answerRead answerReading = iota
-	// answerUnkept: past the bound, or refused its room, so none of it was
-	// kept; a refusal's status still stands.
-	answerUnkept
-	// answerFailed: its read failed before its end, so it did not arrive.
-	answerFailed
-)
-
-// declared is how long an answer is as far as it says, held to the most one
-// may be.
-func declared(reply *stream.Reply) int64 {
-	if n := reply.Bytes; n != nil && *n >= 1 && *n <= hostapi.MaxAnswerBytes {
-		return int64(*n)
-	}
-	return hostapi.MaxAnswerBytes
-}
-
-// readAnswer reads the reply's body within hostapi.MaxAnswerBytes, room asked
-// once before any of it is kept, and answers it, or why not. stop ends the
-// context the reply is read under, and is called where the body has not come
-// within comesWithin of its room.
-func readAnswer(reply *stream.Reply, stop context.CancelFunc, room Room) ([]byte, answerReading) {
-	r := bufio.NewReader(io.LimitReader(reply.Body, hostapi.MaxAnswerBytes+1))
-	if _, err := r.Peek(1); errors.Is(err, io.EOF) {
-		return nil, answerRead
-	} else if err != nil {
-		return nil, answerFailed
-	}
-	if room != nil && !room(declared(reply)) {
-		return nil, answerUnkept
-	}
-	defer time.AfterFunc(comesWithin, stop).Stop()
-	answer, err := io.ReadAll(r)
-	switch {
-	case err != nil:
-		return nil, answerFailed
-	case len(answer) > hostapi.MaxAnswerBytes:
-		return nil, answerUnkept
-	}
-	return answer, answerRead
 }
 
 // callWindow is a host call's own window, the callback's timeout.

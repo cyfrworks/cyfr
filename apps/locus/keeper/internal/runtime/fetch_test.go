@@ -317,7 +317,7 @@ func ownAsker(t *testing.T) (*runtimetest.Host, *bound, *relayState) {
 	if !ok {
 		t.Fatal("the attempt's keys do not name its attempt")
 	}
-	s := &relayState{p: RelayParams{Runner: relayRunner, Log: &testLog{},
+	s := &relayState{turn: make(chan struct{}, 1), p: RelayParams{Runner: relayRunner, Log: &testLog{},
 		Options: RelayOptions{Count: answeringCount()}}}
 	return host, b, s
 }
@@ -594,7 +594,7 @@ func TestAMetadataAddressIsRefusedWhateverPinNamesIt(t *testing.T) {
 // holds the service at its credit until the deadline, which ends the fetch
 // timeout and closes the upstream.
 func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
-	size := runnerwire.InitialCredit + 3*runnerwire.ChunkBytes + 17
+	size := runnerwire.InitialCredit + 3<<18 + 17
 	big := bytes.Repeat([]byte("b"), size)
 	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(big) })
 	r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 4 * size} })
@@ -604,7 +604,7 @@ func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
 		t.Fatalf("ended %q with %d bytes of %d", got.end, len(got.body), size)
 	}
 	for _, n := range got.chunks {
-		if n > runnerwire.ChunkBytes {
+		if n > fetchReadBytes {
 			t.Fatalf("a chunk of %d bytes", n)
 		}
 	}

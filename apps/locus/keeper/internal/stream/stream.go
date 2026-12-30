@@ -513,6 +513,25 @@ func (b *Body) Read(p []byte) (int, error) {
 	}
 }
 
+// Await waits until something came that was not read, or nothing more will: the
+// next Read does not wait. It answers the context's error where that ended first.
+func (b *Body) Await() error {
+	for {
+		b.s.mu.Lock()
+		it := b.it
+		ready := it.came.Len() > 0 || it.whole || it.lost
+		b.s.mu.Unlock()
+		if ready {
+			return nil
+		}
+		select {
+		case <-it.news:
+		case <-b.ctx.Done():
+			return b.ctx.Err()
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Asking
 // ---------------------------------------------------------------------------

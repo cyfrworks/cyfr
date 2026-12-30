@@ -54,26 +54,25 @@ type Role struct {
 }
 
 // Memory is a role's own holdings: its counted bounds and the runtime's
-// uncounted figures, none for another role (one pinned fetch's transport read,
-// the larger read a fetch takes with its count's room, the most of a fetch's
-// head the HTTP client reads).
+// uncounted figures, none for another role (one pinned fetch's transport read
+// and the most of its answer's head).
 //
 // Of the bounds, Unread is what the role keeps of its sessions' output, none for
-// a role that keeps none; Answering is the one count its answers draw on; and
+// a role that keeps none; Answering is the one count its answers draw on, of the
+// runtime's those alone that it reads whole; and
 // Bodies is what its homes' requests hold (listener.TakeBody), none for a role
 // whose homes send it none. A share is the most of its bound that one home's
 // hold together, so that a home that takes all it may leaves the others room:
 // AnsweringShare, none for a role whose answers are no home's to hold for long,
 // and BodiesShare.
 type Memory struct {
-	Unread              *uint64 `json:"unread"`
-	Answering           uint64  `json:"answering"`
-	AnsweringShare      *uint64 `json:"answering_share"`
-	Bodies              *uint64 `json:"bodies"`
-	BodiesShare         *uint64 `json:"bodies_share"`
-	FetchReadBytes      *uint64 `json:"fetch_read_bytes"`
-	FetchReadAheadBytes *uint64 `json:"fetch_read_ahead_bytes"`
-	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
+	Unread         *uint64 `json:"unread"`
+	Answering      uint64  `json:"answering"`
+	AnsweringShare *uint64 `json:"answering_share"`
+	Bodies         *uint64 `json:"bodies"`
+	BodiesShare    *uint64 `json:"bodies_share"`
+	FetchReadBytes *uint64 `json:"fetch_read_bytes"`
+	FetchHeadBytes *uint64 `json:"fetch_head_bytes"`
 }
 
 // homes is the one folder homes have their files in, for every role.
@@ -101,11 +100,10 @@ var Runtime = Role{
 	LastUID:    30196,
 	Reach:      "relay",
 	Memory: Memory{
-		Answering:           33554432,
-		AnsweringShare:      figure(16777216),
-		FetchReadBytes:      figure(16384),
-		FetchReadAheadBytes: figure(262144),
-		FetchHeadBytes:      figure(262144),
+		Answering:      8388608,
+		AnsweringShare: figure(4194304),
+		FetchReadBytes: figure(16384),
+		FetchHeadBytes: figure(32768),
 	},
 }
 

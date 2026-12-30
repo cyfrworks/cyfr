@@ -264,9 +264,8 @@ func eventsHost(t *testing.T) (*runtimetest.Host, *Forwarder, *testLog) {
 	log := &testLog{}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	count := answeringCount()
 	f := startForwarder(ctx, func(ctx context.Context, events []runnerwire.Event) (reported, string) {
-		return o.reportEvents(ctx, events, count, log)
+		return o.reportEvents(ctx, events, log)
 	}, 50*time.Millisecond, log)
 	return host, f, log
 }

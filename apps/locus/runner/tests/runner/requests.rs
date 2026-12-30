@@ -22,7 +22,7 @@ use crate::support::{
     self, Job, PROBE, Reply, Service, Upstream, assign_next, call, pin, standard, warmed,
 };
 use cyfr_runner::imports::http::{RELAY_GRACE, Url, remove_dot_segments};
-use cyfr_runner::relay::INITIAL_CREDIT;
+use cyfr_runner::relay::{self, INITIAL_CREDIT};
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -2626,7 +2626,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
     };
     let mut seq = 0u64;
     let mut frame_of = |members: Value| -> Vec<u8> {
-        let mut frame = json!({"v": 1, "attempt": attempt, "seq": seq});
+        let mut frame = json!({"v": relay::VERSION, "attempt": attempt, "seq": seq});
         seq += 1;
         frame
             .as_object_mut()
@@ -2684,7 +2684,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
         ));
     }
     answer.extend(frame_of(json!({"kind": "host_answer", "re": first["seq"],
-                                  "status": 200, "body": ""})));
+                                  "status": 200, "left": 0, "body": ""})));
     service_writes.write_all(&answer).await.expect("the answer");
     assert!(answered.await.expect("the call").is_some());
     // Held unread: nothing is granted before the next call.
@@ -2771,8 +2771,8 @@ async fn a_host_call_past_the_relays_places_waits_unsigned_and_one_whose_caller_
     });
     tokio::task::yield_now().await;
     gone.abort();
-    let answer = json!({"v": 1, "attempt": attempt, "seq": 0, "kind": "host_answer", "re": 0,
-                        "status": 200, "body": ""})
+    let answer = json!({"v": relay::VERSION, "attempt": attempt, "seq": 0, "kind": "host_answer",
+                        "re": 0, "status": 200, "left": 0, "body": ""})
     .to_string();
     let mut bytes = u32::try_from(answer.len())
         .expect("small")

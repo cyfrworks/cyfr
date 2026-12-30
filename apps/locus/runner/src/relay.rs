@@ -5,7 +5,7 @@
 //! CYFR's host API and to the addresses CYFR pins for its guests.
 //!
 //! A frame is a 4-byte big-endian length and that many bytes of one JSON
-//! object, at most `MAX_FRAME_BYTES`: `v` (1), `attempt`, `seq` (its place
+//! object, at most `MAX_FRAME_BYTES`: `v` (2), `attempt`, `seq` (its place
 //! among the frames its sender sent, from 0 each way) and `kind`, then the
 //! kind's members, always all of them, in order. A runner sends
 //! `host_call`, `fetch` (pinned or attached) and `credit`; its service
@@ -13,8 +13,13 @@
 //! `attached_refusal`; either sends `close`. Bodies travel in standard
 //! base64 with padding, at most `MAX_BODY_BYTES` decoded.
 //!
+//! An answer to a call comes in pieces of at most `MAX_PIECE_BYTES`, each a
+//! `host_answer`: the first carries its status, each says how many bytes are
+//! `left` after it, and it is whole once none are. One with neither a status
+//! nor a body says that no more of it comes, or none came: no answer arrived.
+//!
 //! The channel (`Channel`) is the runner's view: the attempts it carries,
-//! the calls still unanswered, the fetches still open and each fetch's
+//! the calls not yet answered whole, the fetches still open and each fetch's
 //! credit. `decode` answers the frames at a buffer's head or the first
 //! reason the channel closes, in this order: the length; one JSON object;
 //! the version; the kind; the direction; an unknown member, the first by
@@ -46,16 +51,19 @@ use crate::host::{Keyed, is_runners, now_ms};
 use crate::wire::{Integer, integer, is_text, is_url, json_string, parse};
 
 /// The protocol version every frame carries as `v`.
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 
 /// The most bytes a body carries, decoded: the host answer bound.
 pub const MAX_BODY_BYTES: usize = host_api::MAX_ANSWER_BYTES;
 
+/// The most bytes of a call's answer that one `host_answer` carries.
+pub const MAX_PIECE_BYTES: usize = 64 * 1024;
+
 /// The most bytes a frame's JSON spans, its length prefix excluded.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
-/// The credit a fetch starts with, 1 MiB: four of the keeper's 256 KiB
-/// chunks, which bounds what a fetch's inbox holds beside its head.
+/// The credit a fetch starts with, 1 MiB, which bounds what a fetch's inbox
+/// holds beside its head.
 pub const INITIAL_CREDIT: u64 = 1_048_576;
 
 /// The methods a fetch names.
@@ -229,6 +237,7 @@ pub enum Incoming {
         seq: u64,
         re: u64,
         status: Option<u16>,
+        left: usize,
         body: Vec<u8>,
     },
     FetchChunk {
@@ -368,14 +377,22 @@ pub struct Channel {
     retiring: BTreeSet<String>,
     sent: u64,
     received: u64,
-    calls: BTreeMap<u64, String>,
+    calls: BTreeMap<u64, Called>,
     fetches: BTreeMap<u64, Open>,
+}
+
+/// A call whose answer is not whole: once its status came, how many bytes of it
+/// are to come.
+#[derive(Debug, Clone)]
+struct Called {
+    attempt: String,
+    left: Option<usize>,
 }
 
 /// The kinds a runner receives, and their members after `attempt` and
 /// `seq`, in wire order; and the kinds it sends, which it never receives.
 const RECEIVED: [(&str, &[&str]); 6] = [
-    ("host_answer", &["re", "status", "body"]),
+    ("host_answer", &["re", "status", "left", "body"]),
     ("fetch_chunk", &["re", "status", "headers", "body"]),
     ("fetch_end", &["re", "error"]),
     ("close", &["reason"]),
@@ -441,7 +458,7 @@ impl Channel {
     // outstanding.
     fn settle(&mut self, attempt: &str) {
         if self.retiring.contains(attempt)
-            && !self.calls.values().any(|caller| caller == attempt)
+            && !self.calls.values().any(|call| call.attempt == attempt)
             && !self.fetches.values().any(|fetch| fetch.attempt == attempt)
         {
             self.retiring.remove(attempt);
@@ -514,7 +531,14 @@ impl Channel {
         debug_assert_eq!(json.len(), 4 + length);
         match frame {
             Outgoing::HostCall { .. } => {
-                self.calls.insert(seq, attempt.to_owned());
+                let attempt = attempt.to_owned();
+                self.calls.insert(
+                    seq,
+                    Called {
+                        attempt,
+                        left: None,
+                    },
+                );
             }
             Outgoing::PinnedFetch { .. } | Outgoing::AttachedFetch { .. } => {
                 let mode = if matches!(frame, Outgoing::PinnedFetch { .. }) {
@@ -598,7 +622,8 @@ impl Channel {
                 seq,
                 re: read_seq(&read, "re")?,
                 status: read.nullable("status", read_status)?,
-                body: read_body(&read, "body")?,
+                left: read_left(&read, "left")?,
+                body: read_body(&read, "body", MAX_PIECE_BYTES)?,
             },
             "fetch_chunk" => Incoming::FetchChunk {
                 attempt,
@@ -606,7 +631,7 @@ impl Channel {
                 re: read_seq(&read, "re")?,
                 status: read.nullable("status", read_status)?,
                 headers: read.nullable("headers", read_headers)?,
-                body: read_body(&read, "body")?,
+                body: read_body(&read, "body", MAX_BODY_BYTES)?,
             },
             "fetch_end" => Incoming::FetchEnd {
                 attempt,
@@ -630,7 +655,7 @@ impl Channel {
                 seq,
                 re: read_seq(&read, "re")?,
                 header: read.that("header", is_signed_header)?,
-                body: read_body(&read, "body")?,
+                body: read_body(&read, "body", MAX_BODY_BYTES)?,
             },
         };
         if seq != self.received {
@@ -639,8 +664,8 @@ impl Channel {
         Ok(frame)
     }
 
-    // One received frame's effect on the channel: an answer closes the call
-    // it names, a chunk or frame spends its fetch's credit, an end closes it.
+    // One received frame's effect on the channel: an answer's last piece
+    // closes the call it names, a chunk or frame spends its fetch's credit, an end closes it.
     fn step(&mut self, frame: &Incoming) -> Result<(), Refusal> {
         let attempt = match frame {
             Incoming::HostAnswer { attempt, .. }
@@ -654,15 +679,39 @@ impl Channel {
             return Err(Refusal::UnknownAttempt);
         }
         match frame {
-            Incoming::HostAnswer { re, attempt, .. } => match self.calls.get(re) {
-                Some(caller) if caller == attempt => {
+            Incoming::HostAnswer {
+                re,
+                attempt,
+                status,
+                left,
+                body,
+                ..
+            } => {
+                let call = match self.calls.get_mut(re) {
+                    Some(call) if call.attempt == *attempt => call,
+                    Some(_other) => return Err(Refusal::UnknownAttempt),
+                    None => return Err(Refusal::UnknownReference),
+                };
+                let comes = body.len() + left;
+                let fits = match (status, call.left) {
+                    // No more of it comes, or none came.
+                    (None, _) if body.is_empty() => *left == 0,
+                    (Some(_), None) => comes <= MAX_BODY_BYTES,
+                    (None, Some(were)) => comes == were,
+                    (Some(_), Some(_)) | (None, None) => {
+                        return Err(Refusal::InvalidField("status".to_owned()));
+                    }
+                };
+                if !fits {
+                    return Err(Refusal::InvalidField("left".to_owned()));
+                }
+                call.left = Some(*left);
+                if *left == 0 {
                     self.calls.remove(re);
                     self.settle(attempt);
-                    Ok(())
                 }
-                Some(_other) => Err(Refusal::UnknownAttempt),
-                None => Err(Refusal::UnknownReference),
-            },
+                Ok(())
+            }
             Incoming::FetchChunk {
                 re,
                 attempt,
@@ -956,15 +1005,20 @@ fn read_status(frame: &Fields<'_>, name: &str) -> Result<u16, Fault> {
     Ok(u16::try_from(status).expect("a status is under 600"))
 }
 
-// A text longer than the largest body's base64 is too large before it is
+fn read_left(frame: &Fields<'_>, name: &str) -> Result<usize, Fault> {
+    let left = frame.integer(name, 0..=MAX_BODY_BYTES as u64)?;
+    Ok(usize::try_from(left).expect("an answer fits in memory"))
+}
+
+// A text longer than the base64 of `most` bytes is too large before it is
 // decoded.
-fn read_body(frame: &Fields<'_>, name: &str) -> Result<Vec<u8>, Refusal> {
+fn read_body(frame: &Fields<'_>, name: &str, most: usize) -> Result<Vec<u8>, Refusal> {
     let text = frame.string(name)?;
-    if text.len() > b64::encoded_len(MAX_BODY_BYTES) {
+    if text.len() > b64::encoded_len(most) {
         return Err(Refusal::BodyTooLarge);
     }
     let bytes = b64::decode_carried(text).ok_or_else(|| frame.invalid(name))?;
-    if bytes.len() > MAX_BODY_BYTES {
+    if bytes.len() > most {
         return Err(Refusal::BodyTooLarge);
     }
     Ok(bytes)
@@ -1553,9 +1607,10 @@ struct Owned {
     _held: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
-/// A host call sent and not yet answered: who waits for its answer, and the
-/// place it holds until then.
+/// A host call sent and not yet answered whole: who waits for its answer, what
+/// of it came, and the place it holds until then.
 struct Waiting {
+    came: Option<crate::host::Reached>,
     reply: tokio::sync::oneshot::Sender<Option<crate::host::Reached>>,
     _place: crate::host::Place,
 }
@@ -1609,6 +1664,7 @@ impl Serving {
                 self.waiting.insert(
                     seq,
                     Waiting {
+                        came: None,
                         reply,
                         _place: place,
                     },
@@ -1870,13 +1926,29 @@ impl Serving {
         for frame in frames {
             match frame {
                 Incoming::HostAnswer {
-                    re, status, body, ..
+                    re,
+                    status,
+                    left,
+                    mut body,
+                    ..
                 } => {
-                    // The answer frees its call's place.
-                    if let Some(waiting) = self.waiting.remove(&re) {
-                        let _ = waiting
-                            .reply
-                            .send(status.map(|status| crate::host::Reached { status, body }));
+                    let Some(waiting) = self.waiting.get_mut(&re) else {
+                        continue;
+                    };
+                    let is_over = status.is_none() && body.is_empty();
+                    if let Some(status) = status {
+                        // Reserved whole, within what its call's place holds.
+                        body.reserve_exact(left);
+                        waiting.came = Some(crate::host::Reached { status, body });
+                    } else if let Some(came) = waiting.came.as_mut() {
+                        came.body.append(&mut body);
+                    }
+                    // Its last piece frees its call's place.
+                    if left == 0
+                        && let Some(waiting) = self.waiting.remove(&re)
+                    {
+                        let whole = waiting.came.filter(|_| !is_over);
+                        let _ = waiting.reply.send(whole);
                     }
                 }
                 Incoming::FetchChunk {

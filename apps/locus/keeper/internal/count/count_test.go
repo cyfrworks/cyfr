@@ -74,62 +74,6 @@ func TestAnAskPastTheBoundOrItsContextIsRefusedAndHoldsNothing(t *testing.T) {
 	none.Return()
 }
 
-// Room is spared only while the bound and its home's share both keep what it
-// leaves, and at once or not at all: a home that has been spared all it may be
-// still has what was left for what it asks.
-func TestRoomIsSparedOnlyWhileTheBoundAndItsHomesShareKeepWhatItLeaves(t *testing.T) {
-	c := Shared(100, 50)
-	if g := c.SpareOf("a", 21, 30); g != nil {
-		t.Fatal("room was spared past its home's share with what it leaves")
-	}
-	first := c.SpareOf("a", 20, 30)
-	if first == nil || c.SpareOf("a", 1, 30) != nil {
-		t.Fatalf("a home was spared %d of the 20 its share has beside what is left", c.Held())
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), bounded)
-	defer cancel()
-	left, ok := c.AskOf(ctx, "a", 30)
-	if !ok {
-		t.Fatal("what was left of a home's share was not its to ask for")
-	}
-	second := c.SpareOf("b", 20, 30)
-	if second == nil || c.SpareOf("c", 1, 30) != nil {
-		t.Fatalf("others were spared %d of the 20 the bound has beside what is left", c.Held()-50)
-	}
-	for _, g := range []*Grant{first, left, second} {
-		g.Return()
-	}
-	if c.Held() != 0 || len(c.homes) != 0 {
-		t.Fatalf("every grant given back leaves %d, of %v", c.Held(), c.homes)
-	}
-}
-
-// No room is spared ahead of an ask: to nobody while one waits for the count's
-// room, and not to a home while one of its own waits for its share.
-func TestNoRoomIsSparedAheadOfAnAsk(t *testing.T) {
-	c := Shared(100, 50)
-	held, _ := c.AskOf(context.Background(), "a", 40)
-	its := waiting(t, c, "a", 20)
-	if c.SpareOf("a", 1, 1) != nil {
-		t.Fatal("a home was spared room ahead of what it asks")
-	}
-	other := c.SpareOf("b", 1, 1)
-	if other == nil {
-		t.Fatal("a home at its share kept another from being spared room")
-	}
-	other.Return()
-	held.Return()
-	granted(t, its).Return()
-
-	all, _ := c.Ask(context.Background(), 90)
-	head := waiting(t, c, "a", 30)
-	if c.SpareOf("b", 1, 1) != nil {
-		t.Fatal("room was spared ahead of an ask that waits for the count's")
-	}
-	all.Return()
-	granted(t, head).Return()
-}
-
 // waits is how many asks wait, of every home and of none.
 func waits(c *Count) (n int) {
 	c.mu.Lock()

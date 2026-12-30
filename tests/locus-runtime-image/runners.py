@@ -133,14 +133,13 @@ scrubbed, the runtime's CPU flat).
   never granted is refused by the service's end of the relay; no process
   but the runner's own holds a runner's relay, so no reagent can
   send one, and the Go runtime's `TestAPinServesOneFetch` covers it.
-- What the runtime service holds of its homes' answers and fetches is held
-  within its count (`service_bound`), with two homes at work: each has four
-  runs at the four fetches a run may have in flight, open and waiting for the
-  rest of their answers; and six children of a run of the probe, in its runner, that
+- What the runtime service holds of its homes' answers and fetches is a piece
+  for each runner and a head for each fetch (`service_bound`), with two homes at
+  work: each has four runs at the four fetches a run may have in flight, whose
+  answers' heads, HEAD_BYTES long, came and nothing after them; and six children of a run of the probe, in its runner, that
   ask for their artifacts, which its plane holds until all twelve have asked,
   then answers at once with a refusal of some 4.9 MB each, while another runner
-  reads a page past one credit window: together several times the count, and
-  more than either home's share. The service's memory group, read from inside
+  reads a page past one credit window. The service's memory group, read from inside
   the container as fast as a shell reads a file, holds at most
   `service_allowance()` more than before any of it, computed from the role table
   as stack.py reads it and printed beside what it held whether it holds or not.
@@ -246,6 +245,8 @@ with open(os.path.join(ROOT, "contracts", "vectors", "runner_relay.json")) as _r
     # fetch's answer than the runner granted.
     _bounds = json.load(_relay)
     WINDOW_BYTES = _bounds["initial_credit"]
+    # The most of an answer that a runner is handed at once.
+    PIECE_BYTES = _bounds["max_piece_bytes"]
     # The fetches a runner may have open at once, of all its runs.
     MAX_FETCHES = _bounds["max_fetches"]
 # The fetches one run may have in flight (apps/locus/runner/src/budget.rs, FETCHES).
@@ -332,19 +333,23 @@ STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
 # The runtime role's own memory, by the role table, as the Go service reads
-# it: the count of what it holds of its homes' answers, and its fetch's
-# reads.
+# it: the count of the answers it reads whole, and what a fetch reads.
 MEMORY = ROLE["memory"]
-SERVICE_BOUND = MEMORY["answering"]
 # The Go service sets no GOGC and no memory limit, so its heap may grow to
 # twice what is live before a collection (Go's default, GOGC=100).
 GO_HEAP_GROWTH = 2
 # The service-bound case's measured slack, 15 MiB.
 SERVICE_SLACK = 15 * 1024 * 1024
-# What a fetch that waits for its upstream holds of the service beside the
-# count: its read, what its connection reads and writes of its heads, and its
-# goroutines, its connection and its request.
-FETCH_BYTES = MEMORY["fetch_read_bytes"] + 48 * 1024
+# What an open fetch holds of the service: its read, its answer's head at the most,
+# what its connection reads and writes of heads, its request and its connection;
+# and, which no collection doubles, its goroutines' stacks.
+FETCH_BYTES = MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"] + 24 * 1024
+FETCH_STACKS = 24 * 1024
+# What the piece a runner is handed holds: its bytes, their base64 in its frame, and
+# the frame as the keeper's client writes it.
+PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
+# How long the head is of each answer that waits.
+HEAD_BYTES = 24 * 1024
 # The most that a runner's relay, a process of the keeper's program with next to
 # nothing to hold, has for itself: it read 4.4 to 4.5 MB on the verification host.
 RELAY_BYTES = 6 * 1024 * 1024
@@ -365,21 +370,19 @@ AT_ONCE = 9
 WASM = {}
 
 
-def service_allowance(fetches, relays=0):
-    """What the service's group may hold over its idle use with `fetches` fetches open, the count full and `relays`
-    runners' relays more than it had.
+def service_allowance(fetches, runners, relays=0):
+    """What the service's group may hold over its idle use with `fetches` fetches open, `runners` runners taking what
+    comes for them and `relays` runners' relays more than it had.
 
-    What a working count lets the service hold at once is its bound, which the homes' answers and each page's
-    read ahead are asked of, and beside it what each open fetch holds, FETCH_BYTES, and one fetch's head. Its heap may
-    grow to GO_HEAP_GROWTH times that before a collection, and once the answers are given back a count's worth of
-    freed heap stays resident until Go's scavenger returns it; SERVICE_SLACK stands above that. The runners' own
-    frames, their calls and credit, and their relays' queues are small beside it; each relay's process is RELAY_BYTES.
+    Each runner is handed one piece at a time, however many answers come for it (PIECE_HELD), each open fetch holds
+    FETCH_BYTES, and what the service reads whole is within its count. Its heap may grow to GO_HEAP_GROWTH times that
+    before a collection; a fetch's stacks, each relay's process (RELAY_BYTES) and SERVICE_SLACK stand beside it.
 
     It rests on Go's default collector: a memory limit or a lower GOGC set in the service needs this case measured
-    again.
+    again. A service that held the answers whole would hold twelve of them here, over 130 MB alone.
     """
-    held = SERVICE_BOUND + fetches * FETCH_BYTES + MEMORY["fetch_head_bytes"]
-    return GO_HEAP_GROWTH * held + SERVICE_BOUND + SERVICE_SLACK + relays * RELAY_BYTES
+    held = MEMORY["answering"] + runners * PIECE_HELD + fetches * FETCH_BYTES
+    return GO_HEAP_GROWTH * held + fetches * FETCH_STACKS + SERVICE_SLACK + relays * RELAY_BYTES
 
 
 def relays_hold(stack):
@@ -550,11 +553,12 @@ class Origin:
                     origin.requests.append({"path": self.path, "host": self.headers.get("host"),
                                             "authorization": self.headers.get("authorization")})
                 if self.path == "/open":
-                    # An answer begun, whose rest waits.
+                    # An answer whose head came, and nothing after it yet.
                     self.send_response(200)
-                    self.send_header("content-length", "8")
+                    for n in range(HEAD_BYTES // 4096):
+                        self.send_header(f"x-long-{n}", "h" * 4096)
+                    self.send_header("content-length", "4")
                     self.end_headers()
-                    self.wfile.write(b"open")
                     self.wfile.flush()
                     origin.hold.wait(120)
                     self.wfile.write(b"ends")
@@ -1181,10 +1185,10 @@ class Busy:
 
 
 def test_service_bound(stack, plane):
-    """Two homes' host-call answers and fetches, asking at once for several times what the runtime service's count
-    holds (the role table's runtime answering), are held within it, beside the fetches that wait open: the service's
-    group stays within `service_allowance()`, nothing is killed, every answer reaches its runner and every fetch
-    completes; and the most the role may hold is within what the services' memory leaves it."""
+    """Two homes' host-call answers, twelve of them at once and each most of the largest there is, pass the runtime
+    service a piece at a time, beside fetches whose heads came and wait: the service's group stays within
+    `service_allowance()`, nothing is killed, every answer reaches its runner and every fetch completes; and the most
+    the role may hold is within what the services' memory leaves it."""
     origin = Origin(plane.host)
     origin.hold.clear()
     release = threading.Event()
@@ -1220,9 +1224,9 @@ def test_service_bound(stack, plane):
         relays = relays_hold(stack)
         print(f"service bound: {len(homes)} homes' {BURST_CHILDREN} answers each of {REFUSAL_BYTES} bytes and a page of "
               f"{WINDOW_PAGE_BYTES} bytes released at once, at {plane.elapsed():.3f} s, beside {fetches} fetches that "
-              f"wait, against a count of {SERVICE_BOUND} bytes", flush=True)
+              f"wait", flush=True)
         release.set()
-        time.sleep(3.0)  # the fetches wait while the answers come: they are all open as the count is full
+        time.sleep(3.0)  # the fetches wait while the answers come
         origin.hold.set()
         for home in homes:
             home.closed()
@@ -1251,19 +1255,18 @@ def test_service_bound(stack, plane):
     # Every relay there was as the answers came is counted, but those that were there while idle: a runner that
     # was still ending then may be gone since, and only makes the line lower.
     more = max(len(relays) - relays_before, 0)
-    allowed = service_allowance(fetches, more)
+    allowed = service_allowance(fetches, len(homes) * (WAITING_RUNS + 2), more)
     print(f"service bound: the service's group held {memory.mib(idle)} ({idle} bytes) at its most before any run, "
           f"{most['waiting'] - idle} bytes more with {fetches} fetches open ({(most['waiting'] - idle) // fetches} each) and "
-          f"{peak - idle} bytes more at its most, of the {allowed} allowed ({GO_HEAP_GROWTH} x the count's "
-          f"{SERVICE_BOUND}, {FETCH_BYTES} for each fetch and one's head, a count's worth freed, {SERVICE_SLACK} of slack "
-          f"and {more} relays more, which hold {max(relays)} at the most); all the services held {services} at their most", flush=True)
+          f"{peak - idle} bytes more at its most, of the {allowed} allowed ({more} relays more among it, which hold "
+          f"{max(relays)} at the most); all the services held {services} at their most", flush=True)
     expect(peak - idle <= allowed,
            f"the service's group stayed within its idle use and its allowance ({peak - idle} bytes more at its most, "
            f"of the {allowed} allowed)",
            {"idle": idle, "peak": peak, "allowance": allowed})
     # What this case cannot open, it adds up: every runner there can be, each at every fetch it may have.
     room, left = services_leave()
-    whole = idle - relays_before * min(relays) + service_allowance(RUNNERS * MAX_FETCHES)
+    whole = idle - relays_before * min(relays) + service_allowance(RUNNERS * MAX_FETCHES, RUNNERS)
     print(f"service bound: with {RUNNERS} runners at {MAX_FETCHES} fetches each the role's own process may hold {whole} "
           f"bytes, of the {left} that the other roles leave it of the services' {room}; those runners' relays, at what "
           f"they hold here, are {RUNNERS * max(relays)} bytes beside it", flush=True)
