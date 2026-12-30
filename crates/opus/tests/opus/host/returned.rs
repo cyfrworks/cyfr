@@ -95,13 +95,13 @@ async fn a_returned_error_is_told_by_the_declared_type_wherever_a_run_is_told() 
     let me = person(home.me);
     let (ok, err) = (Some(Answered::Ok), Some(Answered::Err));
     for (function, output, answered) in [
-        ("api#bare", json!("err"), err),
-        ("api#text", json!("err"), None),
-        ("api#bare", json!("ok"), ok),
-        ("api#full", json!({ "err": "no" }), err),
-        ("api#telling", json!({ "err": "no" }), None),
-        ("api#perhaps", json!({ "err": "no" }), None),
-        ("api#full", json!({ "ok": "yes" }), ok),
+        ("local:cases/api#bare", json!("err"), err),
+        ("local:cases/api#text", json!("err"), None),
+        ("local:cases/api#bare", json!("ok"), ok),
+        ("local:cases/api#full", json!({ "err": "no" }), err),
+        ("local:cases/api#telling", json!({ "err": "no" }), None),
+        ("local:cases/api#perhaps", json!({ "err": "no" }), None),
+        ("local:cases/api#full", json!({ "ok": "yes" }), ok),
     ] {
         let of = format!("{function} {output}");
         let (id, _, mut runner) = attached(&home, &mut worker, CASES, function).await;
