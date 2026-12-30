@@ -279,3 +279,59 @@ func TestAHomeThatWentIsKnownHereByTheNextNodesWord(t *testing.T) {
 		t.Errorf("once its row is gone it is %+v", is)
 	}
 }
+
+// What was heeded of a home is done for as long as it is what counts, and not once the home is
+// this node's own, nor by an earlier word than the last, nor by another's. A home that was here
+// in between, and went back to the node that it came from, is another matter by then.
+func TestWhatWasHeededIsDoneWhileItCounts(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	one, two := node("one").ID, node("two").ID
+	was := Credential{Home: other, Node: "here", By: one, Epoch: 3, Live: true}
+	withdrawn := was
+	withdrawn.Live = false
+	fails := errors.New("the disk says no")
+	while := func(what string, c Credential, want any) {
+		t.Helper()
+		did := false
+		err := s.While(c, func() error { did = true; return fails })
+		is := false
+		switch want := want.(type) {
+		case nil:
+			is = errors.Is(err, fails)
+		case error:
+			is = errors.Is(err, want)
+		default:
+			is = errors.As(err, want)
+		}
+		if !is || did != (want == nil) {
+			t.Errorf("%s: it is done: %v, %v", what, did, err)
+		}
+	}
+	while("of a home that was never known", was, new(*Elses))
+	must(t, heeds(s, other, "one", 3, true))
+	while("as it was heeded", was, nil)
+	while("its end, before that is written down", withdrawn, nil)
+	by := was
+	by.By = two
+	while("by another's word", by, new(*Elses))
+	for _, epoch := range []int64{2, 4} {
+		of := was
+		of.Epoch = epoch
+		while("of another epoch", of, new(*Behind))
+	}
+	must(t, s.Ended(other, "here"))
+	while("once it has ended", was, new(*Behind))
+	while("its end", withdrawn, nil)
+	row := home(1)
+	row.ID = other
+	must(t, s.Add(row))
+	while("once the home is here", withdrawn, ErrOwn)
+	must(t, s.Move(other, Removed))
+	while("before all of it is gone", withdrawn, ErrOwn)
+	must(t, errors.Join(s.Follows(other, "here", one, 7), s.Remove(other)))
+	while("once it went back", withdrawn, new(*Behind))
+	if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: one, Epoch: 4, Opening: 7}) {
+		t.Errorf("it is %+v", is)
+	}
+}

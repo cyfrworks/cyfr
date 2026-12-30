@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -469,6 +470,124 @@ func TestNoOtherNodeAndNoOldWordDeletesWhatAHomeKeeps(t *testing.T) {
 	}
 }
 
+// late are rows of which something is done after what a node said is written down, and before
+// anything comes of it: as many times as that is asked, and then no more.
+type late struct {
+	*store.Store
+	mu     sync.Mutex
+	passes int
+	then   func()
+}
+
+func (l *late) While(c store.Credential, do func() error) error {
+	l.mu.Lock()
+	l.passes--
+	then := l.then
+	if l.passes == 0 {
+		l.then = nil
+	} else {
+		then = nil
+	}
+	l.mu.Unlock()
+	if then != nil {
+		then()
+	}
+	return l.Store.While(c, do)
+}
+
+// What a node said was heeded, and nothing has come of it yet as the home comes to this very
+// node, or comes and goes again: nothing comes of it any more. Neither is the home known by
+// that one's credential, nor does what it opened by here go, nor what it keeps.
+func TestWhatWasAllowedBeforeAHomeCameDoesNothingToItAfter(t *testing.T) {
+	t.Parallel()
+	for what, one := range map[string]struct {
+		kind string
+		// passes is which of what comes of it the home comes before.
+		passes int
+	}{
+		"it is given a credential":      {asksProvision, 1},
+		"its credential is withdrawn":   {asksRevoke, 1},
+		"it is to be known no more":     {asksForget, 1},
+		"what it keeps is to go":        {asksForget, 2},
+		"its operator says whose it is": {"rebind", 1},
+		"its node is trusted no more":   {"untrust", 1},
+	} {
+		for _, again := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, and it went again: %v", what, again), func(t *testing.T) {
+				t.Parallel()
+				a, k := remote(t)
+				c := begins(t, "c", 0)
+				trust(t, c, k)
+				asks := a.opened(home)
+				asks.is("it is open", asks.place(question{node: k.self}), placed, k)
+				k.ends()
+				rows := new(late)
+				k.wraps = func(is *store.Store) Rows { rows.Store = is; return rows }
+				k.opens()
+				secret, epoch := strings.Repeat("0a", 32), k.credential(home, k).Epoch
+				says := func() (string, error) {
+					epoch++
+					text, err := a.says(k.self, one.kind, home, ask{Once: "x", Epoch: epoch, Secret: control.Secret(secret), Memory: gib, Processors: 1})
+					must(t, err)
+					is, err := a.sent(k, text)
+					return is.Is, err
+				}
+				if one.passes == 2 {
+					// It was told so before, and all that ran has ended.
+					if is, err := says(); err != nil || is != ending {
+						t.Fatalf("it is answered %s, %v", is, err)
+					}
+					k.clock.goes(locusdir.GoneWithin)
+				}
+				ours := ""
+				rows.mu.Lock()
+				rows.passes, rows.then = one.passes, func() {
+					goes(t, home, a, k)
+					if at := k.locus.Admit(store.Home{ID: home}); at != nil {
+						ours = string(at.Secret)
+					}
+					if again {
+						k.locus.Dismiss(store.Home{ID: home})
+						ours = ""
+						goes(t, home, k, a)
+					}
+				}
+				rows.mu.Unlock()
+				is, err := "", error(nil)
+				switch one.kind {
+				case "rebind":
+					err = k.Rebind(t.Context(), home, c.self)
+				case "untrust":
+					err = k.Untrust(t.Context(), a.self)
+				default:
+					is, err = says()
+				}
+				rows.mu.Lock()
+				came := rows.then == nil
+				rows.mu.Unlock()
+				if !came {
+					t.Fatal("the home did not come in between")
+				}
+				if ours == "" && !again {
+					t.Fatal("it did not open here")
+				}
+				if got := k.knows(home); got != ours {
+					t.Errorf("it is known by %q, and not by %q", got, ours)
+				}
+				if !k.isKept(home) {
+					t.Error("what it keeps went")
+				}
+				switch {
+				case one.kind == "rebind" && err == nil, one.kind != "rebind" && err != nil:
+					t.Errorf("it is answered %v", err)
+				case is != "" && is != map[bool]string{false: own, true: behind}[again]:
+					t.Errorf("it is answered %q", is)
+				}
+			})
+		}
+	}
+}
+
 // Nothing that was said of a home before it was removed has it be known again.
 func TestAHomeThatIsRemovedIsNotKnownAgainByWhatWasSaidBefore(t *testing.T) {
 	t.Parallel()
@@ -525,7 +644,7 @@ func goes(t *testing.T, home string, from, to *node) {
 	from.claims(home, last, to.self)
 	must(t, errors.Join(from.rows.Move(home, store.Moving), from.book().Passes(t.Context(), home, to.self, last)))
 	to.has(home)
-	must(t, errors.Join(to.rows.Move(home, store.Moving), to.book().Takes(t.Context(), home, from.self, last)))
+	must(t, errors.Join(to.rows.Move(home, store.Moving), to.book().Takes(t.Context(), home, from.self, last, true)))
 	to.claims(home, last+1, "")
 	must(t, to.rows.Move(home, store.Closed))
 	from.parts(home, to.self, last)
@@ -539,7 +658,7 @@ func taken(t *testing.T, home string, from, to *node) (last int64) {
 	last = from.lastOf(home)
 	to.has(home)
 	to.claims(home, last+1, "")
-	must(t, to.book().Takes(t.Context(), home, from.self, 0))
+	must(t, to.book().Takes(t.Context(), home, from.self, last, false))
 	return last
 }
 

@@ -74,13 +74,13 @@ func (l *Locus) Take(id string) error {
 	return l.dismiss(store.Home{ID: id})
 }
 
-// Ends has the home of that id, which another node has, be known here no more, and
-// answers once the Locus can have nothing of it that runs.
+// Ends answers once the Locus can have nothing that runs of the home of that id, which is
+// known here no more (Take).
 func (l *Locus) Ends(ctx context.Context, id string) error {
 	if !homes.IsID(id) {
 		return errors.New("it is no home's id")
 	}
-	return l.over(ctx, store.Home{ID: id})
+	return l.ends(ctx, store.Home{ID: id})
 }
 
 // Shut has no home be known here from now on that is not yet, or lets homes in
@@ -289,24 +289,63 @@ func (l *Locus) KeepsOf(id string) (bool, error) {
 // Erase takes away what the programs of a home kept here, and answers once that is so after
 // a power cut too. Whoever asks knows whose it is, and that the Locus has ended all it had
 // of the home (GoneWithin): of one that is known to it still nothing is taken.
-func (l *Locus) Erase(id string) error {
+//
+// While is asked to have what is kept be at the home's name no more, which takes no time
+// however much there is, and does it unless the home is another's by then. It is deleted
+// after that, when nobody finds it by the home's id.
+func (l *Locus) Erase(id string, while func(do func() error) error) error {
 	if !homes.IsID(id) {
 		return errors.New("it is no home's id")
 	}
-	known, err := l.enter(homesPart.name)
+	kept, err := l.enter(privatePart.name, keptPart.name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return l.erases(id) // No home was ever known here.
+		return nil
 	}
 	if err != nil {
 		return err
 	}
-	_, err = known.Lstat(credential(id))
-	if err = errors.Join(err, known.Close()); err == nil {
-		return errors.New("its Locus knows the home still")
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	defer kept.Close()
+	deletes := func() error { return errors.Join(kept.RemoveAll(gone+id), synced(kept)) }
+	// What an earlier one was ended over.
+	if err := deletes(); err != nil {
 		return err
 	}
-	return l.erases(id)
+	err = while(func() error {
+		if knows, err := l.knows(id); err != nil {
+			return err
+		} else if knows {
+			return errors.New("its Locus knows the home still")
+		}
+		if err := kept.Rename(id, gone+id); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return deletes()
+}
+
+// gone is what the name begins with of what is being deleted of a home.
+const gone = ".gone-"
+
+// knows is whether the Locus knows the home of that id.
+func (l *Locus) knows(id string) (bool, error) {
+	folder, err := l.enter(homesPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil // No home was ever known here.
+	}
+	if err != nil {
+		return false, err
+	}
+	defer folder.Close()
+	if _, err := folder.Lstat(credential(id)); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Free is how many bytes there is room for where disks are kept.

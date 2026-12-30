@@ -11,7 +11,8 @@
 // A page has two parts, and whoever has the storage's key writes neither:
 //
 //	listed      the nodes, signed by the node that has the home. Another has them from it
-//	            as the home comes to that one, and signs them then.
+//	            as the home comes to that one, and signs them then, with what it had them
+//	            of: a page of its own from an earlier stay of the home is not taken for that.
 //	handovers   what each node that had the home signed as it was another's: whose it is
 //	            since when. Nobody but the next node needs it to, and it is added whoever
 //	            wrote the page last.
@@ -69,6 +70,16 @@ type listed struct {
 	// Opening is the last that the home had there, said as the home is handed over: the
 	// node that it comes to knows by that that this is the last word.
 	Opening int64 `json:"opening,omitempty"`
+	// Came is how the home came to that node, for as long as it has it. It is nothing where
+	// the home was made there.
+	Came came `json:"came,omitzero"`
+}
+
+// came is from which node a home came to another, and after which opening of it there. No two
+// moves are of the same opening.
+type came struct {
+	From    string `json:"from"`
+	Opening int64  `json:"opening"`
 }
 
 // What the list is signed as, among all that a node signs: to itself, as it is for whoever
@@ -145,9 +156,9 @@ func (b *Book) kept(home string, more ...string) ([]string, error) {
 	return slices.Compact(nodes), err
 }
 
-// signs has the list be this node's own word, and these nodes.
-func (b *Book) signs(p *page, nodes []string, opening int64) error {
-	body, err := json.Marshal(listed{nodes, opening})
+// signs has the list be this node's own word.
+func (b *Book) signs(p *page, is listed) error {
+	body, err := json.Marshal(is)
 	if err == nil {
 		p.Listed, err = b.Key.Sign(identity.Message{From: b.self(), To: b.self(), Of: listedOf, Kind: listedKind, About: p.Home, Body: body})
 	}
@@ -249,7 +260,7 @@ func (b *Book) owns(ctx context.Context, home string, change func(said []string)
 			return nil, err
 		}
 		is = nodes
-		return p, b.signs(p, nodes, 0)
+		return p, b.signs(p, listed{Nodes: nodes, Came: said.Came})
 	})
 	if b.forgets(home); err == nil {
 		b.knows(home, is)
@@ -283,12 +294,18 @@ func (b *Book) forgets(home string) {
 }
 
 // Takes has this node know where a home keeps something that has come to it from the other,
-// by its claim or as the claim offers it: it is written down in hostd.db, and then the page
-// is this node's own word, so that whatever the other was still to add is not written. Where
-// opening is not 0 the other has said so as it handed the home over after that opening, and
-// what it said before is replica.ErrPutBack. It may be done again.
-func (b *Book) Takes(ctx context.Context, home, from string, opening int64) error {
+// by its claim or as the claim offers it, after that opening of it there: it is written down
+// in hostd.db, and then the page is this node's own word, so that whatever the other was
+// still to add is not written. With handed the other says in the page that it was the last
+// opening as it handed the home over, and what it said before is replica.ErrPutBack.
+//
+// It may be done again: the page says of which move it is this node's word. One that this
+// node wrote in an earlier stay of the home says nothing of what was added since, and is
+// replica.ErrPutBack too.
+func (b *Book) Takes(ctx context.Context, home, from string, opening int64, handed bool) error {
 	b.forgets(home)
+	putBack := fmt.Errorf("where the home keeps something: %w", replica.ErrPutBack)
+	this := came{from, opening}
 	return b.turns(ctx, home, false, func(p *page, claim *replica.Claim) (*page, error) {
 		switch {
 		case claim == nil || claim.Retired || claim.OfferedTo != b.self() && (claim.Owner != b.self() || claim.OfferedTo != ""):
@@ -296,15 +313,18 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64) erro
 		case p == nil:
 			return nil, errNone
 		case p.signer() == b.self():
-			_, err := b.lists(p, b.self())
+			said, err := b.lists(p, b.self())
+			if err == nil && said.Came != this {
+				err = putBack
+			}
 			return nil, err // It was done before.
 		}
 		said, err := b.lists(p, from)
 		if err != nil {
 			return nil, err
 		}
-		if opening != 0 && said.Opening != opening {
-			return nil, fmt.Errorf("where the home keeps something: %w", replica.ErrPutBack)
+		if handed && said.Opening != opening {
+			return nil, putBack
 		}
 		if err := b.Rows.Inherit(home, b.self(), said.Nodes); err != nil {
 			return nil, fmt.Errorf("where the home keeps something is not written down here: %w", err)
@@ -314,7 +334,7 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64) erro
 		if err != nil {
 			return nil, err
 		}
-		return p, b.signs(p, nodes, 0)
+		return p, b.signs(p, listed{Nodes: nodes, Came: this})
 	})
 }
 
@@ -347,7 +367,7 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			if err != nil {
 				return nil, err
 			}
-			if err := b.signs(p, nodes, opening); err != nil {
+			if err := b.signs(p, listed{Nodes: nodes, Opening: opening}); err != nil {
 				return nil, err
 			}
 		}

@@ -141,12 +141,13 @@ func comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]byte) error
 
 // Follows writes down, of a home that this node has a row of and that is the node to's since
 // that opening, that it is known here by to's word once the row is gone. Whoever has the home
-// after that shows it by what to signs. Where the home was never known here by another's word
-// the next is the first, and nothing is written.
+// after that shows it by what to signs. What was heeded before the home was here is behind
+// from then on, also where it goes back to the node it came from. Where the home was never
+// known here by another's word the next is the first, and nothing is written.
 func (s *Store) Follows(home, node, to string, last int64) error {
 	return s.write(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, live = 0, epoch = epoch + 1, opening = max(opening, ?4)
-			WHERE home_id = ?1 AND node_id = ?2 AND by_node <> ?3 AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
+			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR opening < ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
 		return err
 	})
 }
