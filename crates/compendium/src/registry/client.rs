@@ -300,8 +300,14 @@ impl<O: Operation<Args: Sync>> Client<O> {
             .ok_or(NOT_WHAT_IT_SAYS)
     }
 
-    /// The part of an image, which spans no more than `most`.
+    /// The part of an image, which spans no more than `most` and is soon gone
+    /// through.
     async fn part(&self, part: Part, most: usize) -> Result<Vec<u8>, Refusal> {
+        self.layer(part, most).await?.checked()
+    }
+
+    /// The same of one that may be large: whoever goes through it checks it.
+    async fn layer(&self, part: Part, most: usize) -> Result<Layer, Refusal> {
         if part.size > most as u64 {
             return Err(bundle::TOO_LARGE);
         }
@@ -311,9 +317,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
             ..Request::get(path, "application/octet-stream", most)
         };
         let bytes = self.send(request).await?.expect(&[200])?.body;
-        (Part::to(&bytes) == part)
-            .then_some(bytes)
-            .ok_or(NOT_WHAT_IT_SAYS)
+        Ok(Layer { part, bytes })
     }
 
     /// The latest release the registry has of the entry, or its latest
@@ -361,10 +365,10 @@ impl<O: Operation<Args: Sync>> Client<O> {
         Ok(found)
     }
 
-    /// Puts `bytes` in the repository, unless it has them.
-    async fn push(&self, bytes: Vec<u8>) -> Result<(), Refusal> {
+    /// Puts `bytes`, which hash to `digest`, in the repository, unless it has
+    /// them.
+    async fn push(&self, digest: Digest, bytes: Vec<u8>) -> Result<(), Refusal> {
         const KIND: &str = "application/octet-stream";
-        let digest = Digest::of(&bytes);
         let there = Request::head(self.at(&format!("blobs/{digest}")), KIND);
         match self.send(there).await? {
             answer if answer.status == 404 => {}
@@ -410,6 +414,21 @@ impl<O: Operation<Args: Sync>> Client<O> {
             within_ms: SOON_MS,
         };
         self.send(puts).await?.expect(&[201]).map(drop)
+    }
+}
+
+/// What a registry sent for a part of an image, and nobody checked yet.
+struct Layer {
+    part: Part,
+    bytes: Vec<u8>,
+}
+
+impl Layer {
+    /// Its bytes, if they are the part's.
+    fn checked(self) -> Result<Vec<u8>, Refusal> {
+        (Part::to(&self.bytes) == self.part)
+            .then_some(self.bytes)
+            .ok_or(NOT_WHAT_IT_SAYS)
     }
 }
 
@@ -500,30 +519,48 @@ pub(crate) async fn pull(
     };
     let config = client.part(image.config, MAX_MANIFEST_BYTES).await?;
     let manifest = Manifest::read(&entry, &config)?;
+    // Given back once what comes was gone through, though whoever asked may be
+    // gone before.
+    let taken = core.takes().await?;
     let version = match image.reagent {
         None if entry.kind == EntryKind::Scroll => {
-            let packed = client.part(image.content, SCROLL_BOUNDS.archive()).await?;
-            let files = bundle::unpack(&packed, SCROLL_BOUNDS.archive())?;
-            let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
-            Version::of(manifest, content)?
+            let most = SCROLL_BOUNDS.archive();
+            let packed = client.layer(image.content, most).await?;
+            let checks = move || {
+                let _taken = taken;
+                let files = bundle::unpack(&packed.checked()?, most)?;
+                let content = Content::Scroll(bundle::read(&files, SCROLL_BOUNDS)?);
+                Version::of(manifest, content)
+            };
+            core.computes(checks).await?
         }
         None => {
             let most = TINCTURE_BOUNDS.archive();
-            let packed = client.part(image.content, TINCTURE_BOUNDS.bytes).await?;
-            let files = bundle::unpack(&packed, most)?;
-            let content = Content::Tincture(tincture_files(&files)?);
-            Version::of(manifest, content)?
+            let packed = client.layer(image.content, TINCTURE_BOUNDS.bytes).await?;
+            let checks = move || {
+                let _taken = taken;
+                let files = bundle::unpack(&packed.checked()?, most)?;
+                let content = Content::Tincture(tincture_files(&files)?);
+                Version::of(manifest, content)
+            };
+            core.computes(checks).await?
         }
         Some((functions, wit)) => {
-            let functions = client.part(functions, MAX_FUNCTIONS_BYTES).await?;
-            let wit = client.part(wit, WIT_BOUNDS.bytes).await?;
-            let wit = bundle::read(&bundle::unpack(&wit, WIT_BOUNDS.archive())?, WIT_BOUNDS)?;
-            let component = client.part(image.content, MAX_REAGENT_BYTES).await?;
-            let version = Version::of(manifest, Content::Reagent { component, wit })?;
-            // What its publisher says it does is what its bytes do.
-            let made = version.functions.as_ref().ok_or(CORRUPT)?;
-            component::same_functions(&functions, made)?;
-            version
+            let functions = client.layer(functions, MAX_FUNCTIONS_BYTES).await?;
+            let wit = client.layer(wit, WIT_BOUNDS.bytes).await?;
+            let component = client.layer(image.content, MAX_REAGENT_BYTES).await?;
+            let checks = move || {
+                let _taken = taken;
+                let (functions, component) = (functions.checked()?, component.checked()?);
+                let wit = bundle::unpack(&wit.checked()?, WIT_BOUNDS.archive())?;
+                let wit = bundle::read(&wit, WIT_BOUNDS)?;
+                let version = Version::of(manifest, Content::Reagent { component, wit })?;
+                // What its publisher says it does is what its bytes do.
+                let made = version.functions.as_ref().ok_or(CORRUPT)?;
+                component::same_functions(&functions, made)?;
+                Ok(version)
+            };
+            core.computes(checks).await?
         }
     };
     let provenance = Provenance::Pulled {
@@ -584,9 +621,10 @@ pub enum Published {
     },
 }
 
-/// The parts of a version's image, and the image itself.
+/// The parts of a version's image, each beside what it hashes to, and the image
+/// itself.
 struct Release {
-    parts: Vec<Vec<u8>>,
+    parts: Vec<(Digest, Vec<u8>)>,
     image: Vec<u8>,
 }
 
@@ -601,18 +639,29 @@ fn release(held: &rows::Held, artifact: Vec<u8>) -> Result<Release, Refusal> {
                 content: Part::to(&content),
                 reagent: None,
             };
-            (vec![config, content], image)
+            let parts = vec![
+                (image.config.digest, config),
+                (image.content.digest, content),
+            ];
+            (parts, image)
         }
         EntryKind::Reagent => {
             let functions = held.functions.clone().ok_or(CORRUPT)?.into_bytes();
             let wit = held.wit.as_deref().and_then(wit_files).ok_or(CORRUPT)?;
             let wit = bundle::pack(&bundle::write(&wit))?;
+            let made = (Part::to(&functions), Part::to(&wit));
             let image = Image {
                 config: Part::to(&config),
                 content: Part::to(&artifact),
-                reagent: Some((Part::to(&functions), Part::to(&wit))),
+                reagent: Some(made),
             };
-            (vec![config, artifact, functions, wit], image)
+            let parts = vec![
+                (image.config.digest, config),
+                (image.content.digest, artifact),
+                (made.0.digest, functions),
+                (made.1.digest, wit),
+            ];
+            (parts, image)
         }
     };
     let image = image.write(entry, &held.manifest.description)?;
@@ -646,7 +695,8 @@ pub(crate) async fn publish(
         return Err(NOT_YOURS);
     }
     let place = place(core, &op, &entry, op.args().registry.clone()).await?;
-    let Release { parts, image } = release(&held, core.bytes(&blob).await?)?;
+    let released = core.opens(&blob, move |artifact| release(&held, artifact));
+    let Release { parts, image } = released.await?;
     let digest = Digest::of(&image);
     let registry = place.address.to_string();
     if op.args().public != Some(true) {
@@ -690,16 +740,18 @@ pub(crate) async fn publish(
         Some(there) if there != digest => return Err(TAKEN),
         Some(_) => {}
         None => {
-            for part in parts {
-                client.push(part).await?;
+            for (digest, part) in parts {
+                client.push(digest, part).await?;
             }
             client.put(&tag(&version), image.clone()).await?;
         }
     }
     if let Some(bundle) = signature {
-        let manifest = oci::signature(Part::to(&bundle), Part::to(&image))?;
-        client.push(EMPTY_BYTES.to_vec()).await?;
-        client.push(bundle).await?;
+        let signed = Part::to(&bundle);
+        let manifest = oci::signature(signed, Part::to(&image))?;
+        let empty = EMPTY_BYTES.to_vec();
+        client.push(Digest::of(&empty), empty).await?;
+        client.push(signed.digest, bundle).await?;
         let named = Digest::of(&manifest).to_string();
         client.put(&named, manifest).await?;
     }
