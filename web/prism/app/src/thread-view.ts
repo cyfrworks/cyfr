@@ -482,8 +482,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   const shared = isShared(named);
-  /** The day this is the thread of, where it is one's: today's own, before there is one, or the day the list says. */
-  const ofDay = () => (named === undefined ? day() : is.listed?.kind === "daily" ? is.listed.day : undefined);
+  /** The day this is the thread of, where it is one's: the one the list says, or today, before there is a thread. */
+  const ofDay = () => (is.listed?.kind === "daily" ? is.listed.day : named === undefined ? day() : undefined);
   const heading = el("h1", {});
   // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});

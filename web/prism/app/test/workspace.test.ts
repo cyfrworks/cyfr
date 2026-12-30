@@ -813,6 +813,48 @@ test("what was written in the thread of one day is that day's, and today's begin
   assert.equal(composer(await opened(1200, answers, held)).stands()[0], "");
 });
 
+test("a page that is left open overnight says the day of the thread it writes to, in its title, its help and the list, and Today is another once it is chosen", async (t) => {
+  const next = THREAD.replace("8798", "8796");
+  const row = (id: string, of: number) => ({ id, kind: "daily", day: of, title: "", archived: false, at: 1 });
+  const rows = (...threads: Json[]) => ({ threads: { threads } });
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  for (const how of ["the same session", "a new one", "nothing lost"]) {
+    for (const [there, hasNext] of [[true, true], [true, false], [false, true], [false, false]] as const) {
+      t.mock.timers.reset();
+      t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 80_000_000 });
+      const [was, is] = [there ? [row(THREAD, day)] : [], hasNext ? [row(next, day + 1)] : []];
+      const answers: Record<string, unknown> = { "thread.list": rows(...was), "message.send": { sent: { message: "m1", seq: 1, thread: there ? THREAD : next } } };
+      const at = await opened(1200, answers);
+      const { type, stands, open } = composer(at);
+      const says = () => (at.body.classed("thread-head")[0] as Page).classed("help")[0]?.tagged("p")[0]?.textContent.startsWith("Today is your thread");
+      const current = () => at.body.classed("thread-link").filter((link) => link.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
+      const name = `${how}, ${there ? "a thread" : "none"} that day, ${hasNext ? "one" : "none"} the next`;
+      type("a late thought");
+      assert.deepEqual([at.heading(), says(), current()], ["Today", true, ["Today"]], name);
+      answers["thread.list"] = rows(...is, ...was);
+      if (how !== "nothing lost") at.home("lost");
+      const night = (day + 1) * 86_400_000 + 1500 - Date.now();
+      // Asleep nothing goes on, and awake the page itself sees the day end.
+      if (how === "nothing lost") t.mock.timers.tick(night);
+      else t.mock.timers.setTime(Date.now() + night);
+      if (how !== "nothing lost") at.home("live", how === "a new one" ? { epoch: 2 } : {});
+      await at.turns();
+      // What was written stays with its day, and the page with it. Where no thread came of that day both go on as today.
+      assert.deepEqual([at.heading(), says(), current(), stands()[0]], [there ? that : "Today", !there, [there ? that : "Today"], "a late thought"], name);
+      // The first words of a day make its thread, and the list has it from then on.
+      if (!there) answers["thread.list"] = rows(row(next, day + 1));
+      await at.press("Send");
+      assert.deepEqual(at.asked("message.send"), [{ body: "a late thought", ...(there ? { thread: THREAD } : hasNext ? { thread: next } : {}) }], name);
+      await open("Today");
+      assert.deepEqual([at.heading(), says(), current(), stands()[0]], ["Today", true, ["Today"], ""], name);
+      type("good morning");
+      await at.press("Send");
+      // A day with no thread yet is one from its first words on.
+      assert.deepEqual(at.asked("message.send")[1], { body: "good morning", ...(hasNext || !there ? { thread: next } : {}) }, name);
+    }
+  }
+});
+
 test("what was written before the first word of a day, in no thread yet, is there the next day where none came of it", async (t) => {
   const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } } };
   const at = await opened(1200, answers);

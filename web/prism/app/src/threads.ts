@@ -13,7 +13,7 @@ import type { Place } from "./places.ts";
 import { isShared, why } from "./thread.ts";
 import { type Choice, begun, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
 export const day = (): number => Math.floor(Date.now() / DAY_MS);
 /** What the thread of a day is called, once that is over. */
@@ -318,6 +318,14 @@ export class Threads {
     this.#draw();
   }
 
+  /** `thread` is the one that is open, once the list has it: today's too is one of its day, and stays that as the day ends. */
+  opens(thread: string): void {
+    if (this.#here === thread || !this.#said.get(thread)?.listed) return;
+    this.#here = thread;
+    void this.look();
+    this.#draw();
+  }
+
   /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */
   async change(thread: string, change: Change): Promise<void> {
     if (this.#asks.has(thread)) return;
@@ -356,8 +364,9 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     this.#focused = undefined;
+    const today = this.today;
     const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
-      const current = (place.thread ?? "today") === this.#here;
+      const current = (place.thread ?? "today") === this.#here || (place.thread === undefined && today !== undefined && today === this.#here);
       const made = button(label, () => go(place), {
         class: pair ? "thread-link pair" : "thread-link",
         title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
@@ -378,7 +387,6 @@ export class Threads {
       return open(title ?? seat ?? "Shared thread", { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
     };
     const daily = open("Today", { page: "thread" }, "today");
-    const today = this.today;
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
     const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
