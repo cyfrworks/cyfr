@@ -39,7 +39,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 | Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(packaging, mobile targets, and shipping: Not built yet; `bundle.active` is `false` and handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
-| Browser delivery | Static, content-hashed assets embedded in `cyfrd`: `/_k/<hash>.js` (kernel), `/_app/<hash>/*` (application), served immutable |
+| Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
 | Native delivery | The same `app/` build and the kernel's system document, embedded in the signed binary *(Not built yet — `apps/prism/shell/documents/` holds empty placeholders)*. A home never supplies code to a native client. |
 | Rendering engines | WebKitGTK (Linux), `WKWebView` (macOS, iOS), WebView2 (Windows), Android System WebView on Android 12 (API 31) or later; Chromium, Firefox, and WebKit browsers for the browser host |
 | Enforced budgets | `app/` first load ≤ 300 kB gzip and its lazy 3D chunk ≤ 800 kB gzip (**Default**) |
@@ -764,7 +764,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery, `/account/device`, and live transport wiring are *(Not built yet)*. |
 | **A device enrolled by trickery** | `prism-host` enforces verified-log adoption and account confirmation before connecting; `/account/device` enrollment on `web/account/` and live key-holder/transport wiring are *(Not built yet)*. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
-| **Tampered update or bundle** | The browser application bundle is content-hashed in `cyfrd`; the native host's signature-verifying updater and signed binary bundle embedding are *(Not built yet — `apps/prism/shell` links no updater and `bundle.active` is `false`)*. |
+| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The native host's signature-verifying updater and signed binary bundle embedding are *(Not built yet — `apps/prism/shell` links no updater and `bundle.active` is `false`)*. |
 
 ### 5.2 Native command boundary
 

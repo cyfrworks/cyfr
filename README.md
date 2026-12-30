@@ -388,6 +388,18 @@ cosign verify-blob \
 awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 ```
 
+### Verifying the browser kernel a CYFR serves
+
+1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `VERSION` to that release tag and run the `cosign verify-blob` command above, ending at `checksums.txt`. Continue only if the signature verifies.
+2. Fetch the first page of your CYFR and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
+3. Check the SHA-256 of the downloaded script against the verified release entry.
+
+   ```bash
+   awk '$2 == "prism-kernel.js"' checksums.txt | sha256sum --check --strict
+   ```
+
+4. Check that the top-level page contains exactly one script tag, that its `src` is the path you verified, and that there is no inline script. Reload with the browser's Network panel open and the cache disabled. Check the initiators to confirm the top-level page loads only that script. The application iframe has its own scripts.
+
 ## License
 
 The CYFR core, including authentication, policy and the vault, is open source under the **[Apache License 2.0](LICENSES/Apache-2.0.txt)**: you may run, study, change, redistribute and offer it, for any purpose, keeping its license and notices. Third parties' code and media in the tree keep the licenses they carry.
