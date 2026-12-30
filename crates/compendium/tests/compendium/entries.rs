@@ -412,7 +412,7 @@ async fn an_entry_says_what_was_changed_and_is_used_for_nothing() {
     let at = r#"{"at":"https://gw.example","days":4}"#;
     let latest = |version: &str| Some(version.to_owned());
     let moved = ("at".to_owned(), true, latest("2.1.0"));
-    assert_eq!(says("1.0.0", at).await, [moved.clone()]);
+    assert_eq!(says("1.0.0", at).await, std::slice::from_ref(&moved));
     // One that ends in / is the same to a version that sends there, and one
     // that is no address is used by none.
     let ends = r#"{"at":"https://gw.example/","days":4}"#;
