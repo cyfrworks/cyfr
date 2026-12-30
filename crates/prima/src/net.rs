@@ -58,16 +58,21 @@ const fn v6(head: [u16; 3], prefix: u8) -> Ipv6Net {
     )
 }
 
-/// The metadata addresses, each inside a range that would name another
-/// reason. Whatever Locus's guard refuses is refused here too
+/// The metadata addresses, whatever a range around one would say of it.
+/// Whatever Locus's guard refuses is refused here too
 /// (`contracts/vectors/egress_blocks.json`).
-const METADATA_V4: [Ipv4Addr; 4] = [
+const METADATA_V4: [Ipv4Addr; 5] = [
     Ipv4Addr::new(169, 254, 169, 254),
     Ipv4Addr::new(169, 254, 170, 2),
     Ipv4Addr::new(100, 100, 100, 200),
     Ipv4Addr::new(192, 0, 0, 192),
+    // Azure's platform address, which serves its VM agent.
+    Ipv4Addr::new(168, 63, 129, 16),
 ];
-const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
+const METADATA_V6: [Ipv6Addr; 2] = [
+    Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254),
+    Ipv6Addr::new(0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254),
+];
 
 const BLOCKED_V4: [(Ipv4Net, Blocked); 12] = [
     (v4(0, 0, 0, 0, 8), Blocked::Unspecified),
@@ -156,7 +161,7 @@ pub fn judge(address: IpAddr, reach: Reach<'_>) -> Verdict {
 fn is_metadata(address: &IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => METADATA_V4.contains(v4),
-        IpAddr::V6(v6) => *v6 == METADATA_V6,
+        IpAddr::V6(v6) => METADATA_V6.contains(v6),
     }
 }
 
@@ -370,7 +375,9 @@ mod tests {
             ("fe80::1", Blocked::LinkLocal),
             ("169.254.169.254", Blocked::Metadata),
             ("192.0.0.192", Blocked::Metadata),
+            ("168.63.129.16", Blocked::Metadata),
             ("fd00:ec2::254", Blocked::Metadata),
+            ("fd20:ce::254", Blocked::Metadata),
             ("224.0.0.1", Blocked::Multicast),
             ("ff02::1", Blocked::Multicast),
             ("255.255.255.255", Blocked::Broadcast),
@@ -658,7 +665,7 @@ mod tests {
             assert!(named.contains(&range.network()), "{range} has no case");
         }
         let metadata = METADATA_V4.map(IpAddr::V4);
-        for address in metadata.into_iter().chain([IpAddr::V6(METADATA_V6)]) {
+        for address in metadata.into_iter().chain(METADATA_V6.map(IpAddr::V6)) {
             assert!(named.contains(&address), "{address} has no case");
         }
     }
