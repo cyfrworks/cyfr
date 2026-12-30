@@ -17,17 +17,23 @@ CREATE TABLE emissary_bridge_owed (
     PRIMARY KEY (channel, said, seq)
 ) STRICT;
 
--- The messages a platform took and may still say it did not deliver, by its own
--- ids of them, until it says that they arrived or until `until`. `wrote` is
--- when the chat's person had written last by then, as the home counts it.
+-- What became of each part of what a chat was told, as its platform says: it was
+-- `sent`, or by then it `arrived`, `failed` until the chat's person writes, was
+-- `refused` for good, or is not known. A part is here while its platform may
+-- still speak of any of them, and no longer than `until`. `message` is the
+-- platform's own id of it, and nothing where none was told. `wrote` is when the
+-- chat's person had written last by then, as the home counts it.
 CREATE TABLE emissary_bridge_sent (
     channel   TEXT    NOT NULL,
-    message   TEXT    NOT NULL,
     said      TEXT    NOT NULL,
     seq       INTEGER NOT NULL,
-    is_whole  INTEGER NOT NULL CHECK (is_whole IN (0, 1)),
+    part      INTEGER NOT NULL,
+    message   TEXT    NOT NULL,
+    word      TEXT    NOT NULL
+        CHECK (word IN ('sent', 'arrived', 'failed', 'refused', 'unknown')),
     is_notice INTEGER NOT NULL CHECK (is_notice IN (0, 1)),
     wrote     INTEGER NOT NULL,
     until     INTEGER NOT NULL,
-    PRIMARY KEY (channel, message)
+    PRIMARY KEY (channel, said, seq, part)
 ) STRICT;
+CREATE INDEX emissary_bridge_sent_message ON emissary_bridge_sent (channel, message);

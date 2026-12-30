@@ -14,10 +14,10 @@ use prima::{Class, Refusal, StandingId};
 use sanctum::{Client, MacScheme, PresentedMac};
 
 use super::bot::Bot;
-use super::speaks::Became;
 use super::{Gateway, lock, may_pass};
 use crate::serve::surface;
 use crate::site::only;
+use crate::tables::Word;
 
 /// Said to whoever posts or asks what nothing takes, whatever is wrong with
 /// it: whoever is no platform learns nothing of which chats there are.
@@ -179,33 +179,34 @@ impl Gateway {
         // What this bridge does not know is none the better for coming again.
         let pushed = bridge.parse_push(&RawPush { body }).unwrap_or_default();
         for each in pushed {
-            let (message, became) = match each {
+            let (message, word) = match each {
                 Pushed::Said(message) => {
                     let taken = bot.takes(message, Some(&posted)).await;
                     taken.map_err(|_| LATER)?;
                     continue;
                 }
-                Pushed::Undelivered(message) => (message, Became::LostForNow),
-                Pushed::Refused(message) => (message, Became::LostForGood),
-                Pushed::Arrived(message) => (message, Became::Arrived),
+                Pushed::Undelivered(message) => (message, Word::Failed),
+                Pushed::Refused(message) => (message, Word::Refused),
+                Pushed::Arrived(message) => (message, Word::Arrived),
             };
             let channels = sanctum.channels();
             let takes = channels.takes_more_than_a_code(&posted).await;
-            if became == Became::Arrived && takes.is_err() {
+            if word == Word::Arrived && takes.is_err() {
                 // There is nothing to do about it, and it holds up no code.
                 continue;
             }
             takes.map_err(|why| refused(&why))?;
-            self.became(&bot, &message, became).await?;
+            self.hears(&bot, &message, word).await?;
         }
         Ok(())
     }
 
-    /// Has whichever chat of `bot` was sent `message` know what became of it.
+    /// Has whichever chat of `bot` was sent `message` hear the `word` its
+    /// platform says of it.
     /// Another bot's messages may have the same ids, and are none of this
     /// one's to speak of. One that is of no chat may be on its way to one
     /// still: that it is lost is to be said again.
-    async fn became(&self, bot: &Bot, message: &str, became: Became) -> Result<(), Refusal> {
+    async fn hears(&self, bot: &Bot, message: &str, word: Word) -> Result<(), Refusal> {
         let chats: Vec<_> = {
             let chats = lock(&self.chats);
             let its = chats
@@ -217,12 +218,12 @@ impl Gateway {
         let mut is_on_its_way = false;
         for chat in chats {
             is_on_its_way |= chat.sends();
-            let known = chat.became(message, became).await;
+            let known = chat.hears(message, word).await;
             if known.map_err(|_| LATER)? {
                 return Ok(());
             }
         }
-        if is_on_its_way && became != Became::Arrived {
+        if is_on_its_way && word != Word::Arrived {
             return Err(LATER);
         }
         Ok(())

@@ -23,7 +23,7 @@ use super::card::Card;
 use super::voice::{NOT_TAKEN, Rest, Voice, Went, text};
 use super::{Backoff, FIRST_RETRY, lock, may_pass, read};
 use crate::Home;
-use crate::tables::{self, FOLLOWED, Owed, Sent, Told, What};
+use crate::tables::{self, FOLLOWED, Heard, Owed, Sent, Told, What, Word};
 
 /// One item of `thread.events`, as far as a chat is told of it.
 #[derive(Deserialize)]
@@ -58,16 +58,6 @@ fn told(item: &RawValue) -> Option<String> {
 
 /// How long an item that is there is waited for.
 const READ_WITHIN: Duration = Duration::from_secs(30);
-
-/// What became of a message the platform had taken.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Became {
-    Arrived,
-    /// It did not reach the chat, whose person wrote too long ago. It is taken
-    /// once they write again.
-    LostForNow,
-    LostForGood,
-}
 
 /// What is left to do of what a chat is told.
 enum Next {
@@ -124,29 +114,21 @@ impl Chat {
         Arc::strong_count(&self.sends) > 1
     }
 
-    /// The platform says what `became` of `message`. What was lost is owed to
-    /// the chat: all of what it was of, once its person writes, where nothing
-    /// of that reached them and that is why, and otherwise the notice. False
-    /// where this chat was sent no such message, or that is known already.
-    pub(super) async fn became(
-        &self,
-        message: &str,
-        became: Became,
-    ) -> Result<bool, arca::StoreError> {
+    /// Hears the `word` its platform says of `message`. What is lost is owed
+    /// to the chat from here on. False where it was sent no such message.
+    pub(super) async fn hears(&self, message: &str, word: Word) -> Result<bool, arca::StoreError> {
         let (store, channel) = (self.voice.home.sanctum.store(), self.paired.channel);
-        let message = message.to_owned();
-        if became == Became::Arrived {
-            return tables::arrives(store, channel, message).await;
+        match tables::hears(store, channel, message.to_owned(), word).await? {
+            Heard::NotIts => return Ok(false),
+            Heard::Nothing => {}
+            Heard::Lost { is_notice, wrote } => {
+                // Whoever does not get even the notice gets nothing there now.
+                if word == Word::Failed || is_notice {
+                    self.voice.windows.shuts(channel, wrote);
+                }
+                lock(&self.round).cancel();
+            }
         }
-        let for_now = became == Became::LostForNow;
-        let Some(loss) = tables::loses(store, channel, message, for_now).await? else {
-            return Ok(false);
-        };
-        // Whoever does not get even the notice gets nothing there now.
-        if for_now || loss.is_notice {
-            self.voice.windows.shuts(channel, loss.wrote);
-        }
-        lock(&self.round).cancel();
         Ok(true)
     }
 
@@ -379,11 +361,11 @@ impl Round {
             let within = self.voice.bridge.reports_within()?;
             Some(now.saturating_add(within.as_millis() as u64))
         };
-        let sent = |messages, wrote| Sent {
+        let sent = |taken, messages, wrote| Sent {
+            taken,
             messages,
-            is_whole: false,
+            is_unsure: false,
             is_notice: false,
-            goes_on: false,
             wrote,
             until: until(),
         };
@@ -393,7 +375,6 @@ impl Round {
                 Owed::Rest { taken, text } if text == digest => taken,
                 Owed::Rest { .. } | Owed::Notice => break,
             };
-            let goes_on = taken > 0;
             match voice.delivers(out, taken).await {
                 Went::Out {
                     messages,
@@ -404,12 +385,7 @@ impl Round {
                         taken: taken + messages.len(),
                         text: digest,
                     };
-                    let sent = Sent {
-                        is_whole: true,
-                        goes_on,
-                        ..sent(messages, wrote)
-                    };
-                    let sent = Some(sent);
+                    let sent = Some(sent(taken, messages, wrote));
                     self.chat.settles(voice, said, Some(owed), sent).await;
                     if voice.is_shut() {
                         return Next::Later(owed);
@@ -425,9 +401,8 @@ impl Round {
                     wrote,
                 } => {
                     let sent = Sent {
-                        is_whole: rest == Rest::Out,
-                        goes_on,
-                        ..sent(messages, wrote)
+                        is_unsure: rest == Rest::Unknown,
+                        ..sent(taken, messages, wrote)
                     };
                     self.chat.settles(voice, said, None, Some(sent)).await;
                     return Next::Done;
@@ -435,13 +410,13 @@ impl Round {
                 Went::Unknown => {
                     let wrote = voice.windows.of(voice.channel).wrote;
                     let sent = Sent {
-                        goes_on,
-                        ..sent(Vec::new(), wrote)
+                        is_unsure: true,
+                        ..sent(taken, Vec::new(), wrote)
                     };
                     self.chat.settles(voice, said, None, Some(sent)).await;
                     return Next::Done;
                 }
-                Went::Refused { .. } if goes_on => owed = Owed::Notice,
+                Went::Refused { .. } if taken > 0 => owed = Owed::Notice,
                 Went::Refused { .. } => break,
                 Went::Later => return Next::Later(owed),
                 Went::Over => return Next::Over,
@@ -461,7 +436,7 @@ impl Round {
                 messages, wrote, ..
             } => Some(Sent {
                 is_notice: true,
-                ..sent(messages, wrote)
+                ..sent(0, messages, wrote)
             }),
             Went::Unknown => None,
             Went::Refused { wrote } => {
