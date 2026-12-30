@@ -931,6 +931,11 @@ fn an_answer_in_parts_is_refused() {
             ("206 Partial Content\r\ncontent-range: bytes 0-9/20", first),
             ("206 Partial Content\r\nx-any: 1", second),
             ("200 OK\r\nContent-Range: bytes 10-19/20", second),
+            (
+                "101 Switching Protocols\r\nconnection: upgrade\r\n\
+                 upgrade: websocket\r\ncontent-range: bytes 0-9/20",
+                first,
+            ),
         ] {
             let authority = Authority::new();
             let length = slice.len();

@@ -55,6 +55,11 @@ async fn handed_over(
     match sent {
         Ok(Ok(response)) => Some(Ok(response)),
         Err(_) => None,
+        // It was answered, and that is all that is known of it.
+        Ok(Err(why)) if why.reason.as_str() == sanctum::UNMASKABLE => Some(Err(NotSent {
+            kind: "http_error",
+            message: why.message.into_owned(),
+        })),
         // Any other class is of a request that surely did not go out, that
         // of one the teller ran out of time for too.
         Ok(Err(why)) if why.class == Class::Uncertain => None,

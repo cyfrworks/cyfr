@@ -30,6 +30,9 @@ const ITS_OWN: ReadonlySet<string> = new Set([
   "true-client-ip", "upgrade", "via", "x-host", "x-http-method", "x-http-method-override", "x-method-override", "x-original-host", "x-original-url", "x-real-ip", "x-rewrite-url",
 ]);
 
+/** The headers that ask for a part of an answer (`prima::net`). */
+const IN_PARTS: readonly string[] = ["range", "if-range", "request-range"];
+
 const HEADER = /^(?:socket (?:\/[\w-]+)+ \+ )?([a-z\d!#$%&'*+.^_`|~-]{1,256}): (?! ).*(?<! )$/;
 const MEMBER = /^\?[\w.~-]+=[^&;#]*$/;
 /** With the secret in it, a path is one that a destination may have: the home's own characters, and no step that climbs. */
@@ -59,6 +62,7 @@ export function misplaced(placement: string, kind: Kind): string | undefined {
   const [, header] = HEADER.exec(placement) ?? [];
   if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement.replace("{}", "x")))) return "Say one place in a request, with {} for the secret, such as authorization: Bearer {}.";
   if (header && (ITS_OWN.has(header) || header.startsWith("x-forwarded-"))) return `Your CYFR sets the header ${header} itself. Say another place.`;
+  if (header && IN_PARTS.includes(header)) return `The header ${header} asks for a part of an answer. Say another place.`;
   if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Say a header, or ?name={} for the address.";
   return undefined;
 }

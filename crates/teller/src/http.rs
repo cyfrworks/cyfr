@@ -274,12 +274,13 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
             .map_err(|_| Failed::Cut)?;
 
         let (head, body) = Response::into_parts(response);
+        comes_whole(head.status, &head.headers)?;
         let told = answer(self.mask, head.status, &head.headers);
         if head.status == StatusCode::SWITCHING_PROTOCOLS {
             // What follows is no body, and nobody asked for it.
             return said(tell, Said::Head(told)).await;
         }
-        if !is_maskable(head.status, &head.headers) {
+        if is_encoded(&head.headers) {
             return Err(TellerRefusal::Unmaskable.into());
         }
         said(tell, Said::Head(told)).await?;
@@ -353,7 +354,8 @@ pub(crate) async fn fetch(
         .await
         .map_err(|_| Failed::Cut)?;
     let (head, mut body) = Response::into_parts(response);
-    if !is_maskable(head.status, &head.headers) {
+    comes_whole(head.status, &head.headers)?;
+    if is_encoded(&head.headers) {
         return Err(TellerRefusal::Unmaskable.into());
     }
     // Room for all it may be, so that no part is left where it grew from.
@@ -400,6 +402,7 @@ pub(crate) async fn upgrade(
         }
     };
     let head = response.map_err(|_| Failed::Cut)?;
+    comes_whole(head.status(), head.headers())?;
     let told = answer(mask, head.status(), head.headers());
     if head.status() != StatusCode::SWITCHING_PROTOCOLS {
         // It has all it was asked, which had no body.
@@ -572,11 +575,14 @@ async fn said(tell: &mpsc::Sender<Said>, said: Said) -> Result<(), Failed> {
     tell.send(said).await.map_err(|_| Failed::Cut)
 }
 
-/// Whether a credential is found in the body that comes with this head, if
-/// it is there: all of the answer comes, and in its own form.
-fn is_maskable(status: StatusCode, headers: &HeaderMap) -> bool {
+/// Fails for an answer that is a part, whatever it answers: of a credential
+/// that is echoed in two, neither half is found.
+fn comes_whole(status: StatusCode, headers: &HeaderMap) -> Result<(), TellerRefusal> {
     let names = headers.keys().map(HeaderName::as_str);
-    !is_encoded(headers) && !net::is_a_part(status.as_u16(), names)
+    if net::is_a_part(status.as_u16(), names) {
+        return Err(TellerRefusal::Unmaskable);
+    }
+    Ok(())
 }
 
 /// Whether the body is in any form but its own.

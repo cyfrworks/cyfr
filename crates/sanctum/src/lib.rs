@@ -82,7 +82,7 @@ pub use consumers::{
 };
 pub use custody::{
     Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,
-    PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
+    PresentedMac, Raw, Reader, Recipient, Relayed, UNMASKABLE, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
