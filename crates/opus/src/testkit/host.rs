@@ -321,6 +321,7 @@ pub async fn starts(
         let new = NewRun {
             person,
             standing: None,
+            thread: None,
             origin,
             entry: &entry,
             function,

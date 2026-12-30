@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use arca::testkit::{MARK, look_at_disk};
-use arca::{OpenError, Quota, ReserveState};
+use arca::{OpenError, Quota, ReserveState, StorageCeiling};
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 
@@ -17,8 +17,8 @@ const DEPLETED: prima::Reason = prima::Reason::new("storage_depleted");
 struct Unlimited;
 
 impl Quota for Unlimited {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
     }
 }
 

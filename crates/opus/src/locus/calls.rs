@@ -139,7 +139,7 @@ pub(crate) struct Child {
     pub(crate) args: Value,
     /// The need whose edge it is run through, where the guest names one.
     pub(crate) need: Option<String>,
-    /// The person's credential its requests are to use, by its name.
+    /// The name of a credential, with which any child is refused.
     pub(crate) connection: Option<String>,
 }
 

@@ -209,7 +209,7 @@ func (s *server) makeShared(h *shared, c *client) error {
 	}
 	_ = specW.Close()
 	if _, err := s.admitRoute(keeperRoute, &h.route, c, func(netns, udp, tcp *os.File) (guard.Route, error) {
-		return s.guard.Admit(h.id, guard.ReachIsland, nil, netns, udp, tcp)
+		return s.guard.Admit(h.id, h.athanor, guard.ReachIsland, nil, netns, udp, tcp)
 	}); err != nil {
 		// One that failed by itself said why; one still waiting never will.
 		s.signalChild(holder, unix.SIGKILL)

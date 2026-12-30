@@ -334,7 +334,7 @@ func otherServices(c config, h Head) []string {
 	return out
 }
 
-// checkEffective validates what CYFR would start with: ResolveBoot of .env's
+// checkEffective validates what CYFR would start with: ReadHead of .env's
 // own read, by which the engine describes the home, whatever a service's
 // environment holds, and the head that answers must be h without its
 // profiles no kind selects: those choose more of the stack's own services
@@ -356,16 +356,16 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 	if env != nil {
 		file = env.values()
 	}
-	b, err := ResolveBoot(BootInput{File: file, Process: file, Release: true})
+	held, err := ReadHead(file)
 	if err != nil {
 		return err
 	}
 	reach := h
 	reach.Profiles = slices.DeleteFunc(slices.Clone(h.Profiles), func(p string) bool { return !slices.Contains(HeadProfiles(), p) })
-	if b.Head.Digest() != reach.Digest() {
-		return fmt.Errorf("access: the stack's configuration starts cyfr reached as %s, not as %s", wordsText(e.describe(b.Head)), wordsText(e.describe(h)))
+	if held.Digest() != reach.Digest() {
+		return fmt.Errorf("access: the stack's configuration starts cyfr reached as %s, not as %s", wordsText(e.describe(held)), wordsText(e.describe(h)))
 	}
-	return checkPublished(c, b)
+	return checkPublished(c, held)
 }
 
 // checkStack is CheckStack: the sources, then the effective values of

@@ -239,7 +239,7 @@ type keeper struct {
 // runtime's is.
 func testClient(channel *os.File, spec pool.Spec, acct Account) *client {
 	r := &role{spec: RoleSpec{Name: "test", UID: acct.UID, Pool: spec.Name, Floor: spec.Name == "runner"}, pool: spec, account: acct}
-	c := &client{role: r, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1)}
+	c := &client{role: r, id: randomHex(16), channel: channel, places: map[string]*place{}, wake: make(chan struct{}, 1), gone: make(chan struct{})}
 	r.client = c
 	return c
 }
@@ -609,7 +609,7 @@ func parsed(t *testing.T, line string) *protocol.Request {
 // place has the keeper hold a place of id for kind, and answers its reply.
 func (k *keeper) place(t *testing.T, id, kind string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":17,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":18,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
 	return k.reply(t)
 }
 
@@ -643,7 +643,7 @@ func (k *keeper) handleSpawn(t *testing.T, req *protocol.Request) {
 // person.
 func (k *keeper) placeOf(t *testing.T, id, kind, athanor string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":17,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":18,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
 	return k.reply(t)
 }
 
@@ -1037,19 +1037,14 @@ func mainLogs(t *testing.T, args string) (int, string) {
 	return code, string(logged)
 }
 
-// A keeper whose homes have no folder yet would run nothing, whatever its
-// environment holds, and one given a role's bound it cannot read would hold it to
-// none: each refuses its boot by the folder's or the variables' names, never
-// their values, before it looks at its privileges.
-func TestServeRefusesNoHomesFolderAndAnUnreadableBoundByName(t *testing.T) {
+// A keeper given a role's bound it cannot read would hold it to none: it refuses
+// its boot by the variable's name, never its value or another's, before it looks
+// at its privileges.
+func TestServeRefusesAnUnreadableBoundByName(t *testing.T) {
 	const args = "--role runtime:10011:4200:runner:private --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --homes runtime:/nowhere/locus --guard /run/g -- /usr/local/bin/cyfr-guest relay"
 	t.Setenv("LOCUS_BUILDS_KEY", "secret-key")
-	code, logged := mainLogs(t, args)
-	if code != ExitConfig || !strings.Contains(logged, "homes have no folder for their files in /nowhere/locus") || strings.Contains(logged, "secret-key") {
-		t.Fatalf("no homes' folder: exit %d, logged %q", code, logged)
-	}
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "four")
-	code, logged = mainLogs(t, args)
+	code, logged := mainLogs(t, args)
 	if code != ExitConfig || !strings.Contains(logged, "role runtime: LOCUS_RUNTIME_CPU_LIMIT is not a number of processors") || strings.Contains(logged, "four") || strings.Contains(logged, "secret-key") {
 		t.Fatalf("an unreadable bound: exit %d, logged %q", code, logged)
 	}
@@ -1083,7 +1078,7 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	// A bound of 2.5 leaves its runners 1.5, its service taking one: 2
 	// processors a runner are refused there, as they were not while the
 	// service took half of one. At 1.5 the work is 0.75, and 1 is taken:
-	// the boot goes on to the next check, that the homes have their folder.
+	// the boot goes on to the next check, of its privileges.
 	if runtime.NumCPU() >= 2 {
 		t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "2.5")
 		t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "2")
@@ -1095,15 +1090,15 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 	}
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "1.5")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "1")
-	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "homes have no folder for their files") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "refusing to start: Cap") || strings.Contains(logged, "RUNNER_PROCESSORS") {
 		t.Fatalf("1 processor a runner at a bound of 1.5: exit %d, logged %q", code, logged)
 	}
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
-	// Read past every role, the boot stops at the next check, that the homes
-	// have their folder, and not at the builds role's variable.
+	// Read past every role, the boot stops at the next check, of its
+	// privileges, and not at the builds role's variable.
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "")
 	t.Setenv("LOCUS_BUILDS_RUNNER_PROCESSORS", "four")
-	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "homes have no folder for their files") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "refusing to start: Cap") || strings.Contains(logged, "RUNNER_PROCESSORS") {
 		t.Fatalf("the builds role's own variable: exit %d, logged %q", code, logged)
 	}
 }
@@ -1162,7 +1157,7 @@ func TestHomeRequestsWithoutKeptHomesAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := theirs.Write([]byte(`{"v":17,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
+	if _, err := theirs.Write([]byte(`{"v":18,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	lr := protocol.NewLineReader(theirs)
@@ -1221,7 +1216,7 @@ func TestAResizeSetsTheTerminalOrIsRefused(t *testing.T) {
 	c := testClient(ours, pool.Spec{Name: "runner"}, Account{})
 	withPty.client, plain.client = c, c
 	resize := func(spawnID string) *protocol.Request {
-		req, rerr := protocol.ParseRequest([]byte(`{"v":17,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+		req, rerr := protocol.ParseRequest([]byte(`{"v":18,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 		if rerr != nil {
 			t.Fatal(rerr.Detail)
 		}
