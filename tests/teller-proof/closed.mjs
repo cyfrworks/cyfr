@@ -14,16 +14,20 @@ export function clean(buffer, wanted, where) {
     assert.ok(!buffer.includes(bytes), where + " contains " + name);
   }
 }
-export function files(dir, wanted) {
+// `kept`, {name: bytes}, is what the home's folder has to hold for the search
+// to be one of what the home keeps: its files by their names, and a row it
+// wrote that is no secret.
+export function files(dir, wanted, kept) {
   const data = execFileSync("tar", ["-cf", "-", "-C", dir, "."], { maxBuffer: 128 << 20 });
-  assert.ok(data.includes("./home.db\0"));
+  for (const [name, bytes] of Object.entries(kept)) assert.ok(data.includes(bytes), "home holds no " + name);
   clean(data, wanted, "home");
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
   const wanted = inventory(JSON.parse(readFileSync(dir + "/canaries")));
-  files(dir + "/cell/home", wanted);
+  // A home that closed well may have removed its write-ahead log.
+  files(dir + "/cell/home", wanted, { "home.db": "./home.db\0", "planted row": readFileSync(dir + "/planted") });
   let firstActivation;
   for (const pass of ["first", "second"]) {
     for (const role of ["boot", "teller", "locus"]) {

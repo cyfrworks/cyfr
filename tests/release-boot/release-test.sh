@@ -254,8 +254,9 @@ one outline 0 ''
 # A quiet Teller still has bookends in each pass's Docker log. The
 # closed proof refuses a lost collector or a cut-off read.
 mkdir -p "$scratch/closed/cell/home"
-touch "$scratch/closed/cell/home/home.db" "$scratch/closed/cell/boot.log" "$scratch/closed/cell/locus.log"
+touch "$scratch/closed/cell/home/home.db"
 printf '{"probe":"synthetic-custody-control"}\n' >"$scratch/closed/canaries"
+printf 'synthetic-custody-row' >"$scratch/closed/planted"
 for pass in first second; do
   printf '{"t":"ready","activation":"test-%s"}\n{"t":"exit","generation":1}\n' "$pass" >"$scratch/closed/cell/boot-$pass.log"
   printf 'custody %s teller start\ncustody %s teller stop\n' "$pass" "$pass" >"$scratch/closed/cell/teller-$pass.log"
@@ -263,6 +264,10 @@ for pass in first second; do
     "$pass" "$pass" >"$scratch/closed/cell/locus-$pass.log"
 done
 closed() { node "$root/tests/teller-proof/closed.mjs" "$scratch/closed" >"$scratch/closed.said" 2>&1; }
+if closed || ! grep -qF 'home holds no planted row' "$scratch/closed.said"; then
+  wrong "the closed custody proof did not refuse a home without the planted row"
+fi
+cp "$scratch/closed/planted" "$scratch/closed/cell/home/home.db"
 closed || wrong "complete custody logs were refused: $(cat "$scratch/closed.said")"
 cp "$scratch/closed/cell/boot-second.log" "$scratch/boot-second.log"
 cp "$scratch/closed/cell/boot-first.log" "$scratch/closed/cell/boot-second.log"
