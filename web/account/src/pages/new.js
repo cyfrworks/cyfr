@@ -6,7 +6,9 @@
 // the sign page sent along. The CYFR waits a few minutes for its answer, and
 // saving a recovery code may take longer, so the request's time stops nothing
 // here: once the name is the account's, the page answers a request that still
-// lasts, and leads back from a late one to the CYFR, which asks anew.
+// lasts, with the passkey just made and no other, and leads back from a late
+// one to the CYFR, which asks anew. Either way it names the CYFR first: the
+// link here may be anybody's.
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
@@ -37,11 +39,11 @@ import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
-import {goBack, isLate, sign} from "./sign.js"
+import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, copyCode, drawCode, only, say, tell, words} from "../view.js"
+import {$, attempt, copyCode, drawCode, only, say, showWayBack, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -156,6 +158,12 @@ export class Creation {
     this.keep({accepted: this.config.policy.version, accept: null})
   }
 
+  /** The account made and its passkey, as `sign` takes them: no other the browser holds may answer for it. */
+  made() {
+    const {identifier, add_key: {key}} = this.attempt
+    return {identifier, key}
+  }
+
   keep(fields) {
     this.attempt = {...this.attempt, ...fields}
     this.attempts.save(this.attempt)
@@ -253,10 +261,15 @@ export async function run(doc, env) {
   accept.addEventListener("change", ready)
   ready()
 
-  if (request) $(doc, "late-return").setAttribute("href", request.return)
+  if (request) showAsked(doc, "return-what", request)
+  // The name is the account's: the page's address is from here on the one its
+  // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
-    if (!request) only(doc, "done")
-    else only(doc, isLate(request, env.now()) ? "done-late" : "done-return")
+    env.readdress(request ? `sign#${params.get("request")}` : "devices")
+    if (!request) return only(doc, "done")
+    if (!isLate(request, env.now())) return only(doc, "done-return")
+    showWayBack(doc, request)
+    only(doc, "done-late")
   }
 
   const proceed = async () => {
@@ -345,5 +358,5 @@ export async function run(doc, env) {
   )
 
   const go = $(doc, "continue")
-  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env))))
+  go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env, () => sign(request, env, creation.made()))))
 }

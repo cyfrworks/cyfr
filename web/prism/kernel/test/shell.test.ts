@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 /** The kernel document opened at `page` over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; pages?: string } = {}) {
+async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
   const clock = new FakeClock();
@@ -60,7 +60,7 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
     post: async (path, body, { headers = {} } = {}) => {
       posts.push([path, body, headers]);
       shown.push([address, [...store.held.values()]]);
-      return { ok: !with_.refuses, json: async () => ({ request: "cmVxdWVzdA" }) };
+      return with_.unreached ? undefined : { ok: !with_.refuses, json: async () => ({ request: "cmVxdWVzdA" }) };
     },
     room: 1_000_000,
     arrived: () => void arrivals++,
@@ -342,7 +342,11 @@ test("a link that sets up a home or invites to it is signed for, and its word go
     store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
     const kernel = await document_({ store, page, fragment: word });
-    assert.deepEqual([kernel.address(), kernel.posts, [...store.held]], [page, [], []]);
+    // The word is out of the address and in the tab, in place of all it kept: loaded again, the page is as it was.
+    const kept = [["cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word })]];
+    assert.deepEqual([kernel.address(), kernel.posts, [...store.held]], [page, [], kept]);
+    const again = await document_({ store, page });
+    assert.deepEqual([again.signIn.textContent, again.posts, [...store.held]], [says, [], kept]);
     assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden, kernel.status.textContent, kernel.home.sockets.length], [says, false, "", 0]);
 
     // Pressed, it asks its own door, and the tab keeps what it left with.
@@ -350,7 +354,7 @@ test("a link that sets up a home or invites to it is signed for, and its word go
     await settle();
     assert.deepEqual(kernel.posts, [[door, "{}", {}]]);
     assert.deepEqual(kernel.left, ["https://accounts.example/account/sign#cmVxdWVzdA"]);
-    assert.deepEqual([...store.held], [["cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word })]]);
+    assert.deepEqual([...store.held], kept);
 
     // Back, the word and what was signed are handed over together, and neither is kept.
     const back = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
@@ -367,9 +371,11 @@ test("back with nothing signed, as when getting a name outlasts the request, the
     const handoff = JSON.stringify({ kind: page.slice(1), [name]: word });
     const store = new FakeStore();
     store.setItem("cyfr.handoff", handoff);
-    // The browser's own Back opens the link's page again, its word long out of the address.
-    const reopened = await document_({ store, page });
-    assert.deepEqual([reopened.signIn.textContent, reopened.signIn.hidden, reopened.status.textContent, reopened.posts], [says, false, "", []]);
+    // However often the page is loaded, at the link's own address or where the account's pages lead back to.
+    for (const at of [page, page, "/login", "/login"]) {
+      const loaded = await document_({ store, page: at });
+      assert.deepEqual([loaded.signIn.textContent, loaded.signIn.hidden, loaded.status.textContent, loaded.posts], [says, false, "", []], at);
+    }
     // Of another link's page it opens nothing.
     store.setItem("cyfr.handoff", handoff);
     const other = await document_({ store, page: page === "/setup" ? "/invite" : "/setup" });
@@ -398,6 +404,27 @@ test("back with nothing signed, as when getting a name outlasts the request, the
   }
 });
 
+test("a door that is not reached was handed nothing: the word is there to try again with", async () => {
+  for (const { page, word, name, says } of links) {
+    const handoff = JSON.stringify({ kind: page.slice(1), [name]: word });
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", handoff);
+    const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", unreached: true });
+    assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent, [...store.held]], [says, "Your CYFR could not be reached.", [["cyfr.handoff", handoff]]]);
+  }
+});
+
+test("a tab that keeps nothing opens a link all the same", async () => {
+  for (const { page, word, says } of links) {
+    const store = new FakeStore();
+    store.setItem = () => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    };
+    const kernel = await document_({ store, page, fragment: word });
+    assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden], [says, false]);
+  }
+});
+
 test("a word is gone from the tab before its door hears it, and one that is refused is not handed over again", async () => {
   for (const { page, door, word, name } of links) {
     const store = new FakeStore();
@@ -414,7 +441,7 @@ test("a word is gone from the tab before its door hears it, and one that is refu
     const closed = await document_({ store, page, fragment: word, refuses: true });
     closed.signIn.click();
     await settle();
-    assert.deepEqual([closed.left, [...store.held], closed.status.textContent], [[], [], "This link was not accepted."]);
+    assert.deepEqual([closed.left, closed.status.textContent], [[], "This link was not accepted."]);
   }
 });
 
@@ -445,7 +472,8 @@ test("a link whose word is none opens nothing, and the page is as it ever is", a
       // With one it opens, and says so once.
       const open = await document_({ page, fragment });
       open.home.greet();
-      assert.deepEqual([open.status.textContent, open.signIn.hidden, open.frames().length], [link ? "This link opens nothing." : "", true, 1]);
+      // A link's page with no word in it is one whose link was used: somebody who is in is told nothing of it.
+      assert.deepEqual([open.status.textContent, open.signIn.hidden, open.frames().length], [link && fragment ? "This link opens nothing." : "", true, 1]);
       open.home.last.heard.close();
       open.clock.advance(250);
       open.home.greet();

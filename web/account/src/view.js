@@ -75,14 +75,16 @@ const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
 export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR" : audience)
 
 /**
- * Say what went wrong in the element `id`. A CYFR's request past its time,
- * which the error then carries, also shows `start-again`, the way back to
- * the CYFR that sent it, which it names.
+ * Say what went wrong in the element `id`, with the way back to the CYFR of
+ * a request past its time, which the error then carries.
  */
 export function tell(doc, id, error) {
   say(doc, id, words(error))
-  const request = error.detail?.request
-  if (!request) return
+  if (error.detail?.request) showWayBack(doc, error.detail.request)
+}
+
+/** Show `start-again`, the way back to the CYFR that sent `request`, which it names. */
+export function showWayBack(doc, request) {
   const again = $(doc, "start-again")
   again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`
   again.setAttribute("href", request.return)

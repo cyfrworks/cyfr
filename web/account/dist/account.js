@@ -917,8 +917,9 @@
   var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
   function tell(doc, id, error) {
     say(doc, id, words(error));
-    const request = error.detail?.request;
-    if (!request) return;
+    if (error.detail?.request) showWayBack(doc, error.detail.request);
+  }
+  function showWayBack(doc, request) {
     const again = $(doc, "start-again");
     again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`;
     again.setAttribute("href", request.return);
@@ -1077,7 +1078,7 @@
   }
   function endAppSignIn(doc, env2, app, answer2) {
     only(doc, "signed-in");
-    env2.end(doneFragment(app, answer2));
+    env2.readdress(`#${doneFragment(app, answer2)}`);
   }
   async function appendOnce(dir, identifier2, entry, retry, refused = () => {
   }) {
@@ -1159,7 +1160,7 @@
       ended = true;
       then();
     };
-    const none = () => end(() => env2.end(noneFragment(app)));
+    const none = () => end(() => env2.readdress(`#${noneFragment(app)}`));
     $(doc, "app-back").addEventListener("click", (event) => {
       event.preventDefault();
       none();
@@ -1820,6 +1821,11 @@
     acceptPolicy() {
       this.keep({ accepted: this.config.policy.version, accept: null });
     }
+    /** The account made and its passkey, as `sign` takes them: no other the browser holds may answer for it. */
+    made() {
+      const { identifier: identifier2, add_key: { key } } = this.attempt;
+      return { identifier: identifier2, key };
+    }
     keep(fields2) {
       this.attempt = { ...this.attempt, ...fields2 };
       this.attempts.save(this.attempt);
@@ -1908,10 +1914,13 @@
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
-    if (request) $(doc, "late-return").setAttribute("href", request.return);
+    if (request) showAsked(doc, "return-what", request);
     const finish = () => {
-      if (!request) only(doc, "done");
-      else only(doc, isLate(request, env2.now()) ? "done-late" : "done-return");
+      env2.readdress(request ? `sign#${params.get("request")}` : "devices");
+      if (!request) return only(doc, "done");
+      if (!isLate(request, env2.now())) return only(doc, "done-return");
+      showWayBack(doc, request);
+      only(doc, "done-late");
     };
     const proceed = async () => {
       only(doc, "working");
@@ -1998,7 +2007,7 @@
       })
     );
     const go = $(doc, "continue");
-    go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2))));
+    go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2, creation.made()))));
   }
 
   // pages/recover.js
@@ -2202,8 +2211,9 @@
     now: () => Date.now(),
     random: (size) => crypto.getRandomValues(new Uint8Array(size)),
     navigate: (url) => window.location.replace(url),
-    // The address alone changes: the page goes on showing what it shows.
-    end: (fragment2) => window.history.replaceState(null, "", `#${fragment2}`),
+    // The address alone changes: the page goes on showing what it shows, and
+    // loaded again it is the page of its new address.
+    readdress: (address) => window.history.replaceState(null, "", address),
     userAgent: navigator.userAgent,
     print: () => window.print()
   };

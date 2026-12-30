@@ -55,6 +55,29 @@ async function slice() {
   assert.equal(await page.call(KERNEL, () => location.pathname + location.hash + document.cookie), "/");
   step("sign-in goes to the account's pages and back; the address is the home's own, the fragment is cleared and no script reads the session");
 
+  // ── back, by the browser's own button ─────────────────────
+  /** Goes back in the tab and says how the page there was loaded: "reload" once the browser had it in its memory. */
+  const back = async () => {
+    const was = await page.call(KERNEL, () => performance.timeOrigin);
+    await page.call(KERNEL, () => void setTimeout(() => history.back()));
+    await page.waitFor(KERNEL, "the application, by Back", (was) => performance.timeOrigin !== was && location.pathname === "/" && document.querySelector("iframe[src^='/_app/']") !== null, was);
+    return page.call(KERNEL, () => [performance.getEntriesByType("navigation")[0].type, document.querySelector("header p").textContent]);
+  };
+  assert.deepEqual(await back(), ["reload", ""]);
+  step("Back after signing in is the application, though the browser had the page that asked to sign in in its memory");
+
+  await page.goto(`${home.origin}/invite#${home.invite()}`);
+  const joins = () => [...document.querySelectorAll("header button")].some((made) => made.textContent === "Join this CYFR" && !made.hidden);
+  const invited = /^http:\/\/127\.0\.0\.1:\d+\/invite$/;
+  await page.waitFor(invited, "the invitation's button", joins);
+  await page.call(invited, () => void setTimeout(() => location.reload()));
+  await page.waitFor(invited, "the invitation's button, after a reload", () => performance.getEntriesByType("navigation")[0].type === "reload");
+  await page.waitFor(invited, "the invitation's button, after a reload", joins);
+  await page.call(invited, click, "button", "Join this CYFR");
+  await sign();
+  assert.deepEqual(await back(), ["reload", ""]);
+  step("an invitation is still there when its page is loaded again, and once it is used Back is the application");
+
   // ── the application's frame ──────────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
   const { sandbox, allow } = FRAME_POLICY.application_frame;

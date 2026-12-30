@@ -87,7 +87,7 @@ async function runApp(doc, env, app, ask) {
     ended = true
     then()
   }
-  const none = () => end(() => env.end(noneFragment(app)))
+  const none = () => end(() => env.readdress(`#${noneFragment(app)}`))
   $(doc, "app-back").addEventListener("click", (event) => {
     event.preventDefault()
     none()

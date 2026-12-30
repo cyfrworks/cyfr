@@ -10,7 +10,7 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, type Door, type Handoff, type Store, elsewhere } from "./confirm.ts";
+import { Confirmations, type Door, type Handoff, type Link, type Store, elsewhere } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
@@ -49,8 +49,7 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
-/** A door that a link opens, with the link's word. */
-type Link = Exclude<Door, { kind: "sign_in" }>;
+const UNREACHED = "Your CYFR could not be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
@@ -99,6 +98,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let door: Door = { kind: "sign_in" };
   /** What became of what this page was opened with, said once. */
   let notice = "";
+  /** What is said of it to somebody who is not signed in, and to nobody else. */
+  let unsigned = "";
 
   const sync = new Sync(
     browser.dial,
@@ -119,8 +120,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
           browser.store.setItem(reason, CATALOG_DIGEST);
           return browser.leave("/");
         }
-        stand(reason === "mismatch" ? older(release) : notice || undefined);
-        notice = "";
+        stand(reason === "mismatch" ? older(release) : notice || unsigned || undefined);
+        notice = unsigned = "";
         signIn.focus();
       },
       connected(is) {
@@ -129,14 +130,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         shown?.assets.connected(is);
         if (!is) shown?.tell(home());
         status.textContent = is ? notice : "Reconnecting…";
-        if (is) notice = "";
+        if (is) notice = unsigned = "";
       },
       post: (path, body, headers) => browser.post(path, body, { headers }),
     },
     browser.clock,
   );
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave);
-  for (const event of ["online", "pageshow", "focus"]) globalThis.addEventListener?.(event, sync.wake);
+  for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
   const { guard } = browser;
   const forms = new Forms(confirmations, () => layer.open, guard);
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
@@ -160,6 +161,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The door a link opened stands alone, where there is an account to sign in with, until its person presses it. */
   function invited(link: Link): SystemLayer {
     door = link;
+    confirmations.keep(link);
     signIn.textContent = link.kind === "setup" ? "Set up this CYFR" : "Join this CYFR";
     return stand(browser.pages ? "" : undefined);
   }
@@ -246,7 +248,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const answer = await post(DOORS[door.kind], {});
     const challenge = answer?.ok ? await answer.json().catch(() => undefined) : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
-    else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : "Your CYFR could not be reached.";
+    else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : UNREACHED;
   });
 
   security.addEventListener("click", () => {
@@ -277,9 +279,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       confirmations.clear();
       return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
-    // Back from the account's pages by the browser's own button.
-    if (word === "" && isLink(left) && `/${left.kind}` === page) return invited(left);
-    notice = "This link opens nothing.";
+    if (word !== "") notice = "This link opens nothing.";
+    // Loaded again, or come back to: its word is in the tab while no door has been handed it.
+    else if (isLink(left) && `/${left.kind}` === page) return invited(left);
+    else unsigned = "This link opens nothing.";
   } else if (page === "/auth/oauth/callback") {
     // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
     const query = browser.query();
@@ -294,8 +297,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   }
   if (handoff && handoff.kind !== "confirm") {
     const { kind, ...word } = handoff;
+    const answer = await post(DOORS[kind], { signed, ...word });
+    if (!answer && isLink(handoff)) {
+      invited(handoff);
+      return stand(UNREACHED);
+    }
     // A link that is refused opens no older session.
-    if (!(await post(DOORS[kind], { signed, ...word }))?.ok && kind !== "sign_in") return stand(REFUSED);
+    if (!answer?.ok && kind !== "sign_in") return stand(REFUSED);
   }
   sync.start();
   return layer;

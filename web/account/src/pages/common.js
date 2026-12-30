@@ -75,7 +75,7 @@ export async function newPasskey(env, identifier, name, exclude = []) {
 /** End the app's sign-in `app` as `answer`, the account and the kid of its key this computer holds: the page says so, and its address tells the app. */
 export function endAppSignIn(doc, env, app, answer) {
   only(doc, "signed-in")
-  env.end(doneFragment(app, answer))
+  env.readdress(`#${doneFragment(app, answer)}`)
 }
 
 /**
