@@ -32,7 +32,7 @@ const ENTRY: Json = {
   follows: "release",
   offered: "0.6.0",
   versions: [{ version: "0.5.0", digest: DIGEST, origin: "seed", stored_at: AT }],
-  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
+  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE, defaults: { days: 3 } } },
   source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
 };
 const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };

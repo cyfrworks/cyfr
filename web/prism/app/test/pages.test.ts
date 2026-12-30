@@ -1533,6 +1533,122 @@ test("each entry is called what it is, and scrolls are found by their kind", asy
   assert.deepEqual(listed(), [["s:local.cyfr", "Scroll"]]);
 });
 
+test("the defaults that may be changed are named, and none are offered where there are none", async () => {
+  let defaults: Json | undefined = { days: 3, base_url: "https://a.example", prompt: "x".repeat(200) };
+  const { ground: on } = await ground({
+    "entry.inspect": (args: Json) => {
+      const { entry: held } = reads("entry.inspect", args) as Json;
+      return { entry: { ...held, active: "0.5.0", described: { ...held.described, manifest: { title: "One", ...(defaults ? { defaults } : {}) } } } };
+    },
+  });
+  const said = form(await shown(entry(on, "r:local.http")), "Change its defaults").classed("quiet")[0]?.textContent ?? "";
+  assert.ok(said.startsWith('What it has: days (3), base_url ("https://a.example"), prompt ("xxx'), said);
+  assert.ok(said.endsWith("x…). Write each you want otherwise, by its name, and keep every change that is to stay: one you take out has the value it ships with again."), said);
+  assert.ok(said.length < 340, said);
+  for (defaults of [{}, undefined]) assert.equal(form(await shown(entry(on, "r:local.http")), "Change its defaults"), undefined);
+});
+
+test("the defaults a form offers are those of the version it writes to, whichever version the page is of", async () => {
+  const of: Record<string, Json | undefined> = { "1.0.0": undefined, "2.0.0": { weeks: 3 } };
+  let isRead = true;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry: asked }: Json) => {
+      const { entry: held } = reads("entry.inspect", {}) as Json;
+      const version = asked.split(":")[2] ?? "2.0.0";
+      if (version === "2.0.0" && !isRead) return refusal("store_unavailable", "Not just now.", "unavailable");
+      const defaults = of[version];
+      return { entry: { ...held, entry: "t:local.mine", active: "2.0.0", described: { ...held.described, version, manifest: { title: "Mine", ...(defaults ? { defaults } : {}) } } } };
+    },
+    "entry.activate": ({ entry }: Json) => ({ activated: { entry } }),
+  });
+  const page = async () => form(await shown(entry(on, "t:local.mine:1.0.0")), "Change its defaults");
+  assert.match((await page()).textContent, /What it has: weeks \(3\)\./);
+  await fill(await shown(entry(on, "t:local.mine:1.0.0")), "Change its defaults", { "Changed defaults": '{"weeks": 4}' });
+  await settle();
+  assert.deepEqual(kernel.asked("entry.activate"), [{ entry: "t:local.mine:2.0.0", changes: { weeks: 4 } }]);
+  // The other way round: one that this page's version alone has is offered to no other.
+  [of["1.0.0"], of["2.0.0"]] = [of["2.0.0"], undefined];
+  assert.equal(await page(), undefined);
+  of["2.0.0"] = { weeks: 3 };
+  isRead = false;
+  const made = await shown(entry(on, "t:local.mine:1.0.0"));
+  assert.equal(form(made, "Change its defaults"), undefined);
+  assert.match(made.textContent, /Not just now\.|could not be read/);
+});
+
+test("only the last reading of an entry draws its page, however late one before it is answered", async () => {
+  const [first, second] = ["t:local.mine:1.0.0", "t:local.mine:2.0.0"];
+  // The entry itself, or the defaults of the version in use; and that it is answered, or refused.
+  for (const late of [first, second]) for (const isRefused of [false, true]) {
+    let active: string | undefined = "1.0.0";
+    let isHeld = false;
+    let answers: (() => void) | undefined;
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry: asked }: Json) => {
+        const { entry: held } = reads("entry.inspect", {}) as Json;
+        const version = asked.split(":")[2];
+        const versions = ["2.0.0", "1.0.0"].map((version) => ({ version, digest: `sha256:${"a".repeat(64)}`, origin: "forked", stored_at: 1 }));
+        const { active: _, ...rest } = held;
+        const said = { entry: { ...rest, entry: "t:local.mine", ...(active ? { active } : {}), versions, described: { ...held.described, version, manifest: { defaults: { days: 3 } } } } };
+        if (!isHeld || asked !== late) return said;
+        isHeld = false;
+        return new Promise((resolve) => (answers = () => resolve(isRefused ? refusal("store_unavailable", "Not just now.", "unavailable") : said)));
+      },
+      "entry.activate": ({ entry }: Json) => ((active = "2.0.0"), { activated: { entry } }),
+      "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
+    });
+    const made = await shown(entry(on, first));
+    isHeld = true;
+    rowOf(made, "2.0.0").button("Use this version").click();
+    await turns();
+    // What is on the screen can still be used.
+    const off = form(made, "Switch this off");
+    off.setAttribute("open", "");
+    off.button("Switch this off").click();
+    await turns();
+    assert.equal(form(made, "Switch this off"), undefined);
+    assert.ok(answers, late);
+    answers();
+    await turns();
+    assert.equal(active, undefined);
+    assert.deepEqual([form(made, "Switch this off"), form(made, "Change its defaults")], [undefined, undefined], late);
+    assert.doesNotMatch(made.textContent, /Not just now|could not be read/, late);
+  }
+});
+
+test("removing an entry names what is paused with it", async () => {
+  const std = (n: number) => `std_01a09fee-07cc-791f-a598-e7f90608c9e${n}`;
+  const at = { cron: { expression: "0 8 * * *", zone: 0 } };
+  const schedule = (n: number, title: string, starts: Json, state = "active") => ({ schedule: std(n), title, state, starts, when: at });
+  const answers: Record<string, (args: Json) => Json> = {
+    // In two pages, the one that counts in the second.
+    "schedule.list": ({ after }) => ({
+      schedules: after
+        ? { schedules: [schedule(2, "Morning", { reagent: "r:local.http:2.0.4" }), schedule(3, "Paused", { reagent: "r:local.http" }, "paused")] }
+        : { schedules: [schedule(0, "Another", { reagent: "r:local.https" }), schedule(1, "A note", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" })], next: std(1) },
+    }),
+    "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: "Rain", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
+    "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: "Pushed", state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
+  };
+  const removal = async (named: string) => {
+    const { ground: on, kernel } = await ground(answers);
+    const made = await shown(entry(on, named));
+    await settle();
+    const removes = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Remove entry") as Page;
+    return { said: removes.classed("quiet").map((line) => line.textContent), kernel };
+  };
+  const { said, kernel } = await removal("r:local.http");
+  assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and every approval you gave for it\. What starts it by itself is paused/);
+  assert.equal(said[1], "What starts it now: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
+  assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
+
+  assert.equal((await removal("r:local.other")).said[1], "Nothing starts it by itself now.");
+  answers["feed.list"] = () => {
+    throw new Error("away");
+  };
+  assert.equal((await removal("r:local.http")).said[1], "What starts it could not be read. Automation lists it.");
+});
+
 test("an entry in use is switched off, and a scroll has no defaults to change and nothing to run", async () => {
   const defaults = "Change its defaults";
   for (const [named, has, not] of [
@@ -1544,7 +1660,8 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     const { ground: on, kernel } = await ground({
       "entry.inspect": (args: Json) => {
         const { entry: held } = reads("entry.inspect", args) as Json;
-        return { entry: { ...held, active } };
+        const { defaults: _, ...manifest } = held.described.manifest;
+        return { entry: { ...held, active, ...(named.startsWith("s:") ? { described: { ...held.described, manifest } } : {}) } };
       },
       "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
     });
@@ -1854,7 +1971,7 @@ test("an entry that was begun and not built is listed as that, and its page says
   const made = await shown(entry(on, named));
   assert.equal(made.tagged("h2")[0]?.textContent, "Not built yet");
   assert.ok(form(made, "Build this") && !form(made, "Make your own"));
-  assert.match(made.textContent, /Removes its source\./);
+  assert.match(made.textContent, /Removes its source, its builds and every approval you gave for it\./);
 });
 
 test("an entry of one's own that has no source is given one, and none that came from elsewhere is", async () => {
