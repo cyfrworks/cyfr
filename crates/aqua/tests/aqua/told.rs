@@ -260,7 +260,7 @@ fn tools() -> BTreeMap<String, Takes> {
 fn every_tool_it_names_is_one_a_turn_has() {
     let tools = tools();
     let told = words();
-    assert_eq!(told.len(), 11, "{:?}", told.keys());
+    assert_eq!(told.len(), 10, "{:?}", told.keys());
     for (path, text) in &told {
         assert_eq!(unknown(text, &tools), BTreeSet::new(), "{path}");
     }
@@ -517,7 +517,6 @@ fn every_scroll_that_ships_is_called_as_its_folder_is() {
         met,
         [
             "avatars",
-            "browser",
             "builder",
             "canvas",
             "capability-acquisition",
