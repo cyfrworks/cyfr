@@ -131,10 +131,10 @@ func TestAPersonsVMThatHandsNoRouteUpIsRefusedAtItsBound(t *testing.T) {
 }
 
 // guest-check's machine is configured as before: the image's programs
-// alone, no card. A person's VM has their disk second, writable, its card
-// on the guard's tap, and its address on the kernel's command line. It
-// boots with a share of its memory and may be given the rest, which its
-// guest reads there too.
+// alone, no card. A person's VM has their disk second, writable with guest
+// flushes enabled, its card on the guard's tap, and its address on the
+// kernel's command line. It boots with a share of its memory and may be
+// given the rest, which its guest reads there too.
 func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	device := &Device{Path: "/var/lib/locus/guest/" + strings.Repeat("a", 64) + ".sqfs"}
 	check := Config{Device: device, VCPUs: 1, MemoryMiB: 256, BootMiB: 256, BootArgs: "quiet"}
@@ -165,8 +165,12 @@ func TestAPersonsVMHasItsDiskCardAndAddress(t *testing.T) {
 	if more := got["/hotplug/memory"].(map[string]any)["total_size_mib"]; more != 8192-1536 {
 		t.Fatalf("it may be given %v MiB more", more)
 	}
-	if disk := got["/drives/disk"].(map[string]any); disk["path_on_host"] != person.Disk || disk["is_read_only"] != false || disk["is_root_device"] != false {
+	disk := got["/drives/disk"].(map[string]any)
+	if disk["path_on_host"] != person.Disk || disk["is_read_only"] != false || disk["is_root_device"] != false {
 		t.Fatalf("the disk: %v", disk)
+	}
+	if cache := disk["cache_type"]; cache != "Writeback" {
+		t.Fatalf("cache_type = %v, want Writeback so the guest can flush the disk", cache)
 	}
 	if card := got["/network-interfaces/eth0"].(map[string]any); card["host_dev_name"] != "tap0" || card["guest_mac"] != "06:00:0a:00:00:02" {
 		t.Fatalf("the card: %v", card)

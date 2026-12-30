@@ -454,6 +454,10 @@ func TestASequenceIsPublishedOnceAndItsFilesGo(t *testing.T) {
 	if _, err := s.Verify(ctx, m, folder, image, uid); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("emptied, it verifies as %v", err)
 	}
+	if release, err := s.Reserve(folder, uid, 1<<62); err == nil {
+		release()
+		t.Fatal("a volume has room for more than there is")
+	}
 	for range 2 {
 		if err := errors.Join(s.Forget("ath_a", 3), s.Remove(folder)); err != nil {
 			t.Fatal(err)
@@ -462,9 +466,73 @@ func TestASequenceIsPublishedOnceAndItsFilesGo(t *testing.T) {
 	if err := s.Remove(s.root); err == nil {
 		t.Fatal("the store removed what is no folder of its own")
 	}
-	if err := s.Room(1 << 62); err == nil {
-		t.Fatal("a volume has room for more than there is")
+}
+
+func TestSecondCheckpointFitsAfterTheFirstHasWritten(t *testing.T) {
+	s, _ := taken(t, t.TempDir())
+	uid := os.Getuid()
+	var st unix.Statfs_t
+	if err := unix.Statfs(s.root, &st); err != nil {
+		t.Fatal(err)
 	}
+	makeFolder := func() string {
+		t.Helper()
+		folder, err := s.Folder(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return folder
+	}
+	first, second, other := makeFolder(), makeFolder(), makeFolder()
+	// Two VMs with an 8 GiB ceiling each have 1536 MiB of boot memory,
+	// 1024 MiB plugged and an allowance of 256 MiB.
+	const memory = (1536 + 1024 + 256) << 20
+	const spare = 32 << 20
+	block := uint64(st.Bsize)
+	overhead := uint64(maxStateBytes+maxManifestBytes) + 2*block
+	free, keep := st.Bavail*block, st.Blocks*block/8
+	room := free - min(free, keep)
+	want := 2*(memory+overhead) + spare
+	if room <= want+overhead {
+		t.Skip("the test volume has insufficient space above its reserve for two checkpoints")
+	}
+	// Fill most of the budget with a reservation, so that the fixture need
+	// not write unrelated data to the disk to approach the storage reserve.
+	releaseOther, err := s.Reserve(other, uid, room-want-overhead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseOther()
+	releaseFirst, err := s.Reserve(first, uid, memory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseFirst()
+	reserveSecond := func() {
+		t.Helper()
+		release, err := s.Reserve(second, uid, memory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
+	reserveSecond()
+	f, err := os.Create(Memory(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(memory); err != nil {
+		t.Fatal(err)
+	}
+	if release, err := s.Reserve(second, uid, memory+2*spare); err == nil {
+		release()
+		t.Fatal("the apparent size of the sparse file was credited as allocated space")
+	}
+	if err := unix.Fallocate(int(f.Fd()), 0, 0, 8*spare); err != nil {
+		t.Fatal(err)
+	}
+	reserveSecond()
 }
 
 // Two homes' people of one athanor id and one sequence have a checkpoint each:
