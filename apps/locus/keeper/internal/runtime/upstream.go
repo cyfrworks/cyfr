@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"sort"
@@ -69,61 +70,73 @@ func (c *upstreamConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
-// headConn is an upstream's connection that ends as its answer's head comes to more than
-// fetchHeadBytes in memory: its text, and headerHolds for each of its lines. An interim
-// answer's head (1xx) is one of its own.
+// headConn is an upstream's connection that ends as its answer's heads come to more than
+// fetchHeadBytes in memory: their text, and headerHolds for each of their lines. It hands
+// on one head and no byte behind it, so that whoever reads them says which was the last:
+// after an interim one (1xx) another comes, and is counted with it.
 type headConn struct {
 	net.Conn
 	held int64
-	// first is the first line as far as it says whether the answer is an interim one, and
-	// line how long the line is that comes, its end apart.
-	first []byte
-	line  int
-	over  bool
+	line int    // how long the line is that comes, its end apart
+	over bool   // a head came whole, and none is known to follow
+	next []byte // what came behind it
 }
 
 // headerHolds is what a header read holds beside its text at the most: its place in a map,
 // its list and the two texts' own (at most 119 bytes measured).
 const headerHolds = 128
 
-var errLongHead = errors.New("runtime: an answer's head is past what it may hold")
+var errLongHead = errors.New("runtime: an answer's heads are past what they may hold")
 
 func (c *headConn) Read(p []byte) (int, error) {
-	n, err := c.Conn.Read(p)
-	if !c.over && !c.takes(p[:n]) {
-		return 0, errLongHead
+	if len(c.next) == 0 && c.over {
+		return c.Conn.Read(p)
 	}
-	return n, err
+	from := c.next
+	if len(from) == 0 {
+		b := make([]byte, headReadBytes)
+		n, err := c.Conn.Read(b)
+		if n == 0 {
+			return 0, err
+		}
+		from = b[:n]
+	}
+	n := min(len(p), len(from))
+	if !c.over {
+		n = c.takes(from[:n])
+		if c.held > fetchHeadBytes {
+			return 0, errLongHead
+		}
+	}
+	copy(p, from[:n])
+	if c.next = from[n:]; len(c.next) == 0 {
+		c.next = nil
+	}
+	return n, nil
 }
 
-// takes counts b, as far as the head goes, and answers whether it may hold that.
-func (c *headConn) takes(b []byte) bool {
-	const says = len("HTTP/1.1 1")
-	for _, b := range b {
+// takes counts b to the end of its head, or all of it, and answers how much that is.
+func (c *headConn) takes(b []byte) int {
+	for i, char := range b {
 		c.held++
-		if len(c.first) < says {
-			c.first = append(c.first, b)
-		}
-		switch b {
+		switch char {
 		case '\r':
 		case '\n':
-			if c.held += headerHolds; c.line == 0 {
-				if len(c.first) < says || c.first[says-1] != '1' {
-					c.over = true
-					return c.held <= fetchHeadBytes
-				}
-				c.held, c.first = 0, nil
+			c.held += headerHolds
+			if c.line == 0 {
+				c.over = true
+				return i + 1
 			}
 			c.line = 0
 		default:
 			c.line++
 		}
-		if c.held > fetchHeadBytes {
-			return false
-		}
 	}
-	return true
+	return len(b)
 }
+
+// interim is that the head that came was an interim one: another comes.
+func (c *headConn) interim() { c.over = false }
 
 // connect makes the request to exactly the pinned address, with the pin's
 // host for TLS and as the one Host, over HTTP/1, within the node's timeout
@@ -139,6 +152,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	host := unbracket(pin.Host)
 	address := netip.AddrPortFrom(ip.WithZone(""), uint16(pin.Port)).String()
 	var connectFailed atomic.Bool
+	var heads *headConn
 	dial := func(ctx context.Context) (net.Conn, error) {
 		d := net.Dialer{Timeout: connectTimeout, Control: socketBuffers(req.socket)}
 		c, err := d.DialContext(ctx, "tcp", address)
@@ -155,7 +169,8 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		req.sends.goesTo(raw)
 		conn := &upstreamConn{Conn: c, idle: timeout}
 		if pin.Scheme != "https" {
-			return &headConn{Conn: conn}, nil
+			heads = &headConn{Conn: conn}
+			return heads, nil
 		}
 		t := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 		hctx, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -165,7 +180,8 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 			_ = c.Close()
 			return nil, err
 		}
-		return &headConn{Conn: t}, nil
+		heads = &headConn{Conn: t}
+		return heads, nil
 	}
 	transport := &http.Transport{
 		Proxy:                  nil,
@@ -187,6 +203,8 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	// The transport keeps the request for as long as its answer is read, and reads
 	// its headers no more once they are written.
 	written := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { clear(request.Header) },
+		// It is told on the goroutine that reads the connection, before that reads on.
+		Got1xxResponse: func(int, textproto.MIMEHeader) error { heads.interim(); return nil },
 		WroteRequest: func(wrote httptrace.WroteRequestInfo) {
 			if wrote.Err == nil {
 				go req.sends.waits()

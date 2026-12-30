@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -136,6 +137,63 @@ func TestAnAdmissionThatStandsStillHoldsUpNoOther(t *testing.T) {
 	r.runs(next)
 }
 
+// A runner that stops taking what it is handed keeps none of its home's room for what
+// admits its child: a document that was read has none, and one that is still to come gives
+// way to what waits. It has one piece still, and nothing behind it.
+func TestARunnerThatTakesNothingKeepsNoRoomOfAnAdmission(t *testing.T) {
+	shared := service
+	defer func() { service = shared }()
+	never := make(chan struct{})
+	defer close(never)
+	for what, whole := range map[string]bool{"all of it came": true, "some of it came": false} {
+		service = NewShared()
+		service.asks.still = 200 * time.Millisecond
+		r := newRelayRig(t)
+		_, child := r.childOf("far", farNames)
+		if !whole {
+			child = runtimetest.Midway(never, child)
+		}
+		r.host.Answer("admit_child", child)
+		held, release := r.end.holdWrite(1)
+		seq := r.admits("ck_far")
+		// It takes what comes until the document is long, or has come whole.
+		taken, writes := 0, 0
+		for {
+			var piece struct{ Body []byte }
+			if err := json.Unmarshal((<-held)[4:], &piece); err != nil {
+				t.Fatal(err)
+			}
+			if taken += len(piece.Body); whole && bytes.IndexByte(piece.Body, '.') >= 0 || !whole && taken > pinAnswer {
+				break
+			}
+			writes++
+			next := release
+			held, release = r.end.holdWrite(1)
+			next()
+		}
+		if has := service.asks.count.Held(); (has == 0) != whole {
+			t.Errorf("%s: %d bytes are held", what, has)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		room, ok := service.asks.take(ctx, r.host.Home, service.asks.share, nil)
+		cancel()
+		if !ok {
+			t.Errorf("%s: its home finds no room", what)
+		}
+		room.gone()
+		if has := service.asks.count.Held(); has != 0 {
+			t.Errorf("%s: %d bytes are held of a document that is over", what, has)
+		}
+		if n := len(r.end.frames()); n != writes {
+			t.Errorf("%s: %d frames were written beside the one it does not take", what, n)
+		}
+		release()
+		if got := r.answered(seq); (got.pieces > 0) != whole {
+			t.Errorf("%s: the rest came as %+v once its runner took it", what, got)
+		}
+	}
+}
+
 // An attached answer that breaks off within a frame is told at once, though its runner
 // grants nothing back of a frame that is not whole.
 func TestAnAttachedAnswerThatBreaksOffWithinAFrameEndsAtOnce(t *testing.T) {
@@ -158,7 +216,7 @@ func TestAnAttachedAnswerThatBreaksOffWithinAFrameEndsAtOnce(t *testing.T) {
 
 // An answer's head is bounded by what it holds once it is read, however it comes: what a
 // server sends of small headers is refused before it is all there, and what a common one
-// sends is not. An interim answer's head is its own.
+// sends is not. Those of interim answers are counted with it.
 func TestAnAnswersHeadIsBoundedByWhatItHolds(t *testing.T) {
 	small := func(n int) string {
 		var b strings.Builder
@@ -174,8 +232,10 @@ func TestAnAnswersHeadIsBoundedByWhatItHolds(t *testing.T) {
 	}{
 		"a common one":       {"HTTP/1.1 200 OK\r\n" + small(60) + "x-long: " + strings.Repeat("a", 7000) + "\r\n" + end, ""},
 		"many small":         {"HTTP/1.1 200 OK\r\n" + small(260), "response_headers_too_large"},
-		"interim ones":       {strings.Repeat("HTTP/1.1 103 Early Hints\r\n"+small(100)+"\r\n", 3) + "HTTP/1.1 200 OK\r\n" + small(100) + end, ""},
+		"interim ones":       {strings.Repeat("HTTP/1.1  103 Early Hints\r\n"+small(20)+"\r\n", 3) + "HTTP/1.1 200 OK\r\n" + small(100) + end, ""},
 		"a long interim one": {"HTTP/1.1 103 Early Hints\r\n" + small(260), "response_headers_too_large"},
+		"after interim ones": {"HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1  103\r\n\r\nHTTP/1.1 200 OK\r\n" + small(260), "response_headers_too_large"},
+		"interim for ever":   {strings.Repeat("HTTP/1.1 103 Early Hints\r\nlink: a\r\n\r\n", 200), "response_headers_too_large"},
 		"lines in its body":  {"HTTP/1.1 200 OK\r\ncontent-length: 4000\r\n\r\n" + strings.Repeat("\n", 4000), ""},
 	} {
 		t.Run(what, func(t *testing.T) {
