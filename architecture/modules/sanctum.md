@@ -258,6 +258,7 @@ Seat membership is never cached across transactions. `Admitted::seat` reads the 
 | `Admitted::seat` | Access a shared thread | Seat row, thread state `open`, person, standing, and originating session/fence as above |
 | `Sanctum::enter_execution` / `seat_execution` | Continue an already-started asynchronous run or turn independent of an ephemeral browser cookie session | Person, athanor (`Live`), originating `Option<StandingId>` (`Live` if present), live `ExecutionFences::holds` for the `RunClaim`/`TurnClaim`, and (for `seat_execution`) live seat in an `open` shared thread |
 | `Standings::acting` | Whoever keeps something made by a standing asks by which of its revisions it acts, if it does: one suspended and given back acts by a later one | Standing, owning person, athanor |
+| `Standings::revision` | The same revision whether or not the standing acts. A turn's person is asked about a pause or a return at that revision, so that a yes is to the one they were shown and to no later one |
 | `Standings::hold` | Scheduled or background execution with no person present (Opus calls this in the transaction that claims a due schedule, delivery, or feed to obtain the person, ceiling, and grant together) | Standing, owning person, athanor |
 | `Shares::enter` | Access the share owner's athanor for a shared visit or credential | Share row, current audience membership, owner's standing |
 | `Reactions::enter` | Outbox consumer processing a record | Named athanor, or every current seat for a shared thread (returns nothing when no one is seated) |
