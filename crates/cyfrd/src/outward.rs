@@ -225,14 +225,15 @@ const fn method(method: dest::Method) -> Method {
 }
 
 /// The name whoever is at `address` has to show, if `egress` lets `host` be
-/// there.
+/// there, reached over TLS or not.
 fn may_be_at(
     egress: &EgressPolicy,
+    is_over_tls: bool,
     host: &str,
     address: IpAddr,
 ) -> Result<ServerName<'static>, Refusal> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let may = egress.pick(host, [address]) == Some(address);
+    let may = egress.pick_server(is_over_tls, host, [address]) == Some(address);
     let name = ServerName::try_from(host.to_owned()).ok();
     name.filter(|_| may).ok_or(ELSEWHERE)
 }
@@ -255,6 +256,7 @@ impl Outward {
     fn reaches(&self, url: &Uri, request: &Unattached) -> Result<ServerName<'static>, Refusal> {
         may_be_at(
             &self.egress,
+            url.scheme_str() == Some("https"),
             url.host().unwrap_or_default(),
             request.address.ip(),
         )
@@ -349,7 +351,7 @@ impl Sockets {
         if !takes_sockets(host, address.port()) {
             return Err(ELSEWHERE);
         }
-        may_be_at(&self.egress, host, address.ip())
+        may_be_at(&self.egress, true, host, address.ip())
     }
 
     /// A connection to `address`, once whoever is there showed that they are

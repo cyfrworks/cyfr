@@ -47,6 +47,16 @@ export interface Field {
   optional?: boolean;
   /** What such a thing looks like. */
   like?: string;
+  /** Its text is read to the letter: the spaces at its ends are its own. */
+  exact?: boolean;
+  /** A control of its own, of several parts, in the place of one of `kind`. */
+  make?(): Control;
+}
+/** What a person fills in, how it is read, and how it is as it was at first again. */
+export interface Control {
+  element: HTMLElement;
+  read(): unknown;
+  clear(): void;
 }
 type Filled = Record<string, any>;
 
@@ -165,7 +175,10 @@ export class Page implements View {
       el("div", { class: "form-panel" },
         sentence !== undefined && el("p", { class: "quiet" }, sentence),
         // No form element: a sandboxed page submits none.
-        ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)),
+        ...made.map(({ field, element }) => {
+          const label = field.label ?? labels[field.name] ?? field.name;
+          return field.make ? el("fieldset", {}, el("legend", {}, label), element) : el("label", {}, el("span", {}, label), element);
+        }),
         trouble,
         el("div", { class: "form-actions" }, button("Cancel", close), send),
       ),
@@ -288,7 +301,8 @@ export function bytes(count: number): string {
 /** The parts of a list a person typed: by commas, spaces or lines. */
 export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
 
-function control({ kind = "text", value, options = [], like }: Field): { element: HTMLElement; read(): Value; clear(): void } {
+function control({ kind = "text", value, options = [], like, exact, make }: Field): Control {
+  if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (kind === "check") {
     const element = el("input", { type: "checkbox" });
@@ -299,7 +313,7 @@ function control({ kind = "text", value, options = [], like }: Field): { element
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
   const read = (): Value => {
-    const typed = kind === "long" ? element.value : element.value.trim();
+    const typed = kind === "long" || exact ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;

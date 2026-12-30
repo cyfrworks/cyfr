@@ -1621,7 +1621,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
 // A child's connection crosses as an optional member of its admit_child
 // args: each case's body is the one the runner writes, sealed and signed
 // as the vector does, and its answer reads as what it carries, the child
-// admitted or CYFR's refusal of the connection or of the reused key.
+// admitted or CYFR's refusal of the connection.
 #[test]
 fn host_every_connection_case_crosses_as_the_vectors_write_it() {
     let v = fixture("host_api.json");
@@ -1654,7 +1654,7 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
         let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
-    assert_eq!(names, ["omitted", "named", "entry", "reused"]);
+    assert_eq!(names, ["omitted", "named", "entry"]);
 }
 
 // A question's calls, in the order one attempt asks: each body the one the
