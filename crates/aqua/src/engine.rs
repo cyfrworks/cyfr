@@ -26,10 +26,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, TimerId, ToolCall,
-    ToolOutcome, TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, ToolCall, ToolOutcome,
+    TurnEvent, heard,
 };
-use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx};
+use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
@@ -53,7 +53,7 @@ use crate::cards::{Cards, Put};
 use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
-use crate::tables::EVENTS;
+use crate::tables::{EVENTS, TurnRow};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Work};
 
 /// Rises when a run ends.
@@ -61,6 +61,10 @@ const RUN_ENDED: Head = Head::new("opus.run.ended");
 
 /// How long a turn goes on from when it began, or was last taken up.
 const TURN_MS: u64 = 60 * 60 * 1_000;
+
+fn remaining(since: u64, now: WallTime) -> Duration {
+    Duration::from_millis(TURN_MS.saturating_sub(now.0.saturating_sub(since)))
+}
 
 const NO_SUCH_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -93,6 +97,11 @@ enum Came {
     /// It was answered at once.
     Answered(Answered),
     Refused(Refusal),
+}
+
+enum Expiry {
+    Renewed(u64),
+    Ended(Landed),
 }
 
 #[derive(Clone)]
@@ -311,18 +320,8 @@ impl Engine {
                 None => return Ok(Left::Over),
             };
             let open = Arc::new(open);
-            let late = self.store().now().0.saturating_sub(open.since) > TURN_MS;
             let landed = match &open.work {
-                _ if late => {
-                    let late = vec![TurnEvent::Timeout(TimerId::Turn)];
-                    self.lands(turn, &open, late, token).await?
-                }
-                Work::Brain(_) | Work::Tool(_) => {
-                    let Some(events) = self.does(turn, &open, token, mind).await? else {
-                        return Ok(Left::Over);
-                    };
-                    self.lands(turn, &open, events, token).await?
-                }
+                Work::Brain(_) | Work::Tool(_) => self.waits(turn, &open, token, mind).await?,
                 Work::Say { .. } | Work::Put(_) => self.writes(turn, &open, token).await?,
             };
             match landed {
@@ -343,6 +342,39 @@ impl Engine {
         }
     }
 
+    /// Waits for the step under the turn's deadline. If a card renewed the
+    /// hour while the step was running, it keeps waiting for the same call.
+    async fn waits(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        token: &Token,
+        mind: &mut Option<Mind>,
+    ) -> Result<Option<Landed>, Refusal> {
+        let mut answer = pin!(self.does(turn, open, token, mind));
+        let mut since = open.since;
+        loop {
+            let left = remaining(since, self.store().now());
+            if !left.is_zero() {
+                tokio::select! {
+                    biased;
+                    () = sleep(left) => {}
+                    events = &mut answer => {
+                        let Some(events) = events? else {
+                            return Ok(None);
+                        };
+                        return self.lands(turn, open, events, token).await;
+                    }
+                }
+            }
+            match self.times_out(turn, since, token).await? {
+                Some(Expiry::Renewed(start)) => since = start,
+                Some(Expiry::Ended(landed)) => return Ok(Some(landed)),
+                None => return Ok(None),
+            }
+        }
+    }
+
     /// Writes what the step `open` came to. None when the turn is at it no
     /// more, or `token` was cancelled.
     async fn lands(
@@ -352,27 +384,70 @@ impl Engine {
         events: Vec<TurnEvent>,
         token: &Token,
     ) -> Result<Option<Landed>, Refusal> {
-        let lands = move |_: &Self, _: &WriteTx<'_>, turns: &Turns<'_, '_, '_>, of: &Open| {
-            turns.land(of, events.clone())
-        };
-        self.commits(turn, open, token, lands).await
+        let of = open.clone();
+        self.commits_step(turn, token, move |_, _, turns, row| {
+            turns.land(row, &of, events.clone())
+        })
+        .await
     }
 
-    /// Runs `f` as the transaction that lands the step `open`, again while a
-    /// stop waits to be written first.
-    async fn commits(
+    async fn times_out(
         &self,
         turn: &Arc<Carrying>,
-        open: &Arc<Open>,
+        since: u64,
         token: &Token,
-        f: impl Fn(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>, &Open) -> Result<Landed, Refusal>
+    ) -> Result<Option<Expiry>, Refusal> {
+        self.commits(turn, token, move |_, tx, turns, row| {
+            if row.since != since && !remaining(row.since, tx.now()).is_zero() {
+                return Ok(Expiry::Renewed(row.since));
+            }
+            turns.time_out(row).map(Expiry::Ended)
+        })
+        .await
+    }
+
+    /// Checks the current deadline before accepting an answer or making the
+    /// write that lands a step.
+    async fn commits_step(
+        &self,
+        turn: &Arc<Carrying>,
+        token: &Token,
+        f: impl Fn(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>, TurnRow) -> Result<Landed, Refusal>
         + Clone
         + Send
         + 'static,
     ) -> Result<Option<Landed>, Refusal> {
+        let landed = self
+            .commits(turn, token, move |engine, tx, turns, row| {
+                if remaining(row.since, tx.now()).is_zero() {
+                    return turns.time_out(row);
+                }
+                f(engine, tx, turns, row)
+            })
+            .await?;
+        if landed.is_some() {
+            turn.landed.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(landed)
+    }
+
+    /// Runs `f` in the live turn's transaction, again while a stop waits
+    /// to be written first.
+    async fn commits<T: Send + 'static>(
+        &self,
+        turn: &Arc<Carrying>,
+        token: &Token,
+        f: impl Fn(&Self, &WriteTx<'_>, &Turns<'_, '_, '_>, TurnRow) -> Result<T, Refusal>
+        + Clone
+        + Send
+        + 'static,
+    ) -> Result<Option<T>, Refusal> {
+        let id = turn.turn;
         loop {
-            let (of, f) = (open.clone(), f.clone());
-            let landed = self.write(turn, move |engine, tx, turns| f(engine, tx, turns, &of));
+            let f = f.clone();
+            let landed = self.write(turn, move |engine, tx, turns| {
+                f(engine, tx, turns, turns.turn(id)?)
+            });
             match landed.await {
                 Err(why) if why == BEING_STOPPED => {
                     let stopping = Doing::Stopping(turn.person, turn.thread);
@@ -381,12 +456,7 @@ impl Engine {
                         return Ok(None);
                     }
                 }
-                landed => {
-                    if matches!(landed, Ok(Some(_))) {
-                        turn.landed.fetch_add(1, Ordering::Relaxed);
-                    }
-                    return landed;
-                }
+                landed => return landed,
             }
         }
     }
@@ -1077,14 +1147,13 @@ impl Engine {
         open: &Arc<Open>,
         token: &Token,
     ) -> Result<Option<Landed>, Refusal> {
-        let carried = turn.clone();
-        let writes =
-            move |engine: &Self, tx: &WriteTx<'_>, turns: &Turns<'_, '_, '_>, of: &Open| {
-                let step = turns.speaking(of, carried.fence)?;
-                let event = engine.written(tx, turns, &carried, &step, &of.work)?;
-                turns.land(of, vec![event])
-            };
-        self.commits(turn, open, token, writes).await
+        let (carried, of) = (turn.clone(), open.clone());
+        self.commits_step(turn, token, move |engine, tx, turns, row| {
+            let step = Turns::speaking(&of, &row, carried.fence);
+            let event = engine.written(tx, turns, &carried, &step, &of.work)?;
+            turns.land(row, &of, vec![event])
+        })
+        .await
     }
 
     /// What the write `work` comes to in `tx`.

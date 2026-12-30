@@ -213,6 +213,10 @@ struct Renewal {
 }
 
 impl Renewal {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test starts work of its own, under no home's scope"
+    )]
     fn starts(mut lease: LeaseKeeper) -> Self {
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
