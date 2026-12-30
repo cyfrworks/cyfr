@@ -103,7 +103,7 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models, use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: add one to your crew with it in **Settings → Your Aqua**.
+For another provider's models, use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: have your Aqua think with it, or one of your crew, in **Settings → Your Aqua**.
 
 ## In Prism
 

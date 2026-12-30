@@ -219,6 +219,11 @@ arca::statements! { AquaTables;
             r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
         WHERE c.name = :name AND r.revision = :revision";
+    // What a release brought last of it, whatever its person made of it.
+    CREW_SHIPPED = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
+            r.text, r.tools, r.brain, r.content
+        FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
+        WHERE c.name = :name AND r.content = c.shipped ORDER BY r.revision DESC LIMIT 1";
     LAST_REVISION = query "SELECT r.revision FROM own_aqua_crew_revisions r
         WHERE r.name = :name ORDER BY r.revision DESC LIMIT 1";
 
@@ -634,6 +639,8 @@ pub(crate) struct CrewRow {
     pub(crate) retired: bool,
     /// The digest of what it shipped with.
     pub(crate) shipped: Option<String>,
+    /// The revision a release brought beside what its person changed.
+    pub(crate) offered: Option<u64>,
     pub(crate) text: String,
     pub(crate) tools: Option<String>,
     pub(crate) brain: Option<String>,
@@ -649,6 +656,7 @@ impl Record for CrewRow {
             revision: number(row, "revision")?,
             retired: flag(row, "retired")?,
             shipped: text(row, "shipped")?,
+            offered: unless_null(row, "offered", || number(row, "offered"))?,
             text: row.text("text")?.to_owned(),
             tools: text(row, "tools")?,
             brain: text(row, "brain")?,

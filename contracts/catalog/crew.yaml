@@ -39,6 +39,39 @@ operations:
       title: Crew
       labels: { after: After }
 
+  # What a change replaces, whole: what nobody chose is left out, and stands
+  # beside it as this release has it. `revision` goes back as `seen`.
+  crew.inspect:
+    summary: One of your crew, or the rules they are all told, whole.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: name, kind: crew_member }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        # `aqua` is your Aqua itself, and `rules` what all of them are told.
+        name: { $ref: "#/$defs/Name" }
+    answers:
+      crew:
+        type: object
+        additionalProperties: false
+        required: [crew]
+        properties:
+          crew: { $ref: "#/$defs/Whole" }
+    words:
+      title: Look at one of your crew
+      labels: { name: Who }
+
+  # It replaces the whole of one. What is left out is chosen by nobody: it is as
+  # this release has it, and follows the next.
   crew.set:
     summary: Add one to your crew, or change what one of them is told and may use.
     effect: write
@@ -53,13 +86,15 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [name]
+      required: [name, seen]
       properties:
-        # `aqua` is your Aqua itself.
+        # `aqua` is your Aqua itself, and `rules` what all of them are told,
+        # which has a text and nothing else.
         name: { $ref: "#/$defs/Name" }
         # The revision this changes, or 0 for one that is new. Whoever
         # changed it first is kept, and this is answered `changed`.
         seen: { $ref: "#/$defs/Revision" }
+        # No release has one for anybody but your Aqua and the rules.
         text: { $ref: "#/$defs/Text" }
         tools: { $ref: "#/$defs/Tools" }
         brain: { $ref: "#/$defs/Brain" }
@@ -67,12 +102,13 @@ operations:
         # Aqua itself answers in its threads.
         retired: { type: boolean }
     answers:
+      # The revision it is at now.
       set:
         type: object
         additionalProperties: false
-        required: [member]
+        required: [revision]
         properties:
-          member: { $ref: "#/$defs/Member" }
+          revision: { $ref: "#/$defs/Revision" }
       # It is another than was seen, and nothing was changed.
       changed:
         type: object
@@ -133,3 +169,31 @@ $defs:
       retired: { type: boolean }
       # Whether it is as it came with this release, and so follows the next.
       shipped: { type: boolean }
+      # There where a release since you changed its text has another for it,
+      # which `crew.inspect` says.
+      offered: { type: boolean }
+  # One of the crew or the rules, as its person has chosen it. A text, tools
+  # or a brain that is not here was chosen by nobody.
+  Whole:
+    type: object
+    additionalProperties: false
+    required: [name, revision, retired, offered, release]
+    properties:
+      name: { $ref: "#/$defs/Name" }
+      revision: { $ref: "#/$defs/Revision" }
+      text: { $ref: "#/$defs/Text" }
+      tools: { $ref: "#/$defs/Tools" }
+      brain: { $ref: "#/$defs/Brain" }
+      retired: { type: boolean }
+      # Whether a release has brought another text since this one was chosen.
+      offered: { type: boolean }
+      release: { $ref: "#/$defs/Release" }
+  # What each is where nobody chose it. The rules have a text alone, and one
+  # that a person added has none.
+  Release:
+    type: object
+    additionalProperties: false
+    properties:
+      text: { $ref: "#/$defs/Text" }
+      tools: { $ref: "#/$defs/Tools" }
+      brain: { $ref: "#/$defs/Brain" }

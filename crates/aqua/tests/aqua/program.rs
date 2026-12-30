@@ -63,7 +63,7 @@ pub(super) async fn thinking(
         sanctum::unrepeatable,
     );
     made.await.unwrap();
-    let with = json!({ "name": "aqua", "brain": { "program": { "name": "thinker" } } });
+    let with = json!({ "name": "aqua", "seen": 0, "brain": { "program": { "name": "thinker" } } });
     let call = home
         .sanctum
         .gate()
@@ -526,7 +526,7 @@ async fn a_program_that_does_not_start_says_what_would_have_it_start() {
 #[tokio::test]
 async fn a_program_that_is_not_there_is_said_to_be_missing() {
     let (home, _, _service) = thinking(|_| None).await;
-    let with = json!({ "name": "aqua", "brain": { "program": { "name": "another" } } });
+    let with = json!({ "name": "aqua", "seen": 1, "brain": { "program": { "name": "another" } } });
     let caller = person(me());
     let call = home.sanctum.gate();
     let call = call.admit::<CrewSet>(&caller, raw(&with, "c2")).await;

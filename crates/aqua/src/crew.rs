@@ -9,12 +9,12 @@ use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal};
 
-use crate::ops::crew::{Brain, Member, Model};
+use crate::ops::crew::{Brain, Member, Model, Release, Whole};
 use crate::ops::{CrewSetAnswer, CrewSetArgs};
 use crate::seed::Shipped;
 use crate::tables::{
-    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_ONE, CrewRow, LAST_REVISION, Pinned, RevisionRow,
-    SET_CREW, integer, json, maybe,
+    ADD_CREW, ADD_REVISION, CREW, CREW_AT, CREW_ONE, CREW_SHIPPED, CrewRow, LAST_REVISION, Pinned,
+    RevisionRow, SET_CREW, integer, json, maybe,
 };
 
 /// The name of a person's Aqua itself among their crew.
@@ -113,12 +113,17 @@ const BAD_BRAIN: Refusal = Refusal::new(
 const NEEDS_TEXT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("crew_member_needs_text"),
-    "Say what a new member of your crew is told.",
+    "Say what this one of your crew is told.",
 );
 const NOT_RETIRED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aqua_is_not_retired"),
     "Your Aqua itself stays.",
+);
+const TOLD_ONLY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("rules_are_told"),
+    "The rules are a text, and nothing else.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
@@ -259,6 +264,7 @@ fn member(row: &CrewRow) -> Result<Member, Refusal> {
         retired: row.retired,
         revision: row.revision,
         shipped: is_as_shipped(row),
+        offered: row.offered.map(|_| true),
         text: row.text.clone(),
         tools: said_tools(row)?.unwrap_or_else(|| unsaid_tools(&row.name)),
     })
@@ -286,13 +292,35 @@ fn unwritten() -> Member {
         retired: false,
         revision: 0,
         shipped: true,
+        offered: None,
         text: AS_SHIPPED.to_owned(),
         tools: unsaid_tools(SOUL),
     }
 }
 
-/// Writes a revision of `name`, and puts `name` at it unless it is only
-/// offered beside what stands.
+/// The text the release has of `name`, which stands as `row`: none but the
+/// soul and the rules came with one.
+fn release_text(
+    rows: &impl ScopedRead,
+    name: &str,
+    row: Option<&CrewRow>,
+) -> Result<Option<String>, Refusal> {
+    let unshipped = match name {
+        SOUL => AS_SHIPPED,
+        RULES => "",
+        _ => return Ok(None),
+    };
+    let brought: Option<CrewRow> = match row {
+        Some(_) => rows.one(CREW_SHIPPED, [("name", Value::Text(name))])?,
+        None => None,
+    };
+    Ok(Some(
+        brought.map_or_else(|| unshipped.to_owned(), |row| row.text),
+    ))
+}
+
+/// Writes a revision of `name`, and puts `name` at it unless it stands beside
+/// what its person changed.
 fn revise(
     rows: &AthanorTx<'_, '_>,
     (name, kind): (&str, &str),
@@ -307,11 +335,12 @@ fn revise(
     let Set {
         retired,
         shipped,
-        offered,
+        goes,
     } = set;
-    let (at_revision, offered) = match (stands, offered) {
-        (Some(stands), true) => (stands.revision, Some(revision)),
-        (_, _) => (revision, None),
+    let (at_revision, offered) = match (stands, goes) {
+        (Some(stands), Goes::Beside) => (stands.revision, Some(revision)),
+        (_, Goes::There { offered }) => (revision, offered),
+        (None, Goes::Beside) => (revision, None),
     };
     let head = [
         ("name", Value::Text(name)),
@@ -356,9 +385,16 @@ struct Set<'a> {
     retired: bool,
     /// The digest of what a release brought, if one brought it.
     shipped: Option<&'a str>,
-    /// Whether it stands beside what its person changed, and is not what
-    /// the thing is at.
-    offered: bool,
+    goes: Goes,
+}
+
+/// Where a revision goes.
+enum Goes {
+    /// It is what the thing is at from here on, with what a release offered
+    /// beside it still offered.
+    There { offered: Option<u64> },
+    /// Beside what its person changed, as an offer.
+    Beside,
 }
 
 pub struct Crew;
@@ -444,111 +480,157 @@ impl Crew {
         Ok((listed, next))
     }
 
-    /// Adds one to the crew, or changes one: each change is a revision of
-    /// its own. What `args` leaves out stays as it is, and what nobody chose
-    /// stays unchosen.
+    /// Adds one to the crew, or replaces the whole of one: each change is a
+    /// revision of its own. What `args` leaves out is chosen by nobody, and is
+    /// as the release has it.
     pub fn set(rows: &AthanorTx<'_, '_>, args: &CrewSetArgs) -> Result<CrewSetAnswer, Refusal> {
         let name = args.name.as_str();
-        if !is_name(name) || name == RULES {
+        if !is_name(name) {
             return Err(BAD_NAME);
         }
-        let stands = one(rows, name)?;
-        let at = stands.as_ref().map_or(0, |row| row.revision);
-        if args.seen.is_some_and(|seen| seen != at) {
-            return Ok(CrewSetAnswer::Changed { revision: at });
+        let retired = args.retired.unwrap_or(false);
+        if name == RULES && (args.tools.is_some() || args.brain.is_some() || retired) {
+            return Err(TOLD_ONLY);
         }
-        if stands.is_none() && name != SOUL && after(rows, "member", "", MOST)?.len() as u64 >= MOST
-        {
-            return Err(TOO_MANY);
-        }
-        let retired = args
-            .retired
-            .unwrap_or(stands.as_ref().is_some_and(|it| it.retired));
         if name == SOUL && retired {
             return Err(NOT_RETIRED);
         }
-        let text = args
-            .text
-            .as_deref()
-            .or_else(|| stands.as_ref().map(|row| row.text.as_str()))
-            .or((name == SOUL).then_some(AS_SHIPPED))
-            .ok_or(NEEDS_TEXT)?;
-        // What nobody said of its tools or brain stays with the release.
-        let tools = stands.as_ref().map(said_tools).transpose()?.flatten();
-        let tools = args.tools.as_deref().or(tools.as_deref());
-        let brain = stands.as_ref().map(said_brain).transpose()?.flatten();
-        let brain = args.brain.as_ref().or(brain.as_ref());
-        if let Some(Brain::Model(model)) = brain
+        if let Some(Brain::Model(model)) = &args.brain
             && EntryRef::parse(&model.reagent).is_err()
         {
             return Err(BAD_BRAIN);
         }
-        let content = Content { text, tools, brain };
-        // To say what is so already makes no revision of it.
-        let digest = content.digest()?;
-        let as_it_is = match &stands {
-            Some(row) if row.retired == retired && row.content == digest.to_string() => {
-                Some(member(row)?)
-            }
-            None if name == SOUL && digest == Content::told(AS_SHIPPED).digest()? => {
-                Some(unwritten())
-            }
-            _ => None,
-        };
-        if let Some(member) = as_it_is {
-            return Ok(CrewSetAnswer::Set { member });
+        let stands = one(rows, name)?;
+        let at = stands.as_ref().map_or(0, |row| row.revision);
+        if args.seen != at {
+            return Ok(CrewSetAnswer::Changed { revision: at });
         }
-        let kind = if name == SOUL { "soul" } else { "member" };
-        let set = Set {
-            retired,
-            shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
-            offered: false,
+        let release = release_text(rows, name, stands.as_ref())?;
+        let is_new = stands.is_none() && release.is_none();
+        if is_new && after(rows, "member", "", MOST)?.len() as u64 >= MOST {
+            return Err(TOO_MANY);
+        }
+        let text = args.text.as_ref().or(release.as_ref()).ok_or(NEEDS_TEXT)?;
+        let content = Content {
+            text,
+            tools: args.tools.as_deref(),
+            brain: args.brain.as_ref(),
         };
-        revise(rows, (name, kind), &content, stands.as_ref(), set)?;
-        let now = one(rows, name)?.ok_or(UNREADABLE)?;
-        Ok(CrewSetAnswer::Set {
-            member: member(&now)?,
+        // To say what is so already makes no revision of it.
+        let is_as_it_is = match (&stands, &release) {
+            (Some(row), _) => {
+                row.retired == retired && row.content == content.digest()?.to_string()
+            }
+            (None, Some(release)) => content.digest()? == Content::told(release).digest()?,
+            (None, None) => false,
+        };
+        if !is_as_it_is {
+            let kind = match name {
+                SOUL => "soul",
+                RULES => "rules",
+                _ => "member",
+            };
+            // What a release offers stays offered for as long as its person
+            // has a text of their own.
+            let offered = stands.as_ref().and_then(|row| row.offered);
+            let set = Set {
+                retired,
+                shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
+                goes: Goes::There {
+                    offered: offered.filter(|_| release.as_ref() != Some(text)),
+                },
+            };
+            let revision = revise(rows, (name, kind), &content, stands.as_ref(), set)?;
+            return Ok(CrewSetAnswer::Set { revision });
+        }
+        Ok(CrewSetAnswer::Set { revision: at })
+    }
+
+    /// `name` as its person chose it, with what the release has of the rest.
+    pub fn inspect(rows: &impl ScopedRead, name: &str) -> Result<Whole, Refusal> {
+        let row = one(rows, name)?;
+        let text = release_text(rows, name, row.as_ref())?;
+        let is_told_only = name == RULES;
+        let release = Release {
+            brain: (!is_told_only).then(default_brain),
+            tools: (!is_told_only).then(|| unsaid_tools(name)),
+            text,
+        };
+        let Some(row) = row else {
+            // What came with no release is there once somebody wrote it.
+            if release.text.is_none() {
+                return Err(NO_MEMBER);
+            }
+            return Ok(Whole {
+                brain: None,
+                name: name.to_owned(),
+                offered: false,
+                release,
+                retired: false,
+                revision: 0,
+                text: None,
+                tools: None,
+            });
+        };
+        Ok(Whole {
+            brain: said_brain(&row)?,
+            name: row.name.clone(),
+            offered: row.offered.is_some(),
+            retired: row.retired,
+            revision: row.revision,
+            text: (release.text.as_ref() != Some(&row.text)).then(|| row.text.clone()),
+            tools: said_tools(&row)?,
+            release,
         })
     }
 
-    /// Brings the soul and the rules a release ships to this athanor. What
-    /// nobody changed follows the release. What its person changed is kept, and
-    /// the new one is offered beside it. What this release brought before is
-    /// left alone, whatever became of it since.
+    /// Brings the soul and the rules a release ships to this athanor. A text
+    /// nobody chose follows the release, with the tools and the brain that
+    /// somebody did beside it. One its person chose is kept, and the new one is
+    /// offered beside it. What this release brought before is left alone,
+    /// whatever became of it since.
     pub fn seed(rows: &AthanorTx<'_, '_>, shipped: &Shipped) -> Result<(), Refusal> {
         for (name, kind, text) in [
             (SOUL, "soul", shipped.soul()),
             (RULES, "rules", shipped.rules()),
         ] {
-            let content = Content::told(text);
-            let (stands, digest) = (one(rows, name)?, content.digest()?.to_string());
-            let brought = stands.as_ref().and_then(|row| row.shipped.as_ref());
-            if brought == Some(&digest) {
+            let brought = Content::told(text);
+            let (stands, digest) = (one(rows, name)?, brought.digest()?.to_string());
+            if stands.as_ref().and_then(|row| row.shipped.as_ref()) == Some(&digest) {
                 continue;
             }
-            let set = Set {
-                retired: false,
-                shipped: Some(&digest),
-                offered: stands.as_ref().is_some_and(|row| !is_as_shipped(row)),
+            let brings = |content: &Content<'_>, retired, goes| {
+                let set = Set {
+                    retired,
+                    shipped: Some(&digest),
+                    goes,
+                };
+                revise(rows, (name, kind), content, stands.as_ref(), set)
             };
-            revise(rows, (name, kind), &content, stands.as_ref(), set)?;
+            let there = Goes::There { offered: None };
+            let Some(row) = &stands else {
+                brings(&brought, false, there)?;
+                continue;
+            };
+            let follows = release_text(rows, name, Some(row))?.as_ref() == Some(&row.text);
+            let (tools, brain) = (said_tools(row)?, said_brain(row)?);
+            if follows && tools.is_none() && brain.is_none() {
+                brings(&brought, row.retired, there)?;
+                continue;
+            }
+            // What a release brought is a revision of its own: it is what is
+            // told of the release from here on.
+            brings(&brought, row.retired, Goes::Beside)?;
+            if follows {
+                let content = Content {
+                    text,
+                    tools: tools.as_deref(),
+                    brain: brain.as_ref(),
+                };
+                brings(&content, row.retired, there)?;
+            }
         }
         Ok(())
-    }
-}
-
-/// What a person does to the rules, which no operation does yet.
-#[cfg(feature = "testkit")]
-impl Crew {
-    pub(crate) fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
-        let stands = one(rows, RULES)?;
-        let set = Set {
-            retired: false,
-            shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
-            offered: false,
-        };
-        let content = Content::told(text);
-        revise(rows, (RULES, "rules"), &content, stands.as_ref(), set)
     }
 }
 

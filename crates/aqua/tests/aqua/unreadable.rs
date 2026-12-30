@@ -84,7 +84,11 @@ async fn one_of_the_crew_who_does_not_read_is_answered_for_by_nobody() {
     let place = Place::new();
     let (home, lease) = opens(&place);
     testing::resident(&home.sanctum, me()).await;
-    sets(&home, json!({ "name": "ada", "text": "You are Ada." })).await;
+    sets(
+        &home,
+        json!({ "name": "ada", "seen": 0, "text": "You are Ada." }),
+    )
+    .await;
     let caller = person(me());
     let with = json!({ "title": "Sums", "member": "ada" });
     let thread = admitted::<ThreadCreate>(&home, me(), "t1", &with).await;
@@ -109,7 +113,11 @@ async fn one_of_the_crew_who_does_not_read_is_answered_for_by_nobody() {
     home.send(&caller, "k2", says).await.unwrap();
     assert_eq!(answers(&home, thread, 1).await.as_deref(), Some("ada"));
     home.stop(me(), thread).await.unwrap();
-    sets(&home, json!({ "name": "ada", "retired": true })).await;
+    sets(
+        &home,
+        json!({ "name": "ada", "seen": 1, "text": "You are Ada.", "retired": true }),
+    )
+    .await;
     let more = json!({ "body": "And 3+3?", "thread": thread });
     home.send(&caller, "k3", more).await.unwrap();
     assert_eq!(answers(&home, thread, 2).await, None);

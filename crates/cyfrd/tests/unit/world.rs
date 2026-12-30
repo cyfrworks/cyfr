@@ -318,7 +318,11 @@ impl Page<'_> {
             "folder": { "kept": { "megabytes": 64 } },
         });
         self.signs("program.create", thinker).await;
-        let with = json!({ "name": "aqua", "brain": { "program": { "name": "thinker" } } });
+        let aqua = self.does("crew.inspect", json!({ "name": "aqua" })).await;
+        let with = json!({
+            "name": "aqua", "seen": aqua["crew"]["crew"]["revision"],
+            "brain": { "program": { "name": "thinker" } },
+        });
         assert!(self.does("crew.set", with).await["set"].is_object());
     }
 

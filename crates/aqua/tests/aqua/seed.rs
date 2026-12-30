@@ -8,9 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer, CrewSetArgs};
+use aqua::ops::crew::Whole;
+use aqua::ops::{
+    CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer, CrewSetArgs,
+};
 use aqua::seed::Shipped;
-use aqua::testkit::{Stands, changes_rules, keeps_file, older, stands};
+use aqua::testkit::{Stands, keeps_file, older, stands};
 use aqua::{Crew, RULES, SOUL};
 use arca::testkit::{Clock, by_hand, clock, opening_in, read_by_hand};
 use arca::{AthanorTx, BlobRef, DomainSpec, Lane, LeaseKeeper};
@@ -214,7 +217,9 @@ async fn what_a_person_changed_is_kept_and_what_is_beside_it_follows_the_release
         assert_eq!(stands_at(&home, RULES).await, rules);
     }
     // They change those as well, and only the next release is beside them.
-    writes(&home, |rows| changes_rules(rows, "Be kind.")).await;
+    let kind = json!({ "name": RULES, "seen": 3, "text": "Be kind." });
+    let kind: CrewSetArgs = serde_json::from_value(kind).unwrap();
+    writes(&home, move |rows| Crew::set(rows, &kind)).await;
     brings(&home, &Release::of("v3")).await;
     let rules = stands_at(&home, RULES).await;
     assert_eq!((&*rules.content, rules.offered), ("Be kind.", None));
@@ -398,48 +403,88 @@ async fn an_athanor_whose_crew_does_not_read_is_given_up_on_for_that() {
     assert_eq!(stands_at(&home, RULES).await.content, "The rules, v2.");
 }
 
-/// What `me` changes of their crew, as they are answered.
-async fn changes(home: &Home, args: serde_json::Value) -> aqua::ops::crew::Member {
+/// What `me` changes of `name`, on what it is now, as they are answered.
+async fn changes(home: &Home, name: &str, mut args: serde_json::Value) -> Whole {
+    args["name"] = name.into();
+    args["seen"] = looks_at(home, name)
+        .await
+        .map_or(0, |it| it.revision)
+        .into();
     let gate = home.sanctum.gate();
     let caller = person(me());
     let call = gate.admit::<CrewSet>(&caller, raw(&args, "s")).await;
     let set = CrewHandlers::set(&*home.aqua, call.unwrap()).await;
-    let Ok(CrewSetAnswer::Set { member }) = set else {
-        panic!("{args}: {set:?}")
-    };
-    member
+    assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })), "{args}");
+    looks_at(home, name).await.unwrap()
 }
 
-/// Whoever changes a sentence of their Aqua has chosen no model by it: with
-/// the sentence put back it is as it shipped, and follows the next release.
-/// To say what is so already changes nothing, before a release and after.
+/// `name` whole, as `me` looks at it, if it is there.
+async fn looks_at(home: &Home, name: &str) -> Option<Whole> {
+    let caller = person(me());
+    let args = json!({ "name": name });
+    let gate = home.sanctum.gate();
+    let call = gate.admit::<CrewInspect>(&caller, raw(&args, "i")).await;
+    let looked = CrewHandlers::inspect(&*home.aqua, call.unwrap()).await;
+    looked.ok().map(|CrewInspectAnswer::Crew { crew }| crew)
+}
+
+/// Whoever changes a sentence of their Aqua has chosen no model by it, and
+/// whoever chooses a model has chosen no words: what nobody chose is left out
+/// of what they look at, and follows the next release. To say what is so
+/// already changes nothing.
 #[tokio::test]
 async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_change() {
+    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
     let home = home(Scripted::default());
-    let told = json!({ "name": SOUL });
-    let member = changes(&home, told.clone()).await;
-    assert_eq!((member.revision, member.shipped), (0, true));
+    let aqua = changes(&home, SOUL, json!({})).await;
+    assert_eq!((aqua.revision, &aqua.text, &aqua.brain), (0, &None, &None));
 
     brings(&home, &Release::of("v1")).await;
-    let member = changes(&home, told.clone()).await;
-    assert_eq!((member.revision, member.shipped), (1, true));
-    let text = |text: &str| json!({ "name": SOUL, "text": text });
-    let member = changes(&home, text("Mine.")).await;
-    assert_eq!((member.revision, member.shipped), (2, false));
-    let member = changes(&home, text("The soul, v1.")).await;
-    assert_eq!((member.revision, member.shipped), (3, true));
-    brings(&home, &Release::of("v2")).await;
-    let soul = stands_at(&home, SOUL).await;
-    assert_eq!(soul, as_shipped(4, "The soul, v2."));
+    assert_eq!(changes(&home, SOUL, json!({})).await.revision, 1);
+    let aqua = changes(&home, SOUL, json!({ "text": "Mine." })).await;
+    assert_eq!((aqua.revision, aqua.text.as_deref()), (2, Some("Mine.")));
+    assert_eq!((aqua.tools, aqua.brain), (None, None));
 
-    // What they did choose is theirs, and no release takes it back.
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
-    let chosen = changes(&home, json!({ "name": SOUL, "brain": model })).await;
-    assert_eq!((chosen.revision, chosen.shipped), (5, false));
-    let member = changes(&home, text("Mine.")).await;
-    assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
-    let member = changes(&home, told).await;
-    assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
+    let aqua = changes(&home, SOUL, json!({ "brain": model })).await;
+    assert_eq!((aqua.revision, &aqua.text), (3, &None));
+    brings(&home, &Release::of("v2")).await;
+    let after = looks_at(&home, SOUL).await.unwrap();
+    assert_eq!((&after.text, &after.brain), (&None, &aqua.brain));
+    assert_eq!(after.release.text.as_deref(), Some("The soul, v2."));
+    let who = writes(&home, |rows| Crew::who(rows, None)).await;
+    assert!(who.text.starts_with("The soul, v2."), "{}", who.text);
+    assert_eq!(Some(who.brain), aqua.brain);
+}
+
+/// Whoever changed their Aqua's words, or the rules, is shown what a release
+/// has for it since, until they have none of their own. With all of it left
+/// out it is as it came, and follows the next release from there.
+#[tokio::test]
+async fn a_person_sees_what_a_release_offers_and_has_it_back_as_it_came() {
+    for (name, of) in [(SOUL, "soul"), (RULES, "rules")] {
+        let home = home(Scripted::default());
+        let ships = |release: &str| Some(format!("The {of}, {release}."));
+        let stands = async || {
+            let it = looks_at(&home, name).await.unwrap();
+            (it.text, it.offered, it.release.text)
+        };
+        let mine = |text: &str| Some(text.to_owned());
+        brings(&home, &Release::of("v1")).await;
+        assert_eq!(stands().await, (None, false, ships("v1")));
+        changes(&home, name, json!({ "text": "Mine." })).await;
+        assert_eq!(stands().await, (mine("Mine."), false, ships("v1")));
+
+        // The next one's is offered, whatever they change of their own.
+        brings(&home, &Release::of("v2")).await;
+        changes(&home, name, json!({ "text": "Mine too." })).await;
+        assert_eq!(stands().await, (mine("Mine too."), true, ships("v2")));
+        changes(&home, name, json!({})).await;
+        assert_eq!(stands().await, (None, false, ships("v2")));
+        assert!(stands_at(&home, name).await.is_shipped);
+        brings(&home, &Release::of("v3")).await;
+        assert_eq!(stands().await, (None, false, ships("v3")));
+        assert_eq!(stands_at(&home, name).await.content, ships("v3").unwrap());
+    }
 }
 
 /// A home whose crew had files opens with none of them, and with every word
@@ -459,11 +504,11 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     }
     writes(&home, |rows| {
         Crew::seed(rows, &Release::of("v1").read().unwrap())?;
-        changes_rules(rows, "Be kind.")?;
         for args in [
-            json!({ "name": "ada", "text": "You count.", "tools": ["note.add"] }),
-            json!({ "name": "ada", "text": "You count twice." }),
-            json!({ "name": "bob", "text": "You write.", "retired": true }),
+            json!({ "name": RULES, "seen": 1, "text": "Be kind." }),
+            json!({ "name": "ada", "seen": 0, "text": "You count.", "tools": ["note.add"] }),
+            json!({ "name": "ada", "seen": 1, "text": "You count twice.", "tools": ["note.add"] }),
+            json!({ "name": "bob", "seen": 0, "text": "You write.", "retired": true }),
         ] {
             let args: CrewSetArgs = serde_json::from_value(args).unwrap();
             Crew::set(rows, &args)?;
@@ -562,47 +607,37 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
     testing::resident(&home.sanctum, me()).await;
     let model = |model: &str| {
         let model = json!({ "reagent": "r:local.openrouter:2.0.4", "model": model });
-        json!({ "brain": { "model": model } })
+        json!({ "model": model })
     };
     let of_aqua = writes(&home, |rows| Crew::who(rows, None)).await.tools;
     assert!(of_aqua.len() > CORE.len());
-    for (name, first, unsaid) in [
-        (SOUL, json!({ "text": "Mine." }), of_aqua),
-        (
-            "ada",
-            json!({ "text": "Ada." }),
-            CORE.map(str::to_owned).into(),
-        ),
-    ] {
-        let sets = async |mut args: serde_json::Value| {
-            args["name"] = name.into();
-            let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-            let set = writes(&home, move |rows| Crew::set(rows, &args)).await;
-            let CrewSetAnswer::Set { member } = set else {
-                panic!("nobody else changes it")
-            };
-            member.tools
+    for (name, unsaid) in [(SOUL, of_aqua), ("ada", CORE.map(str::to_owned).into())] {
+        let sets = async |args: serde_json::Value| {
+            let it = changes(&home, name, args).await;
+            it.tools.or(it.release.tools).unwrap()
         };
         for args in [
-            first,
+            json!({ "text": "First." }),
             json!({ "text": "Another." }),
-            model("m-1"),
+            json!({ "text": "Another.", "brain": model("m-1") }),
             // Neither is retired, so this changes nothing and is no revision.
-            json!({ "retired": false }),
-            model("m-2"),
+            json!({ "text": "Another.", "brain": model("m-1"), "retired": false }),
+            json!({ "text": "Another.", "brain": model("m-2") }),
         ] {
             assert_eq!(sets(args).await, unsaid, "{name}");
         }
         // Nothing at all, and that is kept as well as anything.
         for args in [
-            json!({ "tools": [] }),
-            json!({ "text": "A third." }),
-            model("m-1"),
+            json!({ "text": "Another.", "tools": [] }),
+            json!({ "text": "A third.", "tools": [] }),
+            json!({ "text": "A third.", "tools": [], "brain": model("m-1") }),
         ] {
             assert_eq!(sets(args).await, [""; 0], "{name}");
         }
-        assert_eq!(sets(json!({ "tools": ["note.add"] })).await, ["note.add"]);
-        assert_eq!(sets(json!({ "text": "A fourth." })).await, ["note.add"]);
+        for text in ["A third.", "A fourth."] {
+            let args = json!({ "text": text, "tools": ["note.add"] });
+            assert_eq!(sets(args).await, ["note.add"]);
+        }
         let nothing = || Some("[]".to_owned());
         let one = || Some(r#"["note.add"]"#.to_owned());
         assert_eq!(
