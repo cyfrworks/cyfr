@@ -1393,10 +1393,9 @@ async fn a_home_that_is_closed_loses_nothing_of_what_another_session_wrote_to_a_
             home.stop(me(), thread).await.unwrap();
         }
         if then == "it is over for good" {
-            let (sanctum, account) = (home.sanctum.clone(), testing::account(&home.sanctum, me()));
-            let account = account.await;
+            let sanctum = home.sanctum.clone();
             let closes = home.sanctum.store().write(arca::Lane::Control, move |tx| {
-                testing::closes_account(&sanctum, tx, &account)
+                testing::closes_account(&sanctum, tx, &format!("of {}", me()))
             });
             closes.await.unwrap();
             testing::resumes(&home.sanctum, me()).await;
