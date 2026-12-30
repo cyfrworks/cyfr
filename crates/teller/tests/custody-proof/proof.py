@@ -73,12 +73,14 @@ KEY_BINDING = {
     "entry": "ent_01a09fee-045b-770b-b745-a62792bb8799",
     "kind": "api_key",
     "destination": {"hosts": HOSTS[:1], "scheme": "https", "port": PORT, "methods": ["POST"], "paths": ["/v1"]},
+    "placement": "authorization: Bearer {}",
 }
 BOT_BINDING = {
     **BASE,
     "entry": "ent_01a09fee-045b-770b-b745-a62792bb8800",
     "kind": "chat",
     "destination": {"hosts": HOSTS[1:], "scheme": "https", "port": PORT, "methods": ["POST"], "paths": []},
+    "placement": "/bot{}",
 }
 
 
@@ -94,7 +96,7 @@ PAIR_BINDING = other_binding(1, "bundle", HOSTS[0], disclosable=True)
 CLIENT_BINDING = other_binding(2, "oauth_client", HOSTS[0], ["/token"], oauth=OAUTH)
 ACCOUNT_BINDING = other_binding(3, "oauth", HOSTS[0], oauth=OAUTH)
 SIGNING_BINDING = other_binding(4, "signing", HOSTS[0])
-CHAT_BINDING = {**BOT_BINDING, "entry": "ent_01a09fee-045b-770b-b745-a62792bb8805", "destination": {**BOT_BINDING["destination"], "methods": ["GET"]}}
+CHAT_BINDING = {**BOT_BINDING, "entry": "ent_01a09fee-045b-770b-b745-a62792bb8805", "destination": {**BOT_BINDING["destination"], "methods": ["GET"]}, "placement": "socket /d/token + authorization: Bot {}"}
 
 
 def run(*args, check=True, **options):
@@ -315,11 +317,11 @@ def hello(generation=None):
     return {"job": job}
 
 
-def send(binding, envelope, address, url, placement, body):
+def send(binding, envelope, address, url, body):
     head = {"method": "POST", "url": url, "headers": [["content-type", "application/json"]]}
     limits = {"request_bytes": len(body.encode()), "response_bytes": 65536, "timeout_ms": 10000}
     job = {"job": "send", "generation": 7, "binding": binding, "envelope": envelope, "head": head}
-    return {"job": {**job, "address": f"{address}:{PORT}", "placement": placement, "limits": limits}, "body": body}
+    return {"job": {**job, "address": f"{address}:{PORT}", "limits": limits}, "body": body}
 
 
 def logged(job, outcome, binding=None, **more):
@@ -422,7 +424,7 @@ def other_jobs(home, browser, runner, intake, address, pair, client, access, ref
         ask("verify", job, f"a signature is the secret's: {valid}", line, body, answer="verified", valid=valid)
 
     head = {"method": "GET", "url": f"https://{HOSTS[1]}/", "headers": [["sec-websocket-key", "a"], ["sec-websocket-version", "13"]]}
-    job = {**bot, "head": head, "address": f"{address}:{PORT}", "message": '{"token":"{}"}', "timeout_ms": 10000}
+    job = {**bot, "head": head, "address": f"{address}:{PORT}", "message": '{"d":{"token":"{}"}}', "timeout_ms": 10000}
     line = logged("socket", "credential_echoed", CHAT_BINDING, host=HOSTS[1], status=101)
     ask("socket", job, "a token said back over a socket ends it", line, why="credential_echoed")
     return lines
@@ -475,12 +477,10 @@ def prove(proof, runs):
         kept[name] = heard["envelope"]
 
     openai = send(
-        KEY_BINDING, kept["key"], address, "https://api.openai.com/v1/chat/completions",
-        {"in": "header", "name": "authorization", "template": "Bearer {}"}, '{"model":"m"}',
+        KEY_BINDING, kept["key"], address, "https://api.openai.com/v1/chat/completions", '{"model":"m"}',
     )
     telegram = send(
-        BOT_BINDING, kept["token"], address, "https://api.telegram.org/",
-        {"in": "path", "template": "/bot{}/sendMessage"}, '{"chat_id":1,"text":"hello"}',
+        BOT_BINDING, kept["token"], address, "https://api.telegram.org/sendMessage", '{"chat_id":1,"text":"hello"}',
     )
     for name, job in (("key", openai), ("token", telegram)):
         heard = home.ask(job)
@@ -501,7 +501,7 @@ def prove(proof, runs):
     upstream += [
         {"host": HOSTS[0], "method": "POST", "path": digest("/token"), "authorization": digest(""), "body": digest(
             f"grant_type=refresh_token&refresh_token={refresh.replace('/', '%2F')}&client_id=client-1&client_secret={client}")},
-        {"host": HOSTS[1], "method": "GET", "path": digest("/"), "authorization": digest(""), "body": digest(json.dumps({"token": token}, separators=(",", ":")))},
+        {"host": HOSTS[1], "method": "GET", "path": digest("/"), "authorization": digest(""), "body": digest(json.dumps({"d": {"token": token}}, separators=(",", ":")))},
     ]
     proof.written("upstream", upstream)
 
@@ -509,6 +509,10 @@ def prove(proof, runs):
     elsewhere["job"]["head"]["url"] = "https://api.telegram.org/v1"
     heard = said(home.ask(elsewhere))
     proved("the key goes to no other host", heard == {"answer": "refused", "why": "destination_mismatch"}, heard)
+    shown = json.loads(json.dumps(openai))
+    shown["job"]["binding"]["placement"] = "?user={}"
+    heard = said(home.ask(shown))
+    proved("and in no other place of a request", heard == {"answer": "refused", "why": "binding_mismatch"}, heard)
 
     # Its own exit, before anything starts it again: a container that runs
     # again says nothing of how it ended.
@@ -538,6 +542,7 @@ def prove(proof, runs):
         logged("send", "done", BOT_BINDING, host=HOSTS[1], request_bytes=len(telegram["body"]), **answered),
         *others,
         logged("send", "destination_mismatch", KEY_BINDING, host=HOSTS[1]),
+        logged("send", "binding_mismatch", KEY_BINDING, host=HOSTS[0]),
         logged("hello", "stale_generation"),
         key_sent,
     ]

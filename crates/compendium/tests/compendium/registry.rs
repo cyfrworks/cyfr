@@ -21,7 +21,8 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use prima::dest::Method;
 use prima::digest::Digest;
-use prima::teller::{Answer, CredentialKind, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, CredentialKind, Job};
 use prima::{Class, EntryId, Refusal, RunId};
 use sanctum::testing::{Asked, FakeCustody, Outside, athanor_of};
 
@@ -414,7 +415,6 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
         let Job::Send {
             head,
             binding,
-            placement,
             address,
             ..
         } = job
@@ -429,10 +429,8 @@ async fn a_version_is_public_once_its_person_said_so_knowing_it() {
             (binding.entry, binding.kind),
             (credential(), CredentialKind::Registry)
         );
-        let Placement::Header { name, .. } = placement else {
-            panic!("in a header")
-        };
-        assert_eq!(name, "authorization");
+        let placement = binding.placement.as_ref().map(Placement::as_str);
+        assert_eq!(placement, Some("authorization: Bearer {}"));
         assert!(!head.headers.iter().any(|(name, _)| name == "authorization"));
     }
     // It is there: the same again sends nothing, and another version under

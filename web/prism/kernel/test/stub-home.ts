@@ -371,12 +371,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
           fact("Name", args.name),
           fact("Kind", args.kind),
           ...(args.destination ? [fact("Where it may be sent", args.destination.hosts.join(", "))] : []),
+          ...(args.placement ? [fact("Sent as", args.placement)] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, disclosable, client, sealed } = args;
+        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, placement, disclosable, client, sealed } = args;
         const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
-        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable, ...oauth };
+        const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, ...(placement ? { placement } : {}), disclosable, ...oauth };
         try {
           const plain = await open(
             teller,

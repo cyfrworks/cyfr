@@ -207,7 +207,14 @@ impl Home {
         let (cards, call) = (self.sanctum.cards(), call.clone());
         let entry = EntryId::parse(entry).unwrap();
         let store = self.sanctum.store();
-        let allowed = store.read(move |tx| cards.registry(tx, &call, entry));
+        let allowed = store.read(move |tx| {
+            cards.registry(
+                tx,
+                &call,
+                entry,
+                &Placement::declared("authorization: Bearer {}"),
+            )
+        });
         let allowed = allowed.await.map(drop);
         allowed.map_err(|why| why.reason.as_str().to_owned())
     }

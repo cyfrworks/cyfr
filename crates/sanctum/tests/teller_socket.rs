@@ -24,11 +24,12 @@ use prima::digest::Digest;
 use prima::locus::host_api::CallFields;
 use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
+use prima::placement::Placement;
 use prima::teller::{
     ACK_BYTES, Answer, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
-    Opening, Owed, Placement, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal,
-    Template, VERSION, Variable,
+    Opening, Owed, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal, Template, VERSION,
+    Variable,
 };
 use prima::{
     Activation, Actor, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
@@ -226,7 +227,6 @@ fn to_example() -> Destination {
 }
 
 fn request(body: Vec<u8>) -> Attach {
-    let template = Template::parse("Bearer {}").unwrap();
     Attach {
         line: Digest::of(b"the leave says which"),
         head: RequestHead {
@@ -235,11 +235,6 @@ fn request(body: Vec<u8>) -> Attach {
             headers: Vec::new(),
         },
         address: "1.1.1.1:443".parse().unwrap(),
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template,
-        },
-        field: None,
         limits: SendLimits {
             request_bytes: body.len() as u64,
             response_bytes: 4 * MAX_IN_FLIGHT_BYTES as u64,
@@ -259,6 +254,7 @@ async fn allowed(socket: &Path) -> (Sanctum, Allowed) {
     let kind = LineKind::Credential {
         need: "api_key".to_owned(),
         destination: to_example(),
+        placement: Placement::declared("authorization: Bearer {}"),
         to: To {
             method: Method::Post,
             host: "api.example.com".to_owned(),
@@ -846,7 +842,7 @@ async fn a_secret_is_sealed_and_sealed_again_for_less() {
     assert_eq!(envelope.await, Ok(Envelope("sealed".to_owned())));
     let asked = Job::Seal {
         generation,
-        binding: (*kept.binding).clone(),
+        binding: kept.binding.clone(),
         sealed: sealing,
     };
     assert_eq!(served.await.unwrap(), asked);
@@ -1397,7 +1393,7 @@ async fn a_mask_and_a_socket_outlive_any_silence_once_they_are_open() {
         assert_eq!(mask.echo().await, Flow::End);
         mask.write_frame(Flow::End.into()).await;
         let mut socket = teller.accept().await;
-        socket.opens().await;
+        socket.signs_in().await;
         tokio::time::sleep(HOURS).await;
         socket.write_frame(Frame::Data(b"late".to_vec())).await;
         assert_eq!(
@@ -1420,7 +1416,7 @@ async fn a_mask_and_a_socket_outlive_any_silence_once_they_are_open() {
     assert_eq!(read, b"at last");
     assert!(began.elapsed() >= HOURS);
 
-    let mut socket = opened(&path).await;
+    let mut socket = signed_in(&path).await;
     let began = Instant::now();
     assert_eq!(socket.next().await, Some(Ok(b"late".to_vec())));
     assert!(began.elapsed() >= HOURS);
@@ -1545,7 +1541,7 @@ fn upgrade() -> Upgrade {
             headers: vec![("sec-websocket-version".to_owned(), "13".to_owned())],
         },
         address: "162.159.135.234:443".parse().unwrap(),
-        message: Template::parse(r#"{"token":"{}"}"#).unwrap(),
+        message: Template::parse(r#"{"d":{"token":"{}"}}"#).unwrap(),
         timeout_ms: 3_000,
     }
 }
@@ -1568,12 +1564,26 @@ async fn opened(path: &Path) -> Relayed {
     relayed
 }
 
+/// The same, once its message is asked for: from there on it takes the home's
+/// own.
+async fn signed_in(path: &Path) -> Relayed {
+    let mut relayed = opened(path).await;
+    relayed.inject().await.unwrap();
+    relayed
+}
+
 impl Connection {
     /// Takes the job of a socket and says that it is open.
     async fn opens(&mut self) -> Job {
         let job = self.job().await;
         self.write_frame(upgraded(101).into()).await;
         job
+    }
+
+    /// The same, and hears that its message is asked for.
+    async fn signs_in(&mut self) {
+        self.opens().await;
+        assert!(is(&self.read_frame().await, Flow::Inject));
     }
 }
 
@@ -1582,7 +1592,7 @@ fn is(frame: &Option<Frame>, flow: Flow) -> bool {
 }
 
 #[tokio::test]
-async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked_for() {
+async fn a_socket_passes_bytes_both_ways_once_its_message_went() {
     let (teller, path) = Teller::bind();
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
@@ -1606,7 +1616,12 @@ async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked
     let mut socket = opened(&path).await;
     assert_eq!(socket.headers[0].1, "yes");
     assert_eq!(socket.next().await, Some(Ok(b"hello".to_vec())));
-    socket.send(b"before".to_vec()).await.unwrap();
+    // Nothing goes before its message, which is none the worse for being
+    // tried.
+    let first = (Class::Conflict, "message_first");
+    let early = socket.send(b"before".to_vec()).await.unwrap_err();
+    assert_eq!(named(&early), first);
+    assert_eq!(named(&socket.end().await.unwrap_err()), first);
     socket.inject().await.unwrap();
     // It goes once, and the socket is none the worse for being asked again.
     let spent = socket.inject().await.unwrap_err();
@@ -1624,12 +1639,7 @@ async fn a_socket_passes_bytes_both_ways_and_its_message_goes_where_it_was_asked
 
     let (job, said) = served.await.unwrap();
     let data = |bytes: &[u8]| Frame::Data(bytes.to_vec());
-    let expected = [
-        data(b"before"),
-        Flow::Inject.into(),
-        data(b"after"),
-        Flow::End.into(),
-    ];
+    let expected = [Flow::Inject.into(), data(b"after"), Flow::End.into()];
     assert_eq!(said, expected);
     let Held { binding, envelope } = FakeKept::default().signing;
     let Upgrade {
@@ -1660,7 +1670,7 @@ async fn a_socket_holds_both_ends_to_their_credit() {
     let (sent, answered) = (up.clone(), down.clone());
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
-        connection.opens().await;
+        connection.signs_in().await;
         // All it may say before the home has read any, while the home waits
         // for room to say more itself.
         let (now, later) = answered.split_at(MAX_IN_FLIGHT_BYTES);
@@ -1672,7 +1682,7 @@ async fn a_socket_holds_both_ends_to_their_credit() {
         request
     });
 
-    let mut socket = opened(&path).await;
+    let mut socket = signed_in(&path).await;
     // It is waited for while there is no room, and what comes is kept.
     socket.send(up).await.unwrap();
     socket.end().await.unwrap();
@@ -1692,7 +1702,7 @@ async fn what_was_to_be_said_goes_out_though_nobody_waits_for_it() {
     let (go, gone) = tokio::sync::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let mut connection = teller.accept().await;
-        connection.opens().await;
+        connection.signs_in().await;
         gone.await.unwrap();
         let mut taken = Vec::new();
         while taken.len() < body.len() {
@@ -1708,7 +1718,7 @@ async fn what_was_to_be_said_goes_out_though_nobody_waits_for_it() {
         connection.write_frame(Flow::End.into()).await;
         taken
     });
-    let mut socket = opened(&path).await;
+    let mut socket = signed_in(&path).await;
     let saying = socket.send(expected.clone());
     let left = tokio::time::timeout(Duration::from_millis(20), saying).await;
     assert!(left.is_err(), "nobody has taken it");
@@ -1779,10 +1789,12 @@ async fn a_socket_ends_from_either_side_and_is_told_of_once() {
     // Whoever is saying something is told, and so is whoever reads.
     for (before, failure) in [(Some(b"some".to_vec()), UNCERTAIN), (None, BROKEN)] {
         let mut socket = opened(&path).await;
+        let mut said = socket.inject().await;
         let why = loop {
-            if let Err(why) = socket.send(patterned(MAX_DATA_BYTES)).await {
+            if let Err(why) = said {
                 break why;
             }
+            said = socket.send(patterned(MAX_DATA_BYTES)).await;
         };
         assert_eq!(named(&why), failure);
         let late = socket.send(b"late".to_vec()).await.unwrap_err();

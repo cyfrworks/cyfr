@@ -9,6 +9,7 @@ use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::link::PeerKey;
 use prima::op::CameTo;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
     AthanorId, CardId, EntryId, Ingress, PersonId, Seq, SessionId, ShareId, SharedThreadId,
@@ -412,6 +413,7 @@ pub(crate) struct AskedGrant {
     pub(crate) name: String,
     pub(crate) provider: String,
     pub(crate) destination: Destination,
+    pub(crate) placement: Placement,
     pub(crate) oauth: OauthBinding,
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
@@ -434,6 +436,9 @@ pub(crate) struct EntryRow {
     /// Who it is an account or a key at, where its person said.
     pub(crate) provider: Option<String>,
     pub(crate) destination: Destination,
+    /// The one place of a request it goes in, or none for one that goes in
+    /// no request.
+    pub(crate) placement: Option<Placement>,
     pub(crate) disclosable: bool,
     /// Whether it is offered first where several fit.
     pub(crate) preferred: bool,

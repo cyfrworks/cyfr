@@ -151,7 +151,7 @@ test("an element is never given what could run or load something", () => {
 });
 
 test("a credential is shown by its name and where it goes; a new one is the kernel's to ask for, and the page learns how that ended", async () => {
-  const listed = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const listed = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], placement: "authorization: Bearer {}", default: true, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["api.openai.com", "b.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
   const { ground: on, kernel } = await ground({
     "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
@@ -168,6 +168,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 
   made.button("Change").click();
   await settle();
+  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}"));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change OpenAI", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
@@ -201,6 +202,20 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
   await settle();
   await fill(made, "Change  OpenAI ", { "Code may see it": false });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), disclosable: false }]);
+});
+
+test("a credential that says no place in a request is not said to be sent, and is given again where it is", async () => {
+  const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true })];
+  const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries: listed, more: false } } });
+  const made = await shown(settings(on, "credentials"));
+  const rows = made.classed("row") as Page[];
+  const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined]);
+  rows[0]!.button("Replace").click();
+  rows[1]!.button("Connect again").click();
+  await settle();
+  assert.deepEqual(kernel.hosted, [["secret_form", "key"], ["secret_form", "account"]]);
 });
 
 test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
@@ -1805,6 +1820,13 @@ test("a chat is listed by the name of its app, whichever it is, and one of the p
   const made = await shown(settings(on, "chats"));
   assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Matrix"]);
   assert.deepEqual(made.classed("pill").map((label) => label.textContent), Array(5).fill("Active"));
+});
+
+test("a chat that is active and silent says why, and what brings it back", async () => {
+  const chat = { channel: "std_1", platform: "telegram", state: "active", reason: "token_unfit", allow_once: false, made_at: 1 };
+  const { ground: on } = await ground({ "channel.list": { channels: { channels: [chat], more: false } } });
+  const made = await shown(settings(on, "chats"));
+  assert.match(made.classed("row")[0]?.textContent ?? "", /silent: its token cannot be used\. Replace it under Credentials, or pair the chat again with another/);
 });
 
 test("a list refusal stays with that list, and Retry reads it again", async () => {

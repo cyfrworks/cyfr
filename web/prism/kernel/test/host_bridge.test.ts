@@ -130,7 +130,8 @@ test("what a request comes to is said under its number, with the bytes that are 
       if (ok.state === "closed") forms.end();
       else {
         const dialog = forms.dialog as unknown as FakeElement;
-        for (const field of dialog.querySelectorAll("input")) field.value = "typed";
+        // What the form filled in itself, its person leaves.
+        for (const field of dialog.querySelectorAll("input")) field.value ||= "typed";
         dialog.querySelectorAll("form")[0]?.dispatch("submit");
         if (ok.state === "done") forms.end("done");
       }

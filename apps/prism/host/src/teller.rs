@@ -19,6 +19,7 @@ use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_sea
 use prima::dest::Destination;
 use prima::json::Value;
 use prima::op::IdempotencyKey;
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, OauthBinding, Sealed};
 use prima::{AthanorId, EntryId, HomeId, Secret, b64};
 use serde::Serialize;
@@ -181,6 +182,7 @@ pub struct Entered {
     pub name: String,
     pub provider: Option<String>,
     pub destination: Destination,
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     pub typed: Typed,
 }
@@ -215,6 +217,7 @@ impl Entered {
             revision: self.revision,
             kind: self.typed.kind(),
             destination: self.destination.clone(),
+            placement: self.placement.clone(),
             disclosable: self.disclosable,
             oauth: self.typed.client().map(|client| OauthBinding {
                 token_endpoint: client.exchange_url.clone(),
@@ -237,6 +240,8 @@ impl Entered {
             client: Option<&'a Client>,
             #[serde(skip_serializing_if = "Option::is_none")]
             destination: Option<&'a Destination>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            placement: Option<&'a Placement>,
             disclosable: bool,
             sealed: Sealed,
         }
@@ -256,6 +261,7 @@ impl Entered {
             provider: self.provider.as_deref(),
             client: self.typed.client(),
             destination: Some(&binding.destination).filter(|it| !it.hosts.is_empty()),
+            placement: binding.placement.as_ref(),
             disclosable: binding.disclosable,
             sealed,
         };
@@ -383,6 +389,7 @@ mod tests {
             name: "A name".to_owned(),
             provider: None,
             destination: binding.destination,
+            placement: binding.placement,
             disclosable: binding.disclosable,
             typed,
         })
@@ -452,6 +459,9 @@ mod tests {
                 "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798"});
             for name in ["entry", "revision", "kind", "destination", "disclosable"] {
                 binding[name] = args[name].take();
+            }
+            if let Some(placement) = args.get_mut("placement") {
+                binding["placement"] = placement.take();
             }
             // What is sent nowhere is so by its kind, which the home knows.
             assert_eq!(

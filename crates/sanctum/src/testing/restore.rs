@@ -110,6 +110,7 @@ fn new_entry(at: u8, athanor: AthanorId, name: &str, state: EntryState) -> Entry
             methods: vec![Method::Post],
             paths: Vec::new(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         preferred: false,
         state,
@@ -301,6 +302,7 @@ fn things(
                 name: "Mail".to_owned(),
                 provider: "Example".to_owned(),
                 destination: chat.destination.clone(),
+                placement: Placement::declared("authorization: Bearer {}"),
                 oauth: OauthBinding {
                     token_endpoint: "https://api.example.com/token".to_owned(),
                     client_id: "client-1".to_owned(),

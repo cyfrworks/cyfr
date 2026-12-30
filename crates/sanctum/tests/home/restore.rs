@@ -919,6 +919,7 @@ fn uses(run: RunId, person: PersonId, number: u64) -> Line {
         kind: LineKind::Credential {
             need: "OpenAI".to_owned(),
             destination,
+            placement: Placement::declared("authorization: Bearer {}"),
             to,
         },
         ..http(run, person, number, "a manifest")

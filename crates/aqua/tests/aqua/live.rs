@@ -158,6 +158,7 @@ async fn chat(home: &Home, teller: &FakeCustody, me: &Caller) -> (StandingId, Ca
     let _ = teller.clone().answers(Ok(sealed));
     let bot = json!({
         "entry": BOT, "revision": 1, "name": "Bot", "kind": "chat", "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "destination": {
             "hosts": ["api.example.com"], "scheme": "https", "port": 443, "methods": ["POST"],
             "paths": []

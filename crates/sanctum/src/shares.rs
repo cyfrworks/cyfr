@@ -391,9 +391,12 @@ pub(crate) fn unseated(
 
 /// Whether others may go on with what they were given of a credential that is
 /// stored again as `now`. They may not where they could do more with it than
-/// that: it goes anywhere it did not go as it `was`, or may be lent no more.
+/// that: it goes anywhere it did not go as it `was`, or elsewhere in a request,
+/// or may be lent no more.
 fn stays_shared(was: &EntryRow, now: &EntryRow) -> bool {
-    may_be_shared(now).is_ok() && now.destination.is_within(&was.destination)
+    may_be_shared(now).is_ok()
+        && now.placement == was.placement
+        && now.destination.is_within(&was.destination)
 }
 
 /// Whether anything is shared of a credential that `replaced` would end.
@@ -423,6 +426,7 @@ pub(crate) fn replaced(
 mod tests {
     use arca::Lane;
     use prima::digest::Digest;
+    use prima::placement::Placement;
 
     use super::*;
     use crate::rows::AnswerRow;
@@ -501,6 +505,7 @@ mod tests {
                 "methods":["POST"],"paths":["/v1"]}"#,
             )
             .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

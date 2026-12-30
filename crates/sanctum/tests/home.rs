@@ -25,11 +25,10 @@ use prima::digest::Digest;
 use prima::op::{
     Bounded, CallerClass, CameTo, Door, Effect, OutOfBounds, Reduces, Replay, Resource, ScopeClass,
 };
+use prima::placement::Placement;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Token};
-use prima::teller::{
-    Answer, Envelope, IntakeKey, Job, Placement, RequestHead, SendLimits, Template, VERSION,
-};
+use prima::teller::{Answer, Envelope, IntakeKey, Job, RequestHead, SendLimits, VERSION};
 use prima::{
     Actor, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, OpDecl,
     OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId,
@@ -524,15 +523,21 @@ fn ready<T>(work: impl Future<Output = T>) -> Option<T> {
     }
 }
 
+/// A credential to store. One of a kind that goes in requests goes in their
+/// `authorization` header.
 fn a_key(name: &str, kind: &str, entry: &str, revision: u64) -> Value {
-    json!({
+    let mut key = json!({
         "entry": entry, "revision": revision, "name": name, "kind": kind, "disclosable": false,
         "destination": {
             "hosts": ["api.example.com"], "scheme": "https", "port": 443, "methods": ["POST"],
             "paths": []
         },
         "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
-    })
+    });
+    if !matches!(kind, "oauth_client" | "signing" | "bundle") {
+        key["placement"] = json!("authorization: Bearer {}");
+    }
+    key
 }
 
 fn a_pairing() -> Value {
@@ -1937,11 +1942,6 @@ fn to_example() -> Attach {
             headers: Vec::new(),
         },
         address: "203.0.113.7:443".parse().unwrap(),
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template: Template::parse("Bearer {}").unwrap(),
-        },
-        field: None,
         limits: SendLimits {
             request_bytes: 1_024,
             response_bytes: 1_024,
@@ -1967,6 +1967,7 @@ async fn a_credential_line_attaches_the_stored_key_through_the_teller() {
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: to(host),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: host.to_owned(),
@@ -2043,6 +2044,7 @@ async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: destination.clone(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method,
                 host: "api.example.com".to_owned(),
@@ -2086,6 +2088,7 @@ async fn a_card_is_redeemed_with_the_credential_it_showed_and_no_other() {
                 methods: vec![Method::Post],
                 paths: Vec::new(),
             },
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -3473,7 +3476,14 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
         async move {
             let call = gate.admit::<Probe>(&caller, raw(json!({}))).await;
             let call = call.unwrap_or_else(|why| panic!("{why}"));
-            let allowed = store.read(move |tx| cards.registry(tx, &call, entry));
+            let allowed = store.read(move |tx| {
+                cards.registry(
+                    tx,
+                    &call,
+                    entry,
+                    &Placement::declared("authorization: Bearer {}"),
+                )
+            });
             allowed
                 .await
                 .map_err(|why| (why.class, why.reason.as_str().to_owned()))
@@ -3534,7 +3544,14 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
     assert!(matches!(call.actor(), Actor::Standing { .. }));
     let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
     let chats = home.sanctum.store();
-    let chats = chats.read(move |tx| cards.registry(tx, &call, entry));
+    let chats = chats.read(move |tx| {
+        cards.registry(
+            tx,
+            &call,
+            entry,
+            &Placement::declared("authorization: Bearer {}"),
+        )
+    });
     let chats = chats.await.map(drop).map_err(|why| (why.class, why.reason));
     let refused = (
         Class::Forbidden,
@@ -3550,7 +3567,14 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
     testing::deny(&home.sanctum, person).await;
     let (cards, entry) = (home.sanctum.cards(), EntryId::parse(KEY).unwrap());
     let store = home.sanctum.store();
-    let late = store.read(move |tx| cards.registry(tx, &call, entry));
+    let late = store.read(move |tx| {
+        cards.registry(
+            tx,
+            &call,
+            entry,
+            &Placement::declared("authorization: Bearer {}"),
+        )
+    });
     let late = late.await.map(drop).map_err(|why| why.reason);
     assert_eq!(late, Err(prima::Reason::new("right_ended")));
 }

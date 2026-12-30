@@ -25,6 +25,7 @@ use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
 use prima::op::CameTo;
+use prima::placement::Placement;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
@@ -94,8 +95,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, renames, renews,
-    revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames,
+    renews, revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -831,13 +832,14 @@ impl Judge for Allow {
 
 /// A credential no teller sealed, as one is handed to the teller: of
 /// `athanor`, bound to `destination`, or to one address where a test names
-/// none.
+/// none, and to go in `placement`.
 fn attachable(
     core: &Core,
     athanor: AthanorId,
     entry: EntryId,
     kind: CredentialKind,
     destination: Option<Destination>,
+    placement: Option<Placement>,
 ) -> Attachable {
     let anywhere = || Destination {
         hosts: vec![HostPattern::parse("registry.example").expect("a host's name")],
@@ -856,6 +858,7 @@ fn attachable(
             revision: 1,
             kind,
             destination: destination.unwrap_or_else(anywhere),
+            placement,
             disclosable: false,
             oauth: None,
         },
@@ -867,9 +870,10 @@ fn attachable(
 /// a secret's is one its person lets code see.
 fn allow(core: &Core, line: Line) -> Allowed {
     let person = line.by.person().unwrap_or_else(|| people().administrator);
-    let held = |destination| {
+    let held = |destination, placement| {
         let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
-        attachable(core, athanor, entry, CredentialKind::ApiKey, destination)
+        let kind = CredentialKind::ApiKey;
+        attachable(core, athanor, entry, kind, destination, placement)
     };
     let mut allowed = Allowed {
         line: line.digest,
@@ -878,11 +882,15 @@ fn allow(core: &Core, line: Line) -> Allowed {
         disclosure: None,
     };
     match line.kind {
-        LineKind::Credential { destination, .. } => {
-            allowed.credential = Some(Box::new(held(Some(destination))));
+        LineKind::Credential {
+            destination,
+            placement,
+            ..
+        } => {
+            allowed.credential = Some(Box::new(held(Some(destination), Some(placement))));
         }
         LineKind::Secret { field, to, .. } => {
-            let mut held = held(None);
+            let mut held = held(None, None);
             held.binding.disclosable = true;
             allowed.disclosure = Some(Box::new(Disclosure::unrecorded(held, field, to)));
         }
@@ -1905,6 +1913,8 @@ impl Default for FakeKept {
                     methods: vec![Method::Post],
                     paths: Vec::new(),
                 },
+                placement: matches!(kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+                    .then(|| Placement::declared("authorization: Bearer {}")),
                 disclosable: matches!(kind, CredentialKind::ApiKey),
                 oauth: None,
             }),

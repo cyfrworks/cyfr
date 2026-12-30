@@ -11,7 +11,8 @@ use hyper::header::{ACCEPT_ENCODING, CONNECTION, HOST, HeaderName, HeaderValue, 
 use hyper::{HeaderMap, Method, Uri};
 use prima::dest::{self, HostPattern, Scheme, Target};
 use prima::net::{self, Reach, Verdict};
-use prima::teller::{Binding, Placement, RequestHead, TellerRefusal, Template};
+use prima::placement::{Place, Placement};
+use prima::teller::{Binding, RequestHead, TellerRefusal};
 use rustls::pki_types::ServerName;
 use zeroize::Zeroizing;
 
@@ -84,6 +85,7 @@ pub(crate) fn host(url: &str) -> Option<&str> {
 /// Whether a request carries the credential, and where, or opens a socket.
 #[derive(Clone, Copy)]
 pub(crate) enum Carries<'a> {
+    /// This one, in the place its binding says.
     Credential(&'a Placement, &'a str),
     /// No credential in its head: what it sends has one, or its body.
     Nothing,
@@ -108,8 +110,7 @@ fn joined(parts: &[&str]) -> Filled {
     Zeroizing::new(parts.concat())
 }
 
-fn filled(template: &Template, credential: &str) -> Filled {
-    let (before, after) = template.halves();
+fn filled((before, after): (&str, &str), credential: &str) -> Filled {
     joined(&[before, credential, after])
 }
 
@@ -143,11 +144,7 @@ const fn method(method: dest::Method) -> Method {
 
 /// The caller's own headers, none of which may frame the request, send it
 /// elsewhere or carry a credential.
-fn callers(
-    headers: &[(String, String)],
-    placed: Option<&HeaderName>,
-    is_upgrade: bool,
-) -> Option<HeaderMap> {
+fn callers(headers: &[(String, String)], is_upgrade: bool) -> Option<HeaderMap> {
     let mut all = HeaderMap::new();
     for (name, value) in headers {
         let name = HeaderName::from_bytes(name.as_bytes()).ok()?;
@@ -156,7 +153,7 @@ fn callers(
         } else {
             !net::is_credential(name.as_str()) && !net::is_framing_or_override(name.as_str())
         };
-        if !is_theirs || placed == Some(&name) {
+        if !is_theirs {
             return None;
         }
         all.append(name, HeaderValue::from_str(value).ok()?);
@@ -168,10 +165,10 @@ fn callers(
 /// `policy`, and places in it what it `carries`. The checks are in the
 /// order their refusals are answered in.
 ///
-/// Whether a credential of its kind goes there was asked before.
+/// Whether a credential of its kind goes in its place was asked before.
 ///
-/// A credential placed in the path is the path: the URL names none of its
-/// own, and what the binding is asked about is the path as it is sent.
+/// The path a credential is placed in begins with it, and the URL's own
+/// comes after: what the binding is asked about is the path as it is sent.
 pub(crate) fn ready(
     binding: &Binding,
     policy: &Policy,
@@ -182,14 +179,15 @@ pub(crate) fn ready(
     use TellerRefusal::{AddressRefused, DestinationMismatch, HeaderRefused};
 
     let url = Url::read(&head.url).ok_or(DestinationMismatch)?;
-    let path = match carries {
-        Carries::Credential(Placement::Path { template }, credential) if url.path == "/" => {
-            filled(template, credential)
+    let place = match carries {
+        Carries::Credential(placement, credential) => Some((placement.place(), credential)),
+        Carries::Nothing | Carries::Upgrade => None,
+    };
+    let path = match place {
+        Some((Place::Path { around }, credential)) => {
+            joined(&[&filled(around, credential), url.path])
         }
-        Carries::Credential(Placement::Path { .. }, _) => return Err(DestinationMismatch),
-        Carries::Credential(Placement::Header { .. } | Placement::Query { .. }, _)
-        | Carries::Nothing
-        | Carries::Upgrade => joined(&[url.path]),
+        _ => joined(&[url.path]),
     };
     // The scheme is one of the things covered: plain HTTP goes out only
     // under a binding that says so itself.
@@ -213,21 +211,19 @@ pub(crate) fn ready(
         return Err(AddressRefused);
     }
 
-    let placed = match carries {
-        Carries::Credential(Placement::Header { name, .. }, _) => {
-            Some(HeaderName::from_bytes(name.as_bytes()).map_err(|_| HeaderRefused)?)
-        }
-        _ => None,
+    let mut own = head.headers.iter().map(|(name, _)| name.as_str());
+    let is_filled = match carries {
+        Carries::Credential(placement, _) => placement.is_filled(&mut own, url.query),
+        Carries::Nothing | Carries::Upgrade => false,
     };
     let is_upgrade = matches!(carries, Carries::Upgrade);
-    let mut headers = callers(&head.headers, placed.as_ref(), is_upgrade).ok_or(HeaderRefused)?;
+    let headers = callers(&head.headers, is_upgrade).filter(|_| !is_filled);
+    let mut headers = headers.ok_or(HeaderRefused)?;
 
-    let query = match carries {
-        Carries::Credential(Placement::Query { name, template }, credential) => Some(joined(&[
-            &escaped(name),
-            "=",
-            &escaped(&filled(template, credential)),
-        ])),
+    let query = match place {
+        Some((Place::Query { name, around }, credential)) => {
+            Some(joined(&[name, "=", &escaped(&filled(around, credential))]))
+        }
         _ => None,
     };
     let target = match (url.query, query) {
@@ -236,13 +232,11 @@ pub(crate) fn ready(
         (None, Some(ours)) => joined(&[&path, "?", &ours]),
         (Some(theirs), Some(ours)) => joined(&[&path, "?", theirs, "&", &ours]),
     };
-    if let Carries::Credential(Placement::Header { template, .. }, credential) = carries {
+    if let Some((Place::Header { name, around }, credential)) = place {
+        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| HeaderRefused)?;
         let mut value =
-            HeaderValue::from_str(&filled(template, credential)).map_err(|_| HeaderRefused)?;
+            HeaderValue::from_str(&filled(around, credential)).map_err(|_| HeaderRefused)?;
         value.set_sensitive(true);
-        let name = placed
-            .filter(|name| !net::is_framing_or_override(name.as_str()))
-            .ok_or(HeaderRefused)?;
         headers.insert(name, value);
     }
     if is_upgrade {
@@ -272,7 +266,7 @@ pub(crate) fn ready(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Scratch, binding, bot, header, path};
+    use crate::testing::{Scratch, binding, bot};
 
     const OPENAI: &str = "https://api.openai.com/v1/chat/completions";
     const PUBLIC: &str = "104.18.6.192:443";
@@ -294,13 +288,9 @@ mod tests {
         Policy::load(&folder).unwrap()
     }
 
-    fn asked(
-        binding: &Binding,
-        head: &RequestHead,
-        address: &str,
-        placement: &Placement,
-    ) -> Result<Ready, TellerRefusal> {
+    fn asked(binding: &Binding, head: &RequestHead, address: &str) -> Result<Ready, TellerRefusal> {
         let policy = policy(r#"{"private_hosts":["models.lan"]}"#);
+        let placement = binding.placement.as_ref().unwrap();
         ready(
             binding,
             &policy,
@@ -310,15 +300,23 @@ mod tests {
         )
     }
 
-    fn refused(head: &RequestHead, address: &str, placement: &Placement) -> Option<TellerRefusal> {
-        asked(&binding(), head, address, placement).err()
+    fn refused(head: &RequestHead, address: &str) -> Option<TellerRefusal> {
+        asked(&binding(), head, address).err()
+    }
+
+    /// A key that goes in this place and no other.
+    fn placed(text: &str) -> Binding {
+        Binding {
+            placement: Some(Placement::parse(text).unwrap()),
+            ..binding()
+        }
     }
 
     #[test]
     fn a_header_holds_the_credential_and_the_rest_is_the_callers() {
         let port = head("https://api.openai.com:443/v1");
-        assert!(asked(&binding(), &port, PUBLIC, &header()).is_ok());
-        let ready = asked(&binding(), &head(OPENAI), PUBLIC, &header()).unwrap();
+        assert!(asked(&binding(), &port, PUBLIC).is_ok());
+        let ready = asked(&binding(), &head(OPENAI), PUBLIC).unwrap();
         assert_eq!(ready.target, "/v1/chat/completions");
         assert_eq!(ready.name, Some("api.openai.com".try_into().unwrap()));
         let sent: Vec<_> = ready
@@ -339,45 +337,49 @@ mod tests {
     }
 
     #[test]
-    fn a_token_placed_in_the_path_is_the_path() {
-        let url = "https://api.telegram.org/?timeout=30";
-        let ready = asked(&bot(), &head(url), "149.154.167.220:443", &path()).unwrap();
+    fn a_token_placed_in_the_path_is_what_it_begins_with() {
+        const TELEGRAM: &str = "149.154.167.220:443";
+        let url = "https://api.telegram.org/sendMessage?timeout=30";
+        let ready = asked(&bot(), &head(url), TELEGRAM).unwrap();
         assert_eq!(ready.target, "/bots3cret/sendMessage?timeout=30");
         assert!(!ready.headers.contains_key("authorization"));
 
-        // The path that is sent is the one that is asked about, and a URL
-        // that names another says two things.
-        let url = "https://api.telegram.org/bot/getMe";
-        let refused = asked(&bot(), &head(url), "149.154.167.220:443", &path());
-        assert_eq!(refused.err(), Some(TellerRefusal::DestinationMismatch));
+        // The path that is sent is the one that is asked about.
+        let refused = |binding: &Binding, url: &str| asked(binding, &head(url), TELEGRAM).err();
+        for url in [
+            "https://api.telegram.org/../file",
+            "https://api.telegram.org//sendMessage",
+            "https://api.telegram.org/a%2fb",
+        ] {
+            let refused = refused(&bot(), url);
+            assert_eq!(refused, Some(TellerRefusal::DestinationMismatch), "{url}");
+        }
         let mut narrow = bot();
         narrow.destination.paths = vec![dest::PathPrefix::parse("/file").unwrap()];
-        let url = "https://api.telegram.org/";
-        let refused = asked(&narrow, &head(url), "149.154.167.220:443", &path());
-        assert_eq!(refused.err(), Some(TellerRefusal::DestinationMismatch));
-        for text in ["/bot{}/../x", "/bot{}//x", "bot{}", "/bot{}/x?a", "/{}%2f"] {
-            let odd = Placement::Path {
-                template: Template::parse(text).unwrap(),
-            };
-            let refused = asked(&bot(), &head(url), "149.154.167.220:443", &odd);
-            assert_eq!(
-                refused.err(),
-                Some(TellerRefusal::DestinationMismatch),
-                "{text}"
-            );
+        for url in [
+            "https://api.telegram.org/sendMessage",
+            "https://api.telegram.org/file/x",
+        ] {
+            let refused = refused(&narrow, url);
+            assert_eq!(refused, Some(TellerRefusal::DestinationMismatch), "{url}");
         }
     }
 
     #[test]
     fn a_query_holds_the_credential_escaped() {
-        let placement = Placement::Query {
-            name: "key".to_owned(),
-            template: Template::parse("a&{}").unwrap(),
-        };
+        let key = placed("?key=a:{}");
         for (query, sent) in [("", "?key="), ("?a=1", "?a=1&key=")] {
             let head = head(&format!("https://api.openai.com/v1/x{query}"));
-            let ready = asked(&binding(), &head, PUBLIC, &placement).unwrap();
-            assert_eq!(ready.target, format!("/v1/x{sent}a%26s3cret").as_str());
+            let ready = asked(&key, &head, PUBLIC).unwrap();
+            assert_eq!(ready.target, format!("/v1/x{sent}a%3As3cret").as_str());
+        }
+        // Whoever reads a query with two of a name may take either.
+        for own in ["key=x", "a=1&KEY=x", "%6bey=x", "key[]=x"] {
+            let head = head(&format!("https://api.openai.com/v1/x?{own}"));
+            let refused = asked(&key, &head, PUBLIC).err();
+            assert_eq!(refused, Some(TellerRefusal::HeaderRefused), "{own}");
+            // To a credential that goes elsewhere it is a member like any.
+            assert!(asked(&binding(), &head, PUBLIC).is_ok(), "{own}");
         }
     }
 
@@ -414,7 +416,7 @@ mod tests {
             "",
         ] {
             assert_eq!(
-                refused(&head(url), PUBLIC, &header()),
+                refused(&head(url), PUBLIC),
                 Some(TellerRefusal::DestinationMismatch),
                 "{url}"
             );
@@ -424,7 +426,7 @@ mod tests {
             ..head(OPENAI)
         };
         assert_eq!(
-            refused(&get, PUBLIC, &header()),
+            refused(&get, PUBLIC),
             Some(TellerRefusal::DestinationMismatch)
         );
     }
@@ -435,9 +437,9 @@ mod tests {
         plain.destination.scheme = Scheme::Http;
         plain.destination.port = 80;
         let url = "http://api.openai.com/v1";
-        let ready = asked(&plain, &head(url), "104.18.6.192:80", &header()).unwrap();
+        let ready = asked(&plain, &head(url), "104.18.6.192:80").unwrap();
         assert_eq!(ready.name, None);
-        let refused = asked(&plain, &head(OPENAI), PUBLIC, &header());
+        let refused = asked(&plain, &head(OPENAI), PUBLIC);
         assert_eq!(refused.err(), Some(TellerRefusal::DestinationMismatch));
     }
 
@@ -455,7 +457,7 @@ mod tests {
             "104.18.6.192:8443",
         ] {
             assert_eq!(
-                refused(&head(OPENAI), address, &header()),
+                refused(&head(OPENAI), address),
                 Some(TellerRefusal::AddressRefused),
                 "{address}"
             );
@@ -463,9 +465,9 @@ mod tests {
         let mut lan = binding();
         lan.destination.hosts = vec![HostPattern::parse("models.lan").unwrap()];
         let url = head("https://models.lan/v1");
-        assert!(asked(&lan, &url, "10.0.0.8:443", &header()).is_ok());
+        assert!(asked(&lan, &url, "10.0.0.8:443").is_ok());
         for address in ["127.0.0.1:443", "169.254.169.254:443"] {
-            let refused = asked(&lan, &url, address, &header());
+            let refused = asked(&lan, &url, address);
             assert_eq!(refused.err(), Some(TellerRefusal::AddressRefused));
         }
     }
@@ -490,26 +492,19 @@ mod tests {
             let mut head = head(OPENAI);
             head.headers.push((name.to_owned(), value.to_owned()));
             assert_eq!(
-                refused(&head, PUBLIC, &header()),
+                refused(&head, PUBLIC),
                 Some(TellerRefusal::HeaderRefused),
                 "{name}"
             );
         }
-        // Not under the credential's own name either, nor may that name be
-        // one that frames the request.
-        for (theirs, ours) in [("x-pass", "X-Pass"), ("x", "content-length"), ("x", "a b")] {
-            let mut head = head(OPENAI);
-            head.headers.push((theirs.to_owned(), "x".to_owned()));
-            let placement = Placement::Header {
-                name: ours.to_owned(),
-                template: Template::parse("{}").unwrap(),
-            };
-            assert_eq!(
-                refused(&head, PUBLIC, &placement),
-                Some(TellerRefusal::HeaderRefused),
-                "{ours}"
-            );
-        }
+        // Not under the credential's own name either.
+        let mut head = head(OPENAI);
+        head.headers.push(("X-Pass".to_owned(), "x".to_owned()));
+        assert!(asked(&binding(), &head, PUBLIC).is_ok());
+        assert_eq!(
+            asked(&placed("x-pass: {}"), &head, PUBLIC).err(),
+            Some(TellerRefusal::HeaderRefused)
+        );
     }
 
     /// Each of these breaks every rule after its own as well.
@@ -522,7 +517,7 @@ mod tests {
             if !url.is_empty() {
                 head.url = url.to_owned();
             }
-            asked(&key, &head, address, &header()).err()
+            asked(&key, &head, address).err()
         };
         assert_eq!(
             why("", "127.0.0.1:443"),
@@ -585,9 +580,6 @@ mod tests {
         plain
             .headers
             .push(("sec-websocket-key".to_owned(), "a".to_owned()));
-        assert_eq!(
-            refused(&plain, PUBLIC, &header()),
-            Some(TellerRefusal::HeaderRefused)
-        );
+        assert_eq!(refused(&plain, PUBLIC), Some(TellerRefusal::HeaderRefused));
     }
 }

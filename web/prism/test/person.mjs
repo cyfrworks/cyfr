@@ -51,6 +51,8 @@ export function fill(kind, name, secret, hosts) {
   named.value = name;
   typed.value = secret;
   if (to) to.value = hosts;
+  // The form fills in where in a request it goes, as the hosts are typed.
+  to?.dispatchEvent(new Event("input"));
   document.querySelector("dialog.form form").requestSubmit();
 }
 

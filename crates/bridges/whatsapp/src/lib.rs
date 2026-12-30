@@ -19,8 +19,8 @@ use prima::chat::{
 };
 use prima::dest::Method;
 use prima::json;
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, Template};
 
 /// Where Meta's Graph API is.
 pub const API: &str = "https://graph.facebook.com/";
@@ -66,6 +66,7 @@ impl ChatBridge for WhatsApp {
         vec![Need {
             with: Credential::Bot,
             to: self.base.takes(Method::Post, Some(VERSION)),
+            placement: Placement::declared("authorization: Bearer {}"),
         }]
     }
 
@@ -98,7 +99,6 @@ impl ChatBridge for WhatsApp {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let (number, whom) = wire::parties(&out.chat).ok_or(BridgeError::Refused)?;
-            let template = Template::parse("Bearer {}").map_err(|_| BridgeError::Malformed)?;
             let url = self.base.at(&format!("{VERSION}/{number}/messages"));
             let mut messages = Vec::new();
             let most = if out.buttons.is_empty() {
@@ -118,10 +118,6 @@ impl ChatBridge for WhatsApp {
                     headers: vec![("content-type".to_owned(), "application/json".to_owned())],
                     body: json::write(&message).into_bytes(),
                     credential: Credential::Bot,
-                    placement: Placement::Header {
-                        name: "authorization".to_owned(),
-                        template: template.clone(),
-                    },
                 };
                 let sent = cx.send(request).await;
                 match sent.and_then(|sent| wire::sent(&sent)) {
