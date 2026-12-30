@@ -141,7 +141,7 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
     }
     // The next page is after the last of this one.
     let next = answer(home.vault_list(&me, json!({ "after": KEY })).await);
-    let rest = json!({ "entries": [with(work, "hosts", hosts())], "more": false });
+    let rest = json!({ "entries": [goes(work)], "more": false });
     assert_eq!(next, json!({ "entries": rest }));
     // The facade has both, and says which may be attached now.
     let (all, one) = home.known(&me, BOT).await;
