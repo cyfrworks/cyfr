@@ -6,6 +6,7 @@
 
 import { type View, button, el } from "./dom.ts";
 import { type Ground, Page } from "./parts.ts";
+import type { Me } from "./people.ts";
 import type { Section } from "./places.ts";
 import { servers } from "./servers.ts";
 import { appearance } from "./settings/appearance.ts";
@@ -40,7 +41,7 @@ const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
 ];
 
 /** What each section shows, and what ends with it. Who its person is by now is `known` once the home has said so again: what they may do can change while Prism is open. */
-const SHOWS: Record<Section, (ground: Ground, page: Page, known: Promise<void>) => void | (() => void)> = {
+const SHOWS: Record<Section, (ground: Ground, page: Page, known: Promise<Me>) => void | (() => void)> = {
   appearance,
   credentials,
   shares,
@@ -69,9 +70,9 @@ export function settings(ground: Ground, section: Section): View {
         ...areas.map((name) => {
           const goes = button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined });
           if (name !== "people") return goes;
-          const shows = () => void (goes.hidden = !ground.people.me?.administrator);
-          shows();
-          known.then(shows, () => {});
+          const shows = (is = false) => void (goes.hidden = !is);
+          shows(ground.people.me?.administrator);
+          known.then((me) => shows(me.administrator), () => shows());
           return goes;
         }),
       ),

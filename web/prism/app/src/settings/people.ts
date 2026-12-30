@@ -13,31 +13,31 @@ import { el } from "../dom.ts";
 import { words } from "../catalog.ts";
 import type { Member, Rule } from "../gen/door.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
+import type { Me } from "../people.ts";
+import { type Drawn, viewed } from "./viewer.ts";
 import { called } from "../../../shared/src/names.ts";
 
-/** What those of one list are called, each told from everyone else there: a name in it may change as more of the list is read. */
+/** What those of one list are called, by their accounts, each told from everyone else there: a name in it may change as more of the list is read. Where a name is not enough the end of the account says who it is, which the card for a change to them says whole. */
 class Called {
   readonly #names = new Map<string, string | undefined>();
   readonly #shown = new Map<string, HTMLElement>();
-  readonly #mine: string | undefined;
+  #mine: string | undefined;
 
-  constructor(mine?: string) {
-    this.#mine = mine;
-  }
-
-  add(some: readonly (readonly [id: string, name?: string | undefined])[]): this {
-    for (const [id, name] of some) this.#names.set(id, name);
-    for (const [id, on] of this.#shown) on.textContent = this.name(id);
+  /** Reads `some` in, and whose account this page's person has, where it is among them. */
+  add(some: readonly { account: string; name?: string | undefined }[], mine?: string): this {
+    for (const { account, name } of some) this.#names.set(account, name);
+    this.#mine ??= mine;
+    for (const [account, on] of this.#shown) on.textContent = this.name(account);
     return this;
   }
 
-  name(id: string): string {
-    return id === this.#mine ? "You" : called(id, this.#names, this.#mine);
+  name(account: string): string {
+    return account === this.#mine ? "You" : called(account, this.#names, this.#mine);
   }
 
-  shows(id: string): HTMLElement {
-    const on = el("span", {}, this.name(id));
-    this.#shown.set(id, on);
+  shows(account: string): HTMLElement {
+    const on = el("span", {}, this.name(account));
+    this.#shown.set(account, on);
     return on;
   }
 }
@@ -49,36 +49,34 @@ function stands({ admitted, state }: Member): HTMLElement[] {
   return [pill("Removed", "warn"), ...(left ? [pill(left)] : [])];
 }
 
-/** What comes of removing somebody, and of letting them back in: said before it is done. */
+/** What would come of removing somebody, and of letting them back in, by what the home has of them. */
 const REMOVES_YOU = "You are signed out everywhere. What you share and schedule stops. You leave every shared thread, and your one-to-one threads close. What you kept stays sealed until an administrator lets you back in.";
-const COMES_BACK = "They find what they kept. What others shared with them by name works again. Shared threads, shares and administration do not come back by themselves.";
-const BEGINS_ANEW = "What they kept was erased, and they begin anew. What others shared with them by name works again.";
+const REMOVES_NOTHING = "They cannot sign in any more. Nothing of theirs is kept here.";
+const COMES_BACK = "They find what they kept, and what others still share with them works again. What they shared does not, and what they scheduled stays paused until they turn it on. Shared threads and administration do not come back by themselves.";
+const BEGINS_ANEW = "What they kept was erased, and they begin anew. What others still share with them works again.";
 const KEEPS_OUT = "They cannot come in, by an invitation either.";
+/** What came of either, by how the home says they stand after it, where it says so. */
+const REMOVED = { live: "", archived: " What they kept stays sealed until you let them back in.", purging: " What they kept is being erased.", erased: " Nothing of theirs is kept here." };
+const LET_IN = { live: " They find what they kept.", archived: "", purging: "", erased: " What they kept was erased, and they begin anew." };
 
-export function people(ground: Ground, page: Page, known: Promise<void>): void {
-  const { people: who } = ground;
-  /** Whether its person administers this CYFR still, as the home last said. Whoever does no more is shown how they stand, and nothing of what this page read. */
-  const isTheirs = () => {
-    if (who.me?.administrator) return true;
+export function people(ground: Ground, page: Page, known: Promise<Me>): void {
+  const view = viewed(ground, page, known, (me) => {
+    if (me.administrator) return everyone(ground, page, me, () => view.again());
+    // Whoever administers this CYFR no more is shown how they stand.
     if (page.element.isConnected !== false) ground.go({ page: "settings", section: "home" });
-    return false;
-  };
-  void page.does(() => known).then(() => isTheirs() && everyone(ground, page, isTheirs));
+    return undefined;
+  });
+  page.add(view.element);
 }
 
-function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => boolean): void {
-  /** Whatever was changed, by whichever row: all of the page is read again, who reads it first, and what everyone is called. */
-  const again = async () => {
-    says.clear();
-    await page.does(() => who.know());
-    if (isTheirs()) await Promise.all([list.again(), others.again(), invitations.again(), who.refresh(true)]);
-  };
+/** All of it, for `me`, who administers this CYFR. Whatever was changed, by whichever row, `again` reads all of it once more, who reads it first. */
+function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: () => Promise<void>): Drawn {
   /** The row that says something. */
   let last: HTMLElement | undefined;
-  /** What each row says something by, of the account it is for. */
-  const says = new Map<string, (sentence: string) => void>();
+  /** What each row says something by, of the account it is for, and how whoever it is stands. */
+  const says = new Map<string, { say(sentence: string): void; state?: Member["state"] }>();
   /** A row, with room to say what would come of what is asked in it, and what came of that. It stays until another row says something: what stands beneath is not to move as its person turns there. */
-  const asked = (account: string, make: (asks: (sentence: string | undefined) => () => void) => HTMLElement): HTMLElement => {
+  const asked = (account: string, state: Member["state"] | undefined, make: (asks: (sentence: string | undefined) => () => void) => HTMLElement): HTMLElement => {
     const said = el("p", { class: "quiet row-says", role: "status" });
     said.hidden = true;
     const say = (sentence: string) => {
@@ -87,38 +85,50 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
       said.textContent = sentence;
       said.hidden = false;
     };
-    says.set(account, say);
+    says.set(account, { say, ...(state ? { state } : {}) });
     const made = make((sentence = "") => () => say(sentence));
     made.append(said);
     return made;
   };
-  /** Reads the page again, and says what came of it in the row it was done in: said above the list, it would push another row's button under the pointer. */
-  const done = (account: string, came: () => string) => async () => {
-    const sentence = came();
+  /** Reads the page again, and says what came of it in the row it was done in: said above the list, it would push another row's button under the pointer. Where that row is there no more it is said there all the same. */
+  const done = (account: string, came: string, by: Record<Member["state"], string>) => async () => {
+    const sentence = `${here.name(account)} ${came}`;
     await again();
-    says.get(account)?.(sentence);
+    const row = says.get(account);
+    if (row) row.say(sentence + (row.state ? by[row.state] : ""));
+    else page.feedback(sentence);
   };
   /** Those whose rows are on the page. */
   let here = new Called();
+  /** How many pieces of the list there are on the page: as many are read again, so that whoever was changed stands where they stood. */
+  let pieces = 0;
   const list = page.list(
     async (after) => {
-      const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
-      if (!("people" in answer)) return { items: [] };
-      const { people, more } = answer.people;
-      const names = (after === undefined ? new Called(who.me?.person) : here).add(people.map(({ person, name }) => [person, name]));
-      return { items: people.map((member): [Member, Called] => [member, names]), next: more ? people.at(-1)?.account : undefined };
+      const names = after === undefined ? new Called() : here;
+      const items: [Member, Called][] = [];
+      let next = after;
+      for (let left = after === undefined ? Math.max(pieces, 1) : 1; left > 0; left--) {
+        const answer = await kernel.call("door.list", { show: "people", ...(next ? { after: next } : {}) });
+        if (!("people" in answer)) return { items: [] };
+        const { people, more } = answer.people;
+        names.add(people, people.find(({ person }) => person === me.person)?.account);
+        items.push(...people.map((member): [Member, Called] => [member, names]));
+        next = more ? people.at(-1)?.account : undefined;
+        if (next === undefined) break;
+      }
+      pieces = after === undefined ? Math.max(pieces, 1) : pieces + 1;
+      return { items, next };
     },
     ([member, names]) => {
       here = names;
-      const { person, account, admitted, administrator, state, bytes: kept, erasable_at } = member;
-      const isErasable = erasable_at !== undefined && erasable_at <= Date.now();
-      return asked(account, (asks) => row(
-        names.shows(person),
-        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined || isErasable ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
+      const { person, account, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
+      return asked(account, state, (asks) => row(
+        names.shows(account),
+        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
         admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
-        admitted && page.act("door.deny", { account }, done(account, () => `${names.name(person)} was removed. What they kept stays sealed until you let them back in.`), undefined, asks(person === who.me?.person ? REMOVES_YOU : words("door.deny").sentence)),
-        !admitted && state !== "purging" && page.act("door.allow", { account }, done(account, () => `${names.name(person)} can sign in again.`), "Let back in", asks(state === "erased" ? BEGINS_ANEW : COMES_BACK)),
-        isErasable && page.act("athanor.erase", { account }, again, undefined, asks(words("athanor.erase").sentence)),
+        admitted && page.act("door.deny", { account }, done(account, "was removed.", REMOVED), undefined, asks(person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : words("door.deny").sentence)),
+        !admitted && state !== "purging" && page.act("door.allow", { account }, done(account, "can sign in again.", LET_IN), "Let back in", asks(state === "erased" ? BEGINS_ANEW : COMES_BACK)),
+        erasable && page.act("athanor.erase", { account }, again, undefined, asks(words("athanor.erase").sentence)),
       ));
     },
     "No people here yet.",
@@ -141,13 +151,13 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
         from = more ? rules.at(-1)?.account : undefined;
         if (items.length === 0 && from !== undefined) continue;
         shows(after !== undefined || items.length > 0);
-        const names = (after === undefined ? new Called() : strangers).add(items.map(({ account }) => [account]));
+        const names = (after === undefined ? new Called() : strangers).add(items);
         return { items: items.map((rule): [Rule, Called] => [rule, names]), next: from };
       }
     },
     ([{ account, rule }, names]) => {
       strangers = names;
-      return asked(account, (asks) => row(
+      return asked(account, undefined, (asks) => row(
         names.shows(account),
         pill(rule === "allow" ? "May come in" : "Kept out", rule === "allow" ? undefined : "warn"),
         rule === "allow" ? page.act("door.deny", { account }, again, "Keep out", asks(KEEPS_OUT)) : page.act("door.allow", { account }, again, "Let in", asks(words("door.allow").sentence)),
@@ -166,9 +176,15 @@ function everyone({ kernel, people: who }: Ground, page: Page, isTheirs: () => b
     ({ invitation, label, expires_at }) => row(label, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
     "No invitations are waiting to be used.",
   );
-  page.add(
-    part("Everyone", list.element),
-    part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
-    outside,
-  );
+  return {
+    parts: [
+      part("Everyone", list.element),
+      part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
+      outside,
+    ],
+    again() {
+      says.clear();
+      return Promise.all([list.again(), others.again(), invitations.again(), who.refresh(true)]);
+    },
+  };
 }

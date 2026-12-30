@@ -312,6 +312,7 @@
                       "administrator": true,
                       "admitted": true,
                       "bytes": 9007199254740991,
+                      "erasable": true,
                       "erasable_at": 9007199254740991,
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "person": "usr_01a09fee-045b-770b-b745-a62792bb8798",

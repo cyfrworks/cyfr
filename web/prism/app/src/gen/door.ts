@@ -47,6 +47,7 @@ export interface Member {
   administrator: boolean;
   admitted: boolean;
   bytes: number;
+  erasable: boolean;
   erasable_at?: number;
   name?: string;
   person: PersonId;

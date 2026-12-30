@@ -37,7 +37,7 @@ fn page<T>(mut listed: Vec<T>) -> (Vec<T>, bool) {
 /// in, whether they administer it, how their athanor stands and how much it keeps. Nothing
 /// says what that is. Each has the name the home last read of them, whoever
 /// was removed too: an administrator is to know whom they let back in.
-fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
+fn people(rows: &Rows<'_, '_>, after: &str, now: u64) -> Result<DoorListAnswer, Refusal> {
     let (known, more) = page(rows.people_after(after)?);
     let mut people = Vec::new();
     for person in known {
@@ -53,12 +53,14 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
                 (state, rows.stored(athanor.id)?)
             }
         };
+        let from = athanor.as_ref().and_then(erasable_at);
         people.push(Member {
             account: person.account,
             administrator: person.administrator,
             admitted: person.admitted,
             bytes,
-            erasable_at: athanor.as_ref().and_then(erasable_at),
+            erasable: from.is_some_and(|from| from <= now),
+            erasable_at: from.filter(|from| now < *from),
             name: rows.name(person.id)?.map(Name::into_text),
             person: person.id,
             state,
@@ -108,7 +110,7 @@ impl DoorHandlers for Sanctum {
             let (rows, now) = (core.rows(tx), tx.now().0);
             let after = call.args().after.as_deref().unwrap_or_default();
             match call.args().show {
-                DoorListArgsShow::People => people(&rows, after),
+                DoorListArgsShow::People => people(&rows, after, now),
                 DoorListArgsShow::Rules => {
                     let (listed, more) = page(rows.door_rules_after(after)?);
                     let rule = |row: crate::rows::DoorRow| -> Result<Rule, Refusal> {

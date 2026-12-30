@@ -442,6 +442,7 @@ pub mod door {
         pub administrator: bool,
         pub admitted: bool,
         pub bytes: u64,
+        pub erasable: bool,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
