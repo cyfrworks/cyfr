@@ -148,6 +148,11 @@ const SIGNATURE_UNKNOWN: Refusal = Refusal::new(
     Reason::new("signature_unknown"),
     "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it is not known. Publish it again to make sure.",
 );
+const RELEASE_UNKNOWN: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("release_unknown"),
+    "The registry was handed this version and gave no clear answer, so whether it is public is not known. Look whether the registry has it before you publish it again.",
+);
 const UNASKED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("signature_unasked"),
@@ -185,6 +190,7 @@ pub(super) const MET: &[Refusal] = &[
     SIGNATURE_NOT_PUBLISHED,
     GONE,
     SIGNATURE_UNKNOWN,
+    RELEASE_UNKNOWN,
     UNASKED,
     NEVER_LOCAL,
     NO_ADDRESS,
@@ -652,6 +658,18 @@ impl<O: Operation<Args: Sync>> Repository<O> {
         taken(self.puts(named, manifest).await?, 201).map(drop)
     }
 
+    /// Puts a release's manifest under its version, which makes it public.
+    /// Only that the registry took it, or a plain no, is an answer: of anything
+    /// else, an answer that the registry could not give among it, nobody knows
+    /// whether the release is there.
+    async fn releases(&self, version: &str, image: Vec<u8>) -> Result<(), Refusal> {
+        let answer = self.puts(&tag(version), image).await?;
+        match answer.status {
+            201 | 400..=499 => taken(answer, 201).map(drop),
+            _ => Err(RELEASE_UNKNOWN),
+        }
+    }
+
     /// The same, and what the registry answered.
     async fn puts(&self, named: &str, manifest: Vec<u8>) -> Result<Answer, Refusal> {
         let puts = Request {
@@ -911,7 +929,8 @@ pub struct Published {
     pub entry: EntryRef,
     pub registry: String,
     pub digest: Digest,
-    /// Whether its signature is public beside it.
+    /// Whether this call put its signature beside it. One that is there from
+    /// a call before is not said.
     pub signed: bool,
 }
 
@@ -1098,7 +1117,7 @@ pub(crate) async fn publish(
             for (digest, part) in parts {
                 there.push(digest, part).await?;
             }
-            there.put(&tag(&version), image.clone()).await?;
+            there.releases(&version, image.clone()).await?;
         }
     }
     let signed = signature.is_some();

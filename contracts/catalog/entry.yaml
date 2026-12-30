@@ -312,6 +312,7 @@ operations:
       - release_changed
       - release_not_taken
       - release_not_there
+      - release_unknown
       - signature_missing
       - signature_not_published
       - signature_refused
@@ -346,7 +347,9 @@ operations:
           entry: { $ref: "#/$defs/Entry" }
           registry: { $ref: "#/$defs/Address" }
           digest: { $ref: "#/$defs/Digest" }
-          # Whether its signature is public beside it.
+          # Whether this call put a signature beside it, the first time as when
+          # it is asked again. Of one that is there from a call before it says
+          # nothing.
           signed: { type: boolean }
       # For a turn: nothing was done, and its person is asked, each time. It
       # asks for the same once more after they said yes.

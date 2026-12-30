@@ -44,6 +44,7 @@ export const REFUSED: Record<Reason, string> = {
   release_changed: "This is not what you were shown any more. Press Publish this again and read it anew.",
   release_not_taken: "The registry took this version down, so it is not public there and takes nothing more. Ask whoever runs the registry.",
   release_not_there: "The registry took this version and says now that it has none such, so its signature was not added. Look at the registry before you publish it again.",
+  release_unknown: "The registry was handed this version and gave no clear answer, so whether it is public is not known. Look whether the registry has it before you publish it again.",
   signature_missing: `This is not signed, and its namespace is held to a key. Ask its publisher for a signed one, or change the namespace ${THERE}.`,
   signature_not_published: "This version is public, but its signature is not beside it yet. Publish it again to finish.",
   signature_unasked: `This namespace is held to no key here, so nobody could check a signature of it. Publish it without one, or hold the namespace to its key ${THERE} first.`,

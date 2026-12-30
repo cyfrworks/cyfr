@@ -2021,3 +2021,37 @@ async fn a_publication_asked_again_under_its_key_says_what_the_first_came_to() {
         assert_eq!(other.unwrap_err(), "confirmation_used");
     }
 }
+
+/// The release's manifest under its version is what makes it public. Once it
+/// was handed over, only that the registry took it or a plain no is an answer:
+/// anything else is not known, and never that nothing was done.
+#[tokio::test]
+async fn a_release_that_was_handed_over_and_not_plainly_answered_is_not_known() {
+    let named = "r:alice.weather:1.0.0";
+    let unknown = (Class::Uncertain, "release_unknown");
+    for (status, came) in [
+        (200, unknown),
+        (202, unknown),
+        (301, unknown),
+        (500, unknown),
+        (502, unknown),
+        (503, unknown),
+        (504, unknown),
+        (400, (Class::Corrupt, "registry_answer_unknown")),
+        (403, (Class::Forbidden, "publishing_refused")),
+        (404, (Class::NotFound, "registry_has_none")),
+        (410, (Class::Conflict, "release_not_taken")),
+        (429, (Class::Unavailable, "registry_unavailable")),
+    ] {
+        let custody = FakeCustody::default();
+        let home = author(&custody).await;
+        settle(&home, Vec::new()).await;
+        let script = custody.clone().answers(Ok(head(404, &[])));
+        let script = (0..4).fold(script, |script, _| takes_one(script));
+        let _script = script.answers(Ok(head(status, &[])));
+        let why = publish(&home, named, true, None).await;
+        let why = why.map(drop).unwrap_err();
+        assert_eq!((why.class, why.reason.as_str()), came, "{status}");
+        assert_eq!(puts(&custody), (4, 1, 0), "{status}");
+    }
+}

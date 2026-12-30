@@ -86,14 +86,16 @@ const BECAME: Record<string, string> = {
 
 /**
  * What became of a publication that was signed for, where more is so than that it was done or was not: where the version is public, and whether its
- * signature is beside it, is not, or is not known; that the registry took it down or has it no more; and, of a call made again whose first is still
+ * signature was put beside it by this call, was not, or is not known; that the registry took it down or has it no more; and, of a call made again whose first is still
  * at work or was answered nowhere it could be read, that it is not known and where to look. Nothing for an ending that left nothing public.
  */
 function published({ args }: Asked, outcome: Outcome): [title: string, what: string] | undefined {
   const where = (of: Record<string, unknown>) => `${of.entry} at ${of.registry}, as ${of.digest}`;
   if (!("refusal" in outcome)) {
     const made = isObject(outcome.ok) && isObject(outcome.ok.published) ? outcome.ok.published : undefined;
-    return made && [made.signed === true ? "Published, signed" : "Published, unsigned", `${where(made)}. ${made.signed === true ? "Its signature is public beside it." : "It has no signature."}`];
+    // What this call did: of a signature that stands beside the version from a call before, it says nothing.
+    if (!made) return undefined;
+    return made.signed === true ? ["Published, signed", `${where(made)}. Its signature is public beside it.`] : ["The version is public", `You sent no signature this time. It is ${where(made)}.`];
   }
   const { reason, message } = outcome.refusal;
   const said = `${message} It is ${where(args)}.`;
@@ -109,6 +111,8 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   const unknown: Record<string, string> = {
     call_in_progress: `Your CYFR is still publishing it. ${look}`,
     answer_lost: look,
+    release_unknown: `The registry was handed it and gave no clear answer. ${look}`,
+    send_uncertain: `No answer came from the registry. ${look}`,
     [DONE_ELSEWHERE]: `Another window sent it, and what became of it is said there. ${look}`,
   };
   return reason in unknown ? ["Whether this was published is not known", unknown[reason] as string] : undefined;

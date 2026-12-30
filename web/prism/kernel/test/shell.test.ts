@@ -532,7 +532,7 @@ test("back from the account's pages, only the tab that asked settles the card an
   for (const kernel of [origin, stranger, plain]) kernel.end();
 });
 
-test("whoever comes back from signing for a publication hears how it ended: where it is public, whether its signature is beside it, is not or is not known, and that a version was taken down", async () => {
+test("whoever comes back from signing for a publication hears how it ended: where it is public, whether this call put its signature beside it, did not or is not known, and that a version was taken down", async () => {
   const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}`, signature: "{}" };
   const { signature: _, ...made } = args;
   const where = `${args.entry} at ${args.registry}, as ${args.digest}`;
@@ -543,7 +543,8 @@ test("whoever comes back from signing for a publication hears how it ended: wher
   const DOWN = "The registry took this version down. It is not public there, and takes nothing more.";
   const cases: [outcome: Json, title: string, says: string][] = [
     [{ ok: { published: { ...made, signed: true } } }, "Published, signed", `${where}. Its signature is public beside it.`],
-    [{ ok: { published: { ...made, signed: false } } }, "Published, unsigned", `${where}. It has no signature.`],
+    // What this call did: a signature that stands beside the version from a call before is not said to be missing.
+    [{ ok: { published: { ...made, signed: false } } }, "The version is public", `You sent no signature this time. It is ${where}.`],
     [no("signature_not_published", NOT_YET, "unavailable"), "Published, without its signature", `${NOT_YET} It is ${where}.`],
     [no("signatures_full", "This one was not added."), "Published, without this signature", `This one was not added. It is ${where}.`],
     [no("signature_unknown", UNKNOWN, "uncertain"), "Published, signature not known", `${UNKNOWN} It is ${where}.`],
@@ -553,7 +554,11 @@ test("whoever comes back from signing for a publication hears how it ended: wher
     [no("call_in_progress", "This is still being done. Ask again in a moment.", "unavailable"), "Whether this was published is not known", `Your CYFR is still publishing it. ${look}`],
     [no("answer_lost", "What was asked may or may not have happened.", "uncertain"), "Whether this was published is not known", look],
     [no("confirmation_used", "This confirmation was already used."), "Whether this was published is not known", `Another window sent it, and what became of it is said there. ${look}`],
-    // Nothing is public of what the registry refused.
+    // Once the release was handed over, anything but that it was taken or a plain no is not known.
+    [no("release_unknown", "No clear answer.", "uncertain"), "Whether this was published is not known", `The registry was handed it and gave no clear answer. ${look}`],
+    [no("send_uncertain", "The request may or may not have been sent.", "uncertain"), "Whether this was published is not known", `No answer came from the registry. ${look}`],
+    // Nothing is public of what the registry refused, or could not answer before the release was handed over.
+    [no("registry_unavailable", "The registry gave no answer just now. Try again later.", "unavailable"), "That was not done", "The registry gave no answer just now. Try again later."],
     [no("publishing_refused", "The registry did not take this.", "forbidden"), "That was not done", "The registry did not take this."],
   ];
   for (const [outcome, title, says] of cases) {

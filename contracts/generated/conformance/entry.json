@@ -1626,6 +1626,7 @@
         "release_changed",
         "release_not_taken",
         "release_not_there",
+        "release_unknown",
         "signature_missing",
         "signature_not_published",
         "signature_refused",

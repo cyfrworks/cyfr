@@ -6103,7 +6103,7 @@ test("a version of one's own is published by a second press at its button, to th
   assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
   await press();
   assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest }]);
-  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}, unsigned.`));
+  assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}. You sent no signature this time.`));
 
   // Held to a key here: the first press says how its digest is signed, and takes the signature for the next.
   toSign = true;

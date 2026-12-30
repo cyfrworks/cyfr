@@ -265,7 +265,7 @@ export function entry(ground: Ground, named: string): View {
         if (!("published" in done)) return page.say("That could not be read. Look whether the registry has it before you publish it again.");
         waits = undefined;
         signing.replaceChildren();
-        page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}, ${done.published.signed ? "with its signature beside it" : "unsigned"}.`);
+        page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${done.published.signed ? ", with its signature beside it." : ". You sent no signature this time."}`);
       } catch (error) {
         // It is signed for on the kernel's card, which says what comes of it once that is done.
         page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));
