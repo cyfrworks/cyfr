@@ -653,6 +653,20 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
 .said > li.card { background: var(--surface-raised); border-inline-start: 2px solid var(--accent); }
+/* A card of the thread, where it was put and on the canvas alike. */
+.thread-card { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.thread-card :is(h3, p) { margin: 0; }
+.tc-head { display: grid; gap: var(--space-1); justify-items: start; }
+.tc-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 12px; }
+.tc-text { justify-self: stretch; }
+.tc-form { display: grid; gap: var(--space-2); }
+.tc-choices { display: grid; gap: var(--space-1); }
+.tc-choice { display: flex; align-items: baseline; gap: var(--space-2); }
+.tc-form textarea { width: 100%; }
+.thread-card > .acts { justify-content: end; font-size: 13px; }
+.talk > .tc-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
+.tc-goes { font-size: 13px; overflow-wrap: anywhere; }
+.tc-goes:empty { display: none; }
 .said > li[data-by]::before, .by {
   display: block;
   margin-bottom: var(--space-1);
@@ -857,7 +871,7 @@ summary::-webkit-details-marker { display: none; }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
 /* A page's head stands over what is brought into view. */
-.file-preview { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
+.file-preview, .editor { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
 .file-preview img { display: block; border: 1px solid var(--border-default); }
 .file-preview pre { max-height: 24rem; }
 .back-link { justify-self: start; font-size: 13px; color: var(--ink-secondary); }

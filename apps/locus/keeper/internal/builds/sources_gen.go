@@ -193,7 +193,9 @@ var wit = []Source{
 		"    /// event's number on the stream, and not whether masking held part of\n" +
 		"    /// it back. An event is never sent twice: a lost answer is\n" +
 		"    /// `uncertain`, and the event is then on the stream once or not at\n" +
-		"    /// all.\n" +
+		"    /// all. A run and all it starts may say 4,096 events, and one past\n" +
+		"    /// them is refused. They may say 16 MiB in all, and one past that\n" +
+		"    /// ends every run of them.\n" +
 		"    emit: async func(event: json) -> result<_, error>;\n" +
 		"}\n" +
 		"\n" +

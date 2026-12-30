@@ -98,6 +98,40 @@ async fn what_a_tree_may_say_is_spent_by_every_run_of_it() {
     assert!(!home.events(root).await.is_empty() && !home.events(id).await.is_empty());
 }
 
+/// A guest may pass over a refusal, so its tree ends once it has said all it
+/// may in bytes: whatever its runner closes it with afterwards, it is not said
+/// to have completed.
+#[tokio::test]
+async fn a_tree_that_said_all_it_may_is_never_completed() {
+    let (home, mut worker) = family(vec![]).await;
+    let (root, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (id, _, mut below) = child(&mut runner, "ck_1", "r:local.child:1.0.0").await;
+    // As long as one may be, and as many of them as 16 MiB are.
+    let long = format!(r#"{{"n":"{}"}}"#, "x".repeat(65_536 - 8));
+    for _ in 0..16 {
+        for by in [&mut runner, &mut below] {
+            assert_eq!(says(by, &[long.as_str(); 8]).await, vec![None; 8]);
+        }
+    }
+    // What the home writes of a refusal is an event as well.
+    let denial = json!({ "message": "No.", "type": "domain_blocked" }).to_string();
+    let told = below.call(Callback::RecordDenial, &denial).await;
+    assert_eq!(told, Reply::Ok(Value::Bool(true)));
+
+    let closed = completed(&runner, 200);
+    let refused = runner.call(Callback::Complete, &closed).await.refused();
+    assert_eq!(refused.0, "ended");
+    let state = home.run(root).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "said_too_much"),
+        "{state:?}"
+    );
+    assert_eq!(
+        home.run(id).await.unwrap().state,
+        RunState::Ended(RunEnd::Stopped)
+    );
+}
+
 /// A runner speaks for the attempt whose keys it holds, and says so of no
 /// other: not of its child, of its parent, or of the attempt before.
 #[tokio::test]

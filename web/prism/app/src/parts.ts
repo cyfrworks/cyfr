@@ -145,7 +145,11 @@ export interface Over {
   there(filled: Filled, anew: () => Promise<boolean>): Promise<There>;
   /** It makes what is not there yet, and its home does not tell the two apart: it looks before it is sent. */
   looksFirst?: true;
+  /** What to do about a refusal, by its reason, where the page can say more of it than the home. */
+  refused?(reason: string): string | undefined;
 }
+/** A form, which its page may send as its person does. `before` is said beside what comes of that. */
+export type Form = HTMLElement & { send(before?: string): Promise<void> };
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
   /** What it does it to, as the home names that, where there may be such a form for each of several: of the fields that name it, where they do. */
@@ -276,7 +280,7 @@ export class Page implements View {
     title = words(op).title,
     sentence = words(op).sentence,
     { of = () => "", send: label = title, over, ended = () => "It is done." }: More<Name> = {},
-  ): HTMLElement {
+  ): Form {
     const { labels } = words(op);
     const made = fields.map((field) => {
       const label = field.label ?? labels[field.name] ?? field.name;
@@ -334,7 +338,7 @@ export class Page implements View {
       });
       return found;
     };
-    const run = async () => {
+    const run = async (before?: string) => {
       const mine = ++attempt;
       const isOver = () => attempt !== mine || !folded.open || !folded.isConnected;
       isLive = filling.inert = true;
@@ -367,14 +371,22 @@ export class Page implements View {
           const there = await look(filled, over);
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
+          stands();
           seen = there.revision;
+        }
+        if (before !== undefined) {
+          current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
+          current.hidden = false;
         }
         const call = args(filled, seen);
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
         sent.waiting.set((sending = key), new Set([tell]));
-        const answer = await kernel.call(op, call);
+        const answer = await kernel.call(op, call).catch((error: unknown) => {
+          const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
+          throw says === undefined ? error : new Missing(says);
+        });
         const isChanged = changed(answer) !== undefined;
         if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
         answered();
@@ -397,7 +409,7 @@ export class Page implements View {
       for (const { clear } of made) clear();
       then(done);
     };
-    const send = button(label, run, { class: "send" });
+    const send = button(label, () => run(), { class: "send" });
     const summary = el("summary", {}, title);
     const ends = () => {
       attempt++;
@@ -450,7 +462,7 @@ export class Page implements View {
       close();
     });
     tell();
-    return folded;
+    return Object.assign(folded, { send: run });
   }
 
   /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */
