@@ -221,11 +221,11 @@ func (b *Book) Adds(ctx context.Context, home string, nodes ...string) error {
 	})
 }
 
-// Drops has it stand there no more that a home of this node's keeps something at the node,
-// which has said that nothing is there.
-func (b *Book) Drops(ctx context.Context, home, node string) error {
+// Drops has it stand there no more that a home of this node's keeps something at the nodes,
+// each of which has said that nothing is there.
+func (b *Book) Drops(ctx context.Context, home string, nodes ...string) error {
 	return b.owns(ctx, home, func(said []string) ([]string, error) {
-		return slices.DeleteFunc(said, func(id string) bool { return id == node }), nil
+		return slices.DeleteFunc(said, func(id string) bool { return slices.Contains(nodes, id) }), nil
 	})
 }
 

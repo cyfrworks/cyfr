@@ -513,7 +513,7 @@ func (n *node) book() *places.Book { return n.Book.(*places.Book) }
 // parts has the last of the home go from the node, which it went from to the other.
 func (n *node) parts(home, to string, last int64) {
 	n.Helper()
-	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last), n.rows.Delete(home), n.rows.Remove(home)))
+	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last), n.rows.Move(home, store.Removed), n.rows.Remove(home)))
 }
 
 // goes has the home be the node to's by a transfer, as the two write that down, and by its
@@ -648,6 +648,49 @@ func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	a.sees()
 	asks := a.opened(home)
 	asks.is("it is back", asks.place(question{node: k.self}), placed, k)
+}
+
+// A node that was away while a home went to another and came back goes by what it heard last:
+// it takes the word of the one between, by what was signed for that one then. That ends as
+// the node that has the home reaches it, and does not begin where its operator says that the
+// one between is trusted no more.
+func TestANodeThatWasAwayGoesByWhatItHeardLast(t *testing.T) {
+	t.Parallel()
+	for what, trusted := range map[string]bool{"the one between is trusted": true, "it is trusted no more": false} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			b := begins(t, "b", 0)
+			trust(t, b, k)
+			k.ends()
+			goes(t, home, a, b)
+			old, err := b.Book.Handovers(t.Context(), home)
+			must(t, err)
+			goes(t, home, b, a)
+			k.opens()
+			if !trusted {
+				must(t, k.Untrust(t.Context(), b.self))
+			}
+			before := k.credential(home, k)
+			says := func() (reply, error) {
+				text, err := b.says(k.self, asksRevoke, home, ask{Once: "x", Epoch: 50, Opening: 4, Handovers: old})
+				must(t, err)
+				return b.sent(k, text)
+			}
+			is, err := says()
+			if now := k.credential(home, k); trusted && (err != nil || is.Is != done || now.By != b.self) || !trusted && (err == nil || now != before) {
+				t.Errorf("it is answered %+v, %v, and is %+v there", is, err, now)
+			}
+			a.settle(t.Context())
+			now := k.credential(home, k)
+			if now.By != a.self || now.Opening != a.lastOf(home) || !k.isKept(home) {
+				t.Errorf("once the node that has the home has reached it, it is %+v", now)
+			}
+			if is, err := says(); err == nil && is.Is != others || k.credential(home, k) != now {
+				t.Errorf("after that it is answered %+v, %v", is, err)
+			}
+		})
+	}
 }
 
 // A home went to another node, and is this one's again since that was lost. That one signed

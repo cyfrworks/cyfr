@@ -44,6 +44,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -71,7 +72,7 @@ type Rows interface {
 	Nodes() ([]store.Node, error)
 	Trusted(node string) (ed25519.PublicKey, error)
 	Known(home, node string) (c store.Credential, is bool, err error)
-	Untrust(node string) error
+	Emptying
 	Report(store.Node) (written bool, err error)
 	Credentials() ([]store.Credential, error)
 	Draw(home, node, by string, after int64) (epoch int64, err error)
@@ -93,6 +94,8 @@ type Book interface {
 	// beside all that is written down here. It is replica.ErrElsewhere for a home that is
 	// not this node's by its claim.
 	Adds(ctx context.Context, home string, nodes ...string) error
+	// Drops has it stand there no more, of nodes that have said that nothing is there.
+	Drops(ctx context.Context, home string, nodes ...string) error
 	// Handovers are what the nodes that had the home before signed.
 	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
@@ -899,6 +902,32 @@ func (p *Pool) seals(ctx context.Context) error {
 	return p.runs.seals(ctx)
 }
 
+// Emptying is where it is written down which nodes are trusted.
+type Emptying interface {
+	Emptied(node string) (homes []string, err error)
+	Untrust(node string) error
+}
+
+// Untrust has the node be trusted no more. Where that one said last that nothing is there it
+// stands beside no home's claim any more that the home keeps something at it: whoever has
+// the home next would ask a machine for that which may be gone. book may be nil.
+func Untrust(ctx context.Context, rows Emptying, book Book, node string) error {
+	homes, err := rows.Emptied(node)
+	if err != nil {
+		return err
+	}
+	for _, home := range homes {
+		if book == nil {
+			break
+		}
+		// Of one that is another's by now that is for the other to say.
+		if err := book.Drops(ctx, home, node); err != nil && !errors.Is(err, replica.ErrElsewhere) {
+			return fmt.Errorf("the node is trusted still, since it is not written down that the home %s keeps nothing there: %w", home, err)
+		}
+	}
+	return rows.Untrust(node)
+}
+
 // Untrust has nothing be heeded any more that the node says, none of its homes be known
 // to the Locus here, and nothing be known of it: trusted again it is as a new one.
 func (p *Pool) Untrust(ctx context.Context, node string) error {
@@ -920,7 +949,7 @@ func (p *Pool) Untrust(ctx context.Context, node string) error {
 
 func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if p.runs == nil {
-		return p.Rows.Untrust(node)
+		return Untrust(ctx, p.Rows, p.Book, node)
 	}
 	gives, err := p.runs.takes(ctx)
 	if err != nil {
@@ -932,7 +961,7 @@ func (p *Pool) untrusts(ctx context.Context, node string) error {
 		return err
 	}
 	// With the node's row each of these is live no more.
-	if err := p.Rows.Untrust(node); err != nil {
+	if err := Untrust(ctx, p.Rows, p.Book, node); err != nil {
 		return err
 	}
 	for _, home := range known {

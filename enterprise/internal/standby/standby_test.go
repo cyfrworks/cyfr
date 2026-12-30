@@ -421,7 +421,7 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			}
 			b.host.Locus = locus
 			b.starts()
-			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public(), true, nil); err != nil {
+			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public(), false, nil); err != nil {
 				t.Fatal(err)
 			}
 			has := func(when string) {
@@ -481,7 +481,7 @@ func TestANodeDoesNotStandByWithTheDisksOfAnother(t *testing.T) {
 				c := at(t, bucket)
 				trusts(t, b, c)
 				whose = "by the word of the node " + c.key.ID()
-				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public(), true, nil); err != nil {
+				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public(), false, nil); err != nil {
 					t.Fatal(err)
 				}
 			}

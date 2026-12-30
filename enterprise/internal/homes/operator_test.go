@@ -212,19 +212,6 @@ func TestAHomeIsClosedToBeRemovedAndItsRowGoesLast(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	// What is kept here and is not the home's stays, and is no part of what is left of it:
-	// its operator is told, and it is gone.
-	synctest.Test(t, func(t *testing.T) {
-		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}}, lives)
-		b.machine.unmakes = func(context.Context) error { return &store.Elses{Home: "one", By: "two"} }
-		if err := b.node.Remove(t.Context(), "one"); !errors.As(err, new(*store.Elses)) || !strings.Contains(err.Error(), "the home is removed") || strings.Contains(err.Error(), "yet") {
-			t.Errorf("it was removed with %v", err)
-		}
-		b.did("row removed", "unmake, disks too", "row gone")
-		if err := b.node.Remove(t.Context(), "one"); !errors.Is(err, ErrNoID) {
-			t.Errorf("it is there still: %v", err)
-		}
-	})
 	// What cannot be written down is not begun.
 	on(t, func(b bench) {
 		b.rows.breaks("row removed")

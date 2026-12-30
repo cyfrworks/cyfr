@@ -19,7 +19,11 @@ func credentials(t *testing.T, s *Store) []Credential {
 
 // heeds is what the store makes of a word of a home's credential here.
 func heeds(s *Store, home, by string, epoch int64, live bool) error {
-	return s.Heed(Credential{Home: home, Node: "here", By: node(by).ID, Epoch: epoch, Live: live}, public(by), true, nil)
+	_, kept, err := s.Known(home, "here") // Something is, once it was known here.
+	if err != nil {
+		return err
+	}
+	return s.Heed(Credential{Home: home, Node: "here", By: node(by).ID, Epoch: epoch, Live: live}, public(by), kept, nil)
 }
 
 func TestAnEpochIsHeededOnceAndNoEarlierOneAfterIt(t *testing.T) {

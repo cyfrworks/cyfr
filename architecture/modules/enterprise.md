@@ -471,6 +471,11 @@ A home has one handover of each node that had it, the last, and 32 at the most. 
 
 A home comes to a node, or is stood by for, only where nothing is kept there under its id by anybody else's word. So whatever is there under the id of a home that the node has a row of is the home's. If it is there by another node's word, or by nobody's that is written down, it stays, the home does not come, and the reason names that node and `node rebind`. What a transfer or a standby that came to nothing leaves is as it was before: a home that never kept anything there is as new there to whoever has it since.
 
+**What a KVM node cannot know while it is away.** A home that went from one node to another and came back is the first one's again. A KVM node that was not reached since has heard nothing of that. If the node between shows it what the first one signed back then, it takes that one's word, for a place and for a deletion, as it did while that one had the home. This ends as the node that has the home reaches it, which that one tries until it is answered.
+
+- **The KVM node comes back, and the node between is not to be relied on any more:** type `node untrust` with that one's id on the KVM node before its `cyfr-hostd` is started. Nothing is taken from that one there after that, whatever it shows.
+- **The KVM node is lost for good:** nobody can say what became of the disks on it. A program whose disk was there is placed nowhere else, and `home remove` names the node and leaves the home `removed`. Take the machine's disks for readable by whoever has it.
+
 **What a home keeps goes with the home.** `home remove` asks each KVM node in the home's list to delete it, with a signed `forget`, before anything that is here of the home is deleted. What stands beside the claim and is not in `hostd.db`, as after that was put back, is asked too. This node has the home by its claim then, whatever became of it before. The KVM node heeds it only from the node by whose word the home is known there, or that is shown to have it by now, and by an epoch above the last:
 
 1. It writes down that the home is known no more, and takes its credential away.

@@ -202,10 +202,7 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost}
-	if h.book != nil {
-		config.Book = h.book
-	}
+	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost, Book: h.pages()}
 	if o.kvm != "" {
 		machine := &place.Machine{Locus: h.locus, Memory: o.kvmMemory, Asleep: o.asleep, Device: kvm, Proc: proc}
 		if err := machine.Sees(); err != nil {
@@ -229,6 +226,15 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 	return nil
 }
 
+// pages is where the homes keep something, as it stands beside their claims, or nothing on a
+// node that is started with no object storage.
+func (h *hosting) pages() place.Book {
+	if h.book == nil {
+		return nil
+	}
+	return h.book
+}
+
 // Forget has what a home that is removed keeps on other nodes be deleted there, also by a
 // cyfr-hostd that places no home any more, or a command while none serves: it may have
 // been placed before.
@@ -239,11 +245,7 @@ func (h *hosting) Forget(ctx context.Context, home string) error {
 		if err != nil {
 			return err
 		}
-		config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: h.says}
-		if h.book != nil {
-			config.Book = h.book
-		}
-		if pool, err = place.New(config); err != nil {
+		if pool, err = place.New(place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: h.says, Book: h.pages()}); err != nil {
 			return err
 		}
 	}
@@ -409,35 +411,15 @@ func (h *hosting) Untrust(ctx context.Context, id string) (kept []string, err er
 	if err != nil {
 		return nil, err
 	}
-	if err := h.empties(ctx, id); err != nil {
-		return nil, err
-	}
 	if h.pool != nil {
 		err = h.pool.Untrust(ctx, id)
-	} else if err = h.rows.Untrust(id); err == nil && h.Alone {
+	} else if err = place.Untrust(ctx, h.rows, h.pages(), id); err == nil && h.Alone {
 		err = h.sweeps(true)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return place.Kept(h.rows, h.locus, own.ID, id)
-}
-
-// empties has it stand beside no home's claim any more that the home keeps something at the
-// node, where that is to be trusted no more and said last that nothing is there: whoever has
-// the home next would ask a machine for it that may be gone.
-func (h *hosting) empties(ctx context.Context, node string) error {
-	ids, err := h.rows.Emptied(node)
-	if err != nil || h.book == nil {
-		return err
-	}
-	for _, id := range ids {
-		// Of one that is another's by now that is for the other to say.
-		if err := h.book.Drops(ctx, id, node); err != nil && !errors.Is(err, replica.ErrElsewhere) {
-			return fmt.Errorf("the node is trusted still, since it is not written down that the home %s keeps nothing there: %w", id, err)
-		}
-	}
-	return nil
 }
 
 func (h *hosting) Rebind(ctx context.Context, home, node string) error {

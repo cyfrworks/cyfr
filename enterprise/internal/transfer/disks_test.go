@@ -60,7 +60,7 @@ func TestTheNodeThatAHomeGoesToKnowsWhereItKeepsSomething(t *testing.T) {
 		}
 	}
 	mine := store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 3, Live: true}
-	if err := b.rows.Heed(mine, a.key.Public(), true, nil); err != nil {
+	if err := b.rows.Heed(mine, a.key.Public(), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	was := a.is(host)
@@ -120,7 +120,7 @@ func TestAHomeDoesNotComeBeforeItIsKnownWhereItKeepsSomething(t *testing.T) {
 	}
 	close(fails)
 	arrives(t, bucket, a, b, home, id, was)
-	if got := b.credentials(home); len(got) != 2 || !slices.ContainsFunc(got, func(c store.Credential) bool { return c.Node == k && c.By == b.key.ID() }) {
+	if got := b.credentials(home); len(got) != 1 || got[0].Node != k || got[0].By != b.key.ID() {
 		t.Errorf("it holds %+v", got)
 	}
 }
@@ -291,7 +291,7 @@ func TestAHomeDoesNotGetTheDisksOfAnother(t *testing.T) {
 				c := at(t, bucket, hosttest.Root(t, ""), nil)
 				trusts(t, b, c)
 				whose = "by the word of the node " + c.key.ID()
-				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public(), true, nil); err != nil {
+				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public(), false, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -363,8 +363,9 @@ func TestAHomeIsSignedOverBeforeItIsHadElsewhere(t *testing.T) {
 	}
 }
 
-// Whoever has the storage's key put back what stood there before the home was handed over:
-// the home does not come by that, since it may keep something that is not in it.
+// Whoever has the storage's key put back what stood there before the home was handed over, once
+// the node that hands it over has said so: the home does not come by that, since it may keep
+// something that is not in it.
 func TestAHomeDoesNotComeByAnOlderWordOfWhereItKeepsSomething(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := two(t)
@@ -378,16 +379,21 @@ func TestAHomeDoesNotComeByAnOlderWordOfWhereItKeepsSomething(t *testing.T) {
 		t.Fatal(err)
 	}
 	was := a.is(host)
-	free := holds(bucket, puts(handedOff))
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff)
+	})
 	id := begins(t, a, b, home, false)
-	eventually(t, "it is signed over", func() bool {
-		return a.transfer(id).State == store.TransferHandedOff && !bytes.Equal(bucket.Get(page), old)
-	}, a)
-	eventually(t, "it is to be told", func() bool { return a.why(id) != "" }, a)
+	eventually(t, "it is handed over", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, a)
 	now := bytes.Clone(bucket.Get(page))
+	if bytes.Equal(now, old) {
+		t.Fatal("nothing is signed as it is")
+	}
 	bucket.Put(page, old)
 	free()
 	eventually(t, "it says why", func() bool { return strings.Contains(b.why(id), replica.ErrPutBack.Error()) }, a, b)
+	if row := b.transfer(id); row.State != store.TransferPreparing || len(b.credentials(home)) != 0 {
+		t.Errorf("it is %s, and holds %+v", row.State, b.credentials(home))
+	}
 	bucket.Put(page, now)
 	arrives(t, bucket, a, b, home, id, was)
 	if got := b.credentials(home); len(got) != 1 || got[0].Node != k {

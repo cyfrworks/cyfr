@@ -60,18 +60,30 @@ func (p *Pool) Forget(ctx context.Context, home string) error {
 			mine = append(mine, seat{c.Home, c.Node})
 		}
 	}
-	ctx, over := context.WithTimeout(ctx, erasesWithin)
+	within, over := context.WithTimeout(ctx, erasesWithin)
 	defer over()
 	failed := make([]error, len(mine))
 	var waits sync.WaitGroup
 	for i, of := range mine {
 		waits.Go(func() {
-			if err := p.erased(ctx, of); err != nil {
+			if err := p.erased(within, of); err != nil {
 				failed[i] = fmt.Errorf("what its programs keep on the node %s may be there still, and `cyfr-hostd home remove` asks for it to be deleted again: %s", of.node, letters.Printed(err.Error()))
 			}
 		})
 	}
 	waits.Wait()
+	// Asked again it is asked of the others alone.
+	var gone []string
+	for i, of := range mine {
+		if failed[i] == nil {
+			gone = append(gone, of.node)
+		}
+	}
+	if len(gone) > 0 && row.Replicated && p.Book != nil {
+		if err := p.Book.Drops(ctx, home, gone...); err != nil && !errors.Is(err, replica.ErrElsewhere) {
+			failed = append(failed, fmt.Errorf("that the home keeps nothing there any more is not written down beside its claim: %w", err))
+		}
+	}
 	return errors.Join(failed...)
 }
 
