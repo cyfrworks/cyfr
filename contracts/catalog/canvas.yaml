@@ -8,7 +8,7 @@ operations:
   # A page at a time, by the nodes' ids. What is read says the revision it was
   # read at, and `canvas.changes` goes on from the first page's.
   canvas.read:
-    summary: What is on a thread's canvas.
+    summary: What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
     effect: read
     planes: [external, turn]
     turn_approval: none
@@ -1072,9 +1072,10 @@ $defs:
   ModelFacts:
     type: object
     additionalProperties: false
-    required: [triangles, vertices, geometry_bytes, max_texture_edge, nodes, parts, plays, joints, morphs, surfaces, low, high]
+    required: [drawn, vertices, geometry_bytes, max_texture_edge, nodes, parts, plays, joints, morphs, surfaces, low, high]
     properties:
-      triangles: { $ref: "#/$defs/Count" }
+      # Rendering cost across all mesh instances, as canvas.read describes it.
+      drawn: { $ref: "#/$defs/Count" }
       vertices: { $ref: "#/$defs/Count" }
       # Each accessor of the file once, `count` times the size of its element,
       # however many parts share it. What only shapes name counts where they

@@ -280,6 +280,7 @@ fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow
         manifest: None,
         line: None,
         entry: None,
+        stood: None,
         shown,
         thread: None,
         audience_rev: None,

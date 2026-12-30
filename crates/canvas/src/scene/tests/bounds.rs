@@ -133,7 +133,7 @@ fn a_scene_holds_what_a_desk_draws() {
         board
             .hand(json!([solid("t1", "s2", "torus", None)]))
             .refused(),
-        "scene_too_many_triangles"
+        "scene_too_much_geometry"
     );
     let blocks = |to: u64| {
         inside(

@@ -60,6 +60,20 @@ type codecVectors struct {
 		Body    string          `json:"body"`
 		Invalid json.RawMessage `json:"invalid"`
 	} `json:"capacity_held"`
+	RefusedHosts struct {
+		Comment string `json:"comment"`
+		Valid   []struct {
+			Type  string                 `json:"type"`
+			Body  string                 `json:"body"`
+			Hosts []protocol.RefusedHost `json:"hosts"`
+		} `json:"valid"`
+		Invalid []struct {
+			Name  string `json:"name"`
+			Type  string `json:"type"`
+			Error string `json:"error"`
+			Body  string `json:"body"`
+		} `json:"invalid"`
+	} `json:"refused_hosts"`
 	EndedBy struct {
 		Comment json.RawMessage `json:"comment"`
 		Valid   []struct {
@@ -387,10 +401,10 @@ func TestTheHealthBodyIsTheVersionAloneAndAnyOtherIsRefused(t *testing.T) {
 	for body, want := range map[string]ReadError{
 		`{"version":1}`:           {Kind: "version"},
 		`{}`:                      {Kind: "version"},
-		`{"version":12.0}`:        {Kind: "version"},
-		`{"version":12,"x":1}`:    {Kind: "unknown_field", Name: "x"},
+		`{"version":13.0}`:        {Kind: "version"},
+		`{"version":13,"x":1}`:    {Kind: "unknown_field", Name: "x"},
 		`[]`:                      {Kind: "not_json"},
-		`{"version":12,"version"`: {Kind: "not_json"},
+		`{"version":13,"version"`: {Kind: "not_json"},
 	} {
 		if err := ReadHealth([]byte(body)); err == nil || *err != want {
 			t.Errorf("%s: %v, not %v", body, err, &want)
@@ -433,7 +447,7 @@ func TestABodyAtAnotherVersionIsRefusedBeforeItsTypeIsRead(t *testing.T) {
 		{`{"version":1,"type":"nope"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"type":"hello"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":"9","type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
-		{`{"version":12.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
+		{`{"version":13.0,"type":"hello","g":3,"cyfr_boot":"b"}`, func(b []byte) *ReadError { _, e := ReadControl(b); return e }},
 		{`{"version":1,"type":"open"}`, func(b []byte) *ReadError { _, e := ReadSession(b); return e }},
 		{`{"version":1,"type":"close"}`, func(b []byte) *ReadError { _, e := ReadClose(b); return e }},
 	} {
