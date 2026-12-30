@@ -305,7 +305,7 @@ async fn a_yes_takes_up_no_turn_from_before_an_account_was_closed() {
     let thread = home.say("k1", "Water the plants").await;
     home.carry().await;
     let first = turn(&home, thread).await;
-    assert_eq!(stands(&home, first).await, "waiting");
+    assert_eq!(home.fence(me(), first).await, Some(1));
 
     clock.advance_ms(1);
     let sanctum = home.sanctum.clone();
