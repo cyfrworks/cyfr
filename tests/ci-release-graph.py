@@ -526,7 +526,7 @@ RUNS = {
                      "chat", "card", "consent", "real-programs"], {HOME}),
     **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
     **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
-    **dict.fromkeys(["hosting", "homes"], {HOME, HOSTS})}
+    "hosting": {HOME, HOSTS}, "homes": {HOSTS}}
 # The proofs of the hosting daemon, and where each runs. One that is not given a
 # hosting machine's image makes a daemon of its own (tests/multi-home-smoke/hosted.sh).
 HOSTING_PROOFS = {
@@ -575,6 +575,9 @@ def check_candidate(suites, action):
                     return f"suites.yml's {name} sets out an image, and RUNS has none for it: {step}"
                 tag = next((tag for tag, there in IN_ITS_PLACE.items() if step == there), None)
                 if tag is not None and steps[i + 1 : i + 2] == [SET_OUT[tag]] or step in SET_OUT.values():
+                    continue
+                # The home's is there for the hosting machine's to be made on.
+                if tag == HOME and HOME not in RUNS[name] and steps[i + 1 : i + 2] == [IN_ITS_PLACE[HOSTS]]:
                     continue
                 if name == "update" and str((step.get("with") or {}).get("tag", "")).split(":")[-1].startswith("old-"):
                     continue
@@ -2818,6 +2821,8 @@ CANDIDATE_MUTANTS = [
     ("a job of sources that builds an image", add("codex", {"uses": IMAGE_BUILD, "with": {"image": "cyfr", "write": "false"}}, 0)),
     *[(f"{proof} on a daemon of its own", swap(name, lambda s, proof=proof: proof in str(s.get("run")), {
         "name": "Test", "run": proof, "env": {"RELEASE_BOOT_IMAGE": HOME}})) for proof, name in HOSTING_PROOFS.items()],
+    ("the home's image pulled where the hosting machine's has it", add("homes", SET_OUT[HOME], 1)),
+    ("the home's image as this run built it, for no other to be made on", drop("homes", lambda s: s.get("run") == IN_ITS_PLACE[HOSTS]["run"])),
     ("the homes' browsers on no proof", drop("homes", lambda s: "multi-home-smoke" in str(s.get("run")))),
     ("the hosting machine's image made again for a release", add("homes", {"run": IN_ITS_PLACE[HOSTS]["run"]}, -1)),
     ("the hosting machine's image made for a release, in its place", swap("hosting", lambda s: "hosting-image.sh" in str(s.get("run")), {"run": IN_ITS_PLACE[HOSTS]["run"]})),

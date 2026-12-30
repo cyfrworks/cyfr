@@ -25,9 +25,9 @@
 #   hosted_start FLAG...    starts the directory and the daemon, FLAG... beside
 #                           what `serve` needs
 #   hosted WORD...          the operator's command `cyfr-hostd WORD...`
-#   hosted_beside SCRIPT WORD...   sh's SCRIPT, by root in a container of its own
-#                           that sees the daemon's processes, and by /proc/1/root
-#                           the files and the groups they have
+#   hosted_traces CELL      whatever the daemon's machine has by the id of the
+#                           cell's home, a line each: folders, groups, processes
+#   hosted_untraced TRACES  which of the three those lines have none of
 #   hosted_home CELL HOST   has the operator make https://HOST, as the cell CELL
 #   hosted_stop             has the operator end the daemon, and fails unless
 #                           it ends well
@@ -56,9 +56,15 @@ HOSTED_KEEPS_TO_TLS="$(field "$(cat "$ROOT/contracts/vectors/transport_security.
 # What a container of the daemon's program is started with, last of all.
 HOSTED_RUNS=()
 
-hosted_build() {
+# What a program with nothing else runs in, and what looks about beside an
+# image that has no shell: asked for where it is run, since an image that was
+# given needs none.
+hosted_busybox() {
   docker image inspect "$RUNS_IN" >/dev/null 2>&1 ||
     "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$RUNS_IN" >/dev/null || fail "could not pull $RUNS_IN"
+}
+
+hosted_build() {
   if [ -n "$HOSTED_IMAGE" ]; then
     docker image inspect "$HOSTED_IMAGE" >/dev/null 2>&1 || fail "no local image $HOSTED_IMAGE"
     return
@@ -70,6 +76,7 @@ hosted_build() {
     "$ROOT/scripts/release/hosting-image.sh" "$RELEASE_BOOT_IMAGE" "$HOSTED_IMAGE" || fail "there is no hosting machine's image to run"
     return
   fi
+  hosted_busybox
   release_build
   step "building cyfr-hostd, as enterprise.Dockerfile builds it"
   (cd "$ROOT/enterprise" && CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-s -w' -o "$HOSTED_PROGRAM" ./cmd/cyfr-hostd) ||
@@ -121,12 +128,23 @@ hosted_start() {
 
 hosted() { docker exec "$HOSTED_NAME" /usr/local/bin/cyfr-hostd "$@"; }
 
-# The image has no shell to look about with, and is given none.
-hosted_beside() {
-  local script="$1"
-  shift
+# By root in a container of its own that sees the daemon's processes, and by
+# /proc/1/root the files and the groups they have. What goes while it is looked
+# for is no failure, and what cannot be looked through is one.
+hosted_traces() {
+  hosted_busybox
   docker run --rm --interactive --name "$HOSTED_NAME-beside" --network none --memory 256m --pid "container:$HOSTED_NAME" \
-    --cap-add SYS_PTRACE "$RUNS_IN" sh -c "$script" "$@"
+    --cap-add SYS_PTRACE "$RUNS_IN" sh -c 'read -r id
+    for at in "$@"; do
+      [ -d "/proc/1/root$at" ] || { echo "there is no $at to look through" >&2; exit 1; }
+      find "/proc/1/root$at" -name "*$id*" 2>/tmp/said || ! grep -v ": No such file or directory\$" /tmp/said >&2 || exit 1
+    done
+    grep -l "$id" /proc/[0-9]*/cgroup 2>/dev/null || true' sh "$HOSTED_ROOT" /sys/fs/cgroup <"$1/id"
+}
+hosted_untraced() {
+  grep -q "^/proc/1/root$HOSTED_ROOT/homes/" <<<"$1" || echo folder
+  grep -q '^/proc/1/root/sys/fs/cgroup/' <<<"$1" || echo group
+  grep -qE '^/proc/[0-9]+/cgroup$' <<<"$1" || echo process
 }
 
 # What the operator is told is two lines, the home's id and its setup link,
