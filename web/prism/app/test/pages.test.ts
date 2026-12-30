@@ -398,33 +398,39 @@ test("what asks for a second press waits for it however long that takes, and no 
   page();
   let done = 0;
   const made = sure("Remove", () => void done++) as unknown as Page;
+  document.body.append(made as unknown as Node);
   made.click();
   t.mock.timers.tick(3_600_000);
-  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  assert.deepEqual([made.says, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
   made.click();
-  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+  assert.deepEqual([made.says, done], ["Remove", 1]);
 
   made.click();
   made.dispatch("blur");
-  assert.equal(made.textContent, "Remove");
+  assert.equal(made.says, "Remove");
+  // Where the page is another size the button may be elsewhere: it is asked anew.
   made.click();
-  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
+  happens("resize");
+  assert.equal(made.says, "Remove");
+  made.click();
+  assert.deepEqual([made.says, done], ["Remove: press again", 1]);
 });
 
 test("what a first press reads is there before the second is asked for, and one that was let go or pressed again meanwhile asks nothing", async () => {
   page();
   const done: string[] = [];
   const ready: ((found?: { label: string; seen: string }) => void)[] = [];
-  const made = sure<string>("Dismiss", (seen) => void done.push(seen), () => new Promise((resolve) => ready.push(resolve))) as unknown as Page;
+  const made = sure<string>("Dismiss", (seen) => void done.push(seen), { look: () => new Promise((resolve) => ready.push(resolve)) }) as unknown as Page;
+  document.body.append(made as unknown as Node);
   const finds = async (look: number, seen?: string) => {
     ready[look]?.(seen === undefined ? undefined : { label: `Dismiss ${seen}`, seen });
     await settle();
-    return made.textContent;
+    return made.says;
   };
   // Pressed again while it reads, it reads anew: what the older press finds asks nothing.
   made.click();
   made.click();
-  assert.deepEqual([made.textContent, ready.length, done], ["Dismiss", 2, []]);
+  assert.deepEqual([made.says, ready.length, done], ["Dismiss", 2, []]);
   assert.equal(await finds(0, "one"), "Dismiss");
   made.dispatch("blur");
   assert.equal(await finds(1, "two"), "Dismiss");
@@ -434,7 +440,7 @@ test("what a first press reads is there before the second is asked for, and one 
   made.click();
   assert.equal(await finds(3, "four"), "Dismiss four: press again");
   made.click();
-  assert.deepEqual([made.textContent, done], ["Dismiss", ["four"]]);
+  assert.deepEqual([made.says, done], ["Dismiss", ["four"]]);
 });
 
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
@@ -566,28 +572,52 @@ test("an entry says which of the changed defaults its version does not use", asy
 
 test("whoever is let in may be made an administrator or removed, whoever is not is let back in, and what they left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
-  const known = [["live", true], ["archived", false], ["purging", false], ["erased", false], ["erased", true]] as const;
-  const people = known.map(([state, admitted], nth) => ({ account: `${state}-${admitted}`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: fixtureId("usr", nth), name: `${state}-${admitted}`, state }));
+  // From when on it can be erased is the home's to say: this one's time has come by the browser's clock, and by the home's it has not.
+  const later = Date.now() - 3 * 86_400_000;
+  const known = [["live", true], ["archived", false], ["archived", false, later], ["purging", false], ["erased", false], ["erased", true]] as const;
+  const people = known.map(([state, admitted, erasable_at], nth) => ({ account: `a${nth}`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: fixtureId("usr", nth), name: erasable_at === later ? "just-out" : `${state}-${admitted}`, state, erasable: state === "archived" && !erasable_at, ...(erasable_at ? { erasable_at } : {}) }));
   const { ground: on } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
   const made = await shown(settings(on, "people"));
   const offered = made.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)]);
-  const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
+  const [deny = "", erase = "", promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [
     ["@live-true", [], [promote, deny]],
     ["@archived-false", ["Removed"], ["Let back in", erase]],
+    // What cannot be erased yet says from when it can be, and has no button that is refused.
+    ["@just-out", ["Removed"], ["Let back in"]],
     ["@purging-false", ["Removed", "Being erased"], []],
     ["@erased-false", ["Removed", "Erased"], ["Let back in"]],
     ["@erased-true", ["Not signed in yet"], [promote, deny]],
   ]);
+  assert.deepEqual(made.classed("row").map(({ textContent }) => textContent.includes("Can be erased from")), [false, false, true, false, false, false]);
+  assert.ok(made.classed("row")[2]?.textContent.includes(`Can be erased from ${when(later)}`));
   assert.equal(made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet")?.hidden, true);
+  // What would come of it is said as a first press asks, at that button alone, and is of that very person.
+  const says = () => made.classed("row").map((row) => row.classed("asks").map(({ textContent }) => textContent.replace(/^.*?: press again/, "")).join());
+  const presses = async (nth: number, label: string) => {
+    const pressed = (made.classed("row")[nth] as Page).button(label);
+    pressed.click();
+    await settle();
+    const said = says();
+    pressed.dispatch("blur");
+    return said;
+  };
+  const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
+  assert.ok(says().every((said) => said === ""));
+  only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
+  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused/, await presses(1, "Let back in"));
+  only(1, /deleted for good/, await presses(1, erase));
+  only(4, /^What they kept was erased/, await presses(4, "Let back in"));
+  // Of somebody who left nothing here, nothing is said to stay.
+  only(5, /^They cannot sign in any more\. Nothing of theirs is kept here\.$/, await presses(5, deny));
 });
 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
 async function withBob() {
   let isIn = true;
   const account = "bob";
-  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived" });
-  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, name: "alice", state: "live" };
+  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived", erasable: false, ...(isIn ? {} : { erasable_at: Date.now() + 86_400_000 }) });
+  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "alice", state: "live" };
   const made = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
     "door.deny": () => ((isIn = false), { denied: { account, person: OTHER_PERSON } }),
@@ -606,17 +636,24 @@ test("whoever was removed is let back in where they stand, by the name they had,
   const { title: remove } = words("door.deny");
   const isIn = ["@bob", [], [words("door.promote").title, remove]];
   assert.deepEqual(stands(), isIn);
+  // Whoever would remove themselves is told of themselves.
+  const mine = made.classed("row")[0] as Page;
+  mine.button(remove).click();
+  assert.match(mine.classed("asks")[0]?.textContent ?? "", /: press againYou are signed out everywhere\..* until an administrator lets you back in\.$/);
   await twice(row(), remove);
   for (let turn = 0; turn < 5; turn++) await settle();
   // The page says how he stands by now, and nobody chooses him any more.
-  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in", words("athanor.erase").title]]);
+  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in"]]);
+  // It is said in his row, and not above the list: that would push somebody else's button under the pointer.
+  const came = () => (made.classed("feedback")[0]?.textContent ? "above the list" : row().classed("row-says")[0]?.textContent);
+  assert.equal(came(), "@bob was removed. What they kept stays sealed until you let them back in.");
   assert.deepEqual((await on.people.others())(), []);
   row().button("Let back in").click();
   await settle();
   assert.equal(asked("door.allow"), 0);
   row().button("Let back in: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  assert.deepEqual([asked("door.allow"), stands()], [1, isIn]);
+  assert.deepEqual([asked("door.allow"), stands(), came()], [1, isIn, "@bob was let back in. They find what they kept."]);
   assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
   // There is no other way in on the page than an invitation.
   assert.equal(made.classed("body")[0]?.tagged("details").length, 0);
@@ -625,7 +662,7 @@ test("whoever was removed is let back in where they stand, by the name they had,
 test("whoever a name is not enough for is told by the end of their account, as on the card, and an administrator's names stay on the page", async () => {
   const [gone, here, nameless] = [fixtureId("usr", 1), fixtureId("usr", 2), fixtureId("usr", 3)];
   // Their accounts end otherwise than their ids here: the card for a change to them says the account, and no id is on it.
-  const of = (person: string, end: string, name?: string) => ({ account: `per_${"0".repeat(60)}${end}`, administrator: person === ME, admitted: person !== gone, bytes: 1, person, ...(name ? { name } : {}), state: person === gone ? "archived" : "live" });
+  const of = (person: string, end: string, name?: string) => ({ account: `per_${"0".repeat(60)}${end}`, administrator: person === ME, admitted: person !== gone, bytes: 1, erasable: false, person, ...(name ? { name } : {}), state: person === gone ? "archived" : "live" });
   const pages = [[of(gone, "beef", "bob"), of(nameless, "8690")], [of(here, "cafe", "bob"), of(ME, "f00d", "alice")]];
   let isRead = false;
   const { ground: on } = await ground({
@@ -703,7 +740,7 @@ test("whoever takes their own administration away is shown how they stand, and n
 test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
   let says: "administers" | "stands" | "nothing" = "administers";
   const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
-  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
   const { ground: on, gone } = await ground({
     "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
@@ -737,6 +774,91 @@ test("a home that refuses the people, or does not say who asks, leaves nobody's 
   assert.deepEqual([names(made), troubles(made)], [["You", "@rook"], []]);
 });
 
+test("what came of it is said as the home says it, in a row of a later piece of the list too", async () => {
+  // Rook is on the second piece. What they kept is erased by another administrator as this one asks.
+  let state = "live";
+  let isIn = true;
+  const member = (nth: number) => ({ account: `per_${`${nth}`.padStart(4, "0")}`, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", nth), name: `p${nth}`, state: "live" });
+  const rook = () => ({ ...member(200), name: "rook", admitted: isIn, state });
+  const { ground: on, kernel } = await ground({
+    "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: after ? { more: false, people: [member(100), rook()] } : { more: true, people: [member(1), member(2)] } }),
+    "door.deny": () => (([isIn, state] = [false, "archived"]), { denied: { account: rook().account } }),
+    "door.allow": () => ((isIn = true), { allowed: { account: rook().account } }),
+  });
+  const made = await shown(settings(on, "people"));
+  made.button("More").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  const row = () => made.classed("row")[3] as Page;
+  const does = async (label: string) => {
+    await twice(row(), label);
+    for (let turn = 0; turn < 6; turn++) await settle();
+    return [made.classed("row").length, row().classed("row-says")[0]?.textContent, made.classed("feedback")[0]?.textContent];
+  };
+  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
+  row().button("Let back in").click();
+  assert.match(row().classed("asks")[0]?.textContent ?? "", /^Let back in: press againThey find what they kept/);
+  state = "erased";
+  row().button("Let back in: press again").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  // What was promised is not so any more: nobody was let in by it, and they are asked anew.
+  assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false);
+  assert.equal(row().classed("row-says")[0]?.textContent, "They were not let in yet: what they kept was erased.");
+  assert.deepEqual(await does("Let back in"), [4, "@rook was let back in. What they kept was erased, and they begin anew.", ""]);
+  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
+  assert.ok(kernel.calls.filter(([op, { after }]) => op === "door.list" && after).length > 0);
+});
+
+test("a second press that changes nothing says so by how the home says they stand by then", async () => {
+  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const by: [string, Json[], string, string][] = [
+    ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They were let back in already. They find what they kept.", ""],
+    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They were let back in already. What they kept was erased, and they begin anew.", ""],
+    ["being erased", [{ ...rook, state: "purging" }], "They were not let in: what they kept is being erased. They can be once that is done.", ""],
+    ["on a piece of the list that is not read", [], "", "Nothing was changed. Look for @rook in the list again."],
+  ];
+  for (const [how, now, inRow, beneath] of by) {
+    let people: Json[] = [rook];
+    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
+    const made = await shown(settings(on, "people"));
+    made.button("Let back in").click();
+    people = now;
+    made.button("Let back in: press again").click();
+    for (let turn = 0; turn < 6; turn++) await settle();
+    const everyone = made.classed("part")[0] as Page;
+    assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
+    assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false, how);
+  }
+});
+
+test("what came of a change goes with the people it names", async () => {
+  // Whoever let Rook in is an administrator as that is done and as the page is read again, and is refused the people by then.
+  let isRefused = false;
+  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const { ground: on } = await ground({
+    "athanor.get": () => athanor(true),
+    "door.list": ({ show }: Json) => (isRefused ? refusal("not_found", "There is nothing here.", "not_found") : { [show]: { more: false, [show]: show === "people" ? [rook] : [] } }),
+    "door.allow": () => ((isRefused = true), { allowed: { account: rook.account } }),
+  });
+  const made = await shown(settings(on, "people"));
+  await twice(made.classed("row")[0] as Page, "Let back in");
+  for (let turn = 0; turn < 8; turn++) await settle();
+  assert.deepEqual([made.classed("row").length, made.textContent.includes("rook")], [0, false]);
+  made.button("Try again");
+});
+
+test("what came of a change is said under the list where the row it was done in is there no more", async () => {
+  let people: Json[] = [{ account: "per_0000beef", administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" }];
+  const { ground: on } = await ground({
+    "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }),
+    "door.deny": () => ((people = []), { denied: { account: "per_0000beef" } }),
+  });
+  const made = await shown(settings(on, "people"));
+  await twice(made.classed("row")[0] as Page, words("door.deny").title);
+  for (let turn = 0; turn < 6; turn++) await settle();
+  const everyone = made.classed("part")[0] as Page;
+  assert.deepEqual(everyone.classed("feedback").map(({ textContent }) => textContent), ["@rook was removed."]);
+});
+
 test("rules for accounts nobody has come in by are found behind those of people who are here", async () => {
   const pages: Json[] = [
     { more: true, rules: [{ account: "a1", person: ME, rule: "allow" }, { account: "a2", person: OTHER_PERSON, rule: "deny" }] },
@@ -747,7 +869,7 @@ test("rules for accounts nobody has come in by are found behind those of people 
   const outside = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet") as Page;
   assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)May come inKeep out", "Someone (…10beef)Kept outLet in"]]);
   assert.deepEqual(kernel.calls.filter(([, { show }]) => show === "rules").map(([, { after }]) => after), [undefined, "a2"]);
-  // Let in or kept out, it is asked once more first.
+  // Let in or kept out, it is asked once more first, and says what that is.
   await twice(outside, "Keep out");
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
@@ -791,7 +913,7 @@ test("a decision says what was asked, what came of it and why, in words a person
     `FailedYou · ${when(at)} · This confirmation was already used.`,
     `Not knownA run · ${when(at)}`,
   ]);
-  const text = made.textContent ?? "";
+  const text = made.says ?? "";
   assert.ok(text.includes("Add this credential") && text.includes("Something this CYFR does not know"), text);
   for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
@@ -1029,7 +1151,7 @@ test("a run that returned its error is told from one that did what it was asked,
   await settle();
   assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["running", "returned an error"]);
   assert.ok(made.tagged("dd").some((fact) => fact.textContent === "returned an error"));
-  assert.ok(made.textContent.includes('{"url":"https://bad.example/","all":"of it"}'));
+  assert.ok(made.says.includes('{"url":"https://bad.example/","all":"of it"}'));
   view.end?.();
   // One that says nothing of what it was given has no part for it.
   const silent = await shown(run(on, fixtureId("exec", 4)));
@@ -1574,7 +1696,7 @@ test("a program that can no longer be used says so, and is there to be removed",
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
   const view = automation(on);
   const made = await shown(view);
-  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  assert.match(made.says, /Can no longer be used\. You can remove it\./);
   for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
   await twice(made, "Remove this program");
   assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
@@ -1609,7 +1731,7 @@ test("a program for thinking is installed from its row, and what came of it is s
 test("a program for thinking that keeps no folder is not installed, and says why", async () => {
   const { made, end } = await programming();
   for (const label of ["Install or update", "Sign in"]) assert.throws(() => made.button(label));
-  assert.match(made.textContent, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
+  assert.match(made.says, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
   assert.ok(made.button("Open a terminal"));
   end();
 });
@@ -1838,7 +1960,28 @@ test("what cannot be taken back says what it comes to before it is done", async 
   const { made, kernel } = await serving(() => ({}));
   made.button("Disconnect this server").click();
   assert.deepEqual(kernel.asked("toolserver.delete"), []);
-  assert.match(made.classed("feedback")[0]?.textContent ?? "", /stays under Programs with its folder/);
+  // It is said at the button, and over the page: nothing there moves, and nothing above the button is said.
+  const asks = made.classed("asks")[0] as Page;
+  assert.match(asks.textContent, /^Disconnect this server: press again.*stays under Programs with its folder/);
+  assert.deepEqual([asks.parentElement?.button("Disconnect this server").textContent, made.classed("feedback")[0]?.textContent], ["Disconnect this server", ""]);
+});
+
+test("a second press counts on the button that was pressed first, and on no other", async () => {
+  const entries = ["One", "Two"].map((name, nth) => ({ entry: fixtureId("ent", nth), name, kind: "api_key", state: "live", destination: { scheme: "https", hosts: ["api.example"], port: 443, methods: ["GET"], paths: ["/v1"] } }));
+  const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries, more: false } }, "vault.revoke": ({ entry }: Json) => ({ revoked: { entry } }) });
+  const made = await shown(settings(on, "credentials"));
+  const { title } = words("vault.revoke");
+  const [one, two] = made.tagged("button").filter(({ textContent }) => textContent === title) as [Page, Page];
+  const asking = () => made.classed("asks").map((note) => note.parentElement?.closest(".row")?.tagged("strong")[0]?.textContent);
+  one.click();
+  assert.deepEqual([asking(), kernel.asked("vault.revoke")], [["One"], []]);
+  // A press on another is a first press there, and takes back the one before.
+  one.dispatch("blur");
+  two.click();
+  assert.deepEqual([asking(), kernel.asked("vault.revoke"), one.says], [["Two"], [], title]);
+  two.click();
+  await settle();
+  assert.deepEqual([made.classed("asks").length, kernel.asked("vault.revoke")], [0, [{ entry: fixtureId("ent", 1) }]]);
 });
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
@@ -2086,6 +2229,84 @@ test("what is downloaded before a file is replaced is the one that was described
   assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
 
+test("whatever turns a question away does so from the first press on, and what is read by then counts for nothing", async () => {
+  const away: [string, (made: Page) => void][] = [
+    ["another size", () => happens("resize")],
+    ["the button scrolled elsewhere", (made) => {
+      made.rect = { ...made.rect, y: made.rect.y - 40 };
+      happens("scroll");
+    }],
+    ["something else", (made) => made.dispatch("blur")],
+    ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
+  ];
+  for (const [how, turns] of away) {
+    const body = page();
+    const done: number[] = [];
+    let found = () => {};
+    let reads = 0;
+    const made = sure<number>("Delete this", (seen) => void done.push(seen), { reads: "Counting…", look: () => new Promise((resolve) => (found = () => resolve({ label: "Delete 14 files", seen: ++reads, comes: "All of them." }))) }) as unknown as Page;
+    body.append(made);
+    const note = () => body.classed("asks").map(({ textContent }) => textContent);
+    const press = async () => (made.click(), settle());
+    // While it is read, and once it is asked: each is over by it, and the next press is a first one.
+    await press();
+    // A scroll that was over before the press is told of after it, and moves the button no more.
+    happens("scroll");
+    assert.deepEqual(note(), ["Counting…"], how);
+    turns(made);
+    found();
+    await settle();
+    assert.deepEqual([note(), made.says, made.getAttribute("aria-describedby")], [[], "Delete this", null], how);
+    await press();
+    found();
+    await settle();
+    assert.deepEqual([note(), made.says, made.getAttribute("aria-describedby")], [["Delete 14 files: press againAll of them."], "Delete 14 files: press again", body.classed("asks")[0]?.getAttribute("id")], how);
+    turns(made);
+    assert.deepEqual([note(), made.says], [[], "Delete this"], how);
+    await press();
+    assert.deepEqual([note(), done], [["Counting…"], []], how);
+    found();
+    await settle();
+    await press();
+    assert.deepEqual([note(), done], [[], [3]], how);
+  }
+});
+
+test("a note is read to its end by the keys, and a key that is held down presses once", () => {
+  const body = page();
+  let done = 0;
+  const made = sure("Remove", () => void done++, { comes: "All of it." }) as unknown as Page;
+  body.append(made);
+  /** Whether the browser is kept from pressing by this one, as it does by each Enter it is told of. */
+  const keeps = (more: object) => {
+    let is = false;
+    made.dispatch("keydown", { ...more, preventDefault: () => (is = true) });
+    return is;
+  };
+  assert.equal(keeps({ key: "Enter", repeat: false }), false);
+  made.click();
+  assert.deepEqual([keeps({ key: "Enter", repeat: true }), keeps({ key: " ", repeat: true }), done], [true, true, 0]);
+  const note = body.classed("asks")[0] as Page;
+  assert.equal(keeps({ key: "PageDown" }), false);
+  Object.assign(note, { scrollHeight: 900, clientHeight: 300 });
+  assert.deepEqual([keeps({ key: "PageDown" }), keeps({ key: "ArrowUp" }), note.scrollTop], [true, true, 230]);
+  // The key was let go, and is pressed again.
+  assert.equal(keeps({ key: "Enter", repeat: false }), false);
+  made.click();
+  assert.equal(done, 1);
+});
+
+test("a folder that cannot be counted says so at the button that was pressed", async () => {
+  let isAway = true;
+  const { ground: on } = await ground({ "file.list": ({ whole }: Json) => (whole && isAway ? refusal("busy", "Try again in a moment.") : { files: { files: whole ? [] : [{ folder: "notes" }], ...(whole ? { whole: { files: 2, size: 1, digest: fixtureDigest(1) } } : {}) } }) });
+  const view = files(on);
+  const made = await shown(view);
+  const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
+  assert.deepEqual(await press(), [["Try again in a moment."], []]);
+  isAway = false;
+  assert.deepEqual(await press(), [["Delete 2 files in notes/: press again"], []]);
+});
+
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
   let digest = fixtureDigest(1);
   const { ground: on, kernel } = await ground({
@@ -2123,6 +2344,37 @@ test("a folder that is gone by the first press is said to be, and leaves the lis
   made.button("Delete this").click();
   await shown(view);
   assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["notes/ is gone already.", [], []]);
+});
+
+test("a folder that turns out to be gone after its person turned away changes nothing beneath what they pressed since", async () => {
+  // Turned away by Escape and then another button, or by that button at once.
+  for (const key of ["Escape", undefined]) {
+    let answers = () => {};
+    const { ground: on, kernel } = await ground({
+      "file.list": ({ whole }: Json) => (whole ? new Promise((resolve) => (answers = () => resolve({ files: { files: [] } }))) : { files: { files: [{ folder: "old" }, { file: { name: "report.txt", revision: 3, size: 1, written_at: 1 } }] } }),
+      "file.delete": { deleted: { files: 1 } },
+    });
+    const view = files(on);
+    const made = await shown(view);
+    const [folder, report] = made.classed("row") as [Page, Page];
+    const old = folder.button("Delete this");
+    old.click();
+    if (key) old.dispatch("keydown", { key });
+    old.dispatch("blur");
+    const other = report.button("Delete this");
+    other.click();
+    const stands = () => [made.classed("asks").map(({ textContent }) => textContent), other.says, made.classed("feedback")[0]?.textContent, kernel.asked("file.list").length];
+    const before = stands();
+    assert.deepEqual([(before[0] as string[]).length, before[1]], [1, "Delete this: press again"]);
+    answers();
+    await shown(view);
+    // The very rows that were there are there.
+    assert.ok(made.classed("row").every((row, nth) => row === [folder, report][nth]));
+    assert.deepEqual(stands(), before);
+    other.click();
+    await shown(view);
+    assert.deepEqual(kernel.asked("file.delete"), [{ path: "data/report.txt", seen: 3 }]);
+  }
 });
 
 test("the file that keeps how a person's Prism looks says what it is, and is changed in Settings and not deleted", async () => {
@@ -2639,7 +2891,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
     manage.open = true;
     manage.dispatch("toggle");
     for (let turn = 0; turn < 8; turn++) await settle();
-    const has = () => manage.tagged("button").map(({ textContent }) => textContent).filter((label) => /^(Leave|Remove|Add someone)/.test(label));
+    const has = () => manage.tagged("button").map(({ says }) => says).filter((label) => /^(Leave|Remove|Add someone)/.test(label));
     return { view, manage, has };
   };
 
