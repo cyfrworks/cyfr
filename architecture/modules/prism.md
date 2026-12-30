@@ -760,7 +760,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Hostile or intercepted return link** | It carries nothing usable without the host's own attempt or session. Sign-in completes only on the account's verified log and the person's confirmation; a grant completes only under the session that asked, with Teller's verifier (§4.2, §4.8). |
 | **A device enrolled by trickery** | The account page enrolls a key only after the person confirms the device name and code and uses their passkey; the host connects nothing until the person confirms the account it found, and adopts no key without a verified listing in that account's log. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
-| **Tampered update or bundle** | The host's updater verifies the release signature; the application bundle is embedded in the signed binary, or content-hashed in `cyfrd`. |
+| **Tampered update or bundle** | The native host verifies the release signature and embeds the application bundle in its signed binary. The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. |
 
 ### 5.2 Native command boundary
 
