@@ -80,11 +80,14 @@ const (
 )
 
 // stageTimeout bounds a stage from start to exec. restartAfter is how long a
-// role's process waits after its end before it starts again; startsTimeout bounds the wait of a role's end for its
-// spawns' starts in flight, longer than a start takes: its hosts'
-// resolution, a kept uid's retirement and its stage are each bounded
-// within it. Past it the keeper ends, its last act the kill of every
-// role's group (serve). Variables so a test can shorten them.
+// role's process waits after its end before it starts again; startsTimeout
+// bounds the wait of a role's end for its spawns' starts in flight. A start
+// leaves what it waits for of another's as its role's end begins
+// (client.gone): a kept uid's retirement, and its person's VM's boot and
+// waking, which take longer than this. Its hosts' resolution, its stage and
+// each answer of its guest are bounded within it. Past it the keeper ends,
+// its last act the kill of every role's group (serve). Variables so a test
+// can shorten them.
 var (
 	stageTimeout  = 10 * time.Second
 	restartAfter  = time.Second
@@ -867,11 +870,13 @@ type client struct {
 	channel *os.File
 	writeMu sync.Mutex
 	// places are the places it holds, by its own ids; route is its space's
-	// route once admitted; ended says its end has begun, from which no
-	// spawn is held for it. s.mu guards the three.
+	// route once admitted. s.mu guards both.
 	places map[string]*place
 	route  *guard.Route
-	ended  bool
+	// gone closes, under s.mu, as its end begins (endBegins), from which no
+	// place or spawn is held for it: what waits for another's work on its
+	// behalf waits for this beside it.
+	gone chan struct{}
 	// starts counts its spawn starts in flight, each counted before its end
 	// began or not at all (beginStart); its end waits for them (endClient).
 	starts sync.WaitGroup
@@ -884,6 +889,23 @@ type client struct {
 	out     []any
 	drainMu sync.Mutex
 	wake    chan struct{}
+}
+
+// ended is whether c's end has begun.
+func (c *client) ended() bool {
+	select {
+	case <-c.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+// endBegins begins c's end, once, with s.mu held.
+func (c *client) endBegins() {
+	if !c.ended() {
+		close(c.gone)
+	}
 }
 
 type server struct {
@@ -1725,7 +1747,7 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 	}
 	// The resolution may outlast the client's process: a command of a role
 	// whose end has begun never starts.
-	if s.clientEnded(c) {
+	if c.ended() {
 		s.log.Warn("spawn %s refused: role %s's process ended as its hosts resolved", req.ID, c.role.spec.Name)
 		return nil, protocol.CodeInternal
 	}
@@ -1799,24 +1821,17 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 func (s *server) beginStart(c *client) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c.ended {
+	if c.ended() {
 		return false
 	}
 	c.starts.Add(1)
 	return true
 }
 
-// clientEnded reports whether c's end has begun.
-func (s *server) clientEnded(c *client) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return c.ended
-}
-
 // owns reports, with s.mu held, whether c still owns what it starts: its
 // end has not begun (endClient marks it under s.mu), nor the keeper's.
 func (s *server) owns(c *client) bool {
-	return !c.ended && !s.closing.Load()
+	return !c.ended() && !s.closing.Load()
 }
 
 // errNotOwned refuses a start whose role's end, or the keeper's, began
@@ -1836,7 +1851,7 @@ var errNotOwned = errors.New("its role's process, or the keeper, ended as it sta
 func (s *server) hold(sp *spawn) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if sp.client.ended {
+	if sp.client.ended() {
 		s.log.Warn("spawn %s refused: role %s's process ended as it started", sp.id, sp.client.role.spec.Name)
 		return protocol.CodeInternal
 	}

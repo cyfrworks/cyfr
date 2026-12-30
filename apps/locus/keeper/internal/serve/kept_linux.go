@@ -461,6 +461,8 @@ func (s *server) startKeptSpawn(c *client, req *protocol.Request, reach string, 
 		}
 		select {
 		case <-retiring:
+		case <-c.gone:
+			return nil, protocol.CodeUIDBusy
 		case <-time.After(time.Until(deadline)):
 			s.log.Warn("spawn %s refused: kept uid %d is still retiring", req.ID, uid)
 			return nil, protocol.CodeUIDBusy

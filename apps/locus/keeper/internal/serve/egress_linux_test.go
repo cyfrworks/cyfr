@@ -372,7 +372,7 @@ func TestASpawnResolvingAsItsRoleEndsNeverStarts(t *testing.T) {
 	// The role's process ends: its end begins as endClient's does, and
 	// waits for the start in flight.
 	k.s.mu.Lock()
-	k.c.ended = true
+	k.c.endBegins()
 	k.s.mu.Unlock()
 	waited := make(chan bool, 1)
 	go func() { waited <- k.s.awaitStarts(k.c) }()
