@@ -475,6 +475,7 @@ impl Builds {
             from: None,
             functions: None,
             log,
+            webhook: None,
         };
         let call = self.admit::<EntryInspect>(args).await;
         let answer = EntryHandlers::inspect(&*self.compendium, call).await;
