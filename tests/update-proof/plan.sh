@@ -26,7 +26,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 work="$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-update-plan.XXXXXX")"
 trap 'git -C "$ROOT" worktree remove --force "$work/tree" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
-published="$(published_releases)"
+published="$("$ROOT/scripts/ci/published-releases.sh")"
 # shellcheck disable=SC2086 # one word each
 choice="$(old_side "$ROOT" HEAD $published)"
 sed -n 2p <<<"$choice" >&2

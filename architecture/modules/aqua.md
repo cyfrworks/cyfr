@@ -279,11 +279,13 @@ non-terminal ──Timeout(turn)──▶ Ended(timeout)
 
 Terminal `Ended(_)` states are absorbing and accept no further transitions. An unwatched turn that reaches an uncovered line ends as `waiting`; Sanctum's card outlasts the turn, and settling the card starts a new turn from the transcript. Ending a turn settles all runs it started.
 
+The one-hour deadline runs from the start of the turn. When a person answers a card their turn itself is waiting on, the whole turn gets a fresh hour, including any other calls it still has in flight. A live turn taken up when its home starts again also gets a fresh hour. If a card holds only a run started by the turn, that wait counts toward the turn's deadline and is also bounded by the run's own time limit. The deadline ends a wait for the brain or a tool, and Aqua checks it again in the transaction that would accept the answer or make the next write.
+
 **Stop-versus-reply ordering (first committed terminal event wins).** Terminal `Ended(_)` states accept no further events and emit zero decisions (no stray `PostMessage`, no `CallTool`, and no unexpected log):
 
 - `AwaitBrain + Stop -> Ended(stopped)`: any subsequent late `BrainDone` or `BrainToolCall` is an idempotent no-op with zero stray reply or unexpected log.
 - `AwaitBrain + BrainDone -> Ended(answered)`: any subsequent late `Stop` is an idempotent no-op preserving the committed reply with zero unexpected log.
-- In `crates/aqua`'s engine runner, if a `Stop` signal is already pending before a racing brain result commits its step transaction, the runner feeds `Stop` first (`Ended(stopped)` and settles the run cleanly); once `BrainDone` has committed, a late `Stop` observes `Ended(answered)` quietly.
+- In `crates/aqua`'s engine runner, if a `Stop` signal is already pending before a racing brain result commits its step transaction, the runner feeds `Stop` first (`Ended(stopped)` and settles the run cleanly); once `BrainDone` has committed, a late `Stop` observes `Ended(answered)` quietly. The runner stops waiting on a program exchange as soon as the turn's fence closes, including while the program acknowledges a post or reply.
 
 ### 4.5 Crash recovery
 

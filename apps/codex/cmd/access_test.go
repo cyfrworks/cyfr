@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/setup"
+	"github.com/cyfr/codex/internal/qr"
 	"github.com/spf13/cobra"
 )
 
@@ -97,7 +97,7 @@ func newAccessProject(t *testing.T) *fakeStack {
 	newInitProject(t)
 	holdShippedCompose(t)
 	s := useFakeEngine(t)
-	if err := initProject(context.Background(), initOptions{noPull: true}, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+	if err := initProject(context.Background(), initOptions{noPull: true}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	s.locks, s.switches = 0, nil
@@ -146,7 +146,7 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 		t.Fatalf("%d switches under %d locks, want one under the lock", len(s.switches), s.locks)
 	}
 	sw := s.switches[0]
-	before := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{access.ProfileLink}}
+	before := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{}}
 	if !requestIDPattern.MatchString(sw.ID) || sw.OldDigest != before.Digest() || sw.NewDigest == "" || sw.Target != (access.Target{Browser: "domain", Domain: "cyfr.example.com", ACMEEmail: "ops@example.com"}) {
 		t.Errorf("the switch was %+v", sw)
 	}
@@ -395,43 +395,6 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 	out.Reset()
 	if err := runAccessStatus(context.Background(), &out); err != nil || !strings.Contains(out.String(), access.Refuse("access_missing", nil).Message()) {
 		t.Errorf("status of a .env without CYFR_BROWSER answered %v:\n%s", err, out.String())
-	}
-}
-
-// `cyfr access status` says, in its own line under how CYFR is reached,
-// whether this machine's own screen shows CYFR, now or from the next
-// power-on, as its cyfr-screen service says; on a machine whose screen
-// could not show it, it says nothing of the screen.
-func TestAccessStatusSaysWhetherTheScreenShowsCYFR(t *testing.T) {
-	s := newAccessProject(t)
-	head := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{access.ProfileLink}}
-	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate)}
-	savedInstalled, savedService, savedSupported := screenInstalled, machine.screenService, machine.supported
-	t.Cleanup(func() {
-		screenInstalled, machine.screenService, machine.supported = savedInstalled, savedService, savedSupported
-	})
-	// The unit is present wherever the service is enabled: screen on
-	// installs and enables it and starts it at the next power-on.
-	for _, c := range []struct {
-		name                       string
-		enabled, active, supported bool
-		want                       string
-	}{
-		{"running", true, true, true, "\n  This machine's own screen: shows CYFR\n"},
-		{"before the reboot", true, false, true, "\n  This machine's own screen: shows CYFR from the next power-on\n"},
-		{"off", false, false, true, "\n  This machine's own screen: does not show CYFR\n"},
-		{"another system", false, false, false, ""},
-	} {
-		screenInstalled = func() bool { return c.enabled }
-		machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
-		machine.supported = func() bool { return c.supported }
-		var out bytes.Buffer
-		if err := runAccessStatus(context.Background(), &out); err != nil {
-			t.Fatal(err)
-		}
-		if c.want == "" && strings.Contains(out.String(), "own screen") || c.want != "" && !strings.Contains(out.String(), c.want) {
-			t.Errorf("%s: the status says:\n%s\nwant %q", c.name, out.String(), c.want)
-		}
 	}
 }
 
@@ -852,8 +815,7 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 }
 
 // The command tree is the contract's: `cyfr access browser <kind>` with
-// its flags, `cyfr access --resume` and `cyfr access status`, and `cyfr
-// setup` with no subcommand.
+// its flags, `cyfr access --resume` and `cyfr access status`.
 func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 	browser := subcommand(accessCmd, "browser")
 	if browser == nil {
@@ -880,9 +842,6 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 	}
 	if subcommand(accessCmd, "status") == nil {
 		t.Errorf("cyfr access status is missing")
-	}
-	if setup := subcommand(rootCmd, "setup"); setup == nil || setup.HasSubCommands() || setup.Flags().Lookup("port") != nil || setup.Flags().Lookup("no-pull") != nil || setup.Flags().Lookup("no-open") != nil {
-		t.Errorf("cyfr setup is not the one command without --port, --no-pull or --no-open")
 	}
 	internal := subcommand(rootCmd, "internal")
 	if internal == nil || !internal.Hidden || subcommand(internal, "docker-run") == nil || !subcommand(internal, "docker-run").DisableFlagParsing {
@@ -1032,7 +991,7 @@ func addressShown(t *testing.T, browser string) string {
 	if browser == "" {
 		return text
 	}
-	code, err := setup.QRText(browser)
+	code, err := qr.Text(browser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1114,8 +1073,7 @@ func TestAccessBrowserProxy(t *testing.T) {
 }
 
 // cyfr access browser changes how CYFR is reached only with this
-// computer's own Docker answering, as setup's run and the app's change
-// require, in setup's sentence, before anything is locked or written.
+// computer's own Docker answering, before anything is locked or written.
 func TestAccessBrowserNeedsDockerHere(t *testing.T) {
 	s := newAccessProject(t)
 	saved := machine
