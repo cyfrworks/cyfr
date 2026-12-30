@@ -978,35 +978,49 @@ impl Drop for Claim {
     }
 }
 
-/// Takes the order up in this opening, or lets go of it: one whose right
-/// ended, whether it does now or did before. It is taken up as its row has it
-/// now, and by one at a time: what an opening finds as it starts may be
-/// ordered, taken up or over by the time it comes to it.
+/// The order of `build` as its row has it now, claimed, and the rows of its
+/// person, where it is to go on. It is taken up by one at a time: what an
+/// opening finds as it starts may be ordered, taken up or over by the time it
+/// comes to it. One whose right ended, whether it does now or did before, is
+/// let go of here.
+fn stands<'x>(
+    core: &Arc<Core>,
+    tx: &WriteTx<'x>,
+    build: RunId,
+) -> Result<Option<(Claim, Order, arca::AthanorGrant<'x>)>, Refusal> {
+    let named = build.to_string();
+    let home = tx.home::<CompendiumTables>();
+    let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&named))])?;
+    let Some(order) = order else {
+        return Ok(None);
+    };
+    // Nobody runs it any more, also while whoever did still has it claimed.
+    if order.lapsed {
+        order.lapse(core, tx)?;
+        return Ok(None);
+    }
+    let Some(claim) = Claim::of(core, build) else {
+        return Ok(None);
+    };
+    match order.enter(core, tx) {
+        Ok(grant) => Ok(Some((claim, order, grant))),
+        Err(why) if passes(&why) => Err(why),
+        Err(_) => {
+            order.lapse(core, tx)?;
+            Ok(None)
+        }
+    }
+}
+
+/// Takes the order up in this opening, or lets go of it. There may be no room
+/// to begin it: one that is over takes none, and does not wait for any.
 async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal> {
     let (this, of) = (core.store().generation(), core.clone());
     let begun = core.store().write(Lane::Normal, move |tx| {
-        let named = build.to_string();
-        let home = tx.home::<CompendiumTables>();
-        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&named))])?;
-        let Some(order) = order else {
+        let Some((claim, order, grant)) = stands(&of, tx, build)? else {
             return Ok(None);
         };
-        // Nobody runs it any more, also while whoever did still has it claimed.
-        if order.lapsed {
-            order.lapse(&of, tx)?;
-            return Ok(None);
-        }
-        let Some(claim) = Claim::of(&of, build) else {
-            return Ok(None);
-        };
-        let grant = match order.enter(&of, tx) {
-            Ok(grant) => grant,
-            Err(why) if passes(&why) => return Err(why),
-            Err(_) => {
-                order.lapse(&of, tx)?;
-                return Ok(None);
-            }
-        };
+        let (named, home) = (build.to_string(), tx.home::<CompendiumTables>());
         let rows = tx.athanor(&grant);
         let now = [
             ("build", Value::Text(&named)),
@@ -1035,7 +1049,16 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
             libraries,
         }))
     });
-    begun.await
+    let begun = begun.await;
+    let full = Refusal::from(StoreError::Depleted).reason;
+    if begun.as_ref().is_err_and(|why| why.reason == full) {
+        let of = core.clone();
+        let ends = core
+            .store()
+            .write(Lane::Control, move |tx| stands(&of, tx, build).map(drop));
+        ends.await?;
+    }
+    begun
 }
 
 /// Has the order run, and checks what came of it as anything else that is
@@ -1264,10 +1287,16 @@ mod tests {
     }
 
     /// Whoever is let in again hears what became of a build that lapsed as it
-    /// ended, though the work that ended it has not let go of it yet: nothing
-    /// else has it looked at then.
+    /// ended, though the work that ended it has not let go of it yet, and
+    /// though the disk is full by then: nothing else has it looked at.
     #[tokio::test]
     async fn a_build_that_lapsed_ends_while_it_is_still_claimed() {
+        for is_full in [false, true] {
+            lapses_as_it_ends(is_full).await;
+        }
+    }
+
+    async fn lapses_as_it_ends(is_full: bool) {
         const MADE: &str = r#"{"name":"made","publisher":"local","version":"1.0.0"}"#;
         let tasks = Arc::new(Inline::default());
         let parts = Parts {
@@ -1277,6 +1306,7 @@ mod tests {
             tasks: tasks.clone(),
             ..Parts::default()
         };
+        let clock = parts.clock.clone();
         let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[crate::DOMAIN])));
         let builds = Arc::new(FakeBuilds::default());
         let home = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
@@ -1309,6 +1339,10 @@ mod tests {
         let came = Came::Nothing("failed".to_owned(), String::new());
         end(core, &begun, came).await.unwrap();
         testing::readmit(&sanctum, whose).await;
+        if is_full {
+            clock.leave_free(0);
+            arca::testkit::look_at_disk(core.store());
+        }
         goes_on(core).await.unwrap();
         tasks.settle().await;
 
