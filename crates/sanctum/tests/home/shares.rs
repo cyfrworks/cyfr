@@ -5,6 +5,7 @@
 
 use std::sync::atomic::AtomicU64;
 
+use prima::dest::{MAX_LIST, MAX_PREFIX_BYTES};
 use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use prima::{ShareId, SharedThreadId};
@@ -605,49 +606,58 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
     assert!(said.iter().all(|it| it.contains(", begun ")), "{said:?}");
 }
 
-/// Whatever a credential goes to and whatever people wrote, there is a card for
-/// it: every host is said whole, and a path or a title that has no room is
-/// shortened with a sign.
+/// Whatever the vault keeps can be shared, and is shown whole: as many hosts and
+/// paths as one credential may have, each as long as it may be. Two threads
+/// whose titles read alike as far as a card says them are told apart.
 #[tokio::test]
 async fn there_is_a_card_for_a_share_however_much_it_names() {
     let (home, me, bob) = owned().await;
     let label = "h".repeat(60);
     let host = |nth: usize| format!("{nth}{label}.{label}.{label}.{label}.example");
-    let hosts: Vec<_> = (10..26).map(host).collect();
+    let hosts: Vec<_> = (10..10 + MAX_LIST).map(host).collect();
     assert_eq!(hosts[0].len(), 253);
-    let paths = (10..22).map(|nth| format!("/{nth}{}", "p".repeat(400)));
-    let paths: Vec<_> = paths.collect();
+    let path = |nth: usize| format!("/{}{nth}", "p".repeat(MAX_PREFIX_BYTES - 3));
+    let paths: Vec<_> = (10..10 + MAX_LIST).map(path).collect();
     let mut key = a_key(&"n".repeat(80), "api_key", KEY, 1);
     key["destination"]["hosts"] = json!(hosts);
     key["destination"]["paths"] = json!(paths);
+    let mut longer = key.clone();
+    longer["destination"]["paths"][0] = json!(format!("{}p", paths[0]));
+    let refused = why(home.put(&me, raw(longer)).await);
+    assert_eq!(refused.0, Class::InvalidArgument);
     home.stores(&me, key).await;
 
-    // A note is one character as it is written, and three as it is composed.
+    // A letter of these is one as it is written, and two as it is composed: what
+    // tells the two threads apart is past what is said.
     let mut threads = Vec::new();
-    for _ in 0..2 {
+    for end in ["-East", "-West"] {
         let thread = home.group(&me, &[bob]).await;
-        let title = json!({ "thread": thread, "title": "\u{1d160}".repeat(120) });
+        let title = format!("{}{}{end}", "\u{958}".repeat(6), "t".repeat(107));
+        let title = json!({ "thread": thread, "title": title });
         answer(home.asks(&me, "shared_thread.update", raw(title)).await);
         threads.push(json!({ "thread": thread }));
     }
     let shows = async |card| {
         let facts = home.card(&me, card).await.facts;
-        let said: Vec<_> = facts.iter().map(|it| &*it.value).collect();
-        let said = said.join(" ");
-        assert!(hosts.iter().all(|host| said.contains(&**host)));
-        assert!(paths.iter().all(|path| said.contains(&path[..254])));
-        let with = facts.iter().filter(|it| it.label.starts_with("Shared"));
-        assert!(with.clone().all(|it| it.value.contains("…”, begun ")));
-        with.count()
+        let said: Vec<_> = facts.iter().flat_map(|it| it.value.split(", ")).collect();
+        for host in &hosts {
+            assert!(said.contains(&&*format!("https://{host}:443")), "{host}");
+        }
+        assert!(paths.iter().all(|path| said.contains(&&**path)));
+        let with = facts.into_iter();
+        let with = with.filter(|it| it.label.starts_with("Shared"));
+        with.map(|it| it.value).collect::<Vec<_>>()
     };
     let args = json!({ "subject": KEY, "audience": threads[0] });
     let card = asked(home.share_call(&me, raw(args.clone())).await);
-    assert_eq!(shows(card).await, 1);
+    let one = shows(card).await;
     answer(home.signs(&me, &alice(), card).await);
     let shared = answer(home.share_call(&me, with(card, args)).await);
     let args = json!({ "share": shared["shared"]["share"], "audience": threads[1] });
     let card = asked(home.audience_call(&me, raw(args.clone())).await);
-    assert_eq!(shows(card).await, 2);
+    let both = shows(card).await;
+    assert!(both.contains(&one[0]) && both[0] != both[1], "{both:?}");
+    assert!(both.iter().all(|it| it.contains("…”, begun ")), "{both:?}");
     answer(home.signs(&me, &alice(), card).await);
     answer(home.audience_call(&me, with(card, args)).await);
 }

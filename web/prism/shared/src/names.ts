@@ -62,6 +62,13 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** A title somebody wrote, as it is compared and shown everywhere: on one line, and nothing in it that nobody sees. None where nothing is left. */
 export const titled = (title: string | undefined): string | undefined => (title === undefined ? undefined : asRead(title.replace(/[\s\u2028\u2029]/g, " ").replace(UNSEEN, "")) || undefined);
 
+/** The most characters of a title that are said, and compared, with a sign where it goes on: a card of the home's has room for no more. */
+const MOST_TITLE = 120;
+const shortened = (title: string): string => {
+  const all = [...title];
+  return all.length <= MOST_TITLE ? title : `${all.slice(0, MOST_TITLE - 1).join("")}…`;
+};
+
 /** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
 export const begun = (id: string): string => new Date(parseInt(letters(id).slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
@@ -81,7 +88,8 @@ export function sharedThreads(threads: readonly Sits[], name: (person: string) =
     const who = among(others, seated - 1, name);
     const sits = kind === "pair" ? `With ${who ?? "one person"} alone` : `Group with ${who ?? "nobody else"}`;
     // The marks around a title are in none.
-    const called = titled(title)?.replace(/[“”„‟"]/g, "'");
+    const seen = titled(title);
+    const called = seen === undefined ? undefined : shortened(seen).replace(/[“”„‟"]/g, "'");
     return { thread, words: called === undefined ? sits : `${sits}: “${called}”` };
   });
   told(these, ({ thread }) => `, begun ${begun(thread)}`);

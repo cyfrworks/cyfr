@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
-use prima::dest::{Destination, Method, Target};
+use prima::dest::{self, Destination, Method, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
@@ -88,6 +88,15 @@ pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
 pub(crate) const MAX_VALUE_CHARS: usize = 512;
+/// How many facts a card has beside those that say where a credential goes.
+const BESIDE_WHERE: usize = 8;
+
+// Whatever the vault keeps can be shown whole as it is signed for: a fact for
+// each host, and one for any two paths (`filled`).
+const _: () = {
+    assert!(2 * dest::MAX_PREFIX_BYTES + ", ".len() <= MAX_VALUE_CHARS);
+    assert!(dest::MAX_LIST + dest::MAX_LIST.div_ceil(2) + BESIDE_WHERE <= MAX_FACTS);
+};
 
 pub(crate) const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,

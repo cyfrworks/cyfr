@@ -23,8 +23,8 @@ const TAIL: usize = 4;
 /// How many of those who sit somewhere one line names before it counts the
 /// rest.
 const FEW: usize = 3;
-/// The most of a title that is said, with a sign where it goes on: as much as
-/// somebody may write, some of which takes more once it is composed.
+/// The most of a title that is said, and compared, with a sign where it goes on:
+/// as much as somebody may write, some of which takes more once it is composed.
 const MOST_TITLE_CHARS: usize = 120;
 
 /// `words` as whoever reads them sees them: a letter looks the same however its
@@ -92,10 +92,10 @@ fn whom(id: &str, name: Option<&str>, alike: &[String]) -> String {
 }
 
 /// A title as it stands between marks, with none of them in it, so that whatever
-/// somebody wrote there is taken for no person. None where nothing of it is
-/// seen.
+/// somebody wrote there is taken for no person, and as far as a card has room
+/// for it. None where nothing of it is seen.
 fn as_title(text: &str) -> Option<String> {
-    let title = composed(&titled(text)?);
+    let title = shortened(&composed(&titled(text)?), MOST_TITLE_CHARS);
     Some(title.replace(['“', '”', '„', '‟', '"'], "'"))
 }
 
@@ -171,8 +171,6 @@ pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) 
         return Ok("A thread you are not in".to_owned());
     };
     let (kind, title, few, all) = &this;
-    let title = title.as_ref();
-    let title = title.map(|title| shortened(title, MOST_TITLE_CHARS));
     let few = few.iter().map(|other| called(rows, *other, reader));
     let words = sitting(
         *kind,

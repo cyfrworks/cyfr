@@ -16,7 +16,7 @@ use prima::{
 use super::read;
 use crate::called;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::deck::{self, Stands, inert, shortened};
+use crate::deck::{self, Stands};
 use crate::gate::{CallKey, Found};
 use crate::ops::share::{
     Audience as Named, AudienceEveryone, Caps, Offered, Share, ShareAudienceArgs, ShareCreateArgs,
@@ -206,10 +206,6 @@ fn limits(each: Option<u64>, all: Option<u64>) -> String {
     }
 }
 
-/// The most of a path that is said, with a sign where it goes on: any two fit
-/// one fact, so a card has room for the most that a credential goes to.
-const MOST_PATH_CHARS: usize = 255;
-
 /// Where what is lent is sent, and with which requests.
 fn goes(to: &Destination) -> [Also; 3] {
     let list = |name, label, items: Vec<String>| Also {
@@ -221,8 +217,7 @@ fn goes(to: &Destination) -> [Also; 3] {
     let hosts = to.hosts.iter();
     let hosts = hosts.map(|host| format!("{scheme}://{host}:{}", to.port));
     let methods = to.methods.iter().map(|method| method.word().to_owned());
-    let paths = to.paths.iter();
-    let paths = paths.map(|path| shortened(&inert(&path.to_string()), MOST_PATH_CHARS));
+    let paths = to.paths.iter().map(ToString::to_string);
     [
         list("hosts", "Sent to", hosts.collect()),
         list("methods", "With the methods", methods.collect()),

@@ -58,7 +58,7 @@ operations:
             paths:
               type: array
               maxItems: 16
-              items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
+              items: { type: string, minLength: 1, maxLength: 255, examples: [/v1] }
         grid:
           type: array
           maxItems: 3
@@ -377,7 +377,7 @@ $defs:
       paths:
         type: array
         maxItems: 16
-        items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
+        items: { type: string, minLength: 1, maxLength: 255, examples: [/v1] }
   Pointing:
     type: object
     additionalProperties: false

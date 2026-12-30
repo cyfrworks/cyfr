@@ -415,7 +415,7 @@ $defs:
       paths:
         type: array
         maxItems: 16
-        items: { type: string, minLength: 1, maxLength: 2048, examples: [/v1] }
+        items: { type: string, minLength: 1, maxLength: 255, examples: [/v1] }
   # The one place of a request it goes in, with `{}` for the secret: a header,
   # a member of the query, or what the path begins with. A bot's token that
   # opens a socket too says before the header which member of the first message

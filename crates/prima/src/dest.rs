@@ -7,11 +7,15 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::op::{Bounded, OutOfBounds, check_integer, check_len};
+use crate::op::{Bounded, OutOfBounds, check_each, check_integer, check_len, check_text};
 use crate::{name_only, object_only};
 
 /// The most hosts, methods or path prefixes one destination names.
 pub const MAX_LIST: usize = 16;
+/// The most bytes of a path prefix of one that is kept. Any two fit one fact of
+/// a card, so that a card has room for all of the largest destination, whole:
+/// whoever signs for where a credential goes reads all of it.
+pub const MAX_PREFIX_BYTES: usize = 255;
 
 /// A host a destination names: one name, or every name below one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -290,6 +294,8 @@ impl Bounded for Destination {
         check_len("hosts", self.hosts.len(), 1, MAX_LIST)?;
         check_len("methods", self.methods.len(), 1, MAX_LIST)?;
         check_len("paths", self.paths.len(), 0, MAX_LIST)?;
+        let within = |path: &PathPrefix| check_text("paths", &path.0, 0, MAX_PREFIX_BYTES);
+        check_each("paths", &self.paths, within)?;
         check_integer("port", self.port.into(), 1, u16::MAX.into())
     }
 }
