@@ -211,6 +211,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
       return tooOften(pathname, wait)
     }
     if (pathname === "/account/config.json") return json(200, {directory: ORIGIN, registry: ORIGIN, policy})
+    if (pathname === "/.well-known/cyfr-registry.json") return net.discovery ? json(200, net.discovery) : json(404, {error: "not_found"})
     if (pathname.startsWith("/v1/handles/")) {
       const name = decodeURIComponent(pathname.slice("/v1/handles/".length))
       const holder = handles.get(name)
@@ -1540,6 +1541,22 @@ describe("/account/publishing", () => {
     return doc.querySelectorAll().flatMap((section) => text(section)).join(" ") + ["key", "label", "list-error", "copy"].map((id) => text(doc.getElementById(id)).join(" ")).join(" ")
   }
 
+  // The registry's own host is another than the one that serves these pages: it says so itself, and nothing here guesses it.
+  test("beside a new key stands the registry it is for, as that says it, and no host where it says none", async () => {
+    const says = async (answer) => {
+      const {net, opened} = await publishing()
+      net.discovery = answer
+      const {at, make} = await opened()
+      await at("open").click()
+      await make("a key")
+      return [at("key").textContent !== "", ...["for-host", "to-host", "to-address"].map((id) => at(id).textContent)]
+    }
+    assert.deepEqual(await says({registry: `registry.${RP_ID}`, version: "v1", push_token_format: "cyfr_pt_"}), [true, `registry.${RP_ID}`, `registry.${RP_ID}`, `https://registry.${RP_ID}`])
+    for (const answer of [undefined, {}, {registry: 7}, {registry: "https://registry.example/x"}, {registry: "not a host"}]) {
+      assert.deepEqual(await says(answer), [true, `the registry of ${RP_ID}`, "of that registry", "of that registry"], JSON.stringify(answer))
+    }
+  })
+
   test("a key is made for the namespace chosen, shown once, and listed by its name alone from then on", async () => {
     const {net, prompts, opened, page, env, identifier} = await publishing({publishers: ["acme-corp.example.com"]})
     const {doc, at, lines, make, addresses} = page
@@ -1549,9 +1566,6 @@ describe("/account/publishing", () => {
     await make("  build machine ", "acme-corp.example.com")
     const [{token, by}] = net.tokens
     assert.deepEqual([shown(doc), at("key").textContent, prompts(), by], [["made"], token, 3, identifier])
-    // Beside it stands which registry it is for, as a CYFR's own pages ask for it: by its host, and by its address.
-    const {registry} = JSON.parse(await (await env.fetch(`${env.origin}/account/config.json`)).text())
-    assert.deepEqual(["for-host", "to-host", "to-address"].map((id) => at(id).textContent), [new URL(registry).hostname, new URL(registry).hostname, registry])
     assert.deepEqual(net.sent.at(-1).body, {label: "build machine", namespace: "acme-corp.example.com"})
     assert.equal(env.storage.length, 0, "the browser keeps nothing of it")
     assert.deepEqual(addresses, [], "nor does an address")

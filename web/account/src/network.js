@@ -19,7 +19,7 @@
 // seconds: undefined where the server does not say, or the browser withholds
 // it, as from another origin, or it is longer than an attempt is kept.
 
-import {isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
+import {isDirectoryUrl, isHome, isHost, isObject, jcs, refuse} from "./encoding.js"
 import {LIFETIME_MS} from "./attempts.js"
 import {walk} from "./identity.js"
 import {ROUTES, handleAnswer, nameAnswer, refusal, tokensAnswer} from "./registry.js"
@@ -172,7 +172,7 @@ export function directory(url, fetchFn) {
   }
 }
 
-/** The registry at `origin`, whose host is `host`, over `fetchFn`. */
+/** The registry at `origin` (whose host is `host`), over `fetchFn`. */
 export function registry(origin, fetchFn) {
   const host = new URL(origin).hostname
   // What `read` finds in the answer to a read at `path`; one asked too often throws.
@@ -184,7 +184,12 @@ export function registry(origin, fetchFn) {
 
   return {
     host,
-    origin,
+
+    /** The host entries are published to and got from, which is not this one's: the registry says it in its discovery. Undefined where it does not say. */
+    async publishes() {
+      const {status, json} = await call(fetchFn, `${origin}/.well-known/cyfr-registry.json`).catch(() => ({}))
+      return status === 200 && isObject(json) && isHost(json.registry) ? json.registry : undefined
+    },
 
     /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
     handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),

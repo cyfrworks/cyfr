@@ -97,9 +97,11 @@ export async function run(doc, env) {
     return
   }
   only(doc, "ask")
-  // Where a key is good, by the names a CYFR's own pages ask for them.
-  const {host, origin} = keys.place.registry
-  for (const [id, said] of [["for-host", host], ["to-host", host], ["to-address", origin]]) $(doc, id).textContent = said
+  // Where a key is good, by the names a CYFR's own pages ask for them: in words, until the registry said its host.
+  const {registry} = keys.place
+  const placed = (said) => Object.entries(said).forEach(([id, text]) => ($(doc, id).textContent = text))
+  placed({"for-host": `the registry of ${registry.host}`, "to-host": "of that registry", "to-address": "of that registry"})
+  registry.publishes().then((host) => host && placed({"for-host": host, "to-host": host, "to-address": `https://${host}`}))
 
   const label = $(doc, "label")
   const namespace = $(doc, "namespace")
