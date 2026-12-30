@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 # Weekly proposals cover pinned base images for builds, hosting and the
-# install screen proof, the Compose Caddy image, workflow and composite
+# install screen proof, what builds them, the Compose Caddy image, workflow and composite
 # actions, Go modules including the link proof, npm packages, the Rust
 # workspace, the native client, the WASM runner and the pinned Rust toolchain.
 # Groups collect minor and patch updates by ecosystem. The Wasmtime group
@@ -12,6 +12,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /
+      - /.github/buildkit
       - /scripts/release
       - /scripts/measure/hosting
       - /tests/install-screen-proof

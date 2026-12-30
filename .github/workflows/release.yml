@@ -194,8 +194,17 @@ jobs:
         name: Use the containerd image store
         run: sudo scripts/ci/containerd-image-store.sh
 
+      - &image-buildkit
+        name: The BuildKit that builds it
+        id: buildkit
+        run: |
+          buildkit=$(scripts/ci/buildkit.sh)
+          echo "image=$buildkit" >> "$GITHUB_OUTPUT"
+
       - &image-buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ steps.buildkit.outputs.image }}
 
       - &image-login
         name: Log in to GHCR
@@ -326,6 +335,7 @@ jobs:
     steps:
       - *image-checkout
       - *image-store
+      - *image-buildkit
       - *image-buildx
       - *image-login
 

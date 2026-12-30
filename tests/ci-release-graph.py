@@ -272,7 +272,10 @@ BUILD_OUTPUTS = f"type=docker,name={LOADED}\ntype=image,name={PUSHED},push-by-di
 
 CHECKOUT = {"uses": "actions/checkout"}
 STORE = {"run": STORE_SWITCH}
-BUILDX = {"uses": "docker/setup-buildx-action"}
+# BuildKit itself, by the digest .github/buildkit/Dockerfile names.
+BUILDKIT_RUN = 'buildkit=$(scripts/ci/buildkit.sh)\necho "image=$buildkit" >> "$GITHUB_OUTPUT"\n'
+BUILDKIT = {"id": "buildkit", "run": BUILDKIT_RUN}
+BUILDX = {"uses": "docker/setup-buildx-action", "with": {"driver-opts": "image=${{ steps.buildkit.outputs.image }}"}}
 LOGIN = {"uses": "docker/login-action", "with": {
     "registry": "ghcr.io", "username": "${{ github.actor }}", "password": "${{ secrets.GITHUB_TOKEN }}"}}
 SCAN = {"uses": "aquasecurity/trivy-action", "env": {"TRIVY_IMAGE_SRC": "docker"}, "with": {
@@ -368,7 +371,7 @@ JOBS = {
         {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
     ], outputs={"version": "${{ steps.version.outputs.version }}"}),
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDX, LOGIN,
+        CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, STORE, BUILDKIT, BUILDX, LOGIN,
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
@@ -376,7 +379,7 @@ JOBS = {
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
-        CHECKOUT, STORE, BUILDX, LOGIN,
+        CHECKOUT, STORE, BUILDKIT, BUILDX, LOGIN,
         artifact_down("digest-cyfr-${{ matrix.arch }}", "home"),
         {"id": "home", "env": {"ARCH": "${{ matrix.arch }}"},
          "run": 'digest=$(cat "home/$ARCH")\necho "digest=$digest" >> "$GITHUB_OUTPUT"\n'},
@@ -762,6 +765,9 @@ def check_ci_builds(workflows, actions):
     reason = step_differs(steps[keys[0]], ACTION_KEY)
     if reason:
         return f"{IMAGE_BUILD}: {reason}"
+    with_ = next((i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith(BUILDX["uses"])), None)
+    if with_ is None or with_ > builds[0] or steps[with_].get("with") != BUILDX["with"] or step_differs(steps[with_ - 1], {**BUILDKIT, "shell": "bash"}):
+        return f"{IMAGE_BUILD} builds with another BuildKit than .github/buildkit/Dockerfile names"
     given = steps[builds[0]].get("with") or {}
     if {key: given.get(key) for key in ACTION_BUILD} != ACTION_BUILD or "build-contexts" in given:
         return f"{IMAGE_BUILD} builds from {given}, not {ACTION_BUILD}"
@@ -2524,6 +2530,8 @@ def image_job_mutants(job):
         ("the boot of an image the build did not load", put_on(job, "image-boots.sh", env={"IMAGE": "${{ matrix.image }}", "LOADED": PUSHED})),
         ("a boot step that runs nothing", put_on(job, "image-boots.sh", run="true")),
         ("a digest upload that may be empty", give(job, "upload-artifact", if_no_files_found="warn")),
+        ("BuildKit by a tag that moves", withhold(job, "setup-buildx-action", "driver-opts")),
+        ("another BuildKit than the file names", replace_in_step(job, "buildkit.sh", "$(scripts/ci/buildkit.sh)", "moby/buildkit:latest")),
         ("no switch to the containerd image store", remove_step(job, STORE_SWITCH)),
         ("the store switch after buildx's setup", move_step(job, STORE_SWITCH, "login-action")),
         ("the store switch after the build", move_step(job, STORE_SWITCH, "trivy-action")),
@@ -2741,6 +2749,7 @@ CI_BUILD_MUTANTS = [
     ("the action's build without APT_REFRESH", action_build(lambda s: s["with"].pop("build-args"))),
     ("the action's Locus image from the home's Dockerfile", action_build(lambda s: s["with"].update(file="Dockerfile"))),
     ("the action's home image given the hosting program", action_build(lambda s: s["with"].update({"build-contexts": "hosting=enterprise"}))),
+    ("the action's BuildKit by a tag that moves", on_action(lambda runs: ci_step(runs, lambda s: "setup-buildx" in str(s.get("uses"))).pop("with"))),
     ("the action building a second time with no key", on_action(lambda runs: runs["steps"].append(
         {"name": "Build again", "shell": "bash", "run": "docker build -f Dockerfile.locus ."}))),
 ]

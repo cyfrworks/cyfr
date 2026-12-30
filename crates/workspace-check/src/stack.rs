@@ -14,11 +14,16 @@ use serde_yaml_ng::Value;
 use crate::manifest;
 
 const IMAGE: &str = "Dockerfile";
-/// The files a release's images are built by, a home's first.
-const IMAGES: [&str; 3] = [
+/// What builds every image, BuildKit and the frontend, where they are kept up to
+/// date.
+const BUILDERS: &str = ".github/buildkit/Dockerfile";
+/// The files a release's images are built by, a home's first, and what builds
+/// them.
+const IMAGES: [&str; 4] = [
     IMAGE,
     "Dockerfile.locus",
     "scripts/release/enterprise.Dockerfile",
+    BUILDERS,
 ];
 const COMPOSE: &str = "docker-compose.yml";
 const TOOLCHAIN: &str = "rust-toolchain.toml";
@@ -49,8 +54,11 @@ pub fn broken(root: &Path) -> Result<Vec<String>, String> {
         std::fs::read_to_string(root.join(path)).map_err(|why| format!("{path}: {why}"))
     };
     let mut broken = image(&read(IMAGE)?, &channel(root)?);
+    let builders = read(BUILDERS)?;
     for path in IMAGES {
-        broken.extend(unpinned(path, &read(path)?));
+        let text = read(path)?;
+        broken.extend(unpinned(path, &text));
+        broken.extend(another_frontend(path, &text, &builders));
     }
     broken.extend(services(&read(COMPOSE)?)?);
     Ok(broken)
@@ -83,17 +91,34 @@ fn instructions(text: &str) -> Vec<String> {
     instructions
 }
 
+/// The image a file's first comments name for BuildKit to read it by.
+fn frontend(text: &str) -> Option<&str> {
+    let comments = text.lines().map_while(|line| line.trim().strip_prefix('#'));
+    comments
+        .filter_map(|comment| comment.split_once('='))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("syntax"))
+        .map(|(_, image)| image.trim())
+}
+
+/// A file that is read by another image than the builders' file names, which is
+/// the one that is kept up to date.
+fn another_frontend(path: &str, text: &str, builders: &str) -> Option<String> {
+    let image = frontend(text)?;
+    let named = |line: &str| {
+        line.strip_prefix("FROM ")
+            .is_some_and(|it| it.split(' ').next() == Some(image))
+    };
+    (!builders.lines().any(named))
+        .then(|| format!("{path} is read by {image}, which is not the one {BUILDERS} names"))
+}
+
 /// What a file has built by, or on, an image it names by no digest: the one
 /// BuildKit reads the file by, and each base. The first comments may name the
 /// former, which BuildKit fetches and runs, and which then decides what is
 /// built of the rest; a file that names none is read by BuildKit itself. A base
 /// that is an argument is whoever builds the image's to name.
 fn unpinned(path: &str, text: &str) -> Vec<String> {
-    let comments = text.lines().map_while(|line| line.trim().strip_prefix('#'));
-    let frontend = comments
-        .filter_map(|comment| comment.split_once('='))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("syntax"))
-        .map(|(_, image)| ("read by", image.trim().to_owned()));
+    let frontend = frontend(text).map(|image| ("read by", image.to_owned()));
     let mut stages = vec!["scratch".to_owned()];
     let mut bases = Vec::new();
     for instruction in instructions(text) {
@@ -376,6 +401,16 @@ mod tests {
             let text = format!("{line}\nFROM scratch\n");
             assert_eq!(unpinned("a file", &text), refused("read by x:1"), "{line}");
         }
+        // And it is the one that is kept up to date.
+        let (locus, builders) = (real("Dockerfile.locus"), real(BUILDERS));
+        assert_eq!(another_frontend("a file", &locus, &builders), None);
+        assert_eq!(another_frontend("a file", &real(IMAGE), &builders), None);
+        let newer = with(
+            &builders,
+            "FROM docker/dockerfile:",
+            "FROM docker/dockerfile:9",
+        );
+        assert!(another_frontend("a file", &locus, &newer).is_some());
         for text in [
             "# syntax=x:1@sha256:0\nFROM scratch\n",
             "FROM scratch\n# syntax=x:1\n",
