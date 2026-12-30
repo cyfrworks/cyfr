@@ -98,7 +98,7 @@ async fn a_name_stands_for_a_day_and_is_then_read_again() {
     let me = home.alice().await;
     let a = person_of(&me);
     reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named(), [account.clone()]);
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
 
     // Within the day the registry is asked nothing, though they sign in again.
     home.directory.unnames(&account);
@@ -122,7 +122,7 @@ async fn whoever_signs_in_without_a_name_is_asked_of_again_at_once() {
     let me = home.alice().await;
     let a = person_of(&me);
     reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named(), [account.clone()]);
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
     assert_eq!(home.name_of(&me, a).await, None);
 
     // That they hold none was read today, and stands until they come again.
@@ -161,7 +161,7 @@ async fn a_registry_that_gives_no_answer_of_an_account_leaves_what_the_home_has(
     // One that cannot be reached.
     home.directory.reachable(false);
     reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named(), [account.clone()]);
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
     assert_eq!(home.name_of(&me, a).await.as_deref(), Some("alice"));
     home.directory.reachable(true);
 
@@ -178,7 +178,7 @@ async fn a_registry_that_gives_no_answer_of_an_account_leaves_what_the_home_has(
         home.directory.answers_of_name(&account, answer);
         reads_names(&home.sanctum).await;
         // It is asked again the next time, and until then nothing changed.
-        assert_eq!(home.directory.named(), [account.clone()]);
+        assert_eq!(home.directory.named(), std::slice::from_ref(&account));
         assert_eq!(home.name_of(&me, a).await.as_deref(), Some("alice"));
     }
     // Its own answer of the account is the name from then on.
@@ -257,7 +257,7 @@ async fn whoever_the_home_does_not_follow_is_not_told_to_the_registry_and_keeps_
     // They come: the home follows them, and asks.
     comes(&home.sanctum, away).await;
     reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named(), [account.clone()]);
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
     assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
 
     // Gone again, their name stays as it was read, however old it is.
