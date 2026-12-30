@@ -188,7 +188,7 @@ def main():
                "cyfr-locus retired the uid cleanly", logs[-3000:])
 
         settings = ["--rm", "--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
-                    "--security-opt", "no-new-privileges:true",
+                    "--security-opt", "no-new-privileges:true", "--security-opt", f"apparmor={imagesuite.APPARMOR}",
                     *imagesuite.role_mounts(RELEASE, ROLE), *imagesuite.LocusFolder.empty(),
                     "--entrypoint", "cyfr-locus"]
         command = ["serve", "--role", imagesuite.role_spec(ROLE), "--pool", f"{ROLE['pool']}:{UID}-{UID}:{ROLE['reach']}",

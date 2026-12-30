@@ -42,8 +42,8 @@
 # the stranger sign beta.test, and `silent` has the daemon's operator hold beta
 # closed before the browsers start.
 #
-# It needs what enterprise.sh beside release.sh needs, and OpenSSL. Built, it
-# takes about a quarter of a minute.
+# It needs what enterprise.sh beside release.sh needs, and OpenSSL. Given an
+# image, it takes about a quarter of a minute.
 set -euo pipefail
 
 FAULT="${MULTI_HOME_SMOKE_FAULT:-}"

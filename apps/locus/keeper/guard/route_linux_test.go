@@ -46,6 +46,7 @@ const (
 	machineGuardMode = "CYFR_GUARD_TEST_MACHINE"
 	machineMode      = "CYFR_GUARD_TEST_VMM"
 	guestLinkMode    = "CYFR_GUARD_TEST_GUEST_LINK"
+	guestGuardMode   = "CYFR_GUARD_TEST_GUEST_GUARD"
 	forgedGuardMode  = "CYFR_GUARD_TEST_FORGED"
 	forgerMode       = "CYFR_GUARD_TEST_FORGER"
 	probeMode        = "CYFR_GUARD_TEST_PROBE"
@@ -63,6 +64,8 @@ func TestMain(m *testing.M) {
 		os.Exit(standInVMM())
 	case os.Getenv(guestLinkMode) != "":
 		os.Exit(standInGuest())
+	case os.Getenv(guestGuardMode) != "":
+		os.Exit(standInGuestGuard())
 	case os.Getenv(forgedGuardMode) != "":
 		os.Exit(standInForgedGuard(os.Getenv(forgedGuardMode)))
 	case os.Getenv(forgerMode) != "":
@@ -222,8 +225,8 @@ func standInGuard() int {
 			go srv.serve(conn)
 		}
 	}()
-	client := NewClient(sock, "net:[test]", nil)
-	if _, err := client.Admit(testSpawn, ReachIsland, nil, r.netns, r.udp, r.tcp); err != nil {
+	client := NewClient(sock, "net:[test]", nil, nil)
+	if _, err := client.Admit(testSpawn, "", ReachIsland, nil, r.netns, r.udp, r.tcp); err != nil {
 		return fail("the admit: %v", err)
 	}
 	r.netns.Close()
@@ -721,8 +724,8 @@ func standInMachineGuard() int {
 			go srv.serve(conn)
 		}
 	}()
-	client := NewClient(sock, "net:[test]", nil)
-	m, err := client.AdmitMachine(testSpawn, vmmUID, ReachIsland, nil, files[0], files[1], files[2], files[3])
+	client := NewClient(sock, "net:[test]", nil, nil)
+	m, err := client.AdmitMachine(testSpawn, "", vmmUID, ReachIsland, nil, files[0], files[1], files[2], files[3])
 	if err != nil {
 		return fail("the admit: %v", err)
 	}
@@ -1042,32 +1045,91 @@ func TestAGuestsCardIsSetAsItsMachineRouteExpects(t *testing.T) {
 	}
 }
 
+// guestCard gives this namespace a guest's card, set as the guest sets it, or
+// says why this host cannot.
+func guestCard() error {
+	peer := rtattr(ifinfomsg(), unix.IFLA_IFNAME, cstring("peer0"))
+	info := rtattr(nil, unix.IFLA_INFO_KIND, cstring("veth"))
+	info = rtattr(info, unix.IFLA_INFO_DATA, rtattr(nil, vethInfoPeer, peer))
+	body := rtattr(rtattr(ifinfomsg(), unix.IFLA_IFNAME, cstring(innerName)), unix.IFLA_LINKINFO, info)
+	if err := netlinkDo(unix.RTM_NEWLINK, unix.NLM_F_CREATE|unix.NLM_F_EXCL, body); err != nil {
+		return fmt.Errorf("skip: the card: %w", err)
+	}
+	// The pair's other end up, so the card has its carrier once up, as a
+	// guest's has, and the kernel would give it a link-local address.
+	if err := linkUp(ioctlSocket(), "peer0"); err != nil {
+		return err
+	}
+	return GuestLink(netip.MustParseAddr("10.213.0.6"), netip.MustParseAddr("10.213.0.5"))
+}
+
+// A person's VM's guard asks its routes' names of the host's guard, as its
+// keeper does, past its own rules: by the card's own route that resolver is one
+// of the networks the guard refuses its namespace. No other port of it is
+// reached.
+func TestAVMsGuardReachesTheResolverItWasGiven(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("the real rules are installed by root alone")
+	}
+	if _, err := exec.LookPath("iptables"); err != nil {
+		t.Skipf("this host has no iptables: %v", err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), guestGuardMode+"=1", "CYFR_GUARD_CONTROL_PLANE=192.0.2.1", "CYFR_GUARD_RESOLVER=169.254.0.53:53")
+	cmd.SysProcAttr = userNetAttr()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the stand-in guest: %v\n%s", err, out)
+	}
+	for _, want := range []string{"guest: its networks are [10.213.0.4/30 169.254.0.53/32]", "guest: 169.254.0.53:53 is sent to", "guest: 169.254.0.53:54 is refused"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func standInGuestGuard() int {
+	if err := guestCard(); err != nil {
+		fmt.Printf("guest: %v\n", err)
+		return 1
+	}
+	log := logx.NewWriter(os.Stdout, "cyfr-guard-test", false)
+	isl := readIsland(log, place{proc: "/proc"}, os.Getenv, func(string, string) []string { return nil })
+	fmt.Printf("guest: its networks are %v\n", isl.subnets)
+	st, err := staticRules(log, isl)
+	if err != nil {
+		return 1
+	}
+	for _, r := range st.rules {
+		ctx, cancel := bounded()
+		_, err := tool(ctx, "", false, r.tool(), append([]string{"-w", "5"}, r.args...)...)
+		cancel()
+		if err != nil {
+			fmt.Printf("guest: %s: %v\n", r, err)
+			return 1
+		}
+	}
+	for _, to := range []string{"169.254.0.53:53", "169.254.0.53:54"} {
+		c, err := net.Dial("udp4", to)
+		if err == nil {
+			_, err = c.Write([]byte("q"))
+			c.Close()
+		}
+		if err != nil {
+			fmt.Printf("guest: %s is refused: %v\n", to, err)
+		} else {
+			fmt.Printf("guest: %s is sent to\n", to)
+		}
+	}
+	return 0
+}
+
 func standInGuest() int {
 	fail := func(format string, args ...any) int {
 		fmt.Printf("guest: "+format+"\n", args...)
 		return 1
 	}
-	peer := ifinfomsg()
-	peer = rtattr(peer, unix.IFLA_IFNAME, cstring("peer0"))
-	info := rtattr(nil, unix.IFLA_INFO_KIND, cstring("veth"))
-	info = rtattr(info, unix.IFLA_INFO_DATA, rtattr(nil, vethInfoPeer, peer))
-	body := rtattr(ifinfomsg(), unix.IFLA_IFNAME, cstring(innerName))
-	body = rtattr(body, unix.IFLA_LINKINFO, info)
-	if err := netlinkDo(unix.RTM_NEWLINK, unix.NLM_F_CREATE|unix.NLM_F_EXCL, body); err != nil {
-		fmt.Printf("skip: the card: %v\n", err)
-		return 1
-	}
-	// The pair's other end up, so the card has its carrier once up, as a
-	// guest's has, and the kernel would give it a link-local address.
-	ctl, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return fail("%v", err)
-	}
-	if err := linkUp(ctl, "peer0"); err != nil {
-		return fail("%v", err)
-	}
-	inner, gateway := netip.MustParseAddr("10.213.0.6"), netip.MustParseAddr("10.213.0.5")
-	if err := GuestLink(inner, gateway); err != nil {
+	if err := guestCard(); err != nil {
 		return fail("%v", err)
 	}
 	card, err := net.InterfaceByName(innerName)
@@ -1312,8 +1374,8 @@ func standInForgedGuard(mode string) int {
 	if reach == ReachHosts {
 		hosts = []Host{{"outside.test", []string{forgedTarget.String()}}}
 	}
-	client := NewClient(sock, "net:[test]", nil)
-	if _, err := client.AdmitMachine(testSpawn, vmmUID, reach, hosts, files[0], files[1], files[2], files[3]); err != nil {
+	client := NewClient(sock, "net:[test]", nil, nil)
+	if _, err := client.AdmitMachine(testSpawn, "", vmmUID, reach, hosts, files[0], files[1], files[2], files[3]); err != nil {
 		return fail("the admit: %v", err)
 	}
 	for _, f := range files {

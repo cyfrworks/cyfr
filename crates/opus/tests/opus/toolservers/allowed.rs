@@ -301,8 +301,10 @@ async fn what_was_allowed_of_a_server_ends_as_it_is_disconnected() {
     assert_eq!(card_state(&home.sanctum, waiting).await, "withdrawn");
     home.connects_as(&who, "github").await;
     assert_eq!(home.says_it_has(&who, tool("get")).await, declared);
-    // The yes to one use went too, and so does one for good.
+    // The yes to one use went too, and so does one for good. What its person
+    // had not answered is asked anew, in the same turn too.
     home.is_asked(&first, call(1)).await;
+    assert_ne!(home.is_asked(&second, call(2)).await, waiting);
     let always = home.is_asked(&third, call(3)).await;
     settles(&home.sanctum, &who, always, "allow_always").await;
     home.is_done(&third, call(3)).await;
@@ -316,7 +318,25 @@ async fn what_was_allowed_of_a_server_ends_as_it_is_disconnected() {
     home.delete_by(&who, "github").await.unwrap();
     home.connects_as(&who, "github").await;
     assert_eq!(home.says_it_has(&who, tool("get")).await, declared);
-    home.is_asked(&third, call(5)).await;
+    let last = home.is_asked(&third, call(5)).await;
+
+    // The yes that nobody used ended once: a server that goes later is not
+    // what it was given for.
+    let subject = sanctum::RawSubject(to_raw_value(&json!({})).unwrap().into());
+    let grant = home.sanctum.gate();
+    let grant = grant.open::<sanctum::ops::SystemCards>(&who, subject);
+    let grant = grant.await.unwrap();
+    let from = Some(prima::Seq(0));
+    let cards = sanctum::ops::SystemHandlers::cards(&*home.sanctum, grant, from);
+    let (mut cards, mut changes) = (cards.await.unwrap(), Vec::new());
+    loop {
+        let change = cards.next().await.unwrap().data;
+        if change.card == last {
+            break;
+        }
+        changes.extend((change.card == once).then_some(change.revision));
+    }
+    assert_eq!(changes, [0, 1, 2], "raised, allowed and ended");
 }
 
 #[tokio::test]
