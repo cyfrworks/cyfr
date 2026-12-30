@@ -126,9 +126,6 @@ pub struct Opus {
     declares: Arc<dyn host::tools::Declares>,
     /// What those said that hold a credential, and nobody may read yet.
     unsaid: Arc<host::Unsaid>,
-    /// Whose turn it is with each attempt: to be shown a credential, or to
-    /// write a file.
-    turns: Arc<host::Turns>,
     /// How the tool servers outside are spoken to.
     links: Arc<toolservers::Links>,
     /// The room each person has at the teller.
@@ -165,7 +162,6 @@ impl Opus {
             tree,
             declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
-            turns: Arc::default(),
             links: Arc::default(),
             places: Arc::default(),
         }

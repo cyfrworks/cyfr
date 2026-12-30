@@ -11,13 +11,6 @@
 //! is asked, so that nothing it does or says is ever taken for what a run
 //! does that holds none: it starts no child and calls no tool from then on,
 //! and what it says is masked.
-//!
-//! What it writes to a file is looked through for all it was shown, and a
-//! look says nothing of what is shown after it. So of one attempt, what is
-//! shown and what is written take turns (`Turns`).
-
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use arca::WriteTx;
 use compendium::{Need, Runnable};
@@ -26,9 +19,7 @@ use prima::digest::Digest;
 use prima::json::{Members, object};
 use prima::locus::host_api::Callback;
 use prima::teller::Recipient;
-use prima::{Generation, RunId};
 use sanctum::cards::{Allowed, LineKind};
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 use super::egress::{NAMED, fact, unrenewed};
 use super::{
@@ -39,49 +30,6 @@ use crate::locus::host::Answer;
 use crate::places::Use;
 use crate::rows::Known;
 use crate::{Opus, rows};
-
-/// Whose turn it is with each attempt: to be shown a credential, or to write
-/// a file.
-///
-/// While a write of an attempt is on its way, from before the teller looks
-/// through it until it is stored or refused, the attempt is shown nothing.
-/// While it is shown something, from before that is decided until what came
-/// of it is written down, nothing of its is written. So a write is looked
-/// through for all its guest can have by the time it is stored. Writes go on
-/// beside each other, and so does what other attempts do.
-///
-/// Whoever is given a turn has it until they let go of it, and nobody waits
-/// in one for a person: a call that asks its person is answered that it
-/// asked. The home's one process has them all.
-#[derive(Default)]
-pub(crate) struct Turns(Mutex<HashMap<(RunId, Generation), Weak<RwLock<()>>>>);
-
-impl Turns {
-    fn of(&self, of: &Of) -> Arc<RwLock<()>> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // What nobody has, and nobody waits for, is nobody's turn.
-        all.retain(|_, turn| turn.strong_count() > 0);
-        let attempt = (of.run, of.fence);
-        if let Some(turn) = all.get(&attempt).and_then(Weak::upgrade) {
-            return turn;
-        }
-        let turn = Arc::new(RwLock::new(()));
-        all.insert(attempt, Arc::downgrade(&turn));
-        turn
-    }
-
-    /// The turn to show the attempt `of` something, once nothing of its is
-    /// on its way to a file.
-    async fn shows(&self, of: &Of) -> OwnedRwLockWriteGuard<()> {
-        self.of(of).write_owned().await
-    }
-
-    /// The turn of one write of the attempt `of`, once it is being shown
-    /// nothing.
-    pub(super) async fn writes(&self, of: &Of) -> OwnedRwLockReadGuard<()> {
-        self.of(of).read_owned().await
-    }
-}
 
 /// The one thing an account shows: its token, as the teller names it.
 const ACCESS_TOKEN: &str = "access_token";
@@ -182,9 +130,6 @@ impl Opus {
             Ok(place) => place,
             Err(why) => return unplaced(&why, Answer::refused("unavailable")),
         };
-        // Nothing of the attempt's is written from here until what came of
-        // this is written down.
-        let _turn = self.turns.shows(&of).await;
         let (at, callback) = (of.clone(), wanted.callback);
         let Showing { ask_no, named, to } = wanted.asked.clone();
         let allows = move |tx: &WriteTx<'_>, by: &Looked| wanted.allowed(tx, &at, by);

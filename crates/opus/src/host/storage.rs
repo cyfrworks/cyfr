@@ -318,12 +318,7 @@ impl Opus {
     ///
     /// A yes to a write is to the file there was, and with another there its
     /// person is asked again. What is added goes behind the file there is.
-    ///
-    /// The attempt is shown nothing from before what it brings is looked
-    /// through until this is answered (`Turns`), so one look holds for the
-    /// card and for what is stored.
     async fn brought(&self, of: Of, stored: &Arc<Stored>) -> Answer {
-        let _turn = self.turns.writes(&of).await;
         let (tree, act) = (&self.tree, stored.act);
         let contents = stored.contents.clone().unwrap_or_default();
         let bytes = contents.len() as u64;

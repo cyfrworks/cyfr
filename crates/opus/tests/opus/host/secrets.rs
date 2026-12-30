@@ -275,20 +275,24 @@ fn key() -> EntryId {
     EntryId::mint(1, [5; 10])
 }
 
-/// A run of the reagent, as its runner has it once it was attached, and
-/// what it was started with.
-async fn begun(
+/// A run of the reagent that its person lets read it.
+async fn reads(
     home: &Home,
     worker: &mut Worker,
     browser: &sanctum::Caller,
     named: &str,
-) -> (RunId, Started, Runner) {
+) -> (RunId, Runner) {
     let run = home.start_as(browser, None, SIGNER, "api#go", json!({}));
     let run = run.await.unwrap();
     let started = worker.started.recv().await.unwrap();
     let mut runner = Runner::of(&home.opus, &started, named);
     runner.attach(&started).await.ok();
-    (run, started, runner)
+    lets_read(home, browser, run, &mut runner, 1).await;
+    let (fields, get) = (runner.fields(), get(1, "value"));
+    let shown = runner.call_as(Callback::SecretGet, &get, fields.clone(), |_| {});
+    let shown = shown.await.ok();
+    assert_eq!(runner.opens(&fields, &shown).as_deref(), Some(SECRET));
+    (run, runner)
 }
 
 /// Has the person of `run` let it read the credential once, as it asks to
@@ -303,50 +307,6 @@ async fn lets_read(
     let card = waits(home, run, runner, ask_no).await;
     answers(home, browser, (card, 0), "allow_once").await;
     home.settle(card, true).await;
-}
-
-/// Reads the credential at `ask_no`, as its person let it.
-async fn read(runner: &mut Runner, ask_no: u64) {
-    let (fields, get) = (runner.fields(), get(ask_no, "value"));
-    let shown = runner.call_as(Callback::SecretGet, &get, fields.clone(), |_| {});
-    let shown = shown.await.ok();
-    assert_eq!(runner.opens(&fields, &shown).as_deref(), Some(SECRET));
-}
-
-/// A run of the reagent that its person lets read it.
-async fn reads(
-    home: &Home,
-    worker: &mut Worker,
-    browser: &sanctum::Caller,
-    named: &str,
-) -> (RunId, Runner) {
-    let (run, _, mut runner) = begun(home, worker, browser, named).await;
-    lets_read(home, browser, run, &mut runner, 1).await;
-    read(&mut runner, 1).await;
-    (run, runner)
-}
-
-/// Has `home` hold the reagent, and the one credential it may read.
-async fn keeps_key(home: &Home) {
-    holds_signer(home).await;
-    let destination = Destination {
-        hosts: vec![HostPattern::parse("api.service.test").unwrap()],
-        scheme: Scheme::Https,
-        port: 443,
-        methods: vec![Method::Get],
-        paths: Vec::new(),
-    };
-    let entry = VaultEntry {
-        entry: key(),
-        revision: 1,
-        name: "service.test".to_owned(),
-        destination,
-        disclosable: true,
-        live: true,
-        entered: 1,
-        expires_at: None,
-    };
-    store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
 }
 
 /// The card `run` waits at, once it asks for the credential.
@@ -387,7 +347,25 @@ impl Shown {
     }
 
     async fn of(home: Home, browser: sanctum::Caller, mut worker: Worker, teller: Teller) -> Self {
-        keeps_key(&home).await;
+        holds_signer(&home).await;
+        let destination = Destination {
+            hosts: vec![HostPattern::parse("api.service.test").unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods: vec![Method::Get],
+            paths: Vec::new(),
+        };
+        let entry = VaultEntry {
+            entry: key(),
+            revision: 1,
+            name: "service.test".to_owned(),
+            destination,
+            disclosable: true,
+            live: true,
+            entered: 1,
+            expires_at: None,
+        };
+        store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
         let (run, runner) = reads(&home, &mut worker, &browser, "run_one").await;
         Self {
             home,
@@ -445,37 +423,14 @@ async fn a_shown_secret_is_written_down_as_shown_and_masked_in_all_the_run_says(
     assert_eq!(again.refused().0, "ended");
 }
 
-/// How long a call is watched to see that it waits. One that waits is never
-/// answered in it; one that did not would as a rule be, long before.
-const HELD_FOR: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// Of one attempt, what it is shown and what it writes take turns. It is
-/// shown nothing while a write of its is on its way, so that write holds
-/// nothing it was not looked through for. Nothing of its is written while
-/// it is shown something, so what it writes then is looked through for that
-/// too.
+/// A credential is answered once it is written down that it was shown. A run
+/// that ended while the teller sealed one is answered that it ended, and is
+/// handed nothing of it.
 #[tokio::test]
-async fn what_an_attempt_is_shown_and_what_it_writes_take_turns() {
-    let (mut worker, teller) = (Worker::serve(), Teller::serve());
-    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
-    let opened = Home::open_with(
-        &worker.runtime,
-        hosts,
-        listed(&[]),
-        custody,
-        teller.custody(),
-    );
-    let (mut home, browser) = opened.await;
-    // Each write waits, once it may be done, to be let go.
-    let papers = home.papers.clone().holding();
-    home.opus = std::sync::Arc::new(papers.of(&home.opus));
-    keeps_key(&home).await;
-    let (run, started, mut runner) = begun(&home, &mut worker, &browser, "run_one").await;
-    let mut reader = Runner::of(&home.opus, &started, "run_one");
-    let brings = |ask_no: u64, path: &str, contents: &str| {
-        let content = prima::b64::encode(contents.as_bytes());
-        json!({ "action": "write", "ask_no": ask_no, "content": content, "path": path }).to_string()
-    };
+async fn a_credential_is_answered_only_once_it_is_written_down_that_it_was_shown() {
+    let mut shown = Shown::new().await;
+    let (home, teller) = (&shown.home, &shown.teller);
+    lets_read(home, &shown.browser, shown.run, &mut shown.runner, 2).await;
     let disclosures = || {
         teller
             .asked()
@@ -483,63 +438,19 @@ async fn what_an_attempt_is_shown_and_what_it_writes_take_turns() {
             .filter(|job| **job == "disclose")
             .count()
     };
-
-    // Its person lets it write for good.
-    let first = brings(1, "data/notes.txt", "notes");
-    let asked = runner.call(Callback::Storage, &first).await;
-    assert_eq!(asked.refused().0, "asked");
-    let RunState::Parked(card) = home.run(run).await.unwrap().state else {
-        panic!("it waits at a card")
-    };
-    answers(&home, &browser, (card, 0), "allow_always").await;
-    home.settle(card, true).await;
-    papers.release();
-    runner.call(Callback::Storage, &first).await.ok();
-
-    // A write is on its way, and its attempt asks to be shown the key: the
-    // teller is not asked for it before the write is done.
-    lets_read(&home, &browser, run, &mut reader, 2).await;
-    let more = brings(3, "data/more.txt", "more");
-    let shown_after = async {
-        while papers.asked().len() < 2 {
-            tokio::task::yield_now().await;
-        }
-        let shown = read(&mut reader, 2);
-        tokio::pin!(shown);
-        let waited = tokio::time::timeout(HELD_FOR, &mut shown).await;
-        assert!(waited.is_err(), "it was shown the key meanwhile");
-        assert_eq!(disclosures(), 0);
-        papers.release();
-        shown.await;
-    };
-    let (written, ()) = tokio::join!(runner.call(Callback::Storage, &more), shown_after);
-    let done = json!({ "path": "data/more.txt", "size": 4, "written": true });
-    assert_eq!(written.ok(), value(&done.to_string()));
-
-    // It is being shown the key, and writes it: nothing is looked through
-    // before the key is sealed for it, and so the write is refused.
-    lets_read(&home, &browser, run, &mut reader, 4).await;
+    let sealed = disclosures();
     teller.keeps_back(true);
-    let key = brings(5, "data/key.txt", &format!("The key is {SECRET}."));
-    let written_after = async {
-        while disclosures() < 2 {
+    let ends = async {
+        while disclosures() == sealed {
             tokio::task::yield_now().await;
         }
-        let looked = teller.looked().len();
-        let written = runner.call(Callback::Storage, &key);
-        tokio::pin!(written);
-        let waited = tokio::time::timeout(HELD_FOR, &mut written).await;
-        assert!(waited.is_err(), "it wrote meanwhile");
-        assert_eq!(teller.looked().len(), looked);
+        home.stop(shown.run).await;
         teller.keeps_back(false);
-        written.await
     };
-    let ((), answer) = tokio::join!(read(&mut reader, 4), written_after);
-    assert_eq!(guest(answer), "storage_denied");
-    assert_eq!(papers.at(home.athanor, "data/key.txt"), None);
-    let told = home.events(run).await;
-    let denied = value(r#"{"denied":"file_holds_credential"}"#);
-    assert_eq!(told.last(), Some(&denied));
+    let value = get(2, "value");
+    let asks = shown.runner.call(Callback::SecretGet, &value);
+    let (answered, ()) = tokio::join!(asks, ends);
+    assert_eq!(answered.refused().0, "ended");
 }
 
 /// In a home as it opens: once a run has ended, the card it waits at is
