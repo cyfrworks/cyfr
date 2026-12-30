@@ -112,13 +112,13 @@ arca::statements! { OpusTables;
 
     // A run of this athanor, with how its attempt stands while it is open.
     RUN = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, r.output, r.answered,
+        r.read_scopes, r.started_at, r.ended_at, r.output, r.answered,
         substr(r.input, 1, 201) AS input, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id = :run_id";
     RUNS = query "SELECT r.run_id, r.entry, r.function, r.origin, r.standing_id, r.parent_id, r.root_id, r.depth,
-        r.connection, r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered,
+        r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered,
         substr(r.input, 1, 201) AS input, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
@@ -133,7 +133,7 @@ arca::statements! { OpusTables;
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
     ADD_RUN = insert opus_runs (run_id, entry, manifest, function, origin, standing_id, parent_id,
-        root_id, depth, call_key, call_digest, connection, read_scopes, started_at, ended, refusal,
+        root_id, depth, call_key, call_digest, read_scopes, started_at, ended, refusal,
         output, ended_at, input, answered);
     // The first end stands.
     END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, answered = :answered, ended_at = :ended_at"
@@ -149,7 +149,7 @@ arca::statements! { OpusTables;
         WHERE r.call_key > :begins AND r.call_key < :ends
         AND substr(r.call_key, length(:begins) + 1) NOT GLOB '*[^0-9]*'
         ORDER BY r.run_id DESC LIMIT 1";
-    CALLED = query "SELECT r.run_id, r.call_digest, r.connection, r.ended
+    CALLED = query "SELECT r.run_id, r.call_digest, r.ended
         FROM own_opus_runs r WHERE r.call_key = :call_key";
     // Whether an attempt of a run of this athanor is open and still held at
     // the time given for both of its deadlines, or this very transaction

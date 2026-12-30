@@ -49,7 +49,12 @@ fn invalid<T>(message: &str) -> Step<T> {
     answered(Answer::guest("invalid_request", message))
 }
 
-/// All that `child` asks for beside its key and its connection.
+/// What a run is told that has a child use a credential of its person's, by
+/// name. A run uses what its own manifest declares, as its person answers.
+const NAMED: &str =
+    "A credential that is named for a child is not used here. Leave the child's connection out.";
+
+/// All that `child` asks for beside its key.
 fn digest(child: &Child) -> Digest {
     let all = object([
         ("args", child.args.clone()),
@@ -95,6 +100,11 @@ impl Opus {
         let opus = self.clone();
         self.answered(move |tx| {
             let live = of.live(tx, false)?;
+            // Whatever it names is told the same, unread: nobody learns so
+            // what their person has.
+            if child.connection.is_some() {
+                return answered(Answer::guest("connection_not_granted", NAMED));
+            }
             let key = keyed(&of, &child.key);
             match rows::called(&live.rows, &key)? {
                 Some(known) => opus.known(&of, &live, &child, known),
@@ -113,9 +123,6 @@ impl Opus {
         child: &Child,
         known: rows::Called,
     ) -> Step<Answer> {
-        if known.connection != child.connection {
-            return invalid("Invalid child_key: its child was admitted with another connection");
-        }
         if known.digest != digest(child) {
             return invalid("Invalid child_key: its child was admitted with another call");
         }
@@ -167,14 +174,6 @@ impl Opus {
             let message = "A run is only so deep under another.";
             return answered(Answer::guest("resource_limit", message));
         }
-        if let Some(name) = &child.connection {
-            let kept = of.sanctum.vault().entries(tx, &live.grant)?;
-            if !kept.iter().any(|entry| entry.live && entry.name == *name) {
-                let message = "This connection is none of your own vault entries the reagent can \
-                               use; name one of them, or none.";
-                return answered(Answer::guest("connection_not_granted", message));
-            }
-        }
         let runnable = match of.compendium.entries().runnable(&live.rows, &entry) {
             Ok(runnable) => runnable,
             Err(why) if undecided(&why) => return Err(why.into()),
@@ -208,7 +207,7 @@ impl Opus {
                 standing: live.attempt.standing,
                 under: Some((run.id, root, run.depth + 1)),
                 key: Some(key),
-                called: Some((digest(child), child.connection.as_deref())),
+                called: Some(digest(child)),
                 read_scopes: &read_scopes,
                 opening: &of.call.member,
                 claim_until: tx.now().0 + CLAIM_MS,
