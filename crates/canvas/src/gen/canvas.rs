@@ -252,7 +252,7 @@ pub mod canvas {
             Some(args.thread)
         }
     }
-    /// What is on a thread's canvas.
+    /// What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
     pub struct CanvasRead;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -405,7 +405,7 @@ pub mod canvas {
                 kind: "thread",
             }),
             labels: &[("after", "After"), ("of", "Of it"), ("thread", "Thread")],
-            summary: "What is on a thread's canvas.",
+            summary: "What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"of\":{\"description\":\"Of it\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"outline\":{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}},\"required\":[\"outline\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"nodes\":{\"items\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"maxItems\":64,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"nodes\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"pointed\":{\"additionalProperties\":false,\"properties\":{\"nodes\":{\"items\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"maxItems\":32,\"minItems\":0,\"type\":\"array\"},\"pick\":{\"additionalProperties\":false,\"properties\":{\"asset\":{\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"geometry\":{\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"node_index\":{\"maximum\":4095,\"minimum\":0,\"type\":\"integer\"},\"normal\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"},\"y\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"},\"z\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\",\"z\"],\"type\":\"object\"},\"part_name\":{\"maxLength\":128,\"minLength\":1,\"type\":\"string\"},\"point\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"y\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"z\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\",\"z\"],\"type\":\"object\"},\"surface\":{\"additionalProperties\":false,\"properties\":{\"form\":{\"enum\":[\"plane\",\"cylinder\",\"cone\",\"sphere\",\"torus\"],\"type\":\"string\"},\"index\":{\"maximum\":65535,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"form\",\"index\"],\"type\":\"object\"},\"world\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"y\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"z\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\",\"z\"],\"type\":\"object\"}},\"required\":[],\"type\":\"object\"},\"revision\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"row\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"spot\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"},\"y\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\"],\"type\":\"object\"}},\"required\":[\"nodes\",\"revision\"],\"type\":\"object\"}},\"required\":[\"pointed\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"acts\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"acts\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"parts\":{\"maxLength\":71,\"minLength\":71,\"type\":\"string\"}},\"required\":[\"parts\"],\"type\":\"object\"}]},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"thread\"],\"type\":\"object\"}",
             ),
@@ -2659,6 +2659,7 @@ pub mod canvas {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ModelFacts {
+        pub drawn: u64,
         pub geometry_bytes: u64,
         pub high: Vector,
         pub joints: u64,
@@ -2669,7 +2670,6 @@ pub mod canvas {
         pub parts: u64,
         pub plays: u64,
         pub surfaces: bool,
-        pub triangles: u64,
         pub vertices: u64,
     }
     ::prima::object_only!(ModelFacts);
@@ -2680,6 +2680,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for ModelFacts {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("drawn", i128::from(self.drawn), 0, 1000000)?;
             ::prima::op::check_integer(
                 "geometry_bytes",
                 i128::from(self.geometry_bytes),
@@ -2699,12 +2700,6 @@ pub mod canvas {
             ::prima::op::check_integer("nodes", i128::from(self.nodes), 0, 1000000)?;
             ::prima::op::check_integer("parts", i128::from(self.parts), 0, 1000000)?;
             ::prima::op::check_integer("plays", i128::from(self.plays), 0, 1000000)?;
-            ::prima::op::check_integer(
-                "triangles",
-                i128::from(self.triangles),
-                0,
-                1000000,
-            )?;
             ::prima::op::check_integer(
                 "vertices",
                 i128::from(self.vertices),
@@ -4830,7 +4825,7 @@ pub mod canvas {
             &self,
             call: ::sanctum::Admitted<CanvasAsset>,
         ) -> ::prima::task::BoxFuture<'_, Result<CanvasAssetAnswer, ::prima::Refusal>>;
-        /// What is on a thread's canvas.
+        /// What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
         fn read(
             &self,
             call: ::sanctum::Admitted<CanvasRead>,

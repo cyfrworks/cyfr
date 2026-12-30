@@ -45,9 +45,10 @@ export interface Invitation {
 export interface Member {
   account: Account;
   administrator: boolean;
+  admitted: boolean;
   bytes: number;
   person: PersonId;
-  state: "live" | "archived" | "purging";
+  state: "live" | "archived" | "purging" | "erased";
 }
 
 export type PersonId = string;

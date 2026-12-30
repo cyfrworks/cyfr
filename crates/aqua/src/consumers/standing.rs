@@ -41,7 +41,8 @@ impl Consumer for Changes {
         let rows = tx.athanor(&grant);
         let turns = engine.turns(tx, &rows);
         // Their own place in the home is what every turn of theirs is under.
-        let under = |turn: &crate::tables::TurnRow| standing.is_none() || turn.standing == standing;
+        let under =
+            |turn: &crate::tables::TurnRow| standing.is_none() || turn.standing() == standing;
         turns.end_where(StopReason::StandingEnded, record.seq(), under)?;
         Ok(Reaction::Done)
     }

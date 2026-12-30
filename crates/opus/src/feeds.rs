@@ -33,7 +33,7 @@ use crate::tables::{
     ADD_FEED, ADD_RESULT, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, KEEP_RESULT,
     LAST_RESULT, RESULTS, SET_FEED,
 };
-use crate::triggers::{self, Acts, Count, Kind, Last, stored};
+use crate::triggers::{self, Acts, Count, Kind, Last, Stands, stored};
 use crate::watch::{Look, watch};
 use crate::{Opus, rows};
 
@@ -114,15 +114,15 @@ impl Feed {
 fn setting(
     binding: &Binding,
     version: &EntryRef,
-    before: Option<&Feed>,
+    before: Option<(&Feed, Stands)>,
 ) -> Result<About, arca::StoreError> {
-    let was = before.map(|it| (it.id, it.so(), it.next.is_some()));
+    let was = before.map(|(it, stands)| (it.id, it.so(), stands != Stands::Paused));
     let mut facts = Vec::new();
-    if let Some(before) = before {
+    if let Some((before, stands)) = before {
         facts.push(Fact::written("Replaces", &before.binding.label));
         let starts = before.binding.starts(&before.version);
         facts.push(Fact::written("Starts now", starts));
-        if before.next.is_none() {
+        if stands == Stands::Paused {
             facts.push(Fact::said("Is now", "Paused"));
         }
     }
@@ -309,8 +309,13 @@ impl Feeds<'_> {
             if let Some(before) = &before {
                 has_read(&op, &before.drew_on);
             }
+            let before = before.map(|it| {
+                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
+                Ok::<_, Refusal>((it, stands))
+            });
+            let before = before.transpose()?;
             let same = |it: &Feed| it.binding == binding && it.version == version;
-            let is_same = before.as_ref().is_some_and(same);
+            let is_same = before.as_ref().is_some_and(|(it, _)| same(it));
             let (text, entry) = (json::write(&binding.write()), binding.reference.to_string());
             let at_version = version.to_string();
             let said = [
@@ -318,27 +323,34 @@ impl Feeds<'_> {
                 ("entry", Value::Text(&entry)),
                 ("version", Value::Text(&at_version)),
             ];
-            if let Some(before) = before.as_ref().filter(|it| is_same && it.next.is_some()) {
+            if let Some((before, _)) = before
+                .as_ref()
+                .filter(|(_, stands)| is_same && *stands == Stands::Decided)
+            {
                 let feed = before.id;
                 return Ok(FeedSetAnswer::Set { feed, name });
             }
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let about = setting(&binding, &version, before.as_ref())?;
+            let about = setting(
+                &binding,
+                &version,
+                before.as_ref().map(|(it, stands)| (it, *stands)),
+            )?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedSetAnswer::Asked { card });
             }
             // It is set whole, but for the name, which whoever set it first
             // chose. A turn may have read on since it was admitted.
             let mut drew_on = op.read_scopes(tx)?;
-            if let Some(before) = &before {
+            if let Some((before, _)) = &before {
                 drew_on.absorb(&before.drew_on);
             }
             let sources = rows::write_scopes(&drew_on)?;
             let sources = ("source_scopes", Value::Text(&sources));
             let id = match before {
-                Some(before) => {
+                Some((before, _)) => {
                     if !is_same {
                         while triggers::stop(&rows, &rows::open(&rows, before.id)?)? {}
                         let named = before.id.to_string();

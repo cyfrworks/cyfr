@@ -1214,7 +1214,7 @@ impl Engine {
             }
             Work::Put(spec) => match spec.place {
                 Place::Own => {
-                    let by = (step.person, step.turn, step.standing);
+                    let by = (step.person, step.turn, step.via.map(|(id, _)| id));
                     let thread = ThreadRef::Own(turn.thread);
                     let put = Cards::put(turns.rows, thread, by, &spec.cards, &step.read)?;
                     Ok(put_down(&spec.call, put))

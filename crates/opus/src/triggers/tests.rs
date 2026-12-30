@@ -261,11 +261,20 @@ impl Home {
         claimed.await.unwrap()
     }
 
+    /// Whether `id` acts for its person.
+    async fn acts(&self, id: StandingId) -> bool {
+        let sanctum = self.sanctum.clone();
+        let acting = self
+            .store()
+            .read(move |tx| sanctum.standings().acting(tx, id));
+        acting.await.unwrap().is_some()
+    }
+
     /// Its person's runs, the last first.
     async fn runs(&self) -> Vec<RunView> {
         let listed = rows::Listed {
             before: None,
-            entry: None,
+            named: None,
             open: false,
             most: 50,
         };
@@ -991,9 +1000,107 @@ async fn a_single_time_that_passed_in_a_pause_is_never_fired() {
             home.clock.advance_ms(20 * MINUTE);
             turns(Reenabled).await;
             let case = (by_setting, given_back_before);
+            assert!(home.acts(id).await, "{case:?}");
             assert_eq!(home.hears_as_it_claims().await, [], "{case:?}");
             assert_eq!(home.next(id).await, None, "{case:?}");
         }
+    }
+}
+
+/// One that is still to come when its schedule is given back is fired, once:
+/// whoever gives it back, by setting it as it is or otherwise, and whether or
+/// not anybody heard that it was paused.
+#[tokio::test]
+async fn a_single_time_that_is_still_to_come_after_a_pause_is_fired() {
+    for (by_setting, heard) in [(true, true), (true, false), (false, true), (false, false)] {
+        let home = Home::open().await;
+        let at = home.clock.now().0 + 10 * MINUTE;
+        let mut set = fetches(json!({ "at": at }));
+        let (id, _) = home.sets(set.clone()).await.unwrap();
+        home.turns(id, StandingChange::Suspended).await;
+        if heard {
+            home.hears_all().await;
+        }
+        home.clock.advance_ms(MINUTE);
+        if by_setting {
+            set["schedule"] = json!(id);
+            assert_eq!(home.sets(set).await, Ok((id, Some(at))));
+        } else {
+            home.turns(id, StandingChange::Reenabled).await;
+        }
+        let case = (by_setting, heard);
+        assert!(home.acts(id).await, "{case:?}");
+        assert_eq!(home.hears_as_it_claims().await, [], "{case:?}");
+        assert_eq!(home.next(id).await, Some(at), "{case:?}");
+        home.clock.advance_ms(9 * MINUTE);
+        assert_eq!(home.claims().await.len(), 1, "{case:?}");
+        assert!(home.claims().await.is_empty(), "{case:?}");
+    }
+}
+
+/// Its person pauses it before Opus hears that it was given back, with nothing
+/// else changed: it is paused, and stays so once that is heard of.
+#[tokio::test]
+async fn a_pause_before_a_return_is_heard_of_is_a_pause() {
+    let home = Home::open().await;
+    let mut set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
+    let (id, _) = home.sets(set.clone()).await.unwrap();
+    home.turns(id, StandingChange::Suspended).await;
+    home.hears_all().await;
+    assert_eq!(home.next(id).await, None);
+    home.turns(id, StandingChange::Reenabled).await;
+    (set["schedule"], set["paused"]) = (json!(id), json!(true));
+    assert_eq!(home.sets(set).await, Ok((id, None)));
+    assert!(!home.acts(id).await);
+    home.hears_all().await;
+    assert_eq!(home.next(id).await, None);
+    home.clock.advance_ms(11 * MINUTE);
+    assert!(home.claims().await.is_empty());
+}
+
+/// A feed that is set as it is goes on, though nobody heard yet that it was
+/// paused.
+#[tokio::test]
+async fn a_feed_that_is_set_as_it_was_goes_on_after_a_pause_nobody_heard_of() {
+    let home = Home::open().await;
+    let id = home.feeds(counts("many", 5)).await.unwrap();
+    let [run] = home.claims().await[..] else {
+        panic!("it runs at once");
+    };
+    home.ends(run, RunEnd::Stopped).await;
+    home.turns(id, StandingChange::Suspended).await;
+    home.clock.advance_ms(MINUTE);
+    assert_eq!(home.feeds(counts("many", 5)).await, Ok(id));
+    assert!(home.acts(id).await);
+    assert_eq!(home.hears_as_it_claims().await.len(), 1);
+    assert!(home.next(id).await > Some(home.clock.now().0));
+}
+
+/// What is due with no word of the right it is due by is due by none: it
+/// starts nothing, whichever way it is come upon, and is due again once its
+/// person sets it.
+#[tokio::test]
+async fn what_is_due_by_no_right_that_is_known_starts_nothing() {
+    for brought_forward in [true, false] {
+        let home = Home::open().await;
+        let mut set = fetches(every_minute());
+        let (id, _) = home.sets(set.clone()).await.unwrap();
+        let forgets = home.among(move |rows| {
+            let id = id.to_string();
+            Ok(ScopedTx::run(rows, DROP_ARMED, [("standing_id", Value::Text(&id))]).map(drop)?)
+        });
+        forgets.await;
+        if brought_forward {
+            home.clock.set_back_ms(MINUTE);
+            home.opus.set_right().await.unwrap();
+        } else {
+            home.clock.advance_ms(MINUTE);
+            assert!(home.claims().await.is_empty());
+        }
+        assert_eq!(home.next(id).await, None, "{brought_forward}");
+        set["schedule"] = json!(id);
+        let (_, next) = home.sets(set).await.unwrap();
+        assert!(next.is_some() && home.next(id).await == next);
     }
 }
 

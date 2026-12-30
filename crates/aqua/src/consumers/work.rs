@@ -67,7 +67,7 @@ impl Consumer for Work {
             // Whoever answers it has read what the turn that ordered it did.
             let by = By::Home {
                 person,
-                standing: ordered.standing,
+                via: ordered.via,
                 surface,
                 key: &key,
                 read: &ordered.state.read_scopes,

@@ -367,7 +367,7 @@ impl Turns<'_, '_, '_> {
     /// schedule that fires, a build that ends and a card that is pressed
     /// end no turn.
     ///
-    /// A turn answers what was said from one place, of one thing. What was said
+    /// A turn answers what was said from one place, of one thing, by one right. What was said
     /// since in CYFR and not in the chat that asked first, or beside a shared
     /// thread and not of the day, begins the turn after it: each is answered
     /// where it was asked, with what it was asked beside, and tells the other
@@ -378,7 +378,8 @@ impl Turns<'_, '_, '_> {
     /// goes on there. It is told to the turn that answers what they say next.
     ///
     /// Whether it may go on is asked here, of whoever each is for and of what
-    /// asked for them, in the transaction that begins it. What may not for
+    /// asked for them, in the transaction that begins it, and by no right that
+    /// was given back since (`Sanctum::may_go_on`). What may not for
     /// now stays as it is, and is begun once it may (`aqua.next`). What may
     /// never ends unanswered, and what comes after it is next.
     pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
@@ -414,7 +415,7 @@ impl Turns<'_, '_, '_> {
             Ok(self.rows.many(statement, of)?)
         };
         let mut asks = said(UNANSWERED, HISTORY)?;
-        let from = |message: &MessageRow| (message.standing, message.beside);
+        let from = |message: &MessageRow| (message.via, message.beside);
         let first = asks.first().map(from);
         let elsewhere = asks.iter().position(|it| Some(from(it)) != first);
         asks.truncate(elsewhere.unwrap_or(asks.len()));
@@ -425,7 +426,7 @@ impl Turns<'_, '_, '_> {
         };
         let goes = self
             .sanctum
-            .may_go_on(self.tx, question.person, question.standing)?;
+            .may_go_on(self.tx, question.person, question.via)?;
         if goes == GoOn::Later {
             return Ok(None);
         }
@@ -486,7 +487,7 @@ impl Turns<'_, '_, '_> {
                 answering: false,
             },
             member: who.name,
-            standing: question.standing,
+            via: question.via,
             brain_program: program,
             brain_session: session,
             brain_began: None,
@@ -553,7 +554,7 @@ impl Turns<'_, '_, '_> {
             turn: turn.id,
             thread: turn.thread,
             person: turn.person,
-            standing: turn.standing,
+            standing: turn.standing(),
             fence: turn.fence,
             landed: AtomicU64::new(0),
             takes: OnceLock::new(),
@@ -576,9 +577,9 @@ impl Turns<'_, '_, '_> {
             turn: turn.id,
             fence: turn.fence,
         };
-        let seat = self
-            .sanctum
-            .seat_execution(self.tx, turn.person, claim, turn.standing, beside);
+        let seat =
+            self.sanctum
+                .seat_execution(self.tx, turn.person, claim, turn.standing(), beside);
         let seat = match seat {
             Ok(seat) => seat,
             Err(why) => {
@@ -659,7 +660,7 @@ impl Turns<'_, '_, '_> {
     /// Whether `turn` may go on just now, for its person and what asked for
     /// them.
     fn may_go_on(&self, turn: &TurnRow) -> Result<GoOn, Refusal> {
-        self.sanctum.may_go_on(self.tx, turn.person, turn.standing)
+        self.sanctum.may_go_on(self.tx, turn.person, turn.via)
     }
 
     /// Says what the step `of` came to, and begins the next turn if this
@@ -728,7 +729,7 @@ impl Turns<'_, '_, '_> {
             fence,
             seq: of.seq,
             person: turn.person,
-            standing: turn.standing,
+            via: turn.via,
             member: turn.member.clone(),
             read: turn.state.read_scopes.clone(),
         }
@@ -741,7 +742,7 @@ impl Turns<'_, '_, '_> {
         let by = By::Aqua {
             person: turn.person,
             turn: turn.id,
-            standing: turn.standing,
+            via: turn.via,
             member: turn.member.as_deref(),
             read: &turn.state.read_scopes,
             key: Some(&key),
@@ -1245,7 +1246,7 @@ impl Turns<'_, '_, '_> {
                 let by = By::Aqua {
                     person: turn.person,
                     turn: turn.id,
-                    standing: turn.standing,
+                    via: turn.via,
                     member: turn.member.as_deref(),
                     read: &turn.state.read_scopes,
                     key: None,
@@ -1447,7 +1448,8 @@ impl Turns<'_, '_, '_> {
         );
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
         let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
-        let standing = turn.standing.map(|id| id.to_string());
+        let standing = turn.standing().map(|id| id.to_string());
+        let standing_rev = turn.via.map_or(Value::Null, |(_, by)| integer(by.0));
         let beside = turn.state.beside.map(|id| id.to_string());
         let row = [
             ("turn_id", Value::Text(&id)),
@@ -1461,6 +1463,7 @@ impl Turns<'_, '_, '_> {
             ("state", Value::Text(&state)),
             ("member", maybe(turn.member.as_deref())),
             ("standing_id", maybe(standing.as_deref())),
+            ("standing_rev", standing_rev),
             ("beside", maybe(beside.as_deref())),
             ("read_scopes", Value::Text(&read)),
             ("ended", Value::Null),
@@ -1567,8 +1570,8 @@ fn asked(question: MessageRow) -> TurnEvent {
     match (question.author, question.surface.as_str()) {
         (Author::Home, "schedule" | "webhook") => TurnEvent::ScheduleFired(ScheduleNote {
             schedule: question
-                .standing
-                .map_or_else(String::new, |id| id.to_string()),
+                .via
+                .map_or_else(String::new, |(id, _)| id.to_string()),
             body: question.body,
         }),
         _ => {

@@ -184,7 +184,7 @@ func TestAVMReadingThatCrossesAWakeKeepsTheLoanCharged(t *testing.T) {
 	f.set(func(f *fakeVM) { f.used = 450 * mib })
 	deliver := hold()
 	m := k.machineOfAthanor("ath_a")
-	if !k.s.awaitWhole(m) {
+	if !k.s.awaitWhole(m, nil) {
 		t.Fatal("the VM did not have its memory back")
 	}
 	deliver()
@@ -224,7 +224,7 @@ func TestAVMReadingThatCrossesInflationKeepsTheEarlierLoanCharged(t *testing.T) 
 	})
 	deliver()
 	m := k.machineOfAthanor("ath_a")
-	if !k.s.awaitWhole(m) {
+	if !k.s.awaitWhole(m, nil) {
 		t.Fatal("the VM did not have its memory back")
 	}
 	k.checkRefillBlocksStart(t, m)

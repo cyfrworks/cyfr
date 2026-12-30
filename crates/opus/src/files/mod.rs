@@ -41,7 +41,7 @@ use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
 use asks::{Came, Writing, asked};
-use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Wrote};
+use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Whole, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -63,6 +63,22 @@ const NO_REVISION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_has_no_revision"),
     "Only a file is deleted by what was seen of it.",
+);
+
+const NO_WHOLE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("file_is_no_folder"),
+    "Only a folder is deleted by what was seen of all of it.",
+);
+const WHOLE_IS_A_PERSONS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("whole_is_a_persons"),
+    "All of a folder at once is a person's own to look at and to delete by.",
+);
+const FOLDER_CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("folder_changed"),
+    "What is in this folder changed since. Look at it again.",
 );
 
 const PICTURE_TOO_LARGE: Refusal = Refusal::new(
@@ -268,14 +284,21 @@ impl Files<'_> {
         &self,
         call: Admitted<FileList>,
         most: usize,
-    ) -> Result<Vec<Entry>, Refusal> {
+    ) -> Result<(Vec<Entry>, Option<Whole>), Refusal> {
         let folder = FolderPath::parse(&call.args().folder).ok_or(PATH_INVALID)?;
+        if call.args().whole.is_some() && call.execution().is_some() {
+            return Err(WHOLE_IS_A_PERSONS);
+        }
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
             let (entries, drew_on) = tree::list(&rows, &folder, after, most)?;
             has_read(&call, &drew_on);
-            Ok(entries)
+            let whole = match call.args().whole {
+                Some(true) => tree::leaves(&rows, &Path::Folder(folder), None)?,
+                _ => None,
+            };
+            Ok((entries, whole))
         });
         listed.await
     }
@@ -498,6 +521,12 @@ impl Files<'_> {
         if matches!(path, Path::Folder(_)) && call.args().seen.is_some() {
             return Err(NO_REVISION);
         }
+        if matches!(path, Path::File(_)) && call.args().whole.is_some() {
+            return Err(NO_WHOLE);
+        }
+        if call.args().whole.is_some() && call.execution().is_some() {
+            return Err(WHOLE_IS_A_PERSONS);
+        }
         let (call, mut gone, mut left) = (Arc::new(call), 0, None::<Leaving>);
         loop {
             let (at, path) = (call.clone(), path.clone());
@@ -518,6 +547,14 @@ impl Files<'_> {
                         asks::deleting(&at, path.allowed_with(), &whole)
                     }))
                 };
+                // It is held to what was seen as its first part goes, and so all of it is.
+                if left.is_none()
+                    && let Some(seen) = &at.args().whole
+                    && let Some(whole) = tree::leaves(&rows, &path, None)?
+                    && whole.digest.to_string() != *seen
+                {
+                    return Err(FOLDER_CHANGED);
+                }
                 // What goes on after a part went goes on as the same call.
                 if left.is_none()
                     && let Some(card) = asked((&sanctum, tx), &at, about)?

@@ -838,6 +838,22 @@ impl Channels {
         carried.await
     }
 
+    /// Every channel that was not ended for good, whether or not it acts now:
+    /// one that is paused may be given back.
+    pub async fn lasting(&self) -> Result<Vec<StandingId>, Refusal> {
+        let core = self.core.clone();
+        let lasting = self.core.store.read(move |tx| {
+            let (rows, mut lasting) = (core.rows(tx), Vec::new());
+            for row in rows.channels()? {
+                if !ended(&rows, &row)? {
+                    lasting.push(row.standing);
+                }
+            }
+            Ok::<_, Refusal>(lasting)
+        });
+        lasting.await
+    }
+
     /// Who wrote `written`, as the rows have it now.
     pub async fn writer(&self, written: &Written) -> Result<Writer, Refusal> {
         let (core, written, posted) = (self.core.clone(), written.clone(), self.posted);

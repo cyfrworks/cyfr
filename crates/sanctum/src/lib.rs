@@ -66,7 +66,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
+use prima::{PersonId, Refusal, RestoreId, Revision, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -99,8 +99,8 @@ pub use people::{
     SignInAnswer, is_paused,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, BegunBy, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
-    Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
+    ExecutionFences, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -145,6 +145,7 @@ struct Core {
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
     tools: Arc<dyn ToolProxy>,
+    definitions: Arc<dyn Definitions>,
     directory: Arc<dyn DirectoryTransport>,
     freshness: Freshness,
     /// The readings of accounts that are under way.
@@ -220,7 +221,6 @@ impl Foundation {
     /// How much each person may store.
     pub fn quota(&self) -> Arc<dyn arca::Quota> {
         Arc::new(people::StorageQuota {
-            store: self.store.clone(),
             cap: self.cap.clone(),
         })
     }
@@ -266,6 +266,7 @@ impl Sanctum {
             fences: ports.fences,
             entries: ports.entries,
             tools: ports.tools,
+            definitions: ports.definitions,
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
@@ -411,16 +412,24 @@ impl Sanctum {
         self.core.seat(tx, &basis, thread)
     }
 
-    /// Whether work of `person`'s, started by `standing` if it was by one, may
-    /// begin or go on as `tx` has both.
+    /// Whether work of `person`'s may begin or go on as `tx` has them: also
+    /// what was asked for by a standing, at the revision it acted by then
+    /// (`Standings::acting`). One that was suspended since may not, though it
+    /// was given back.
     pub fn may_go_on(
         &self,
         tx: &WriteTx<'_>,
         person: PersonId,
-        standing: Option<StandingId>,
+        standing: Option<(StandingId, Revision)>,
     ) -> Result<GoOn, Refusal> {
-        let core = &self.core;
-        core.judge.may_go_on(&core.rows(tx), person, standing)
+        let (core, rows) = (&self.core, self.core.rows(tx));
+        if let Some((id, by)) = standing
+            && core.judge.acting(&rows, id)? != Some(by)
+        {
+            return Ok(GoOn::Never);
+        }
+        let standing = standing.map(|(id, _)| id);
+        core.judge.may_go_on(&rows, person, standing)
     }
 
     /// `person`'s own athanor, for whoever ends the work `claim` or asks

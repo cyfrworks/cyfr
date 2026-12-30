@@ -9,8 +9,8 @@ ALTER TABLE opus_attached ADD COLUMN began_after INTEGER NOT NULL DEFAULT 0;
 
 -- By which revision of its standing it was last decided when a schedule or a
 -- feed is due, or that it is not: what is due by an earlier one is of a right
--- that was gone in between. There is none of one that was not decided since
--- this is kept, which is due as it was.
+-- that was gone in between, and what is due without one is due by nothing: it
+-- is taken off its list, and is due again once its person sets it.
 CREATE TABLE opus_armed (
     athanor_id   TEXT    NOT NULL,
     standing_id  TEXT    NOT NULL,

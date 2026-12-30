@@ -14,13 +14,14 @@ use arca::{
     WriteTx,
 };
 use prima::digest::Digest;
-use prima::json;
-use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
+use prima::json::{self, Members};
+use prima::op::{Bounded, Fresh, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, SessionId,
-    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
+    SessionId, SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef,
+    TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -474,8 +475,8 @@ pub(crate) enum Named {
 }
 
 /// A call or a subscription as the Gate met it: what is decided on, and
-/// what is written down of it. It holds the digest of what was asked and
-/// never its text.
+/// what is written down of it. It holds the digest of what was asked, and
+/// its text for no longer than a change that defines something is made.
 #[derive(Clone)]
 pub(crate) struct Met {
     pub(crate) caller: Caller,
@@ -496,6 +497,9 @@ pub(crate) struct Met {
     /// entry says is not recorded.
     pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
     pub(crate) tried: Option<Tried>,
@@ -535,6 +539,7 @@ impl Met {
             once: false,
             recorded: true,
             confirmation: None,
+            defining: None,
             tried: None,
         }
     }
@@ -758,6 +763,9 @@ pub(crate) struct Admission {
     pub(crate) digest: Digest,
     pub(crate) key: Option<CallKey>,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
 }
 
 /// What an owner keeps and finds a call's answer by: the person the caller's
@@ -859,7 +867,7 @@ pub(crate) trait Judge:
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
@@ -1244,6 +1252,7 @@ impl Gate {
                     digest: met.digest,
                     key,
                     confirmation: met.confirmation,
+                    defining: met.defining.clone(),
                 },
                 working,
                 footing: Arc::default(),
@@ -1286,9 +1295,10 @@ impl Gate {
         if O::DECL.fresh.is_some() {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
-            judge
-                .fresh(&self.core, O::DECL, met, &basis.found, asked)
-                .await?;
+            if O::DECL.fresh == Some(Fresh::ProgramDefinition) {
+                met.defining = Some(Arc::new(asked.0.clone()));
+            }
+            judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;
         }
         Ok((args, reach, basis, actor))
     }
@@ -1564,6 +1574,17 @@ impl<O: Operation> Admitted<O> {
     /// starts something that goes on by itself keeps it beside the person.
     pub fn standing(&self) -> Option<StandingId> {
         self.admission.basis.found.via
+    }
+
+    /// The same, and the revision by which it acts in `tx`
+    /// (`Standings::acting`): whoever keeps what was asked for until it is done
+    /// keeps both, and does it by no other.
+    pub fn via(&self, tx: &WriteTx<'_>) -> Result<Option<(StandingId, Revision)>, Refusal> {
+        let Some(id) = self.standing() else {
+            return Ok(None);
+        };
+        let by = self.core.judge.acting(&self.core.rows(tx), id)?;
+        Ok(Some((id, by.ok_or(ENDED)?)))
     }
 
     /// The session the call came in, for a person's who has one.
