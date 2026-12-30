@@ -65,6 +65,8 @@ export interface Control {
   element: HTMLElement;
   read(): unknown;
   clear(): void;
+  /** What to do where it reads as nothing for another reason than that nothing was filled in. */
+  wants?(): string | undefined;
 }
 type Filled = Record<string, any>;
 
@@ -82,10 +84,13 @@ export class Choices {
   /** What each is called by now, of the list there is. */
   #words: () => readonly Choice[] = () => [];
   #last: unknown;
+  /** Whether it is of people. One who is in the list no more is chosen no more; anything else that a page began with stays what it is. */
+  readonly isOfPeople: boolean;
 
   /** `none` is said where there is nothing to choose. */
-  constructor(none: string) {
+  constructor(none: string, { ofPeople = false } = {}) {
     this.#none = none;
+    this.isOfPeople = ofPeople;
   }
 
   /** Has the list that is `coming` be what there is to choose from: as it is, or by what says what each is called whenever that is asked. */
@@ -97,6 +102,12 @@ export class Choices {
     if (now === undefined) return this.#tell([], "This list could not be read.", false);
     this.#words = typeof now === "function" ? now : () => now;
     this.#says();
+  }
+
+  /** The list there was is no more to be chosen from, and there is no other. */
+  unread(): void {
+    this.#last = undefined;
+    this.#tell([], "This list could not be read.", false, true);
   }
 
   /** Calls each what it is called by now. It is the same list, and what was chosen of it stays chosen. */
@@ -351,8 +362,10 @@ export class Page implements View {
       };
       const filled: Filled = {};
       const done = await this.does(async () => {
-        for (const { field, label, read } of made) {
+        for (const { field, label, read, wants } of made) {
           const value = read();
+          const wanted = wants?.();
+          if (wanted !== undefined) throw new Missing(wanted);
           if (value === undefined && !field.optional) throw new Missing(`${label} is missing, or cannot be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
@@ -568,7 +581,7 @@ export function bytes(count: number): string {
 const MANY = 12;
 
 /** A choice of one among `choices`, by what they are called: no person types what stands for one. */
-export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
+export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read" | "wants"> & { read(): string | undefined; wants(): string | undefined } {
   let value = first;
   const find = el("input", { type: "search", "aria-label": `Find: ${label}`, placeholder: "Find", autocomplete: "off" });
   const select = el("select", { "aria-label": label });
@@ -600,9 +613,11 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     show();
   });
   show();
+  const isGone = () => choices.isOfPeople && value !== "" && !choices.now.some(([of]) => of === value);
   return {
     element,
-    read: () => value || undefined,
+    read: () => (isGone() ? undefined : value || undefined),
+    wants: () => (isGone() ? "Whoever you chose cannot be chosen any more. Choose again." : undefined),
     clear() {
       value = first;
       find.value = "";
@@ -612,7 +627,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
 }
 
 /** A choice of several among `choices`: each is chosen as one is, stands under the list by what it is called, and can be taken off again. */
-export function pickers(label: string, choices: Choices): Omit<Control, "read"> & { read(): string[] } {
+export function pickers(label: string, choices: Choices): Omit<Control, "read" | "wants"> & { read(): string[]; wants(): string | undefined } {
   let chosen: string[] = [];
   const held = el("span", { class: "chosen" });
   const one = picker(label, choices, {
@@ -642,6 +657,8 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read"> 
   return {
     element: el("span", { class: "picker" }, one.element, held),
     read: () => [...chosen],
+    // Fewer than were chosen are never taken for them without a word.
+    wants: () => (choices.isOfPeople && chosen.some((of) => !choices.now.some(([value]) => value === of)) ? `Take off whoever says “${SAYS.gone}”, or choose again.` : undefined),
     clear() {
       chosen = [];
       one.clear();
@@ -650,13 +667,13 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read"> 
   };
 }
 
-/** Has `choices` be everyone else of this CYFR but whoever `but` names, read as `folded` is opened, and each called what they are called by now for as long as that is on the page. */
-export function offersPeople({ people }: Ground, choices: Choices, folded: HTMLDetailsElement, but?: () => readonly string[]): void {
+/** Has `choices` be everyone else of this CYFR, read as `folded` is opened, and each called what they are called by now for as long as that is on the page. */
+export function offersPeople({ people }: Ground, choices: Choices, folded: HTMLDetailsElement): void {
   folded.addEventListener("toggle", () => {
     if (!folded.open) return;
-    // Whoever came in since is there too.
+    // Whoever came in since is there too, the first time as any other.
     if (choices.known) void people.refresh();
-    else void choices.offer(people.others(but));
+    else void choices.offer(people.others());
   });
   people.says(folded, () => choices.anew());
 }

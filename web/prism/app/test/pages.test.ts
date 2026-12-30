@@ -28,7 +28,7 @@ import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
-import type { Choice } from "../../shared/src/names.ts";
+import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page, settle } from "./page.ts";
 
@@ -1445,12 +1445,137 @@ test("what is shared is said by the names of the credential, the people and the 
   const rows = made.classed("row").map((one) => [one.tagged("strong")[0]?.textContent, one.classed("setting-meta")[0]?.textContent]);
   assert.deepEqual(rows, [
     ["OpenAI", "Live@bob · 0 uses today"],
-    ["OpenAI", "Livewhoever sits in the thread “@bob” · 0 uses today"],
-    ["A credential that could not be read", "Livewhoever sits in a thread you are not in · 0 uses today"],
+    ["OpenAI", "LiveWith @bob alone · 0 uses today"],
+    ["A credential you do not have any more", "Livea thread you are not in · 0 uses today"],
     ["OpenAI", "Liveeveryone here · 0 uses today"],
   ]);
   assert.match(own.textContent, /Others here see you as @me\./);
+  assert.equal(made.button("Read again").parentElement?.hidden, true);
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
+});
+
+test("what a share names and could not be read is said to be that, and never that it is gone", async () => {
+  const KEY = fixtureId("ent", 1);
+  let [threads, held]: unknown[] = [refusal("unavailable", "No."), refusal("unavailable", "No.")];
+  const { ground: on } = await ground({
+    "vault.list": () => held,
+    "shared_thread.list": () => threads,
+    "share.revoke": { revoked: { share: fixtureId("shr", 1) } },
+    "share.list": { shares: { more: false, offered: [], yours: [{ share: fixtureId("shr", 1), subject: KEY, audience: { thread: SHARED }, caps: {}, state: "live", used_today: 0 }] } },
+  });
+  const view = settings(on, "shares");
+  const made = await shown(view);
+  const said = () => [made.classed("row")[0]?.tagged("strong")[0]?.textContent, made.classed("setting-meta")[0]?.textContent, made.button("Read again").parentElement?.hidden];
+  const unread = ["A credential that could not be read", "Livea thread that could not be read · 0 uses today", false];
+  assert.deepEqual(said(), unread);
+  assert.ok(made.button("Stop sharing"));
+  threads = { threads: { more: false, threads: [{ thread: SHARED, kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2, archived: false }] } };
+  held = { entries: { more: false, entries: [{ entry: KEY, name: "OpenAI" }] } };
+  made.button("Read again").click();
+  await shown(view);
+  assert.deepEqual(said(), ["OpenAI", "LiveGroup with @bob: “Plans” · 0 uses today", true]);
+  // A later reading that fails says nothing of what an earlier one had.
+  threads = held = refusal("unavailable", "No.");
+  await twice(made, "Stop sharing");
+  await shown(view);
+  assert.deepEqual(said(), unread);
+});
+
+test("whoever was chosen and cannot be any more is not added, and is asked for again", async () => {
+  const EVE = "usr_01a09fee-045b-770b-b745-a62792bb87e1";
+  const here = [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE, name: "eve" }];
+  const everyone = { more: false, people: here };
+  const sits = [ME];
+  const { ground: on, kernel } = await ground({ "shared_thread.everyone": () => ({ everyone }), "shared_thread.people": () => ({ people: { more: false, people: [...sits] } }), "shared_thread.add": { seated: { person: EVE, thread: SHARED } } });
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const opens = async () => {
+    manage.open = true;
+    manage.dispatch("toggle");
+    for (let turn = 0; turn < 6; turn++) await settle();
+  };
+  const [who, add] = [manage.tagged("select")[0] as Page, manage.button("Add someone")];
+  const picks = (person: string) => ((who.value = person), who.dispatch("change"));
+  const trouble = () => manage.classed("trouble")[0]?.textContent;
+  // Bob is seated by somebody else meanwhile.
+  await opens();
+  picks(OTHER_PERSON);
+  sits.push(OTHER_PERSON);
+  await opens();
+  add.click();
+  await settle();
+  assert.deepEqual([trouble(), kernel.asked("shared_thread.add")], ["Whoever you chose cannot be chosen any more. Choose again.", []]);
+  // Eve leaves this CYFR.
+  picks(EVE);
+  everyone.people = here.slice(0, 2);
+  await on.people.refresh();
+  add.click();
+  await settle();
+  assert.deepEqual([trouble(), kernel.asked("shared_thread.add")], ["Whoever you chose cannot be chosen any more. Choose again.", []]);
+  everyone.people = here;
+  await on.people.refresh();
+  add.click();
+  await settle();
+  assert.deepEqual(kernel.asked("shared_thread.add"), [{ thread: SHARED, person: EVE }]);
+});
+
+test("nobody is offered a seat before all who sit in a thread were read, and what was not read can be tried again", async () => {
+  const EVE = "usr_01a09fee-045b-770b-b745-a62792bb87e1";
+  let reads: (after?: string) => unknown = () => new Promise(() => {});
+  const { ground: on, kernel } = await ground({
+    "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE, name: "eve" }] } },
+    "shared_thread.people": ({ after }: Json) => reads(after),
+  });
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const rests = async () => {
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  const words = () => (manage.tagged("select")[0] as Page).tagged("option").map((option) => option.textContent);
+  const add = manage.button("Add someone");
+  manage.open = true;
+  manage.dispatch("toggle");
+  await rests();
+  // The first reading takes its time.
+  assert.deepEqual([words(), add.disabled], [["Loading…"], true]);
+  // One whose later page fails is no list, though its first page had somebody.
+  reads = (after) => (after ? refusal("unavailable", "Your CYFR is out of reach.") : { people: { more: true, people: [ME] } });
+  manage.dispatch("toggle");
+  await rests();
+  assert.deepEqual([words(), add.disabled, manage.button("Try again").hidden], [["This list could not be read."], true, false]);
+  assert.match(manage.textContent, /Your CYFR is out of reach\./);
+  reads = () => ({ people: { more: false, people: [ME, OTHER_PERSON] } });
+  manage.button("Try again").click();
+  await rests();
+  assert.deepEqual([words(), add.disabled, manage.button("Try again").hidden], [["Choose one", "@eve"], false, true]);
+  // It was read once, and is not now: whoever sits there since would be offered.
+  reads = () => refusal("unavailable", "Your CYFR is out of reach.");
+  manage.dispatch("toggle");
+  await rests();
+  assert.deepEqual([words(), add.disabled, kernel.asked("shared_thread.add")], [["This list could not be read."], true, []]);
+});
+
+test("nobody is offered a seat while the home is out of reach, and who is not seated is once it is back", async () => {
+  const { ground: on } = await ground();
+  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED, false);
+  const made = await shown(view);
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const words = async () => {
+    manage.open = true;
+    manage.dispatch("toggle");
+    for (let turn = 0; turn < 8; turn++) await settle();
+    return manage.tagged("option").map((option) => option.textContent);
+  };
+  assert.deepEqual([await words(), manage.button("Add someone").disabled], [["This list could not be read."], true]);
+  view.reach(true, false);
+  assert.deepEqual([await words(), manage.button("Add someone").disabled], [["Nobody is left to add."], false]);
+});
+
+test("a title is shown without what nobody sees in it, wherever a thread is named", async () => {
+  const { ground: on } = await ground();
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  assert.equal(made.tagged("h1")[0]?.textContent, "Plans");
+  for (const [written, seen] of [["@b\u200bob", "@bob"], ["\u202esnalP", "snalP"], ["Pl\u00adans\n\tnow", "Plans now"], ["\u2060\u3164\u2800 ", undefined], ["Café ☕", "Café ☕"]] as const) assert.equal(titled(written), seen);
 });
 
 test("who is here to choose from is read again where it could not be", async () => {
@@ -1843,7 +1968,7 @@ test("shared threads that read alike are told apart by who sits there, and then 
   });
   const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
   const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with @bob, begun ${at(9)}`, `Plans, with @bob, begun ${at(10)}`, "Plans"]);
+  assert.deepEqual(words, ["Choose one", "Group with @bob: “Garden”", `Group with @bob: “Plans”, begun ${at(9)}`, `Group with @bob: “Plans”, begun ${at(10)}`, "Group with nobody else: “Plans”"]);
   // Who sits there comes with the list: nothing more is asked for the choices.
   assert.deepEqual(kernel.asked("shared_thread.people"), []);
 });
@@ -1868,10 +1993,10 @@ test("no two choices read alike, whatever people and threads are called and when
   const begun = new Date(0x01a09fee045b).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
   assert.deepEqual(words(thread), [
     "Choose one",
-    "Plans, with @eve (…87e1), @eve (…87e2)",
-    `Plans, with @eve (…87e1), begun ${begun} (2 of 2)`,
-    "Plans, with @eve (…87e2)",
-    `Plans, with @eve (…87e1), begun ${begun} (1 of 2)`,
+    "Group with @eve (…87e1), @eve (…87e2): “Plans”",
+    `Group with @eve (…87e1): “Plans”, begun ${begun} (2 of 2)`,
+    "Group with @eve (…87e2): “Plans”",
+    `Group with @eve (…87e1): “Plans”, begun ${begun} (1 of 2)`,
   ]);
   thread.value = id("04");
   thread.dispatch("change");
@@ -1882,7 +2007,7 @@ test("no two choices read alike, whatever people and threads are called and when
   everyone.people[2] = { person: OTHER_EVE, name: "ada" };
   await on.people.refresh();
   assert.deepEqual([words(form(made, "Offer files to someone").tagged("select")[0] as Page), thread.value], [["Choose one", "@eve", "@ada"], id("04")]);
-  assert.equal(words(thread)[1], "Plans, with @eve, @ada");
+  assert.equal(words(thread)[1], "Group with @eve, @ada: “Plans”");
 });
 
 test("an open form of Files says who somebody is as that changes, and keeps who was chosen and what was written", async () => {
@@ -1913,12 +2038,12 @@ test("an open form of Files says who somebody is as that changes, and keeps who 
   paths.value = "plans/week.md";
   const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
   const nobody = "Someone (…8702)";
-  assert.deepEqual([words(thread), words(to)], [["Choose one", "@eve", "Plans", "Late"], ["Choose one", "@eve", nobody]]);
+  assert.deepEqual([words(thread), words(to)], [["Choose one", "With @eve alone", `Group with @eve, ${nobody}: “Plans”`, "Group with @eve: “Late”"], ["Choose one", "@eve", nobody]]);
 
   // Somebody else holds the same name by now: both are told apart, in either list.
   everyone.people[2] = { person: OTHER_EVE, name: "eve" };
   await on.people.refresh();
-  assert.deepEqual([words(thread), words(to)], [["Choose one", "@eve (…b8702)", "Plans", "Late"], ["Choose one", "@eve (…b8702)", "@eve (…a8702)"]]);
+  assert.deepEqual([words(thread), words(to)], [["Choose one", "With @eve (…b8702) alone", "Group with @eve (…b8702), @eve (…a8702): “Plans”", "Group with @eve (…b8702): “Late”"], ["Choose one", "@eve (…b8702)", "@eve (…a8702)"]]);
   assert.deepEqual([thread.value, to.value, paths.value, open.open], [group, EVE, "plans/week.md", true]);
   open.button("Offer files to someone").click();
   await shown(view);
@@ -1928,7 +2053,7 @@ test("an open form of Files says who somebody is as that changes, and keeps who 
   await chooses(thread, late);
   everyone.people[2] = { person: OTHER_EVE, name: "ada" };
   await on.people.refresh();
-  assert.deepEqual([words(to), to.value, words(thread)[1]], [["Loading…"], "", "@eve"]);
+  assert.deepEqual([words(to), to.value, words(thread)[1]], [["Loading…"], "", "With @eve alone"]);
   come({ people: { more: false, people: [ME, EVE] } });
   await shown(view);
   assert.deepEqual(words(to), ["Choose one", "@eve"]);
@@ -1966,9 +2091,10 @@ test("a choice is found by its name however its accents are spelled", async () =
 test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {
   const [one, other] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
   const { ground: on } = await ground({
-    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false, others: [OTHER_PERSON], seated: 2 }, { thread: other, title: "Cafe\u0301", archived: false, others: [], seated: 1 }] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false, others: [OTHER_PERSON], seated: 2 }, { thread: other, title: "Cafe\u0301", archived: false, others: [OTHER_PERSON], seated: 2 }] } },
   });
-  assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9, with @bob", "Caf\u00e9"]);
+  const begun = new Date(0x01a09fee045b).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", ...[1, 2].map((nth) => `Group with @bob: “Caf\u00e9”, begun ${begun} (${nth} of 2)`)]);
 });
 
 test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {
@@ -3134,7 +3260,7 @@ test("offering files is acknowledged in the quiet status area", async () => {
   for (let turn = 0; turn < 5; turn++) await settle();
   const to = form(offered, "Offer files to someone").tagged("select")[0] as Page;
   // Everyone who sits there but the person themself, by what they are called and never by an id.
-  assert.deepEqual([thread, to].map((of) => of.tagged("option").map((option) => option.textContent)), [["Choose one", "Garden", "Plans, with @bob"], ["Choose one", "@bob"]]);
+  assert.deepEqual([thread, to].map((of) => of.tagged("option").map((option) => option.textContent)), [["Choose one", "Group with nobody else: “Garden”", "With @bob alone: “Plans”"], ["Choose one", "@bob"]]);
   await fill(offered, "Offer files to someone", { To: OTHER_PERSON, Files: "data/notes.md" });
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
   const feedback = offered.classed("feedback")[0];

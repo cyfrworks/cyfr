@@ -44,7 +44,7 @@ impl Home {
         .await
     }
 
-    async fn vault_list(&self, caller: &Caller, args: Value) -> Outcome {
+    pub(super) async fn vault_list(&self, caller: &Caller, args: Value) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<VaultList>(

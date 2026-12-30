@@ -143,9 +143,14 @@ export class People {
     return name === undefined ? undefined : `@${name}`;
   }
 
-  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. It fails where the home never said who is here. */
+  /** Whether `person` is here, as far as the home said who is. */
+  has(person: string): boolean {
+    return this.#names.has(person);
+  }
+
+  /** Everyone else of the home to choose among, but whoever `but` names, by what each is called as that is asked. Who is here is read anew, and it fails where the home never said so. */
   async others(but: () => readonly string[] = () => []): Promise<() => Choice[]> {
-    if (!this.#isRead) await this.refresh();
+    await this.refresh();
     if (!this.#isRead) throw new Error("Nobody was read.");
     return () => {
       const left = [this.me?.person, ...but()];
