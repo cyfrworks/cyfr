@@ -416,20 +416,21 @@ func TestARequestAndItsAnswerTakeAsLongAsTheyDo(t *testing.T) {
 	if text := one.answered(http.StatusOK); text != "abcabc" {
 		t.Errorf("it is answered %q", text)
 	}
-	// What is left comes once the answer has begun.
+	// What is left comes once the answer has begun, and is the home's all the same.
 	begun := make(chan struct{})
 	i.is(func(conn net.Conn, from *bufio.Reader) {
 		head(from)
 		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc")
 		close(begun)
-		go func() { _, _ = io.Copy(io.Discard, from) }()
+		text := make([]byte, 3)
+		_, _ = io.ReadFull(from, text)
 		time.Sleep(5 * left)
-		_, _ = io.WriteString(conn, "def")
+		_, _ = conn.Write(text)
 	}, nil)
 	one.asks(crowds, true)
 	<-begun
 	one.says("bc")
-	if text := one.answered(http.StatusOK); text != "abcdef" {
+	if text := one.answered(http.StatusOK); text != "abcabc" {
 		t.Errorf("it is answered %q", text)
 	}
 }

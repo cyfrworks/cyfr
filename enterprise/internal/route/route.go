@@ -149,7 +149,7 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	// What was refused is answered once this is over, and what is left of it is
 	// read then: it has this long.
 	left := r.left
-	defer func() { through.asked.until(time.Now().Add(left), true) }()
+	defer func() { through.asked.isOver(time.Now().Add(left)) }()
 	// A home that ends in the middle of an answer ends this one too, by a
 	// panic that net/http knows.
 	defer func() {
@@ -193,35 +193,67 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 // errCrowded is of a client that has as many connections as one may.
 var errCrowded = &homes.Refused{Why: "the client has as many connections to the node as one may", After: time.Second}
 
-// body is a request's. Closed, what is left of it is read, so that a client that
-// sends all of it first takes its answer then, and the connection may serve
-// another request: for so long and no longer, whoever reads it at the time. No deadline outlives that, since
-// net/http looks by the same connection for a client that has gone.
+// body is a request's. It comes for as long as it does until the request has its
+// answer. What is left then has so long to come and no longer, whoever reads it.
+// No deadline is there once it is whole, since net/http looks by the same
+// connection for a client that has gone.
 type body struct {
 	io.ReadCloser
 	conn *http.ResponseController
 	left time.Duration
 
 	mu sync.Mutex
-	// over is whether the connection is not this request's to set a deadline of
-	// any more. The transport may close the body later than that.
-	over bool
+	// end is when what is left of it is to be there, once that is known.
+	end time.Time
+	// whole is whether nothing more is read of it, and over whether the connection
+	// is another's to set a deadline of: the transport may close it later than that.
+	whole, over bool
 }
 
+func (b *body) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.isWhole()
+	}
+	return n, err
+}
+
+// Close reads what is left of it, so that the connection may serve another
+// request.
 func (b *body) Close() error {
-	b.until(time.Now().Add(b.left), false)
-	defer b.until(time.Time{}, false)
+	b.answered()
+	defer b.isWhole()
 	return b.ReadCloser.Close()
 }
 
-// until sets the deadline of what is read of the connection, for the last time
-// where over is.
-func (b *body) until(at time.Time, over bool) {
+// answered has what is left of it come within its time from the first call on.
+func (b *body) answered() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.whole || b.over {
+		return
+	}
+	if b.end.IsZero() {
+		b.end = time.Now().Add(b.left)
+	}
+	_ = b.conn.SetReadDeadline(b.end)
+}
+
+func (b *body) isWhole() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.whole = true; !b.over {
+		_ = b.conn.SetReadDeadline(time.Time{})
+	}
+}
+
+// isOver leaves the connection, with a last deadline or none.
+func (b *body) isOver(end time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.over {
-		b.over = over
-		_ = b.conn.SetReadDeadline(at)
+		b.over = true
+		_ = b.conn.SetReadDeadline(end)
 	}
 }
 
@@ -439,13 +471,12 @@ func answered(answer *http.Response) error {
 		if err := through.visit.Upgrade(); err != nil {
 			return err
 		}
-		through.asked.until(time.Time{}, true)
+		through.asked.isOver(time.Time{})
 	} else if answer.Request.ContentLength != 0 {
-		// The answer does not wait for what is left of the request, which is read
-		// beside it: to net/http a client that is too late with it is gone, and an
-		// answer that is on its way to nobody.
+		// What is left of the request goes to the home beside its answer, which
+		// does not wait for it.
 		_ = through.asked.conn.EnableFullDuplex()
-		go through.asked.Close()
+		through.asked.answered()
 	}
 	through.status = answer.StatusCode
 	if answer.StatusCode == http.StatusMisdirectedRequest {
