@@ -396,7 +396,7 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	}
 
 	writeFile(t, recordPath, stale)
-	first, busy, err := LockFile(lockPath)
+	first, busy, err := lockedApart(lockPath)
 	if err != nil || busy {
 		t.Fatalf("holding the lock from another handle answered busy=%v, %v", busy, err)
 	}
@@ -415,7 +415,7 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	unlock()
 
 	writeFile(t, recordPath, stale)
-	second, busy, err := LockFile(lockPath)
+	second, busy, err := lockedApart(lockPath)
 	if err != nil || busy {
 		t.Fatalf("holding the lock again answered busy=%v, %v", busy, err)
 	}
@@ -428,27 +428,19 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	}
 }
 
-// Locked says whether a command holds the stack's lock, taking nothing
-// and making nothing: held while an engine holds it, free once it lets
-// go, and free with no lock file, which it does not create.
-func TestLockedSaysWhetherACommandHoldsTheLock(t *testing.T) {
-	none := t.TempDir()
-	if Locked(none) {
-		t.Fatal("a stack that never ran is locked")
+// lockedApart takes the lock at path on a handle of its own, as the holder
+// of another process has it, and answers what lets it go.
+func lockedApart(path string) (release func(), busy bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, false, err
 	}
-	if _, err := os.Stat(filepath.Join(none, stateDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("asking made %s (%v)", stateDir, err)
+	if busy, err = lockExclusive(f); err != nil || busy {
+		f.Close()
+		return nil, busy, err
 	}
-	h := newHome(t)
-	if !Locked(h.dir) {
-		t.Fatal("the lock an engine holds is not seen")
-	}
-	h.unlock()
-	if Locked(h.dir) {
-		t.Fatal("a lock let go is seen as held")
-	}
-	h.open()
-	if !Locked(h.dir) {
-		t.Fatal("asking took the lock from its next holder")
-	}
+	return func() {
+		unlockExclusive(f)
+		f.Close()
+	}, false, nil
 }

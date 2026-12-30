@@ -163,8 +163,7 @@ pub(crate) fn whose(
 
 /// Whether `person` administers the home, as the rows have them now.
 fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal> {
-    let row = rows.person(person)?;
-    Ok(row.is_some_and(|row| row.admitted && row.administrator))
+    Ok(rows.person(person)?.is_some_and(|row| row.administers()))
 }
 
 /// Whether what `person` calls by goes on, as the rows have it: the session
