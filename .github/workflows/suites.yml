@@ -250,14 +250,14 @@ jobs:
         run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 
       # GTK and the rest of what the shell links are what it depends on.
-      - name: Read the Ubuntu image version
+      - name: Set the Ubuntu image version for the package cache
         id: webview-image
         run: |
           if [[ -n ${ImageOS:-} && -n ${ImageVersion:-} ]]; then
             printf 'version=%s-%s\n' "$ImageOS" "$ImageVersion" >>"$GITHUB_OUTPUT"
           fi
 
-      - name: Restore the WebView packages
+      - name: Set out the cached WebView packages
         id: webview-cache
         if: steps.webview-image.outputs.version != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -265,7 +265,7 @@ jobs:
           path: ${{ runner.temp }}/prism-webview/*.deb
           key: prism-webview-v1-${{ runner.arch }}-${{ steps.webview-image.outputs.version }}-${{ hashFiles('apps/prism/webview-packages.txt') }}
 
-      - name: Fetch the WebView packages
+      - name: Set aside the WebView packages from the mirror
         if: steps.webview-image.outputs.version != '' && steps.webview-cache.outputs.cache-hit != 'true'
         run: |
           mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
@@ -275,7 +275,7 @@ jobs:
           scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends --download-only \
             -o "Dir::Cache::archives=$archives" "${packages[@]}"
 
-      - name: Save the WebView packages
+      - name: Set aside the WebView package cache
         if: steps.webview-image.outputs.version != '' && steps.webview-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
