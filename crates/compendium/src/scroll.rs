@@ -246,11 +246,11 @@ fn is_set<'f>(files: impl Iterator<Item = &'f ScrollFile>) -> bool {
 pub(crate) struct Runs {
     /// What a program runs by itself as something happens.
     pub(crate) hooks: Vec<String>,
-    /// What says which servers a program starts or connects to.
+    /// What may say which servers a program starts or connects to.
     pub(crate) servers: Vec<String>,
     /// What is run when it is named, a command in a skill's own text included.
     pub(crate) scripts: Vec<String>,
-    /// Settings that do not read: they may be any of the others.
+    /// Settings that do not read whole: they may be any of the others too.
     pub(crate) unread: Vec<String>,
 }
 
@@ -379,7 +379,7 @@ pub(crate) fn runs(files: &Files) -> Runs {
 struct Settings {
     /// The name of every member, however deep, in lowercase.
     names: Vec<String>,
-    /// Whether a map in it says that it is a server.
+    /// Whether a map in it says of itself what one of a server would.
     server: bool,
     /// Whether the text has commands that are run as it is read.
     commands: bool,
@@ -389,18 +389,6 @@ struct Settings {
 }
 
 impl Settings {
-    /// What `read` takes of a file, or that there is no telling what it names.
-    fn of(read: impl FnOnce(&mut Self) -> Option<()>) -> Self {
-        let mut settings = Self::default();
-        match read(&mut settings) {
-            Some(()) => settings,
-            None => Self {
-                unread: true,
-                ..Self::default()
-            },
-        }
-    }
-
     /// Takes a member's name, and what it says where that is a text.
     fn takes(&mut self, name: &str, says: Option<&str>) {
         let name = name.to_lowercase();
@@ -414,35 +402,34 @@ fn settings(extension: &str, bytes: &[u8]) -> Settings {
     // A mark of the encoding stands before a text and is none of it.
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let text = std::str::from_utf8(bytes).ok();
-    match extension {
-        "json" | "jsonc" | "json5" => Settings::of(|into| {
-            in_json(&json::read(bytes).ok()?, into);
-            Some(())
-        }),
-        "toml" => Settings::of(|into| {
-            in_toml(&text?.parse().ok()?, into);
-            Some(())
-        }),
-        "yaml" | "yml" => Settings::of(|into| in_yaml(text?, into)),
-        "md" | "mdc" | "markdown" => {
-            let Some(text) = text else {
-                return Settings::of(|_| None);
-            };
+    let mut settings = Settings::default();
+    match (extension, text) {
+        ("json" | "jsonc" | "json5", _) => match json::read(bytes) {
+            Ok(value) => in_json(&value, &mut settings),
+            Err(_) => settings.unread = true,
+        },
+        ("toml", Some(text)) => match text.parse() {
+            Ok(table) => in_toml(&table, &mut settings),
+            Err(_) => settings.unread = true,
+        },
+        ("yaml" | "yml", Some(text)) => in_yaml(text, &mut settings),
+        ("md" | "mdc" | "markdown", Some(text)) => {
             // A command in a skill's text stands as `!` before what is
             // quoted, by itself or as a block.
             let begins = |at: usize| {
                 let before = text[..at].chars().next_back();
                 before.is_none_or(char::is_whitespace)
             };
-            let commands =
+            settings.commands =
                 text.match_indices("!`").any(|(at, _)| begins(at)) || text.contains("```!");
-            Settings {
-                commands,
-                ..Settings::of(|into| head(text).map_or(Some(()), |head| in_yaml(head, into)))
+            if let Some(head) = head(text) {
+                in_yaml(head, &mut settings);
             }
         }
-        _ => Settings::default(),
+        ("toml" | "yaml" | "yml" | "md" | "mdc" | "markdown", None) => settings.unread = true,
+        _ => {}
     }
+    settings
 }
 
 fn in_json(value: &Value, into: &mut Settings) {
@@ -477,58 +464,68 @@ fn in_toml(table: &toml::Table, into: &mut Settings) {
     }
 }
 
-/// Takes the members in every document of `text`. None where it does not
-/// read, or where a name or a map's kind is no plain text: one that is written
-/// elsewhere, or that a tag makes something else of, and a name that holds
-/// others.
-fn in_yaml(text: &str, into: &mut Settings) -> Option<()> {
-    /// What is open: a list, or a map with its names and the one whose value
-    /// is next.
+/// Takes the members in every document of `text`, as far as it reads. What
+/// nobody can tell is unread, and what stands beside it is taken all the same:
+/// a name that is given twice, that holds others or that is written elsewhere,
+/// a map's kind that is written elsewhere, and whatever a tag makes something
+/// else of.
+fn in_yaml(text: &str, into: &mut Settings) {
+    /// What is open: a list, or a map with its names, whether another is next,
+    /// and the one whose value is.
     enum Open {
         List,
         Map {
-            named: Option<String>,
+            is_name: bool,
+            name: Option<String>,
             seen: BTreeSet<String>,
         },
     }
     let mut open: Vec<Open> = Vec::new();
     for event in Parser::new_from_str(text) {
-        let (event, _) = event.ok()?;
-        let begins = match &event {
-            Event::Scalar(..) | Event::Alias(_) => None,
-            Event::SequenceStart(..) => Some(Open::List),
-            Event::MappingStart(..) => Some(Open::Map {
-                named: None,
-                seen: BTreeSet::new(),
-            }),
+        let Ok((event, _)) = event else {
+            into.unread = true;
+            return;
+        };
+        let (plain, begins) = match &event {
+            Event::Scalar(text, _, _, tag) => (tag.is_none().then_some(&**text), None),
+            Event::Alias(_) => (None, None),
+            Event::SequenceStart(_, tag) => {
+                into.unread |= tag.is_some();
+                (None, Some(Open::List))
+            }
+            Event::MappingStart(_, tag) => {
+                into.unread |= tag.is_some();
+                let map = Open::Map {
+                    is_name: true,
+                    name: None,
+                    seen: BTreeSet::new(),
+                };
+                (None, Some(map))
+            }
             Event::SequenceEnd | Event::MappingEnd => {
                 open.pop();
                 continue;
             }
             _ => continue,
         };
-        if let Some(Open::Map { named, seen }) = open.last_mut() {
-            let plain = match &event {
-                Event::Scalar(text, _, _, None) => Some(&**text),
-                _ => None,
-            };
-            if let Some(name) = named.take() {
+        if let Some(Open::Map {
+            is_name,
+            name,
+            seen,
+        }) = open.last_mut()
+        {
+            if *is_name {
+                into.unread |= plain.is_none_or(|it| !seen.insert(it.to_owned()));
+                *name = plain.map(str::to_owned);
+            } else if let Some(name) = name.take() {
                 let is_kind = name.eq_ignore_ascii_case(KIND_SETTING);
-                if is_kind && plain.is_none() && begins.is_none() {
-                    return None;
-                }
+                into.unread |= is_kind && plain.is_none() && begins.is_none();
                 into.takes(&name, plain);
-            } else {
-                let name = plain?;
-                if !seen.insert(name.to_owned()) {
-                    return None;
-                }
-                *named = Some(name.to_owned());
             }
+            *is_name = !*is_name;
         }
         open.extend(begins);
     }
-    Some(())
 }
 
 /// What a text says of itself before it begins, between two lines of `---`.
@@ -912,6 +909,11 @@ mod tests {
             // Nor is a kind that is none.
             ("a.yaml", "a: &b mcp\ntype: *b\n"),
             ("a.yaml", "type: !!binary bWNw\n"),
+            // Nor what a tag makes of a list or a map.
+            ("a.yaml", "type: !custom [mcp]\n"),
+            ("a.yaml", "type: !custom {mcp: 1}\n"),
+            ("a.yaml", "a: !custom {b: 1}\n"),
+            ("a.yaml", "- !custom [a]\n"),
             ("a.md", "---\na: [b\n---\n"),
             ("a.md", "---\na: b\nand this is no name"),
         ];
@@ -928,6 +930,28 @@ mod tests {
                 assert_eq!(within(&runs), &[(*path).to_owned()], "{path}: {text}");
             }
         }
+        // What cannot be told takes nothing from what stands beside it.
+        for untold in [
+            "type: !!str note",
+            "type: *a",
+            "type: !custom [a]",
+            "*a : 1",
+            "!!str b: 1",
+            "[b]: 1",
+            "{c: 1}: 1",
+            "a: 2",
+        ] {
+            let text = format!("---\nhooks: &a {{}}\na: 1\n{untold}\nmcpServers: {{}}\n---\n");
+            let runs = runs(&files(&[(SKILL, &text)]));
+            for within in [&runs.hooks, &runs.servers, &runs.unread] {
+                assert_eq!(within, &[SKILL], "{untold}");
+            }
+        }
+        let cut = runs(&files(&[("a.yaml", "hooks: {}\nmcpServers: {}\na: [\n")]));
+        assert_eq!(
+            (cut.hooks.len(), cut.servers.len(), cut.unread.len()),
+            (1, 1, 1)
+        );
         // One file may be more than one of them.
         let both = runs(&files(&[("hooks/pre.sh", "#!/bin/sh\n")]));
         assert_eq!((both.hooks.len(), both.scripts.len()), (1, 1));

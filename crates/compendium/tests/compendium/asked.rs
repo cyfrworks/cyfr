@@ -836,9 +836,9 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
                     "Hooks?",
                     ".claude-plugin/plugin.json, hooks/hooks.json, hooks/pre.sh",
                 ),
-                ("MCP servers", "3"),
+                ("Files that may bring a server", "3"),
                 (
-                    "MCP servers?",
+                    "Files that may bring a server?",
                     ".claude-plugin/plugin.json, .mcp.json, skills/a/agents/openai.yaml",
                 ),
                 ("Scripts", "2"),
@@ -852,7 +852,7 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
             vec![
                 ("Files", one.as_str()),
                 ("Hooks", "None"),
-                ("MCP servers", "None"),
+                ("Files that may bring a server", "None"),
                 ("Scripts", "None"),
             ],
         ),
@@ -886,6 +886,49 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
     }
 }
 
+/// The card counts the files that may bring a server, not the servers, and says
+/// that there is none only of a pack whose settings all read.
+#[tokio::test]
+async fn a_card_says_no_more_of_a_scroll_than_was_read() {
+    let servers = "Files that may bring a server";
+    let untold = "None found, and some settings could not be read";
+    let two = "tools:\n  - {type: mcp, value: a}\n  - {type: mcp, value: b}\n";
+    let cases = [
+        ("a.yaml", "a: &b mcp\ntype: *b\n", untold),
+        ("a.json", "{", untold),
+        ("a.json", r#"{"example":{"type":"mcp"}}"#, "1"),
+        ("a.toml", "[lsp_servers.a]\n", "1"),
+        ("agents/openai.yaml", two, "1"),
+    ];
+    for (path, text, said) in cases {
+        let home = Turned::new().await;
+        home.ships_scroll("pack", "1.0.0", &[("SKILL.md", b"")])
+            .await;
+        let files: [(&str, &[u8]); 2] = [("SKILL.md", b"a"), (path, text.as_bytes())];
+        home.ships_scroll("pack", "1.1.0", &files).await;
+        let call = activates("s:local.pack:1.1.0");
+        let card = home.asked("entry.activate", &call).await;
+        let (_, _, facts) = home.shown(card).await;
+        let of = |label: &str| {
+            let fact = facts.iter().find(|(it, _)| it == label);
+            fact.map(|(_, value)| value.as_str())
+        };
+        let (others, unread) = match said {
+            "1" => ("None", None),
+            _ => (untold, Some(path)),
+        };
+        assert_eq!(of(servers), Some(said), "{text}");
+        assert_eq!(
+            (of("Hooks"), of("Scripts")),
+            (Some(others), Some(others)),
+            "{text}"
+        );
+        assert_eq!(of("Settings CYFR cannot read?"), unread, "{text}");
+        let listed = (said == "1").then_some(path);
+        assert_eq!(of(&format!("{servers}?")), listed, "{text}");
+    }
+}
+
 /// A pack that has as many of each as it can, at paths as long as they may be,
 /// is asked about all the same, and what is not shown is counted.
 #[tokio::test]
@@ -911,7 +954,7 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
         let named = facts.iter().filter(|(it, _)| it == label);
         named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
     };
-    for label in ["Hooks", "MCP servers", "Scripts"] {
+    for label in ["Hooks", "Files that may bring a server", "Scripts"] {
         assert_eq!(of(label), ["200"], "{label}");
         assert!(!of(&format!("{label}?")).is_empty(), "{label}");
     }
