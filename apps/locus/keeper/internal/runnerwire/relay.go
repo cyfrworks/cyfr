@@ -67,11 +67,6 @@ const (
 	// the service closes the channel for one deeper (malformed_call), so no
 	// body recurses its reader without end.
 	MaxCallDepth = MaxInputDepth + 2
-	// EnvelopeBytes is the most bytes a frame takes beside its body's
-	// base64: the length, the members' names and values (an attempt id of
-	// 256 characters, each escaped, and a seq and an re of 16 digits) and
-	// the base64's padding.
-	EnvelopeBytes = 1024
 )
 
 // Kind is a relay frame's kind.
@@ -94,6 +89,11 @@ const (
 	// KindFetchChunk is the next bytes of the pinned fetch Re's answer
 	// body, its first carrying the answer's status and headers.
 	KindFetchChunk Kind = "fetch_chunk"
+	// KindFetchMore asks the runner for the next piece of the pinned fetch Re's
+	// body, once the service took the last.
+	KindFetchMore Kind = "fetch_more"
+	// KindFetchBody is that piece.
+	KindFetchBody Kind = "fetch_body"
 	// KindFetchEnd ends the fetch Re: Error "" for an answer delivered
 	// whole, else a code saying why it ended early.
 	KindFetchEnd Kind = "fetch_end"
@@ -102,11 +102,11 @@ const (
 	// KindClose closes the channel for Reason, a code.
 	KindClose Kind = "close"
 	// KindAttachedFrame is one frame of the attached fetch Re's answer as
-	// CYFR sealed it, its kind byte and sealed value, relayed unopened.
+	// CYFR sealed it, its kind byte and sealed value, relayed unopened in pieces.
 	KindAttachedFrame Kind = "attached_frame"
 	// KindAttachedRefusal is CYFR's refusal of the attached fetch Re
 	// before admitting it: the attached_fetch call's signed header as
-	// posted and its sealed answer as received.
+	// posted, with the first piece, and its sealed answer as received.
 	KindAttachedRefusal Kind = "attached_refusal"
 )
 
@@ -114,7 +114,7 @@ const (
 // them, a fresh list each call.
 func Kinds() []Kind {
 	return []Kind{KindHostCall, KindHostAnswer, KindFetch, KindFetchChunk, KindFetchEnd, KindCredit, KindClose,
-		KindAttachedFrame, KindAttachedRefusal}
+		KindAttachedFrame, KindAttachedRefusal, KindFetchMore, KindFetchBody}
 }
 
 // Sender is the side that sends a frame of kind k, Either for a close;
@@ -171,7 +171,8 @@ type Frame struct {
 	Purpose    string
 	URL        string
 
-	// Left is how many bytes of an answer come after a host_answer's Body.
+	// Left is how many bytes come after this piece of a host_answer's, an
+	// attached_frame's, an attached_refusal's or a pinned fetch's body.
 	Left   uint64
 	Error  string
 	Bytes  uint64
@@ -253,14 +254,17 @@ var kinds = map[Kind]kindSpec{
 	KindHostAnswer: {Service, []relayMember{{"re", seqValue, false}, {"status", statusValue, true},
 		{"left", leftValue, false}, {"body", pieceValue, false}}},
 	KindFetch: {Runner, []relayMember{{"pin", pinValue, false}, {"method", methodValue, false}, {"path", pathValue, false},
-		{"headers", headersValue, false}, {"body", bodyValue, false}}},
+		{"headers", headersValue, false}, {"left", leftValue, false}, {"body", pieceValue, false}}},
 	KindFetchChunk: {Service, []relayMember{{"re", seqValue, false}, {"status", statusValue, true},
 		{"headers", headersValue, true}, {"body", bodyValue, false}}},
-	KindFetchEnd:        {Service, []relayMember{{"re", seqValue, false}, {"error", codeValue, true}}},
-	KindCredit:          {Runner, []relayMember{{"re", seqValue, false}, {"bytes", creditValue, false}}},
-	KindClose:           {Either, []relayMember{{"reason", codeValue, false}}},
-	KindAttachedFrame:   {Service, []relayMember{{"re", seqValue, false}, {"frame", frameValue, false}}},
-	KindAttachedRefusal: {Service, []relayMember{{"re", seqValue, false}, {"header", signedHeaderValue, false}, {"body", bodyValue, false}}},
+	KindFetchEnd:      {Service, []relayMember{{"re", seqValue, false}, {"error", codeValue, true}}},
+	KindCredit:        {Runner, []relayMember{{"re", seqValue, false}, {"bytes", creditValue, false}}},
+	KindClose:         {Either, []relayMember{{"reason", codeValue, false}}},
+	KindAttachedFrame: {Service, []relayMember{{"re", seqValue, false}, {"left", leftValue, false}, {"frame", frameValue, false}}},
+	KindAttachedRefusal: {Service, []relayMember{{"re", seqValue, false}, {"header", signedHeaderValue, true},
+		{"left", leftValue, false}, {"body", pieceValue, false}}},
+	KindFetchMore: {Service, []relayMember{{"re", seqValue, false}}},
+	KindFetchBody: {Runner, []relayMember{{"re", seqValue, false}, {"left", leftValue, false}, {"body", pieceValue, false}}},
 }
 
 // attachedFetch is a fetch's other shape, one naming a connection.
@@ -421,12 +425,19 @@ type callState struct {
 	left     uint64
 }
 
+// fetchState is an open fetch: headed once any of its answer came, refused once any
+// of its refusal did, and left what is to come of an attached frame or a refusal that
+// began. Of a pinned fetch, sends is what is to come of its body, and asked that the
+// service asked for the next piece of it.
 type fetchState struct {
 	attempt  string
 	attached bool
 	credit   uint64
 	headed   bool
 	refused  bool
+	left     uint64
+	sends    uint64
+	asked    bool
 }
 
 // ErrSide is a channel opened on a side that is neither Runner nor
@@ -590,6 +601,14 @@ func (c *Channel) Decode(buffer []byte) ([]Frame, []byte, error) {
 	return frames, buffer, nil
 }
 
+// Begun is how long the frame's JSON is that buffer begins, once its length is in.
+func Begun(buffer []byte) (int, bool) {
+	if len(buffer) < 4 {
+		return 0, false
+	}
+	return int(binary.BigEndian.Uint32(buffer)), true
+}
+
 func (c *Channel) read(data []byte) (Frame, error) {
 	object, err := wirejson.Object(data)
 	if err != nil {
@@ -683,7 +702,7 @@ func readRelay(m relayMember, v any) (any, error) {
 			return nil, refuse(InvalidField, name)
 		}
 		b, ok := macenvelope.DecodeStd(s)
-		if !ok || len(b) < 2 || len(b) > workerauth.MaxFrameBytes {
+		if !ok || len(b) == 0 || len(b) > workerauth.MaxFrameBytes {
 			return nil, refuse(InvalidField, name)
 		}
 		return b, nil
@@ -751,7 +770,7 @@ func writeRelay(m relayMember, v any) (any, bool) {
 		case bodyValue, pieceValue:
 			return base64.StdEncoding.EncodeToString(v), len(v) <= mostOf(m.value)
 		case frameValue:
-			return base64.StdEncoding.EncodeToString(v), len(v) >= 2 && len(v) <= workerauth.MaxFrameBytes
+			return base64.StdEncoding.EncodeToString(v), len(v) >= 1 && len(v) <= workerauth.MaxFrameBytes
 		}
 	case [][2]string:
 		if m.nullable && v == nil {
@@ -880,8 +899,9 @@ func headerValue(s string) bool {
 
 // step is f's effect on the channel, the same whichever side sent it, to
 // apply once the frame is sent or read, or the refusal of it: a call or a
-// fetch opens, an answer's last piece or an end closes what it names, a chunk or an
-// attached frame spends its fetch's credit, and a credit grants more.
+// fetch opens, a piece of a fetch's body is asked for and comes, an answer's last piece
+// or an end closes what it names, a chunk or an
+// attached frame's piece spends its fetch's credit, and a credit grants more.
 func (c *Channel) step(f *Frame) (func(), error) {
 	if !c.attempts[f.Attempt] {
 		return nil, refuse(UnknownAttempt, "")
@@ -892,7 +912,10 @@ func (c *Channel) step(f *Frame) (func(), error) {
 	case KindHostAnswer:
 		return c.answer(f)
 	case KindFetch:
-		fetch := fetchState{attempt: f.Attempt, attached: f.Connection != "", credit: InitialCredit}
+		if f.Connection == "" && uint64(len(f.Body))+f.Left > MaxBodyBytes {
+			return nil, refuse(InvalidField, "left")
+		}
+		fetch := fetchState{attempt: f.Attempt, attached: f.Connection != "", credit: InitialCredit, sends: f.Left}
 		return func() { c.fetches[f.Seq] = fetch }, nil
 	case KindClose:
 		return func() {}, nil
@@ -918,6 +941,20 @@ func (c *Channel) step(f *Frame) (func(), error) {
 		fetch.headed = true
 	case KindFetchEnd:
 		return func() { delete(c.fetches, f.Re) }, nil
+	case KindFetchMore:
+		if fetch.sends == 0 || fetch.asked {
+			return nil, refuse(WrongAnswer, "")
+		}
+		fetch.asked = true
+	case KindFetchBody:
+		// A piece comes once it was asked for, and goes on with the body.
+		switch {
+		case !fetch.asked:
+			return nil, refuse(WrongAnswer, "")
+		case len(f.Body) == 0, uint64(len(f.Body))+f.Left != fetch.sends:
+			return nil, refuse(InvalidField, "left")
+		}
+		fetch.sends, fetch.asked = f.Left, false
 	case KindCredit:
 		fetch.credit = min(fetch.credit+f.Bytes, wirejson.MaxSafeInteger)
 	case KindAttachedFrame:
@@ -925,19 +962,39 @@ func (c *Channel) step(f *Frame) (func(), error) {
 		switch {
 		case !fetch.attached, fetch.refused:
 			return nil, refuse(WrongAnswer, "")
+		case !fetch.goesOn(uint64(len(f.Frame)), f.Left, 2, workerauth.MaxFrameBytes):
+			return nil, refuse(InvalidField, "left")
 		case uint64(len(f.Frame)) > fetch.credit:
 			return nil, refuse(CreditExceeded, "")
 		}
 		fetch.credit -= uint64(len(f.Frame))
-		fetch.headed = true
+		fetch.headed, fetch.left = true, f.Left
 	case KindAttachedRefusal:
 		// A refusal comes before any frame, and no frame follows it.
-		if !fetch.attached || fetch.refused || fetch.headed {
+		began := fetch.left > 0
+		switch {
+		case !fetch.attached, fetch.headed, fetch.refused && !began:
 			return nil, refuse(WrongAnswer, "")
+		case (f.Header == "") != began:
+			return nil, refuse(InvalidField, "header")
+		case !fetch.goesOn(uint64(len(f.Body)), f.Left, 1, MaxBodyBytes):
+			return nil, refuse(InvalidField, "left")
 		}
-		fetch.refused = true
+		fetch.refused, fetch.left = true, f.Left
 	}
 	return func() { c.fetches[f.Re] = fetch }, nil
+}
+
+// goesOn is whether a piece of n bytes that leaves left goes on with what began, or
+// begins what has from least to most in all.
+func (f fetchState) goesOn(n, left, least, most uint64) bool {
+	if n == 0 {
+		return false
+	}
+	if f.left > 0 {
+		return n+left == f.left
+	}
+	return n+left >= least && n+left <= most
 }
 
 // answer is step for a host_answer.
@@ -1083,15 +1140,4 @@ func PinCode(why string) string {
 func PinWhy(code string) (string, bool) {
 	why, isPin := strings.CutPrefix(code, "pin_")
 	return why, isPin && word(pinWhys(), why)
-}
-
-// Held is what a service holds of bytes of a body it reads whole and writes to
-// a runner in frames frames, one at least (Prima.RunnerRelay.held/2): the
-// bytes, their base64 in the frames and each frame's envelope. No body holds
-// nothing.
-func Held(bytes, frames int) int {
-	if bytes == 0 {
-		return 0
-	}
-	return bytes + 4*((bytes+2)/3) + frames*EnvelopeBytes
 }

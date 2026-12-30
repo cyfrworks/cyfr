@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
@@ -52,7 +51,6 @@ func TestAPinnedFetchGoesToThePinnedAddressTheRateTakenFirst(t *testing.T) {
 	if n := len(up.requests()); n != 1 {
 		t.Fatalf("the upstream saw %d requests", n)
 	}
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 }
 
 func hasHeader(headers [][2]string, name, value string) bool {
@@ -317,8 +315,7 @@ func ownAsker(t *testing.T) (*runtimetest.Host, *bound, *relayState) {
 	if !ok {
 		t.Fatal("the attempt's keys do not name its attempt")
 	}
-	s := &relayState{turn: make(chan struct{}, 1), p: RelayParams{Runner: relayRunner, Log: &testLog{},
-		Options: RelayOptions{Count: answeringCount()}}}
+	s := &relayState{turn: make(chan struct{}, 1), p: RelayParams{Runner: relayRunner, Log: &testLog{}}}
 	return host, b, s
 }
 
@@ -474,7 +471,6 @@ func TestALostRecheckAnsweredSpentEndsTheFetchAndLeavesTheRelayOpen(t *testing.T
 	if got := r.read(r.fetch(next, "GET", "/next", nil, nil), true); got.end != "" || string(got.body) != "reached /next" {
 		t.Fatalf("the next fetch ended %q with %q", got.end, got.body)
 	}
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 }
 
 // An attached fetch's number reaches CYFR in the request the service posts,
@@ -604,11 +600,10 @@ func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
 		t.Fatalf("ended %q with %d bytes of %d", got.end, len(got.body), size)
 	}
 	for _, n := range got.chunks {
-		if n > fetchReadBytes {
+		if n > runnerwire.MaxPieceBytes {
 			t.Fatalf("a chunk of %d bytes", n)
 		}
 	}
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 
 	// A credit that is no whole chunk bounds the next chunk to it.
 	r = newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 4 * size} })
@@ -628,7 +623,6 @@ func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
 	if got := r.read(re, true); got.end != "" || len(got.body) != size-runnerwire.InitialCredit-1000 {
 		t.Fatalf("ended %q with %d more bytes", got.end, len(got.body))
 	}
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 
 	closed := make(chan struct{})
 	stuck := serveUpstream(t, func(w http.ResponseWriter, req *http.Request) {
@@ -650,7 +644,6 @@ func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the upstream was not closed at the deadline")
 	}
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 }
 
 // A peer that never speaks ends the fetch at the node's timeout: over https
@@ -675,7 +668,7 @@ func TestAPeerThatNeverSpeaksEndsAtTheNodesTimeout(t *testing.T) {
 // A transport's failure is given the name a guest's words carry: a
 // connection refused econnrefused; any close or reset, at once, after the
 // request or within the answer, closed; a malformed answer, a head past its
-// bound or a TLS failure http_error.
+// bound response_headers_too_large, or a TLS failure http_error.
 func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
 	// A port bound and never listened on refuses every connection, and no
 	// other socket of the host can take it while the test holds it: a
@@ -725,7 +718,7 @@ func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
 			readRequest(c)
 			_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n"+strings.Repeat("x-pad: "+strings.Repeat("a", 8000)+"\r\n", 64)+"content-length: 0\r\n\r\n")
 			time.Sleep(time.Second) // sleep-ok: the head read before the close
-		}), "http_error"},
+		}), "response_headers_too_large"},
 		{"closed at once over https", "https", peer(t, func(net.Conn) {}), "closed"},
 		{"plain to https", "https", peer(t, func(c net.Conn) {
 			readRequest(c)
@@ -738,7 +731,7 @@ func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
 			r := newFetchRig(t)
 			pin := r.pin(c.scheme+"://api.test:"+strconv.Itoa(c.port)+"/", "fetch", "")
 			if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != c.want {
-				t.Fatalf("ended %q; the Elixir service names it %q", got.end, c.want)
+				t.Fatalf("ended %q, not %q", got.end, c.want)
 			}
 		})
 	}
@@ -834,7 +827,7 @@ func TestAnAttachedFetchWhoseAnswerBreaksOffAfterItsStatusEndsHTTPError(t *testi
 	frame := []byte("cabcde")
 	chunk := append([]byte{0, 0, 0, byte(len(frame))}, frame...)
 	host := runtimetest.Start(t)
-	r := fetchRigOn(t, host, count.New(answering))
+	r := fetchRigOn(t, host)
 	reach(t, openingOf(t, host), answers(func(a *stream.Asked) {
 		_ = a.Begin(200, nil)
 		_ = a.Write(context.Background(), chunk)

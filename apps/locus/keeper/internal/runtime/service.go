@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -47,9 +46,6 @@ type ServiceOptions struct {
 	// (RunnerCommand when empty).
 	Keeper  Keeper
 	Command []string
-	// Count counts what it reads whole of the homes' answers to their runs: the
-	// admissions of children, within a home's share.
-	Count *count.Count
 	// IdleTTL is how long a runner is kept idle for its athanor,
 	// WatchdogGrace how far past a subtree's deadline a runner may hold it,
 	// and ReleaseGraceMs a killed runner's grace to report.
@@ -244,9 +240,9 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 	s := &Service{o: o, box: newMailbox[serviceMsg](), ctx: ctx}
 	po := PoolOptions{
 		ServiceID: o.ServiceID, Boot: o.Boot, Keeper: o.Keeper, Command: o.Command,
-		Owner:  func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
-		Events: (*Opening).forward,
-		Relay:  RelayOptions{Count: o.Count}, WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log,
+		Owner:         func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
+		Events:        (*Opening).forward,
+		WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: o.Log,
 	}
 	if o.pool != nil {
 		o.pool(&po)

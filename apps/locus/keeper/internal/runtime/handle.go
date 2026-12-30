@@ -112,8 +112,8 @@ type HandleOptions struct {
 	Owner func(HandleEvent)
 	// Events takes each operator event it forwards; it must not block.
 	Events func(*Opening, runnerwire.Event)
-	// Relay is what its relay posts with.
-	Relay RelayOptions
+	// Shared is what its relay has a part in with its service's others.
+	Shared *Shared
 	// WatchdogGrace is how far past an assignment's deadline it may hold
 	// the subtree before it is released (LOCUS_RUNTIME_WATCHDOG_GRACE_MS).
 	WatchdogGrace time.Duration
@@ -665,7 +665,10 @@ func (s *handleState) assigned(w Work) error {
 		s.hold(w)
 		return nil
 	}
-	if err := s.relay.bind(b); err != nil {
+	if err := s.relay.bind(b, min(keeperclient.WriteBound, time.Until(w.Deadline))); err != nil {
+		if errors.Is(err, errUntaken) {
+			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("its next work: %w", err)})
+		}
 		return &Unsent{Reason: "relay: " + err.Error()}
 	}
 	if err := s.write(line); err != nil {
@@ -717,13 +720,11 @@ func unwritten(err error) bool {
 		errors.Is(err, keeperclient.ErrSpawnDone) || errors.Is(err, keeperclient.ErrChannelLost)
 }
 
-// write writes a control line to the runner, within the client's own bound, the
-// wait behind what its relay is writing included: a runner that takes nothing of
-// that takes no order either.
+// write writes a control line to the runner, within the client's own bound
+// (keeperclient.WriteBound): it waits behind nothing that the runner's relay hands
+// it.
 func (s *handleState) write(line []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), keeperclient.WriteBound)
-	defer cancel()
-	return s.spawn.Write(ctx, frame.StreamControl, line)
+	return s.spawn.Write(context.Background(), frame.StreamControl, line)
 }
 
 // hold makes the work's root the subtree the runner holds, and arms its
@@ -869,9 +870,9 @@ func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
 // attach, and writes what was held for the channel.
 func (s *handleState) onAttached() {
 	s.attached = true
-	s.relay = startRelay(RelayParams{Options: s.o.Relay, Runner: s.o.ID, Spawn: relayWords{s.spawn, &s.relayGiven}, Log: s.o.Log})
+	s.relay = startRelay(RelayParams{Shared: s.o.Shared, Runner: s.o.ID, Spawn: relayWords{s.spawn, &s.relayGiven}, Log: s.o.Log})
 	if s.binding != nil {
-		if err := s.relay.bind(s.binding); err != nil {
+		if err := s.relay.bind(s.binding, keeperclient.WriteBound); err != nil {
 			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("the relay refused the held assignment: %w", err)})
 		}
 		s.binding = nil
@@ -1159,6 +1160,10 @@ func (s *handleState) failed(r any) {
 	s.o.Log.Error("runner %s's handle failed (%s); the runner is released", s.o.ID, why)
 	s.saidDropped()
 	s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the runner's handle failed")})
+	if s.spawn != nil && !s.releasing {
+		s.releasing = true
+		s.spawn.Release(0)
+	}
 	if s.relay != nil {
 		s.relay.stop()
 		<-s.relay.done
@@ -1181,9 +1186,6 @@ func (s *handleState) failed(r any) {
 		if s.owed {
 			s.owed = false
 			s.spawn.Taken()
-		}
-		if !s.releasing {
-			s.spawn.Release(0)
 		}
 		s.heir()
 	}

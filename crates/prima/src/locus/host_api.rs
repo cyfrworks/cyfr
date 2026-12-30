@@ -209,6 +209,9 @@ impl CallRefusal {
 pub enum Half {
     Body,
     Answer,
+    /// What admits a child, beside the answer to its `admit_child`: what the
+    /// runtime of a Locus opens of it (`admission`).
+    Admits,
 }
 
 impl Half {
@@ -216,8 +219,23 @@ impl Half {
         match self {
             Self::Body => "cyfr-locus/v1/runtime/call-body",
             Self::Answer => "cyfr-locus/v1/runtime/call-answer",
+            Self::Admits => "cyfr-locus/v1/runtime/call-admits",
         }
     }
+}
+
+/// What answers an `admit_child` that admits one: `admits`, sealed as
+/// `Half::Admits`, a dot, and `answer`, sealed as `Half::Answer`. The runtime
+/// of a Locus opens the first alone and passes both on.
+#[must_use]
+pub fn admission(admits: &str, answer: &str) -> String {
+    format!("{admits}.{answer}")
+}
+
+/// The two parts of an `admission`, or none for an answer that admits nobody.
+#[must_use]
+pub fn admission_parts(sealed: &str) -> Option<(&str, &str)> {
+    sealed.split_once('.')
 }
 
 impl CallFields {
@@ -1317,6 +1335,20 @@ mod tests {
                     let written = read.seal(&keys.seal, Half::Answer, written.as_bytes(), &iv);
                     assert_eq!(written.as_deref(), Ok(sealed));
                 }
+            }
+            let admits = case.get("admits").and_then(Json::as_str);
+            assert_eq!(admits.is_some(), callback == Callback::AdmitChild);
+            if let Some(admits) = admits {
+                let (iv, sealed) = (iv(&case["admits_iv_hex"]), text(&case["admits_sealed"]));
+                let written = read.seal(&keys.seal, Half::Admits, admits.as_bytes(), &iv);
+                assert_eq!(written.as_deref(), Ok(sealed));
+                assert_eq!(read.open(&keys.seal, Half::Answer, sealed), Err(Unsealable));
+                let answer = text(&case["answer_sealed"]);
+                assert_eq!(
+                    admission_parts(&admission(sealed, answer)),
+                    Some((sealed, answer))
+                );
+                assert_eq!(admission_parts(answer), None);
             }
         }
         // Every callback without a reader is one that says so, and each was

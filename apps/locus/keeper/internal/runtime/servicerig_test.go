@@ -82,7 +82,6 @@ func startServiceAlone(t *testing.T, host *runtimetest.Host, options ...func(*Se
 	host.Known(r.folder)
 	o := ServiceOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
-		Count:   answeringCount(),
 		IdleTTL: 15 * time.Minute, WatchdogGrace: 5 * time.Second, ReleaseGraceMs: 2000,
 		Log:  r.log,
 		pool: func(po *PoolOptions) { po.Command = poolRunner(r.record) },

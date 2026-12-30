@@ -2659,6 +2659,7 @@ async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took()
                 method: "GET".to_owned(),
                 path: "/events".to_owned(),
                 headers: Vec::new(),
+                left: 0,
                 body: Vec::new(),
             },
             None,

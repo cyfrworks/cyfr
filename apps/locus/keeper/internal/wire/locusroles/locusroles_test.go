@@ -58,21 +58,22 @@ func TestEachGoRoleIsTheTablesRow(t *testing.T) {
 	}
 	for _, role := range []Role{Runtime, Builds, Backends} {
 		m := role.Memory
-		if (m.BodiesShare == nil) != (m.Bodies == nil) {
-			t.Errorf("%s bounds what its homes ask and no home's part of it, or the other way about: %+v", role.Name, m)
+		if (m.BodiesShare == nil) != (m.Bodies == nil) || m.AnsweringShare != nil && m.Answering == nil {
+			t.Errorf("%s bounds what it holds for its homes and no home's part of it, or the other way about: %+v", role.Name, m)
 			continue
 		}
-		if m.BodiesShare != nil && 2**m.BodiesShare > *m.Bodies || m.AnsweringShare != nil && 2**m.AnsweringShare > m.Answering {
+		if m.BodiesShare != nil && 2**m.BodiesShare > *m.Bodies || m.AnsweringShare != nil && 2**m.AnsweringShare > *m.Answering {
 			t.Errorf("one home may hold more than half of what %s has for every home: %+v", role.Name, m)
 		}
 	}
-	if Runtime.Memory.AnsweringShare == nil || Backends.Memory.AnsweringShare == nil {
-		t.Error("the runtime and backends roles bound a home's answers")
+	if Backends.Memory.AnsweringShare == nil || Runtime.Memory.Answering != nil || Runtime.Memory.AnsweringShare != nil {
+		t.Error("the backends role bounds a home's answers, and the runtime counts none, since it holds none whole")
 	}
-	if Builds.Memory.BodiesShare == nil || Backends.Memory.BodiesShare == nil || Runtime.Memory.Bodies != nil || Runtime.Memory.BodiesShare != nil {
-		t.Error("the builds and backends roles bound a home's requests, and the runtime's homes send it none")
+	if Builds.Memory.BodiesShare == nil || Backends.Memory.BodiesShare == nil || Runtime.Memory.BodiesShare == nil || 4**Runtime.Memory.BodiesShare > *Runtime.Memory.Bodies {
+		t.Error("the builds and backends roles bound a home's requests, and the runtime what a home's runs ask, at a quarter")
 	}
-	if Builds.Memory.FetchReadBytes != nil || Backends.Memory.FetchReadBytes != nil || Runtime.Memory.FetchReadBytes == nil {
-		t.Error("only the runtime has the fetch's figures")
+	if Builds.Memory.FetchReadBytes != nil || Backends.Memory.FetchReadBytes != nil || Runtime.Memory.FetchReadBytes == nil ||
+		Builds.Memory.GoBytes != nil || Backends.Memory.GoBytes != nil || Runtime.Memory.GoBytes == nil {
+		t.Error("only the runtime has the fetch's figures and what Go keeps its memory to")
 	}
 }

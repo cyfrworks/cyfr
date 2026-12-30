@@ -613,7 +613,7 @@ func startPool(t *testing.T, k *poolKeeper, options ...func(*PoolOptions)) *pool
 	p := &poolRig{t: t, keeper: k, log: &testLog{}, heard: newMailbox[PoolEvent](), host: runtimetest.Start(t)}
 	o := PoolOptions{
 		ServiceID: testService, Boot: testBoot, Keeper: k, Command: poolRunner(""),
-		Owner: p.heard.Put, Relay: RelayOptions{Count: answeringCount()},
+		Owner:         p.heard.Put,
 		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: p.log,
 	}
 	for _, option := range options {

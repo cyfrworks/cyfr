@@ -449,17 +449,32 @@ pub fn to_text(value: &Value) -> String {
 
 /// How many bytes `value` is as JSON, counted without writing it.
 pub fn json_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
-    struct Count(usize);
+    counted(value, |_| 1)
+}
+
+/// How many bytes `value` is as JSON inside a JSON string, whose quotes and
+/// backslashes are escaped once more.
+pub fn embedded_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    counted(
+        value,
+        |byte| {
+            if matches!(byte, b'"' | b'\\') { 2 } else { 1 }
+        },
+    )
+}
+
+fn counted<T: serde::Serialize + ?Sized>(value: &T, each: fn(u8) -> usize) -> usize {
+    struct Count(usize, fn(u8) -> usize);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
+            self.0 += bytes.iter().map(|byte| (self.1)(*byte)).sum::<usize>();
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
-    let mut count = Count(0);
+    let mut count = Count(0, each);
     serde_json::to_writer(&mut count, value).expect("a JSON value is written");
     count.0
 }

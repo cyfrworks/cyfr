@@ -17,6 +17,7 @@ and an emit not held for the client.
 Usage: python3 -I tests/locus-runtime-image/namespace_test.py
 """
 
+import base64
 import json
 import os
 import socket
@@ -422,6 +423,13 @@ class ServiceFrames(unittest.TestCase):
     def test_a_host_answer_is_the_vectors_frame_and_a_host_call_reads_whole(self):
         call, answer = (json.loads(RELAY["exchange"][n]["json"]) for n in (0, 1))
         self.assertEqual(namespace.relay_frame(answer)[4:], RELAY["exchange"][1]["json"].encode())
+        self.assertEqual(namespace.PIECE_BYTES, RELAY["max_piece_bytes"])
+        body = base64.b64decode(answer["body"])
+        self.assertEqual([{**frame, "seq": 0} for frame in namespace.host_answers(call, 200, body)], [answer])
+        long = list(namespace.host_answers(call, 200, bytes(namespace.PIECE_BYTES + 5)))
+        self.assertEqual([(frame["status"], frame["left"]) for frame in long], [(200, 5), (None, 0)])
+        self.assertEqual([(frame["status"], frame["left"], frame["body"]) for frame in namespace.host_answers(call, None, b"")],
+                         [(None, 0, "")])
         sent = namespace.relay_frame(call) + namespace.relay_frame(answer)
         self.assertEqual(namespace.relay_frames(sent[:-1]), ([call], sent[len(namespace.relay_frame(call)):-1]))
         self.assertEqual(namespace.relay_frames(sent), ([call, answer], b""))

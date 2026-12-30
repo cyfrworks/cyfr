@@ -85,7 +85,7 @@ func TestEveryFrameStreamSplitsAndCountsAsPrimaDoes(t *testing.T) {
 		}
 		wiretest.Decode(t, raw, &c, []string{"why", "frame_hex", "bytes"})
 		frame, _ := hex.DecodeString(c.Frame)
-		if got := FrameBodyBytes(frame); got != c.Bytes {
+		if got := FrameBodyBytes(frame[0], len(frame)); got != c.Bytes {
 			t.Errorf("%s: %d, want %d", c.Why, got, c.Bytes)
 		}
 	}

@@ -4,13 +4,14 @@
 package runtime
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -36,8 +37,7 @@ import (
 // CYFR's decision on the request as it leaves, then the connect to the
 // address CYFR just answered, whose answer reaches the relay a head and
 // then one piece at a time, each once the runner's credit covers it, in the
-// relay's turn. It answers how
-// the fetch ended, "" for an answer read whole.
+// relay's turn. It answers how the fetch ended, "" for an answer read whole.
 func (s *relayState) pinnedFetch(ctx context.Context, re uint64, b *bound, req pinnedRequest) string {
 	if !s.rate(ctx, b) {
 		return "rate_limited"
@@ -84,12 +84,19 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	address := netip.AddrPortFrom(ip.WithZone(""), uint16(pin.Port)).String()
 	var connectFailed atomic.Bool
 	dial := func(ctx context.Context) (net.Conn, error) {
-		d := net.Dialer{Timeout: connectTimeout, Control: socketBuffers(fetchReadBytes / 2)}
+		d := net.Dialer{Timeout: connectTimeout, Control: socketBuffers(req.socket)}
 		c, err := d.DialContext(ctx, "tcp", address)
 		if err != nil {
 			connectFailed.Store(true)
 			return nil, err
 		}
+		raw, err := c.(*net.TCPConn).SyscallConn()
+		if err != nil {
+			connectFailed.Store(true)
+			_ = c.Close()
+			return nil, err
+		}
+		req.sends.goesTo(raw)
 		conn := &upstreamConn{Conn: c, idle: timeout}
 		if pin.Scheme != "https" {
 			return conn, nil
@@ -112,21 +119,28 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		DisableCompression:     true,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxResponseHeaderBytes: fetchHeadBytes,
-		// The head's own: a body's reads are longer, and pass it by.
-		ReadBufferSize:  headReadBytes,
-		WriteBufferSize: headReadBytes,
+		ReadBufferSize:         req.buffer,
+		WriteBufferSize:        headReadBytes,
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var body io.Reader = http.NoBody
-	if len(req.body) > 0 {
-		body = bytes.NewReader(req.body)
+	if req.sends.length > 0 {
+		body = req.sends
 	}
-	request, err := http.NewRequestWithContext(ctx, req.method, pin.Scheme+"://"+address+"/", body)
+	var request *http.Request
+	// The transport keeps the request for as long as its answer is read, and reads
+	// its headers no more once they are written.
+	written := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { clear(request.Header) },
+		WroteRequest: func(wrote httptrace.WroteRequestInfo) {
+			if wrote.Err == nil {
+				go req.sends.waits()
+			}
+		}})
+	request, err := http.NewRequestWithContext(written, req.method, pin.Scheme+"://"+address+"/", body)
 	if err != nil {
 		return "http_error"
 	}
+	request.ContentLength = req.sends.length
 	// The target goes out in origin form, the path as written in RawPath
 	// beside its reading: an Opaque that begins with two slashes is written
 	// as an absolute target naming another host. Whatever Go's client would
@@ -142,14 +156,15 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		return "http_error"
 	}
 	request.Host = network.HostHeader(pin.Scheme, host, strconv.Itoa(pin.Port))
-	for _, h := range req.headers {
+	for _, h := range req.sends.headers {
 		request.Header.Add(h[0], h[1])
 	}
+	req.sends.headers = nil
 	if request.Header.Get("User-Agent") == "" {
 		// No user agent of the service's own: the request is the guest's.
 		request.Header["User-Agent"] = []string{""}
 	}
-	resp, err := client.Do(request)
+	resp, err := transport.RoundTrip(request)
 	if err != nil {
 		return transportCode(err, connectFailed.Load())
 	}
@@ -160,7 +175,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		// carries: only this fetch ends.
 		return "http_error"
 	}
-	return s.answered(ctx, re, b, resp)
+	return s.answered(ctx, re, b, resp, req.reads)
 }
 
 // target is a request's target, its path and its query.
@@ -219,50 +234,52 @@ var targetByte = func() (set [256]bool) {
 }()
 
 // answered hands the relay an answer's head with its first piece, or at the
-// answer's end where it has no body, and then its body a read at a time,
-// each piece within the attempt's max_response_size: an answer that fails
-// before its first body byte hands on no head. Each read is made once the
-// runner's credit covers it, and no longer than that: so a guest that reads
-// nothing leaves what is not sent with its upstream, and its fetch has no buffer.
-func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response) string {
+// answer's end where it has no body, and then its body a piece at a time,
+// each within the attempt's max_response_size: an answer that fails
+// before its first body byte hands on no head. Once the runner's credit covers a
+// piece, some of the body is waited for, in a buffer of so many bytes since a
+// body's framing and its encryption hide what is there, and the piece is taken from
+// it in the relay's turn. A guest that reads nothing leaves the rest with its
+// upstream.
+func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, reads int) string {
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
+	ahead := bufio.NewReaderSize(resp.Body, reads)
 	headed := false
-	head := func() bool {
-		if !headed {
-			headed = s.tells(dctx, &fetchWord{re: re, head: &fetchHead{status: resp.StatusCode, headers: responseHeaders(resp)}})
-			resp.Header = nil
-		}
-		return headed
-	}
 	var total uint64
 	for {
 		credit, ok := s.credited(dctx, re, 1)
 		if !ok {
 			return "timeout"
 		}
-		piece := make([]byte, min(credit, uint64(fetchReadBytes)))
-		n, err := resp.Body.Read(piece)
-		if n > 0 {
-			if !head() {
-				return "timeout"
-			}
-			total += uint64(n)
-			if total > b.limits.MaxResponseSize {
-				return "response_too_large"
-			}
-			if !s.tells(dctx, &fetchWord{re: re, piece: piece[:n]}) {
-				return "timeout"
-			}
+		_, ended := ahead.Peek(1)
+		if ended != nil && !errors.Is(ended, io.EOF) {
+			return transportCode(ended, false)
 		}
-		switch {
-		case errors.Is(err, io.EOF):
-			if !head() {
-				return "timeout"
+		end := "timeout" // where the turn never comes, or nobody takes what is told
+		told := false
+		s.inTurn(dctx, func() {
+			if !headed {
+				if headed = s.tell(&fetchWord{re: re, head: &fetchHead{status: resp.StatusCode, headers: responseHeaders(resp)}}); !headed {
+					return
+				}
+				resp.Header = nil
 			}
-			return ""
-		case err != nil:
-			return transportCode(err, false)
+			n := min(credit, uint64(ahead.Buffered()))
+			if total += n; total > b.limits.MaxResponseSize {
+				end = "response_too_large"
+				return
+			}
+			if n > 0 {
+				piece := make([]byte, n)
+				_, _ = ahead.Read(piece)
+				told = s.tell(&fetchWord{re: re, piece: piece})
+			} else {
+				end = ""
+			}
+		})
+		if !told {
+			return end
 		}
 	}
 }
@@ -271,8 +288,8 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 // carry: a close or reset of the connection, at once, after the request or
 // within the answer, closed; any other errno its own name, lowercased
 // (errnoName); a connect or a TLS handshake past its bound connect_timeout,
-// a read past the node's timeout timeout; and a malformed answer, a head
-// past its bound or a TLS failure http_error.
+// a read past the node's timeout timeout; a head past fetchHeadBytes
+// response_headers_too_large; and a malformed answer or a TLS failure http_error.
 func transportCode(err error, connecting bool) string {
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
@@ -299,6 +316,9 @@ func transportCode(err error, connecting bool) string {
 		return "http_error"
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed), closedBeforeAnswer(err):
 		return "closed"
+	case strings.Contains(err.Error(), "server response headers exceeded"):
+		// net/http's own words, which have no error of theirs.
+		return "response_headers_too_large"
 	}
 	return "http_error"
 }
@@ -317,10 +337,9 @@ func closedBeforeAnswer(err error) bool {
 	return false
 }
 
-// socketBuffers sets a connection's receive and send buffers each to half
-// what it reads at a time, which Linux reports doubled: the kernel queues
-// at most about one read of what the peer sent and the service has not
-// read.
+// socketBuffers asks for a connection's receive and send buffers of bytes each,
+// which Linux doubles for what it keeps beside them: the most the kernel queues of
+// what the peer sent and the service has not read, or the other way about.
 func socketBuffers(bytes int) func(string, string, syscall.RawConn) error {
 	return func(_, _ string, raw syscall.RawConn) error {
 		return raw.Control(func(fd uintptr) {
@@ -383,12 +402,13 @@ func controls(v string) bool {
 // presenting as the runner, asked once of the opening that started it; the
 // home makes the request with the connection's credential, which
 // nothing here holds, and takes the rate itself. Its answer is relayed
-// unopened: CYFR's refusal before admission as one attached_refusal, or an
-// admitted request's frames one at a time, each whole in the relay's turn. A call
+// unopened, in pieces: CYFR's refusal before admission, or an admitted request's
+// frames one at a time. A call
 // never sent ends uncertain, as one whose answer never came
 // does: no code tells a runner it was not sent.
-func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req network.AttachedRequest) string {
+func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req *network.AttachedRequest, room *request) string {
 	plain, err := wirejson.Write(workerwire.RequestBody("attached_fetch", req.Args()))
+	req.Headers, req.Body = nil, nil // they are in the call, which is let go of once it was sent
 	if err != nil {
 		return "lost"
 	}
@@ -403,7 +423,7 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 	}
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
-	reply, err := b.opening.Open(dctx, "attached_fetch", header, []byte(sealed))
+	reply, err := b.opening.Open(dctx, "attached_fetch", header, &stream.Question{Body: []byte(sealed), Went: func() { room.goes(nil) }, Sent: room.gone})
 	if err != nil {
 		// No status reached the service: what CYFR did is unknown.
 		return "uncertain"
@@ -420,14 +440,16 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 	return s.attachedRefused(dctx, re, reply, header)
 }
 
-// attachedFrames hands the relay an admitted answer's frames, each whole,
-// their bodies within the attempt's max_response_size. A frame is read once its
-// length came and the runner's credit covers it: so a guest that reads nothing
-// leaves it with its home.
+// attachedFrames hands the relay an admitted answer's frames, their bodies within
+// the attempt's max_response_size. A frame is taken once its length came and the
+// runner's credit covers all of it: so a guest that reads nothing leaves it with its
+// home.
 func (s *relayState) attachedFrames(dctx context.Context, re uint64, b *bound, reply *stream.Reply) string {
 	failed := func(err error) string {
 		switch {
 		case dctx.Err() != nil:
+			return "timeout"
+		case errors.Is(err, errUntold):
 			return "timeout"
 		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 			return "bad_frame"
@@ -449,30 +471,39 @@ func (s *relayState) attachedFrames(dctx context.Context, re uint64, b *bound, r
 		if _, ok := s.credited(dctx, re, uint64(n)); !ok {
 			return "timeout"
 		}
-		frame := make([]byte, n)
-		if _, err := io.ReadFull(reply.Body, frame); err != nil {
-			return failed(err)
-		}
-		if total += uint64(workerauth.FrameBodyBytes(frame)); total > b.limits.MaxResponseSize {
+		begins, tooLarge := true, false
+		err = s.passes(dctx, reply.Body, uint64(n), func(piece []byte, left uint64) bool {
+			if begins {
+				total += uint64(workerauth.FrameBodyBytes(piece[0], n))
+				begins, tooLarge = false, total > b.limits.MaxResponseSize
+			}
+			return !tooLarge && s.tell(&fetchWord{re: re, frame: piece, left: left})
+		})
+		switch {
+		case tooLarge:
 			return "response_too_large"
-		}
-		if !s.tells(dctx, &fetchWord{re: re, frame: frame}) {
-			return "timeout"
+		case err != nil:
+			return failed(err)
 		}
 	}
 }
 
-// attachedRefused hands the relay CYFR's refusal of an attached request, which goes
-// in one frame, once all of it came.
+// attachedRefused hands the relay CYFR's refusal of an attached request, its call's
+// header with the first piece.
 func (s *relayState) attachedRefused(dctx context.Context, re uint64, reply *stream.Reply, header string) string {
-	if *reply.Bytes > smallAnswer {
+	if n := *reply.Bytes; n == 0 || n > smallAnswer {
 		return "uncertain"
 	}
-	body := make([]byte, *reply.Bytes)
-	if _, err := io.ReadFull(reply.Body, body); err != nil && dctx.Err() == nil {
-		return "http_error"
-	} else if err != nil || !s.tells(dctx, &fetchWord{re: re, refusal: &attachedRefusal{header: header, body: body}}) {
+	err := s.passes(dctx, reply.Body, *reply.Bytes, func(piece []byte, left uint64) bool {
+		told := s.tell(&fetchWord{re: re, refusal: &attachedRefusal{header: header, body: piece}, left: left})
+		header = ""
+		return told
+	})
+	switch {
+	case err == nil:
+		return ""
+	case dctx.Err() != nil, errors.Is(err, errUntold):
 		return "timeout"
 	}
-	return ""
+	return "http_error"
 }

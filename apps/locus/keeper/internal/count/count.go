@@ -54,12 +54,11 @@ type Count struct {
 	turn  int64                 // what the home had had whose turn was last
 }
 
-// Grant is room the count gave; Return gives it back.
+// Grant is room the count gave; Return gives it back, and Keep some of it.
 type Grant struct {
 	c     *Count
 	home  string
-	bytes int64
-	once  sync.Once
+	bytes int64 // what it still has, the count's mutex holding it
 }
 
 type countAsk struct {
@@ -220,19 +219,25 @@ func (c *Count) giveLocked(home string, bytes int64) *Grant {
 }
 
 // Return gives the grant's room back, once; a nil grant has none.
-func (g *Grant) Return() {
+func (g *Grant) Return() { g.Keep(0) }
+
+// Keep gives back all of the grant's room but bytes, where it has more.
+func (g *Grant) Keep(bytes int64) {
 	if g == nil {
 		return
 	}
-	g.once.Do(func() {
-		g.c.mu.Lock()
-		defer g.c.mu.Unlock()
-		g.c.held -= g.bytes
-		if g.home != "" {
-			if g.c.homes[g.home] -= g.bytes; g.c.homes[g.home] == 0 {
-				delete(g.c.homes, g.home)
-			}
+	g.c.mu.Lock()
+	defer g.c.mu.Unlock()
+	back := g.bytes - bytes
+	if back <= 0 {
+		return
+	}
+	g.bytes = bytes
+	g.c.held -= back
+	if g.home != "" {
+		if g.c.homes[g.home] -= back; g.c.homes[g.home] == 0 {
+			delete(g.c.homes, g.home)
 		}
-		g.c.pumpLocked()
-	})
+	}
+	g.c.pumpLocked()
 }

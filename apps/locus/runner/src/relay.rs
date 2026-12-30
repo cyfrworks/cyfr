@@ -8,9 +8,9 @@
 //! object, at most `MAX_FRAME_BYTES`: `v` (2), `attempt`, `seq` (its place
 //! among the frames its sender sent, from 0 each way) and `kind`, then the
 //! kind's members, always all of them, in order. A runner sends
-//! `host_call`, `fetch` (pinned or attached) and `credit`; its service
-//! sends `host_answer`, `fetch_chunk`, `fetch_end`, `attached_frame` and
-//! `attached_refusal`; either sends `close`. Bodies travel in standard
+//! `host_call`, `fetch` (pinned or attached), `fetch_body` and `credit`; its
+//! service sends `host_answer`, `fetch_chunk`, `fetch_more`, `fetch_end`,
+//! `attached_frame` and `attached_refusal`; either sends `close`. Bodies travel in standard
 //! base64 with padding, at most `MAX_BODY_BYTES` decoded.
 //!
 //! An answer to a call comes in pieces of at most `MAX_PIECE_BYTES`, each a
@@ -156,6 +156,9 @@ pub enum Outgoing {
         method: String,
         path: String,
         headers: Vec<Header>,
+        /// How much of its body comes after `body`, the first piece of it: the
+        /// relay's task parts one that is longer (`Serving::fetch`).
+        left: usize,
         body: Vec<u8>,
     },
     AttachedFetch {
@@ -169,6 +172,14 @@ pub enum Outgoing {
         method: String,
         url: String,
         headers: Vec<Header>,
+        body: Vec<u8>,
+    },
+    /// The next piece of the pinned fetch `re`'s body, which its service asked
+    /// for.
+    FetchBody {
+        attempt: String,
+        re: u64,
+        left: usize,
         body: Vec<u8>,
     },
     Credit {
@@ -202,6 +213,7 @@ impl Drop for Outgoing {
                 clear_headers(headers);
                 body.zeroize();
             }
+            Outgoing::FetchBody { body, .. } => body.zeroize(),
             Outgoing::HostCall { .. } | Outgoing::Credit { .. } | Outgoing::Close { .. } => {}
         }
     }
@@ -214,6 +226,7 @@ impl std::fmt::Debug for Outgoing {
         let (kind, attempt) = match self {
             Outgoing::HostCall { attempt, .. } => ("host_call", attempt),
             Outgoing::PinnedFetch { attempt, .. } => ("pinned fetch", attempt),
+            Outgoing::FetchBody { attempt, .. } => ("fetch body", attempt),
             Outgoing::AttachedFetch { attempt, .. } => ("attached fetch", attempt),
             Outgoing::Credit { attempt, .. } => ("credit", attempt),
             Outgoing::Close { attempt, .. } => ("close", attempt),
@@ -248,6 +261,9 @@ pub enum Incoming {
         headers: Option<Vec<Header>>,
         body: Vec<u8>,
     },
+    /// The service took the last piece of the fetch's body, and asks for the
+    /// next.
+    FetchMore { attempt: String, seq: u64, re: u64 },
     FetchEnd {
         attempt: String,
         seq: u64,
@@ -258,13 +274,15 @@ pub enum Incoming {
         attempt: String,
         seq: u64,
         re: u64,
+        left: usize,
         frame: Vec<u8>,
     },
     AttachedRefusal {
         attempt: String,
         seq: u64,
         re: u64,
-        header: String,
+        header: Option<String>,
+        left: usize,
         body: Vec<u8>,
     },
     Close {
@@ -366,6 +384,26 @@ struct Open {
     credit: u64,
     headed: bool,
     refused: bool,
+    /// How much is to come of an attached frame or a refusal that began.
+    left: usize,
+    /// How much of a pinned fetch's body is to be sent, and whether the service
+    /// asked for the next piece of it.
+    sends: usize,
+    asked: bool,
+}
+
+impl Open {
+    /// Whether a piece of `bytes` that leaves `left` goes on with what began,
+    /// or begins what has as many in all as `whole` has.
+    fn goes_on(&self, bytes: usize, left: usize, whole: std::ops::RangeInclusive<usize>) -> bool {
+        let comes = bytes + left;
+        bytes > 0
+            && if self.left > 0 {
+                comes == self.left
+            } else {
+                whole.contains(&comes)
+            }
+    }
 }
 
 /// The runner's view of its relay.
@@ -391,15 +429,16 @@ struct Called {
 
 /// The kinds a runner receives, and their members after `attempt` and
 /// `seq`, in wire order; and the kinds it sends, which it never receives.
-const RECEIVED: [(&str, &[&str]); 6] = [
+const RECEIVED: [(&str, &[&str]); 7] = [
     ("host_answer", &["re", "status", "left", "body"]),
     ("fetch_chunk", &["re", "status", "headers", "body"]),
+    ("fetch_more", &["re"]),
     ("fetch_end", &["re", "error"]),
     ("close", &["reason"]),
-    ("attached_frame", &["re", "frame"]),
-    ("attached_refusal", &["re", "header", "body"]),
+    ("attached_frame", &["re", "left", "frame"]),
+    ("attached_refusal", &["re", "header", "left", "body"]),
 ];
-const SENT_ONLY: [&str; 3] = ["host_call", "fetch", "credit"];
+const SENT_ONLY: [&str; 4] = ["host_call", "fetch", "fetch_body", "credit"];
 
 impl Channel {
     /// The channel as the runner opens it, carrying its assigned `attempt`.
@@ -500,6 +539,15 @@ impl Channel {
         if let Outgoing::Credit { re, .. } = frame {
             self.open_fetch(*re, attempt).map_err(Unsent::Refused)?;
         }
+        if let Outgoing::FetchBody { re, left, body, .. } = frame {
+            let fetch = self.open_fetch(*re, attempt).map_err(Unsent::Refused)?;
+            if !fetch.asked {
+                return Err(Unsent::Refused(Refusal::WrongAnswer));
+            }
+            if body.is_empty() || body.len() + left != fetch.sends {
+                return Err(Unsent::Refused(Refusal::InvalidField("left".to_owned())));
+            }
+        }
         // Reserved whole, so the frame is written in place and never moved.
         let head = format!(
             "{{\"v\":{VERSION},\"attempt\":{},\"seq\":{seq},\"kind\":\"{kind}\"",
@@ -552,8 +600,20 @@ impl Channel {
                     credit: INITIAL_CREDIT,
                     headed: false,
                     refused: false,
+                    left: 0,
+                    sends: match frame {
+                        Outgoing::PinnedFetch { left, .. } => *left,
+                        _ => 0,
+                    },
+                    asked: false,
                 };
                 self.fetches.insert(seq, fetch);
+            }
+            Outgoing::FetchBody { re, left, .. } => {
+                if let Some(fetch) = self.fetches.get_mut(re) {
+                    fetch.sends = *left;
+                    fetch.asked = false;
+                }
             }
             Outgoing::Credit { re, bytes, .. } => {
                 let fetch = self.open_fetch(*re, attempt).map_err(Unsent::Refused)?;
@@ -633,6 +693,11 @@ impl Channel {
                 headers: read.nullable("headers", read_headers)?,
                 body: read_body(&read, "body", MAX_BODY_BYTES)?,
             },
+            "fetch_more" => Incoming::FetchMore {
+                attempt,
+                seq,
+                re: read_seq(&read, "re")?,
+            },
             "fetch_end" => Incoming::FetchEnd {
                 attempt,
                 seq,
@@ -648,14 +713,16 @@ impl Channel {
                 attempt,
                 seq,
                 re: read_seq(&read, "re")?,
+                left: read_left(&read, "left")?,
                 frame: read_attached(&read, "frame")?,
             },
             _attached_refusal => Incoming::AttachedRefusal {
                 attempt,
                 seq,
                 re: read_seq(&read, "re")?,
-                header: read.that("header", is_signed_header)?,
-                body: read_body(&read, "body", MAX_BODY_BYTES)?,
+                header: read.nullable("header", |read, name| read.that(name, is_signed_header))?,
+                left: read_left(&read, "left")?,
+                body: read_body(&read, "body", MAX_PIECE_BYTES)?,
             },
         };
         if seq != self.received {
@@ -670,6 +737,7 @@ impl Channel {
         let attempt = match frame {
             Incoming::HostAnswer { attempt, .. }
             | Incoming::FetchChunk { attempt, .. }
+            | Incoming::FetchMore { attempt, .. }
             | Incoming::FetchEnd { attempt, .. }
             | Incoming::AttachedFrame { attempt, .. }
             | Incoming::AttachedRefusal { attempt, .. }
@@ -735,6 +803,14 @@ impl Channel {
                 fetch.headed = true;
                 Ok(())
             }
+            Incoming::FetchMore { re, attempt, .. } => {
+                let fetch = self.open_fetch(*re, attempt)?;
+                if fetch.sends == 0 || fetch.asked {
+                    return Err(Refusal::WrongAnswer);
+                }
+                fetch.asked = true;
+                Ok(())
+            }
             Incoming::FetchEnd { re, attempt, .. } => {
                 self.open_fetch(*re, attempt)?;
                 self.fetches.remove(re);
@@ -742,22 +818,45 @@ impl Channel {
                 Ok(())
             }
             Incoming::AttachedFrame {
-                re, attempt, frame, ..
+                re,
+                attempt,
+                left,
+                frame,
+                ..
             } => {
                 let fetch = self.open_fetch(*re, attempt)?;
                 if fetch.mode != Mode::Attached || fetch.refused {
                     return Err(Refusal::WrongAnswer);
                 }
+                if !fetch.goes_on(frame.len(), *left, 2..=host_api::MAX_FRAME_BYTES) {
+                    return Err(Refusal::InvalidField("left".to_owned()));
+                }
                 spend(fetch, frame.len())?;
                 fetch.headed = true;
+                fetch.left = *left;
                 Ok(())
             }
-            Incoming::AttachedRefusal { re, attempt, .. } => {
+            Incoming::AttachedRefusal {
+                re,
+                attempt,
+                header,
+                left,
+                body,
+                ..
+            } => {
                 let fetch = self.open_fetch(*re, attempt)?;
-                if fetch.mode != Mode::Attached || fetch.refused || fetch.headed {
+                let began = fetch.left > 0;
+                if fetch.mode != Mode::Attached || fetch.headed || (fetch.refused && !began) {
                     return Err(Refusal::WrongAnswer);
                 }
+                if header.is_some() == began {
+                    return Err(Refusal::InvalidField("header".to_owned()));
+                }
+                if !fetch.goes_on(body.len(), *left, 1..=MAX_BODY_BYTES) {
+                    return Err(Refusal::InvalidField("left".to_owned()));
+                }
                 fetch.refused = true;
+                fetch.left = *left;
                 Ok(())
             }
             Incoming::Close { .. } => Ok(()),
@@ -830,6 +929,7 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
         Outgoing::HostCall { attempt, .. }
         | Outgoing::PinnedFetch { attempt, .. }
         | Outgoing::AttachedFetch { attempt, .. }
+        | Outgoing::FetchBody { attempt, .. }
         | Outgoing::Credit { attempt, .. }
         | Outgoing::Close { attempt, .. } => attempt,
     };
@@ -855,10 +955,12 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
             method,
             path,
             headers,
+            left,
             body,
             ..
         } => {
             check(is_pin_id(pin), "pin")?;
+            check(body.len() + left <= MAX_BODY_BYTES, "left")?;
             check(METHODS.contains(&method.as_str()), "method")?;
             check(is_path(path), "path")?;
             (
@@ -869,7 +971,8 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
                     ("method", json_string(method).into()),
                     ("path", json_string(path).into()),
                     ("headers", headers_text(headers)?.into()),
-                    ("body", body_member(body)?),
+                    ("left", Zeroizing::new(left.to_string()).into()),
+                    ("body", piece_member(body)?),
                 ],
             )
         }
@@ -905,6 +1008,19 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invali
                     ("url", json_string(url).into()),
                     ("headers", headers_text(headers)?.into()),
                     ("body", body_member(body)?),
+                ],
+            )
+        }
+        Outgoing::FetchBody { re, left, body, .. } => {
+            check(*re <= MAX_SAFE_INTEGER, "re")?;
+            check(*left <= MAX_BODY_BYTES, "left")?;
+            (
+                attempt,
+                "fetch_body",
+                vec![
+                    ("re", Zeroizing::new(re.to_string()).into()),
+                    ("left", Zeroizing::new(left.to_string()).into()),
+                    ("body", piece_member(body)?),
                 ],
             )
         }
@@ -944,7 +1060,15 @@ fn is_path(text: &str) -> bool {
 }
 
 fn body_member(body: &[u8]) -> Result<Member<'_>, Invalid> {
-    if body.len() > MAX_BODY_BYTES {
+    member_of(body, MAX_BODY_BYTES)
+}
+
+fn piece_member(body: &[u8]) -> Result<Member<'_>, Invalid> {
+    member_of(body, MAX_PIECE_BYTES)
+}
+
+fn member_of(body: &[u8], most: usize) -> Result<Member<'_>, Invalid> {
+    if body.len() > most {
         return Err(Invalid("body"));
     }
     // Base64 needs no escaping: it is quoted as it is written.
@@ -1032,7 +1156,7 @@ fn read_attached(frame: &Fields<'_>, name: &str) -> Result<Vec<u8>, Fault> {
     Some(text)
         .filter(|text| text.len() <= b64::encoded_len(MOST))
         .and_then(b64::decode_carried)
-        .filter(|bytes| (2..=MOST).contains(&bytes.len()))
+        .filter(|bytes| (1..=MOST).contains(&bytes.len()))
         .ok_or_else(|| frame.invalid(name))
 }
 
@@ -1604,6 +1728,14 @@ struct Owned {
     shared: Arc<Shared>,
     received: u64,
     granted: u64,
+    /// What came of an attached frame, or of a refusal beside its header, that is
+    /// not whole.
+    came: Zeroizing<Vec<u8>>,
+    header: String,
+    /// The fetch's body, longer than one piece, until all of it is sent, and how
+    /// much of it is.
+    body: Zeroizing<Vec<u8>>,
+    sent: usize,
     _held: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
@@ -1680,11 +1812,23 @@ impl Serving {
 
     fn fetch(
         &mut self,
-        frame: Outgoing,
+        mut frame: Outgoing,
         opener: Option<Opener>,
         held: Option<Box<dyn std::any::Any + Send + Sync>>,
         reply: tokio::sync::oneshot::Sender<Result<Fetch, Unfetched>>,
     ) -> Result<(), Ends> {
+        // A body longer than one piece stays here, and its next piece goes as the
+        // service asks for it.
+        let mut body = Zeroizing::default();
+        if let Outgoing::PinnedFetch {
+            body: first, left, ..
+        } = &mut frame
+            && first.len() > MAX_PIECE_BYTES
+        {
+            body = Zeroizing::new(std::mem::take(first));
+            first.extend_from_slice(&body[..MAX_PIECE_BYTES]);
+            *left = body.len() - MAX_PIECE_BYTES;
+        }
         let Some(open) = self.channel.as_mut() else {
             let _ = reply.send(Err(Unfetched::Closed));
             return Ok(());
@@ -1740,6 +1884,10 @@ impl Serving {
                 shared: shared.clone(),
                 received: 0,
                 granted: 0,
+                came: Zeroizing::default(),
+                header: String::new(),
+                body,
+                sent: MAX_PIECE_BYTES,
                 _held: held,
             },
         );
@@ -1750,6 +1898,28 @@ impl Serving {
         };
         // An owner gone before it heard of its fetch drains it.
         let _ = reply.send(Ok(fetch));
+        self.send(bytes)
+    }
+
+    // Send the next piece of the body of the fetch `re`, which the service took
+    // the last of.
+    fn more(&mut self, re: u64) -> Result<(), Ends> {
+        let (Some(open), Some(owned)) = (self.channel.as_mut(), self.owned.get_mut(&re)) else {
+            return Ok(());
+        };
+        let rest = owned.body.get(owned.sent..).unwrap_or_default();
+        let (piece, rest) = rest.split_at(rest.len().min(MAX_PIECE_BYTES));
+        let frame = Outgoing::FetchBody {
+            attempt: owned.attempt.clone(),
+            re,
+            left: rest.len(),
+            body: piece.to_vec(),
+        };
+        owned.sent += piece.len();
+        if rest.is_empty() {
+            owned.body = Zeroizing::default();
+        }
+        let bytes = open.encode(&frame).map_err(|_| Ends)?;
         self.send(bytes)
     }
 
@@ -1815,7 +1985,35 @@ impl Serving {
         self.grant(re, (bytes - held) as u64)
     }
 
-    // An attached fetch's frame, opened as it arrives.
+    // The attached frame, or the refusal and its header, whose piece came with
+    // `left` to come after it, once it is whole.
+    fn whole(
+        &mut self,
+        re: u64,
+        header: Option<String>,
+        left: usize,
+        piece: Vec<u8>,
+    ) -> Option<(Zeroizing<Vec<u8>>, String)> {
+        let mut piece = Zeroizing::new(piece);
+        let owned = self.owned.get_mut(&re)?;
+        if let Some(header) = header {
+            owned.header = header;
+        }
+        if owned.came.is_empty() {
+            piece.reserve_exact(left);
+            owned.came = piece;
+        } else {
+            owned.came.extend_from_slice(&piece);
+        }
+        (left == 0).then(|| {
+            (
+                std::mem::take(&mut owned.came),
+                std::mem::take(&mut owned.header),
+            )
+        })
+    }
+
+    // An attached fetch's frame, opened once it is whole.
     fn frame(&mut self, re: u64, frame: Zeroizing<Vec<u8>>) -> Result<(), Ends> {
         let Some(shared) = self.owned.get(&re).map(|owned| owned.shared.clone()) else {
             return Ok(());
@@ -1968,12 +2166,25 @@ impl Serving {
                     }
                     self.arrived(re, body.len(), Some(&body))?;
                 }
-                Incoming::AttachedFrame { re, frame, .. } => {
-                    self.frame(re, Zeroizing::new(frame))?;
+                Incoming::AttachedFrame {
+                    re, left, frame, ..
+                } => {
+                    if let Some((frame, _)) = self.whole(re, None, left, frame) {
+                        self.frame(re, frame)?;
+                    }
                 }
                 Incoming::AttachedRefusal {
-                    re, header, body, ..
-                } => self.refusal(re, &header, &body),
+                    re,
+                    header,
+                    left,
+                    body,
+                    ..
+                } => {
+                    if let Some((body, header)) = self.whole(re, header, left, body) {
+                        self.refusal(re, &header, &body);
+                    }
+                }
+                Incoming::FetchMore { re, .. } => self.more(re)?,
                 Incoming::FetchEnd { re, error, .. } => self.fetch_end(re, error),
                 Incoming::Close { .. } => return Ok(true),
             }
@@ -1982,7 +2193,7 @@ impl Serving {
     }
 }
 
-/// CYFR's refusal of the attached fetch `opener` opens, as it arrives:
+/// CYFR's refusal of the attached fetch `opener` opens, once it is whole:
 /// taken only as the answer to the call this fetch's attempt posted, its
 /// header verified under the attempt's call key within its window and
 /// naming the attempt, its answer opened as that call's, and a guest error,

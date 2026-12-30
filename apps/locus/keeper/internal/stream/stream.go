@@ -71,6 +71,9 @@ type Options struct {
 	// until another returns, whoever still waits for that. What it leaves
 	// unanswered is cancelled as it returns.
 	Serve func(*Asked)
+	// Lends is the most that is lent at once to exchanges beyond their first, of
+	// what there is to spare (locusstream.Spare), and all of that where it is nil.
+	Lends func() uint64
 	// Context is the longest that work for the other end lasts
 	// (Asked.Context); context.Background() where it is nil.
 	Context context.Context
@@ -306,7 +309,7 @@ func (s *Stream) took(it *exchange, n int) {
 	if it != nil && !it.whole && !it.lost && s.ledger.IsOpen(it.number) {
 		it.taken += uint64(n)
 		if it.taken >= it.window/2 {
-			more := min(it.window, ls.ExchangeCredit-it.window, s.spare)
+			more := min(it.window, ls.ExchangeCredit-it.window, s.lends())
 			it.window += more
 			s.spare -= more
 			credit := it.taken + more
@@ -319,6 +322,15 @@ func (s *Stream) took(it *exchange, n int) {
 		s.taken = 0
 		s.say(0, &ls.Control{Credit: &credit})
 	}
+}
+
+// lends is what may be lent now; s.mu is held.
+func (s *Stream) lends() uint64 {
+	if s.o.Lends == nil {
+		return s.spare
+	}
+	lent, most := ls.Spare-s.spare, s.o.Lends()
+	return min(s.spare, max(most, lent)-lent)
 }
 
 // lets has nobody read any more of it: what it was lent is another's to have,
@@ -428,7 +440,7 @@ func (s *Stream) say(exchange uint32, c *ls.Control) {
 // answers once it is written: one piece of an exchange is on its way at a
 // time, so that no exchange has the connection to itself. It ends with ctx,
 // with the stream, and once the exchange is over or stop says so.
-func (s *Stream) send(ctx context.Context, it *exchange, b []byte, stop func() bool) error {
+func (s *Stream) send(ctx context.Context, it *exchange, b []byte, stop func() bool, went func()) error {
 	for len(b) > 0 {
 		s.mu.Lock()
 		switch {
@@ -459,6 +471,9 @@ func (s *Stream) send(ctx context.Context, it *exchange, b []byte, stop func() b
 		}
 		select {
 		case <-written:
+			if went != nil {
+				went()
+			}
 		case <-more:
 		case <-gone:
 		case <-s.over:
@@ -566,14 +581,32 @@ func (s *Stream) leaves(it *exchange) {
 // and ctx's where that ended first, when the other end is told that nobody
 // waits.
 func (s *Stream) Ask(ctx context.Context, op, header string, body []byte) (*Reply, error) {
-	it, err := s.opens(ctx, op, header, len(body))
+	return s.AskOnce(ctx, op, header, &Question{Body: body})
+}
+
+// Question is what one exchange asks, which is let go of once it was sent: whoever
+// waits for the answer, however long, does not hold it.
+type Question struct {
+	Body []byte
+	// Went, where it is not nil, hears each time that some of it was written, and
+	// Sent once it is let go of.
+	Went, Sent func()
+}
+
+// AskOnce is Ask of q.
+func (s *Stream) AskOnce(ctx context.Context, op, header string, q *Question) (*Reply, error) {
+	it, err := s.opens(ctx, op, header, len(q.Body))
 	if err != nil {
 		return nil, err
 	}
 	answered := func() bool { return it.answer != nil }
-	if err := s.send(ctx, it, body, answered); err != nil && !errors.Is(err, ErrOver) {
+	if err := s.send(ctx, it, q.Body, answered, q.Went); err != nil && !errors.Is(err, ErrOver) {
 		s.leaves(it)
 		return nil, err
+	}
+	q.Body = nil
+	if q.Sent != nil {
+		q.Sent()
 	}
 	for {
 		s.mu.Lock()
@@ -750,7 +783,7 @@ func (a *Asked) Begin(status int, bytes *uint64) error {
 
 // Write writes more of an answer that Begin began, and answers once it is
 // written.
-func (a *Asked) Write(ctx context.Context, b []byte) error { return a.s.send(ctx, a.it, b, nil) }
+func (a *Asked) Write(ctx context.Context, b []byte) error { return a.s.send(ctx, a.it, b, nil, nil) }
 
 // End ends an answer that Begin began with no length.
 func (a *Asked) End() error {

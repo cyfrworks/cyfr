@@ -604,3 +604,38 @@ func TestAStreamEndsWithItsNumbers(t *testing.T) {
 	}
 	<-h.Over()
 }
+
+// An end lends no more than it says at once, whatever it could spare, and what it
+// says may change as it goes.
+func TestAnEndLendsNoMoreThanItSays(t *testing.T) {
+	const each = 48 << 10
+	h, l := pair(t, nil, func(*Asked) {})
+	l.mu.Lock()
+	most := uint64(each)
+	l.o.Lends = func() uint64 { return most }
+	l.mu.Unlock()
+	h.o.Serve = nil
+	lent := func() uint64 {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return ls.Spare - l.spare
+	}
+	l.mu.Lock()
+	it := l.newExchange(2)
+	l.mu.Unlock()
+	for range 10 {
+		l.mu.Lock()
+		it.window += min(it.window, ls.ExchangeCredit-it.window, l.lends())
+		l.spare = ls.Spare - (it.window - ls.ExchangeFirst)
+		l.mu.Unlock()
+	}
+	if n := lent(); n != each {
+		t.Errorf("it lent %d of the %d it says", n, each)
+	}
+	most = 0
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n := l.lends(); n != 0 {
+		t.Errorf("it would lend %d more than it says", n)
+	}
+}

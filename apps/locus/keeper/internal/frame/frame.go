@@ -40,6 +40,12 @@ const (
 	// zero-length frame from the relay reports that the backend's end is
 	// closed, and one from the client closes the backend's reading side.
 	StreamRelay byte = 5
+	// StreamTaken carries the relay's word, a zero-length frame, that the
+	// backend took the bytes of the client's last frame on StreamRelay: the
+	// client sends the next only then, so that what it sends on another stream
+	// never waits behind what a backend does not take. A frame without bytes is
+	// answered with none.
+	StreamTaken byte = 6
 )
 
 const (
@@ -57,7 +63,7 @@ var (
 )
 
 func validStream(stream byte) bool {
-	return stream <= StreamRelay
+	return stream <= StreamTaken
 }
 
 // Append encodes one frame onto dst.

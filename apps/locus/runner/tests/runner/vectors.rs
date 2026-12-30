@@ -827,6 +827,13 @@ fn outgoing(frame: &Value) -> Outgoing {
             method: s(&frame["method"]).to_owned(),
             path: s(&frame["path"]).to_owned(),
             headers: headers(&frame["headers"]),
+            left: n(&frame["left"]) as usize,
+            body: body(&frame["body"]),
+        },
+        "fetch_body" => Outgoing::FetchBody {
+            attempt,
+            re: n(&frame["re"]),
+            left: n(&frame["left"]) as usize,
             body: body(&frame["body"]),
         },
         "fetch" => Outgoing::AttachedFetch {
@@ -874,6 +881,11 @@ fn incoming(frame: &Value) -> Incoming {
             headers: (!frame["headers"].is_null()).then(|| headers(&frame["headers"])),
             body: body(&frame["body"]),
         },
+        "fetch_more" => Incoming::FetchMore {
+            attempt,
+            seq,
+            re: n(&frame["re"]),
+        },
         "fetch_end" => Incoming::FetchEnd {
             attempt,
             seq,
@@ -884,13 +896,15 @@ fn incoming(frame: &Value) -> Incoming {
             attempt,
             seq,
             re: n(&frame["re"]),
+            left: n(&frame["left"]) as usize,
             frame: body(&frame["frame"]),
         },
         "attached_refusal" => Incoming::AttachedRefusal {
             attempt,
             seq,
             re: n(&frame["re"]),
-            header: s(&frame["header"]).to_owned(),
+            header: frame["header"].as_str().map(str::to_owned),
+            left: n(&frame["left"]) as usize,
             body: body(&frame["body"]),
         },
         "close" => Incoming::Close {
@@ -1431,6 +1445,7 @@ fn answered(op: Callback, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Un
 fn reading_json(reading: &Reading) -> Value {
     match reading {
         Reading::Ok(value) => serde_json::json!({ "ok": value.value() }),
+        Reading::Admitted { answer, .. } => serde_json::json!({ "ok": answer.value() }),
         Reading::Disclosed(value) => serde_json::json!({ "ok": value.as_str() }),
         Reading::Raw { text, at } => {
             let value: Value = serde_json::from_slice(&text[at.clone()]).expect("its value");
@@ -1531,6 +1546,12 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
             "{callback}"
         );
         discloses(&v, callback, &fields, case);
+        if let Some(admits) = case.get("admits") {
+            let opened = fields.open(&seal_key, Half::Admits, s(&case["admits_sealed"]));
+            assert_eq!(&opened.expect("opened")[..], s(admits).as_bytes());
+            let opened = fields.open(&seal_key, Half::Answer, s(&case["admits_sealed"]));
+            assert_eq!(opened, Err(Unsealable));
+        }
 
         // Each refusal reads as exactly what it carries; another version's
         // is no answer at all.

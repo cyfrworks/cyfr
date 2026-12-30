@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
@@ -74,14 +73,13 @@ func reagent(t *testing.T, name string) []byte {
 }
 
 // rig is one test's service parts: CYFR's stand-in, the keeper (the direct
-// launcher behind a scripted keeper), the count, the log, and what each
+// launcher behind a scripted keeper), the log, and what each
 // handle tells its owner.
 type rig struct {
 	t         *testing.T
 	host      *runtimetest.Host
 	launcher  *DirectLauncher
 	keeper    *scriptedKeeper
-	count     *count.Count
 	log       *testLog
 	heard     *mailbox[HandleEvent]
 	seen      []HandleEvent
@@ -96,8 +94,8 @@ func newRig(t *testing.T) *rig {
 	return &rig{
 		t: t, host: runtimetest.Start(t), launcher: launcher,
 		keeper: &scriptedKeeper{inner: launcher},
-		count:  answeringCount(), log: &testLog{},
-		heard: newMailbox[HandleEvent](), forwarded: newMailbox[runnerwire.Event](),
+		log:    &testLog{},
+		heard:  newMailbox[HandleEvent](), forwarded: newMailbox[runnerwire.Event](),
 	}
 }
 
@@ -121,8 +119,7 @@ func (r *rig) start(options ...func(*HandleOptions)) *Handle {
 			}
 			r.forwarded.Put(e)
 		},
-		Relay: RelayOptions{Count: r.count},
-		Log:   r.log, WatchdogGrace: 5 * time.Second,
+		Log: r.log, WatchdogGrace: 5 * time.Second, Shared: service,
 	}
 	for _, option := range options {
 		option(&o)

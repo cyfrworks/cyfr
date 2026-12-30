@@ -507,7 +507,11 @@ class ControlPlane:
             if op in DISCLOSURES and "ok" in encoded:
                 encoded["ok"] = recipient.seal(auth.aes_gcm_encrypt, to["public_key"], recipient.RUNNER,
                                                recipient.runner_context(call), encoded["ok"].encode())
+            admits = encoded.pop("admits", None)
             sealed = auth.seal_call(seal_key, "answer", call, json.dumps(encoded, separators=(",", ":")).encode())
+            if admits is not None:
+                admits = json.dumps(self.encode({"ok": admits}), separators=(",", ":")).encode()
+                sealed = auth.seal_call(seal_key, "admits", call, admits) + "." + sealed
             entry["answered"] = "ok" if "ok" in encoded else encoded.get("error")
             answer = Raw(200, sealed.encode())
         entry["answered_t"] = self.elapsed()
@@ -808,13 +812,14 @@ class ControlPlane:
         }
 
     def child_answer(self, child):
-        """The `admit_child` answer for a minted `child`: its assignment, its keys sealed with the parent's seal key and its
-        input, as `contracts/vectors/host_api.json`'s admitted connection cases answer one."""
+        """The `admit_child` answer for a minted `child`: what admits it, its assignment and its keys sealed with the parent's
+        seal key, and beside that its attempt and its input, as `contracts/vectors/host_api.json`'s admitted connection cases answer one."""
 
         def answer(args, caller, entry):
             parent_seal = auth.attempt_seal_key(self.root, caller)
             sealed = auth.seal_attempt_keys(parent_seal, child, child["call_key"], child["seal_key"])
-            return {"ok": {"assignment": child["token"], "attempt_keys": sealed, "input": child["input"]}}
+            return {"ok": {"attempt": child["attempt"], "input": child["input"]},
+                    "admits": {"assignment": child["token"], "attempt_keys": sealed}}
 
         return answer
 

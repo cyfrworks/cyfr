@@ -62,14 +62,6 @@ type relayVectors struct {
 	Exchange       json.RawMessage `json:"exchange"`
 	Refusals       json.RawMessage `json:"refusals"`
 	EncodeRefusals json.RawMessage `json:"encode_refusals"`
-	Counted        struct {
-		Bodies []struct {
-			Bytes  int `json:"bytes"`
-			Frames int `json:"frames"`
-			Held   int `json:"held"`
-		} `json:"bodies"`
-		EnvelopeBytes int `json:"envelope_bytes"`
-	} `json:"counted"`
 }
 
 func loadRelay(t *testing.T) relayVectors {
@@ -274,18 +266,6 @@ func TestTheRelayFiguresAreTheVectorsAndTheirOwners(t *testing.T) {
 	// The largest body in base64 fits a frame with room for its envelope.
 	if (MaxBodyBytes+2)/3*4+65_536 >= MaxFrameBytes {
 		t.Error("the largest body leaves a frame no room")
-	}
-}
-
-func TestWhatAServiceHoldsOfABodyItReadsWholeIsTheCountedVectors(t *testing.T) {
-	v := loadRelay(t).Counted
-	if len(v.Bodies) < 10 || EnvelopeBytes != v.EnvelopeBytes {
-		t.Fatalf("%d bodies, an envelope of %d", len(v.Bodies), EnvelopeBytes)
-	}
-	for _, r := range v.Bodies {
-		if got := Held(r.Bytes, r.Frames); got != r.Held {
-			t.Errorf("%d bytes in %d frames hold %d", r.Bytes, r.Frames, got)
-		}
 	}
 }
 
@@ -645,6 +625,9 @@ func TestAnAttachedFetchIsAnsweredByFramesWithinItsCreditOrOneRefusal(t *testing
 		t.Errorf("a credit of %d", credit)
 	}
 	refused := Frame{Kind: KindAttachedRefusal, Attempt: v.Attempt, Re: 0, Header: "h", Body: []byte("x")}
+	if _, err := service.Encode(Frame{Kind: KindAttachedFrame, Attempt: v.Attempt, Re: 0, Frame: []byte("h")}); refusal(err) != (Refusal{InvalidField, "left"}) {
+		t.Errorf("a frame of its kind alone: %v", err)
+	}
 	for _, f := range []Frame{{Kind: KindFetchChunk, Attempt: v.Attempt, Re: 0, Status: 200, Headers: [][2]string{}}, refused} {
 		if _, err := service.Encode(f); refusal(err) != (Refusal{WrongAnswer, ""}) {
 			t.Errorf("a %s after a frame: %v", f.Kind, err)
@@ -657,7 +640,7 @@ func TestAnAttachedFetchIsAnsweredByFramesWithinItsCreditOrOneRefusal(t *testing
 	if _, err := spent.Encode(frame); refusal(err) != (Refusal{CreditExceeded, ""}) {
 		t.Errorf("a frame past the credit: %v", err)
 	}
-	for _, bad := range [][]byte{[]byte("h"), bytes.Repeat([]byte("h"), workerauth.MaxFrameBytes+1)} {
+	for _, bad := range [][]byte{nil, bytes.Repeat([]byte("h"), workerauth.MaxFrameBytes+1)} {
 		if _, err := service.Encode(Frame{Kind: KindAttachedFrame, Attempt: v.Attempt, Re: 0, Frame: bad}); refusal(err) != (Refusal{InvalidField, "frame"}) {
 			t.Errorf("a frame of %d bytes: %v", len(bad), err)
 		}
@@ -854,9 +837,9 @@ func TestTheEncoderRefusesWhatTheDecoderRefuses(t *testing.T) {
 	if err != nil || !bytes.Contains(data, []byte(`"seq":0,`)) {
 		t.Errorf("%s, %v", data, err)
 	}
-	// A pinned fetch's head at its bounds, its body at the bound beside
+	// An attached fetch's head at its bounds, its body at the bound beside
 	// it, passes a frame's bound.
-	big := with(fetch, func(f *Frame) {
+	big := with(anAttachedFetch(v.Attempt), func(f *Frame) {
 		f.Body = make([]byte, MaxBodyBytes)
 		for range MaxHeaders {
 			f.Headers = append(f.Headers, [2]string{strings.Repeat("n", MaxHeaderNameBytes), strings.Repeat(`"`, MaxHeaderValueBytes)})

@@ -60,7 +60,7 @@ func TestAReplayAtTheWindowsLastMillisecondIsReplayWhateverTheClockReads(t *test
 			homes := newTestHomes()
 			homes.knows(vectorHome, v.KeyHex)
 			svc := New(ctx, Options{Keys: homes.keys(), Boot: boot, Keeper: newScriptKeeper(t, nil, nil, nil, 0), Clock: clock,
-				Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
+				Count: count.New(int64(*locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t}})
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)

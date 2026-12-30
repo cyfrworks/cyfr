@@ -7,12 +7,17 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"math"
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/authority"
@@ -46,11 +51,18 @@ type fetch struct {
 	re       uint64
 	attempt  string
 	attached bool
+	far      bool // it has one of the runner's farFetches
 	cancel   context.CancelFunc
 	timer    *time.Timer
 
 	// waits is the worker's wait for the runner's credit, nil while it has none.
 	waits *creditWait
+	// sends is what its request sends, asked that the runner was asked for the next
+	// piece of it, gave that it gave way to what waited, and late that its attempt's
+	// deadline passed while that piece was on its way.
+	sends      *unsent
+	asked      bool
+	gave, late bool
 	// refused is an attached fetch CYFR refused, whose end is refused.
 	refused bool
 	// done is set once the worker ended, end its code ("" for an answer
@@ -60,8 +72,9 @@ type fetch struct {
 }
 
 // The words a fetch's worker gives the relay, in order: its head, then
-// its wait for the runner's credit and the piece or frame the credit covers,
-// one after another, each but a wait answered once written; and its end.
+// its wait for the runner's credit and the piece or the frame, in pieces, that the
+// credit covers, one after another, each but a wait answered once the runner took it;
+// and its end.
 type fetchWord struct {
 	re      uint64
 	waits   *creditWait
@@ -69,9 +82,10 @@ type fetchWord struct {
 	piece   []byte
 	frame   []byte
 	refusal *attachedRefusal
+	left    uint64 // how much of the frame or the refusal comes after this piece
 	ended   *string
-	// written closes once the relay is through with the word, taken whether it
-	// wrote it.
+	// written closes once the relay is through with the word, taken whether the
+	// runner had it.
 	written chan struct{}
 	taken   bool
 }
@@ -88,6 +102,7 @@ type fetchHead struct {
 	headers [][2]string
 }
 
+// attachedRefusal is a piece of a refusal, the first with its header.
 type attachedRefusal struct {
 	header string
 	body   []byte
@@ -98,7 +113,18 @@ type attachedRefusal struct {
 // this relay passed on, which it takes out of the store whatever becomes of
 // the fetch, so a pin serves one fetch, and a pin the store does not hold
 // closes the channel.
-func (s *relayState) fetchFrame(f runnerwire.Frame) (error, bool) {
+func (s *relayState) fetchFrame(f runnerwire.Frame, room *request) (error, bool) {
+	begun := false
+	defer func() {
+		if !begun {
+			room.gone()
+		}
+	}()
+	begins := func(ft *fetch) {
+		begun = true
+		// One that stands still while others wait gives way (gives).
+		room.goes(func(*request) { s.r.in.Put(relayIn{gives: &ft.re}) })
+	}
 	if len(s.fetches) >= runnerwire.MaxFetches {
 		return s.close("too_many_fetches")
 	}
@@ -110,7 +136,11 @@ func (s *relayState) fetchFrame(f runnerwire.Frame) (error, bool) {
 		if code != "" {
 			return s.finish(ft, code)
 		}
-		s.startWorker(ft, b, func(ctx context.Context) string { return s.attachedFetch(ctx, ft.re, b, request) })
+		begins(ft)
+		s.startWorker(ft, b, func(ctx context.Context) string {
+			defer room.gone()
+			return s.attachedFetch(ctx, ft.re, b, &request, room)
+		})
 		return nil, false
 	}
 	held, ok := b.pins[f.Pin]
@@ -123,7 +153,29 @@ func (s *relayState) fetchFrame(f runnerwire.Frame) (error, bool) {
 	if code != "" {
 		return s.finish(ft, code)
 	}
-	s.startWorker(ft, b, func(ctx context.Context) string { return s.pinnedFetch(ctx, ft.re, b, request) })
+	begins(ft)
+	request.socket, request.buffer, request.reads = nearBytes, headReadBytes, fetchReadBytes
+	if s.far < farFetches {
+		select {
+		case s.p.Shared.far <- struct{}{}:
+			request.socket, request.buffer, request.reads = farBytes, farBuffer, farReads
+			s.far++
+		default:
+		}
+	}
+	far := request.socket == farBytes
+	ft.far = far
+	ft.sends = request.sends
+	ft.sends.begins(room, func() { s.r.in.Put(relayIn{more: &ft.re}) })
+	s.startWorker(ft, b, func(ctx context.Context) string {
+		defer request.sends.over()
+		// Whoever writes it may wait for a piece that never comes.
+		defer context.AfterFunc(ctx, request.sends.over)()
+		if far {
+			defer func() { <-s.p.Shared.far }()
+		}
+		return s.pinnedFetch(ctx, ft.re, b, request)
+	})
 	return nil, false
 }
 
@@ -139,10 +191,155 @@ type pinnedRequest struct {
 	uri     network.URI
 	pin     pinned.Pin
 	method  string
-	headers [][2]string
-	body    []byte
+	sends   *unsent
 	purpose string
 	from    string
+	// socket is what the kernel is asked to keep of its connection either way.
+	socket int
+	// buffer is what its connection reads its answer with, and reads how much of the
+	// answer's body it reads ahead.
+	buffer, reads int
+}
+
+// unsent is what a request sends, its headers and then its body a piece at a time,
+// the next asked of the runner once the last is written. Nothing holds a piece that was
+// written but the kernel, and it has its room until its server took it: a request that
+// its server has holds none, however long that thinks.
+type unsent struct {
+	headers [][2]string
+	length  int64 // of the body
+	more    func()
+	next    chan struct{} // has a value once a piece came, and closes as it is over
+
+	mu    sync.Mutex
+	conn  syscall.RawConn // nil until there is one
+	piece []byte
+	left  uint64
+	sent  []sentPiece
+	ended bool
+}
+
+type sentPiece struct {
+	bytes int
+	room  *request
+}
+
+func newUnsent(f runnerwire.Frame) *unsent {
+	return &unsent{headers: f.Headers, piece: f.Body, left: f.Left, length: int64(len(f.Body)) + int64(f.Left),
+		next: make(chan struct{}, 1)}
+}
+
+// begins gives its first piece, and its headers, their room, and has more ask for the
+// next piece.
+func (u *unsent) begins(room *request, more func()) {
+	u.more, u.sent = more, []sentPiece{{len(u.piece), room}}
+}
+
+// goesTo is the connection it is written to.
+func (u *unsent) goesTo(conn syscall.RawConn) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.conn = conn
+}
+
+// comes takes the next piece, and its room.
+func (u *unsent) comes(piece []byte, left uint64, room *request) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ended {
+		room.gone()
+		return
+	}
+	room.keeps(len(piece))
+	u.piece, u.left = piece, left
+	u.sent = append(u.sent, sentPiece{len(piece), room})
+	u.next <- struct{}{}
+}
+
+// over ends it: nothing more of it is sent, and nothing holds room for it.
+func (u *unsent) over() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.ended {
+		u.ended = true
+		close(u.next)
+	}
+	u.took(0)
+}
+
+// took gives back the room of all but the last behind bytes that were written. The
+// mutex is held.
+func (u *unsent) took(behind int) {
+	for len(u.sent) > 0 {
+		later := 0
+		for _, p := range u.sent[1:] {
+			later += p.bytes
+		}
+		if later < behind {
+			break
+		}
+		u.sent[0].room.gone()
+		u.sent = u.sent[1:]
+	}
+	for _, p := range u.sent {
+		p.room.goes(nil)
+	}
+}
+
+// waits waits for the next piece, or for the end of it, and meanwhile gives back the
+// room of what its server takes, which is what has moved. It answers false once there is
+// nothing more to wait for.
+func (u *unsent) waits() bool {
+	last := -1
+	for wait := time.Millisecond; ; wait = min(2*wait, 100*time.Millisecond) {
+		behind := 0
+		u.mu.Lock()
+		conn := u.conn
+		u.mu.Unlock()
+		if conn != nil {
+			_ = conn.Control(func(fd uintptr) { behind, _ = unix.IoctlGetInt(int(fd), unix.TIOCOUTQ) })
+		}
+		u.mu.Lock()
+		if behind != last {
+			u.took(behind)
+		}
+		done := len(u.sent) == 0 && u.left == 0
+		u.mu.Unlock()
+		if done {
+			return false
+		}
+		last = behind
+		select {
+		case _, came := <-u.next:
+			return came
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (u *unsent) Read(p []byte) (int, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.piece) == 0 && u.left > 0 && !u.ended {
+		u.mu.Unlock()
+		u.more()
+		u.waits()
+		u.mu.Lock()
+	}
+	if u.ended {
+		return 0, errUntold
+	}
+	for _, s := range u.sent {
+		s.room.goes(nil)
+	}
+	n := copy(p, u.piece)
+	if u.piece = u.piece[n:]; len(u.piece) > 0 {
+		return n, nil
+	}
+	if u.piece = nil; u.left == 0 {
+		return n, io.EOF
+	}
+	return n, nil
 }
 
 // pinnedAdmitted makes the runner's checks again, outside it, before the
@@ -155,7 +352,7 @@ func pinnedAdmitted(b *bound, held heldPin, f runnerwire.Frame) (pinnedRequest, 
 	host := unbracket(held.pin.Host)
 	url := uriString(held.pin.Scheme, host, held.pin.Port, path, query)
 	r := pinnedRequest{url: url, path: path, query: query, uri: network.ParseURI(url), pin: held.pin, method: f.Method,
-		headers: f.Headers, body: f.Body, purpose: held.purpose, from: held.from}
+		sends: newUnsent(f), purpose: held.purpose, from: held.from}
 	switch {
 	case uint64(now) >= b.deadline:
 		return r, "timeout"
@@ -169,7 +366,7 @@ func pinnedAdmitted(b *bound, held heldPin, f runnerwire.Frame) (pinnedRequest, 
 		return r, "domain_blocked"
 	case framing(f.Headers):
 		return r, "invalid_request"
-	case authority.RequestBytes(url, f.Headers, f.Body) > b.limits.MaxRequestSize:
+	case authority.RequestBytes(url, f.Headers, f.Body)+f.Left > b.limits.MaxRequestSize:
 		return r, "request_too_large"
 	}
 	return r, ""
@@ -294,17 +491,17 @@ func (s *relayState) startWorker(ft *fetch, b *bound, work func(context.Context)
 
 // workerTells, nil but in this package's tests, is told each word a
 // worker hands its relay, the relay and the fetch named, on the worker's own
-// goroutine, as the worker holds the word's room: the one point a test can
-// fail a worker that holds what the count gave it, or see which fetch a
+// goroutine, as the worker has the relay's turn: the one point a test can
+// fail a worker that has it, or see which fetch a
 // worker is. Nothing the worker owns can be made to fail from outside: its
 // dialer, its connection and its answer's reader are the standard
 // library's over a real socket. It is read atomically, since tests set it
 // while workers run.
 var workerTells atomic.Pointer[func(r *relay, re uint64)]
 
-// tell hands the relay a worker's word and waits until the relay has written it,
-// or answers false where its fetch, or the relay, is over. Its worker has the
-// relay's turn until then, whatever ends meanwhile: what is being written is held.
+// tell hands the relay a worker's word and waits until the runner took it, or answers
+// false where its fetch, or the relay, is over. Its worker has the relay's turn until
+// then, whatever ends meanwhile: what is being written is held.
 func (s *relayState) tell(w *fetchWord) bool {
 	if hook := workerTells.Load(); hook != nil {
 		(*hook)(s.r, w.re)
@@ -319,16 +516,9 @@ func (s *relayState) tell(w *fetchWord) bool {
 	}
 }
 
-// tells is tell in the relay's turn, once that has come by ctx.
-func (s *relayState) tells(ctx context.Context, w *fetchWord) (told bool) {
-	s.inTurn(ctx, func() { told = s.tell(w) })
-	return told
-}
-
 // credited waits until the runner's credit for the fetch re is at least least
 // bytes, and answers it, or false once ctx is over. Nobody spends it but the
-// fetch's own worker, so it stands until the worker's next piece or frame: what
-// is asked of the count after it waits on no guest.
+// fetch's own worker, so it stands until the worker's next piece or frame.
 func (s *relayState) credited(ctx context.Context, re, least uint64) (uint64, bool) {
 	w := &creditWait{least: least, covered: make(chan uint64, 1)}
 	s.r.in.Put(relayIn{fetch: &fetchWord{re: re, waits: w}})
@@ -342,17 +532,20 @@ func (s *relayState) credited(ctx context.Context, re, least uint64) (uint64, bo
 
 // onFetchWord takes a worker's word.
 func (s *relayState) onFetchWord(w *fetchWord) (error, bool) {
-	if w.written != nil {
-		defer close(w.written)
-	}
 	ft := s.fetches[w.re]
 	if ft == nil {
 		// Its fetch ended first; its worker is stopped.
+		if w.written != nil {
+			close(w.written)
+		}
 		return nil, false
 	}
+	w.taken = true
 	switch {
 	case w.ended != nil:
-		ft.waits, ft.done, ft.end = nil, true, *w.ended
+		if ft.waits, ft.done, ft.end = nil, true, *w.ended; ft.gave {
+			ft.end = "timeout"
+		}
 		return s.pump(ft)
 	case w.waits != nil:
 		ft.waits = w.waits
@@ -368,36 +561,26 @@ func (s *relayState) onFetchWord(w *fetchWord) (error, bool) {
 		if err != nil {
 			// Headers the codec refuses whole are sent as none.
 			head.Headers = [][2]string{}
-			if data, err = s.channel.Encode(head); err != nil {
-				return s.writeFailed(err)
-			}
+			return s.send(head, w.written)
 		}
-		if err, end := s.write(data); end {
-			return err, true
-		}
+		s.put(data, w.written)
 	case w.refusal != nil:
 		f := runnerwire.Frame{Kind: runnerwire.KindAttachedRefusal, Attempt: ft.attempt, Re: ft.re,
-			Header: w.refusal.header, Body: w.refusal.body}
+			Header: w.refusal.header, Left: w.left, Body: w.refusal.body}
 		data, err := s.channel.Encode(f)
 		if err != nil {
+			close(w.written)
 			return s.finish(ft, "bad_frame")
 		}
-		if err, end := s.write(data); end {
-			return err, true
-		}
+		s.put(data, w.written)
 		ft.refused = true
 	case w.frame != nil:
-		if err, end := s.send(runnerwire.Frame{Kind: runnerwire.KindAttachedFrame, Attempt: ft.attempt, Re: ft.re,
-			Frame: w.frame}); end {
-			return err, true
-		}
+		return s.send(runnerwire.Frame{Kind: runnerwire.KindAttachedFrame, Attempt: ft.attempt, Re: ft.re,
+			Left: w.left, Frame: w.frame}, w.written)
 	default:
-		if err, end := s.send(runnerwire.Frame{Kind: runnerwire.KindFetchChunk, Attempt: ft.attempt, Re: ft.re,
-			Body: w.piece}); end {
-			return err, true
-		}
+		return s.send(runnerwire.Frame{Kind: runnerwire.KindFetchChunk, Attempt: ft.attempt, Re: ft.re,
+			Body: w.piece}, w.written)
 	}
-	w.taken = true
 	return nil, false
 }
 
@@ -411,8 +594,8 @@ func (s *relayState) onCredit(re uint64) (error, bool) {
 }
 
 // pump answers a worker's wait once the runner's credit covers it, and ends a
-// fetch once its worker is done and the runner has granted back every byte it
-// was sent, so no credit crosses its end.
+// fetch once its worker is done, the runner has granted back every byte it was sent
+// and a piece it was asked for came, so nothing of the runner's crosses its end.
 func (s *relayState) pump(ft *fetch) (error, bool) {
 	credit, open := s.channel.Credit(ft.re)
 	switch {
@@ -420,7 +603,7 @@ func (s *relayState) pump(ft *fetch) (error, bool) {
 	case ft.waits != nil && credit >= ft.waits.least:
 		ft.waits.covered <- credit
 		ft.waits = nil
-	case ft.done && credit >= runnerwire.InitialCredit:
+	case ft.done && credit >= runnerwire.InitialCredit && !ft.asked:
 		end := ft.end
 		if ft.refused && end == "" {
 			end = "refused"
@@ -440,15 +623,47 @@ func (s *relayState) finish(ft *fetch, end string) (error, bool) {
 		ft.cancel()
 	}
 	delete(s.fetches, ft.re)
-	return s.send(runnerwire.Frame{Kind: runnerwire.KindFetchEnd, Attempt: ft.attempt, Re: ft.re, Error: end})
+	if ft.far {
+		s.far--
+	}
+	return s.send(runnerwire.Frame{Kind: runnerwire.KindFetchEnd, Attempt: ft.attempt, Re: ft.re, Error: end}, nil)
 }
 
 // onFetchDeadline ends a fetch past the attempt's deadline, timeout.
 func (s *relayState) onFetchDeadline(re uint64) (error, bool) {
-	if ft := s.fetches[re]; ft != nil {
+	ft := s.fetches[re]
+	switch {
+	case ft == nil:
+	case ft.asked:
+		ft.late = true
+		ft.cancel()
+	default:
 		return s.finish(ft, "timeout")
 	}
 	return nil, false
+}
+
+// askMore asks the runner for the next piece of a fetch's body, which its server has
+// room for.
+func (s *relayState) askMore(re uint64) (error, bool) {
+	ft := s.fetches[re]
+	if ft == nil || ft.done || ft.asked {
+		return nil, false
+	}
+	ft.asked = true
+	return s.send(runnerwire.Frame{Kind: runnerwire.KindFetchMore, Attempt: ft.attempt, Re: re}, nil)
+}
+
+// onFetchBody hands a fetch the piece of its body that it asked for.
+func (s *relayState) onFetchBody(f runnerwire.Frame, room *request) (error, bool) {
+	ft := s.fetches[f.Re]
+	ft.asked = false
+	room.goes(func(*request) { s.r.in.Put(relayIn{gives: &ft.re}) })
+	ft.sends.comes(f.Body, f.Left, room)
+	if ft.late {
+		return s.finish(ft, "timeout")
+	}
+	return s.pump(ft)
 }
 
 func (s *relayState) writeFailed(err error) (error, bool) {
@@ -591,14 +806,30 @@ func names(pin pinned.Pin, uri network.URI) bool {
 	return network.Downcase(unbracket(pin.Host)) == network.Downcase(unbracket(*uri.Host))
 }
 
-// headReadBytes is what a pinned fetch's connection reads and writes at a time
-// of its heads.
-const headReadBytes = 4 << 10
+const (
+	// headReadBytes is what a pinned fetch's connection reads and writes at a time
+	// of its heads.
+	headReadBytes = 4 << 10
+	// farBytes and nearBytes are what the kernel is asked to keep of a pinned
+	// fetch's connection either way (socketBuffers): how much may be on its way at
+	// once, and so how fast one from far away is, and what a runner that takes nothing
+	// has the service hold. farAtOnce of all runners' fetches have the one, at most
+	// farFetches of one runner's, and any more the other.
+	farBytes   = 128 << 10
+	nearBytes  = 32 << 10
+	farAtOnce  = 16
+	farFetches = 7
+	// The far ones read their answers with more, from the head on: the kernel lets a
+	// server send no more than what was read before suggests, and less costs a round
+	// trip.
+	farBuffer = 256 << 10
+	farReads  = 64 << 10
+)
 
-// fetchReadBytes is a pinned fetch's read of its answer's body, and fetchHeadBytes
-// the most its head may be (Prima.LocusRoles' runtime fetch_read_bytes and
-// fetch_head_bytes): what each open fetch holds of the service beside the relay's
-// one piece.
+// fetchReadBytes is what a pinned fetch reads of its answer's body ahead of the
+// relay's turn, to know that some came, and fetchHeadBytes the most its head may be
+// (Prima.LocusRoles' runtime fetch_read_bytes and fetch_head_bytes): what each open
+// fetch holds of the service beside the relay's one piece.
 var (
 	fetchReadBytes = int(*locusroles.Runtime.Memory.FetchReadBytes)
 	fetchHeadBytes = int64(*locusroles.Runtime.Memory.FetchHeadBytes)

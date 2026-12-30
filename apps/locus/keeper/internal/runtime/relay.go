@@ -5,17 +5,17 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	goruntime "runtime"
 	"sync"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
@@ -29,19 +29,24 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// RelayOptions are what a runner's relay asks with: the count of the admissions
-// that the runtime reads whole.
-type RelayOptions struct {
-	Count *count.Count
-}
-
 // RelayParams start one runner's relay.
 type RelayParams struct {
-	Options RelayOptions
-	Runner  string
-	Spawn   Spawn
-	Log     Logger
+	Runner string
+	Spawn  Spawn
+	Log    Logger
+	// Shared is what all of a service's relays share.
+	Shared *Shared
 }
+
+// Shared is what every relay of a service has a part in: the room for what runs ask,
+// and the places of the fetches that may have much on its way (far).
+type Shared struct {
+	asks *asks
+	far  chan struct{}
+}
+
+// NewShared is what a service's relays share.
+func NewShared() *Shared { return &Shared{asks: newAsks(), far: make(chan struct{}, farAtOnce)} }
 
 // binding is what an assign binds a relay to: the assignment, the attempt's
 // opened keys and the opening its calls go to.
@@ -83,13 +88,15 @@ var (
 	errRelayClosed = errors.New("closed")
 	errBusy        = errors.New("busy")
 	errMalformed   = errors.New("malformed")
+	errUntaken     = errors.New("the runner takes nothing")
 )
 
 // relay is the service's end of one runner's relay: the only path a runner,
 // which has no network of its own, has to its home. One goroutine
 // holds its state; its handle hands it what the keeper carries on the relay
 // stream (deliver), the stream's end (ended), each assignment (bind) and its
-// own end (stop). It writes back through the keeper itself.
+// own end (stop). What it writes back another writes in order (writes), so it takes
+// what the runner sends whether or not the runner takes anything.
 //
 // Every host call the runner sends is verified before anything of it is
 // posted, in the order runner_relay.json's call_checks decides them: a
@@ -105,8 +112,9 @@ var (
 // seen.
 //
 // What is for the runner is handed to it a piece at a time, one at once of all
-// that comes for it (inTurn). So a runner that takes nothing has one piece held
-// for it, for as long as it lives, and no other runner waits for that.
+// that comes for it (inTurn), and no answer is ever here whole. So a runner that
+// takes nothing has one piece held for it, for as long as it lives, and no other
+// runner waits for that.
 //
 // A fetch (fetch.go) goes to the address CYFR pins for it, or, naming a
 // connection, is CYFR's own attached request, each checked again outside
@@ -135,6 +143,12 @@ type relayIn struct {
 	answered      *answerWord
 	fetch         *fetchWord
 	fetchDeadline *uint64
+	wrote         bool // the runner took a frame, or a write of one failed
+	failed        bool
+	room          *request // the room of the frame that comes, which waited for it
+	stands        *request // it stood still while others waited
+	gives         *uint64  // the fetch whose request did
+	more          *uint64  // the fetch whose next piece its server has room for
 }
 
 // poster is one host call posted beside the relay, which hands its answer on as
@@ -146,19 +160,30 @@ type poster struct {
 	fields  macenvelope.Message
 	// asked is what an egress_pin asked with, kept with the pin it grants.
 	asked *heldPin
+	// reads is what the relay reads of the answer, nil for one of which it reads
+	// nothing, or no more.
+	reads *reading
+	// asks is the room the call has until it was sent, and ctx the call's window.
+	asks   *request
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // answerWord is one piece of a poster's answer, or with neither a status nor a
-// piece that none arrived or no more of it does. whole is all of an answer that the
-// relay reads before the runner does, with its first piece. written closes once the
-// relay has written it.
+// piece that none arrived or no more of it does. written closes once the runner
+// took it.
 type answerWord struct {
 	p       *poster
 	status  int
 	piece   []byte
 	left    uint64
-	whole   []byte
 	written chan struct{}
+}
+
+// outgoing is what the relay writes: a frame, or with none its end of the stream.
+type outgoing struct {
+	frame   []byte
+	written chan struct{} // closes once the runner took it, nil where nobody waits
 }
 
 type relayState struct {
@@ -166,23 +191,41 @@ type relayState struct {
 	p   RelayParams
 	ctx context.Context
 
-	channel  *runnerwire.Channel
-	root     string
-	buffer   []byte
+	channel *runnerwire.Channel
+	root    string
+	opening *Opening // the root's
+	buffer  []byte
+	// comes is the room of the frame that buffer begins, and waits that it waits for
+	// it: until then none of what the runner sent since, owed so many words, is taken.
+	comes    *request
+	waits    bool
+	owed     int
 	attempts map[string]*bound
 	calls    map[*poster]bool
 	fetches  map[uint64]*fetch
+	far      int // how many of its fetches are far
 	workers  sync.WaitGroup
-	// turn is whose turn it is to hand the runner a piece (inTurn).
-	turn chan struct{}
+	// turn is whose turn it is to hand the runner a piece (inTurn), and long whose it
+	// is to keep a long front of an answer that the relay reads (hands).
+	turn, long chan struct{}
+	// out is what is to be written, in order, and flushed closes once nobody writes.
+	// ahead is how many frames of it the runner did not take yet, and binds the bind
+	// that waits until it took them all.
+	out     *mailbox[outgoing]
+	flushed chan struct{}
+	ahead   int
+	binds   *relayIn
 }
 
 func startRelay(p RelayParams) *relay {
 	r := &relay{in: newMailbox[relayIn](), done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &relayState{r: r, p: p, ctx: ctx, attempts: map[string]*bound{}, calls: map[*poster]bool{},
-		fetches: map[uint64]*fetch{}, turn: make(chan struct{}, 1)}
-	go s.run(cancel)
+		fetches: map[uint64]*fetch{}, turn: make(chan struct{}, 1), long: make(chan struct{}, 1),
+		out: newMailbox[outgoing](), flushed: make(chan struct{})}
+	writing, stop := context.WithCancel(context.Background())
+	go s.writes(writing)
+	go s.run(cancel, stop)
 	return r
 }
 
@@ -192,13 +235,19 @@ func (r *relay) stop()               { r.in.Put(relayIn{stop: true}) }
 
 // bind binds the relay to b's attempt, before its assign is written:
 // errMalformed for an assignment the keys do not name, errBusy while the
-// last subtree's calls or fetches are open, errRelayClosed once it ended.
-func (r *relay) bind(b *binding) error {
+// last subtree's calls or fetches are open, errUntaken where the runner does not take
+// the last of what was written for that within the time given, errRelayClosed once it
+// ended.
+func (r *relay) bind(b *binding, within time.Duration) error {
 	reply := make(chan error, 1)
 	r.in.Put(relayIn{bind: b, reply: reply})
+	bound := time.NewTimer(within)
+	defer bound.Stop()
 	select {
 	case err := <-reply:
 		return err
+	case <-bound.C:
+		return errUntaken
 	case <-r.done:
 		select {
 		case err := <-reply:
@@ -210,10 +259,21 @@ func (r *relay) bind(b *binding) error {
 }
 
 // run is the relay's goroutine. A panic in it is its abnormal end.
-func (s *relayState) run(cancel context.CancelFunc) {
+func (s *relayState) run(cancel, unwrite context.CancelFunc) {
 	defer close(s.r.done)
-	defer s.workers.Wait()
+	defer func() {
+		// A room that came as the relay ended is nobody's.
+		s.workers.Wait()
+		for _, in := range s.r.in.Take() {
+			in.room.gone()
+		}
+	}()
+	defer func() { unwrite(); <-s.flushed }()
 	defer cancel()
+	defer func() {
+		s.comes.gone()
+		s.of(nil)
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			why := "a panic"
@@ -235,6 +295,34 @@ func (s *relayState) run(cancel context.CancelFunc) {
 	}
 }
 
+// writes writes what the relay has for the runner, for as long as that takes: until
+// a write fails, which the relay hears, the relay's end of the stream is written, or
+// ctx ends.
+func (s *relayState) writes(ctx context.Context) {
+	defer close(s.flushed)
+	for {
+		select {
+		case <-s.out.C():
+		case <-ctx.Done():
+			return
+		}
+		for _, o := range s.out.Take() {
+			if o.frame == nil {
+				s.p.Spawn.CloseRelay()
+				return
+			}
+			err := s.p.Spawn.Write(ctx, frame.StreamRelay, o.frame)
+			s.r.in.Put(relayIn{wrote: true, failed: err != nil})
+			if err != nil {
+				return
+			}
+			if o.written != nil {
+				close(o.written)
+			}
+		}
+	}
+}
+
 // handle handles one input, and answers whether the relay ends, and why.
 func (s *relayState) handle(in relayIn) (error, bool) {
 	switch {
@@ -245,18 +333,59 @@ func (s *relayState) handle(in relayIn) (error, bool) {
 		// channel's close and its process's.
 		return nil, true
 	case in.bind != nil:
-		in.reply <- s.bindTo(in.bind)
+		s.binds = &in
+		s.bindOnce()
 	case in.answered != nil:
 		return s.answer(in.answered)
 	case in.fetch != nil:
 		return s.onFetchWord(in.fetch)
 	case in.fetchDeadline != nil:
 		return s.onFetchDeadline(*in.fetchDeadline)
+	case in.failed:
+		s.p.Log.Warn("runner %s's relay failed: a write failed", s.p.Runner)
+		return errors.New("closed: write_failed"), true
+	case in.wrote:
+		s.ahead--
+		s.bindOnce()
+	case in.stands != nil:
+		if s.comes == in.stands {
+			s.p.Log.Warn("runner %s stood still in the middle of a frame", s.p.Runner)
+			return errors.New("closed: stood still"), true
+		}
+	case in.gives != nil:
+		if ft := s.fetches[*in.gives]; ft != nil && !ft.done {
+			ft.gave = true
+			ft.cancel()
+		}
+	case in.more != nil:
+		return s.askMore(*in.more)
+	case in.room != nil:
+		s.comes, s.waits = in.room, false
+		return s.readIn(nil)
 	case in.data != nil:
-		s.p.Spawn.Taken()
+		s.owed++
 		return s.readIn(in.data)
 	}
 	return nil, false
+}
+
+// of has the relay's runner hold a run of o's, or of none's.
+func (s *relayState) of(o *Opening) {
+	if s.opening != nil {
+		s.opening.runners.Add(-1)
+	}
+	if s.opening = o; o != nil {
+		o.runners.Add(1)
+	}
+}
+
+// bindOnce answers the bind that waits, once the runner took all there was for it: one
+// that takes nothing is given no other work.
+func (s *relayState) bindOnce() {
+	if s.binds != nil && s.ahead == 0 {
+		s.binds.reply <- s.bindTo(s.binds.bind)
+		s.binds = nil
+	}
 }
 
 // bindTo binds the channel to b's attempt: a new channel for the first
@@ -284,6 +413,7 @@ func (s *relayState) bindTo(b *binding) error {
 		}
 	}
 	s.root = b.assignment.Attempt
+	s.of(b.opening)
 	s.attempts = map[string]*bound{b.assignment.Attempt: root}
 	return nil
 }
@@ -343,7 +473,9 @@ func asUint(v any) (uint64, bool) {
 	return 0, false
 }
 
-// readIn reads what the runner wrote, and answers whether the relay ends.
+// readIn reads what the runner wrote, a frame at a time, and answers whether the
+// relay ends. A frame longer than smallRequest has its room before it is taken: until
+// then nothing more is taken of the runner, and it keeps nobody else waiting.
 func (s *relayState) readIn(data []byte) (error, bool) {
 	if s.channel == nil {
 		// Nothing is assigned: a runner that speaks first is not one the
@@ -352,33 +484,76 @@ func (s *relayState) readIn(data []byte) (error, bool) {
 		return errors.New("closed: unbound"), true
 	}
 	s.buffer = append(s.buffer, data...)
-	frames, rest, err := s.channel.Decode(s.buffer)
-	s.buffer = append([]byte(nil), rest...)
-	for _, f := range frames {
-		if err, end := s.onFrame(f); end {
+	if s.waits {
+		return nil, false
+	}
+	s.comes.goes(nil)
+	for n, begun := runnerwire.Begun(s.buffer); begun; n, begun = runnerwire.Begun(s.buffer) {
+		if n > s.p.Shared.asks.longest() {
+			return s.close(string(runnerwire.FrameTooLarge))
+		}
+		if n > smallRequest && s.comes == nil {
+			home := s.opening.Home
+			s.waits = true
+			s.workers.Go(func() {
+				stands := func(r *request) { s.r.in.Put(relayIn{stands: r}) }
+				if room, ok := s.p.Shared.asks.take(s.ctx, home, n, stands); ok {
+					s.r.in.Put(relayIn{room: room})
+				}
+			})
+			return nil, false
+		}
+		whole := min(4+n, len(s.buffer))
+		frames, _, err := s.channel.Decode(s.buffer[:whole])
+		switch {
+		case err != nil:
+			code := string(runnerwire.Malformed)
+			var refusal *runnerwire.Refusal
+			if errors.As(err, &refusal) {
+				if c, ok := runnerwire.CloseCode(*refusal); ok {
+					code = c
+				}
+			}
+			return s.close(code)
+		case len(frames) == 0:
+			// The rest of it is to come.
+			s.takes()
+			return nil, false
+		}
+		if s.buffer = s.buffer[whole:]; s.comes != nil {
+			// What it was read from is let go of, whatever came behind it.
+			s.buffer = bytes.Clone(s.buffer)
+		}
+		room := s.comes
+		s.comes = nil
+		if err, end := s.onFrame(frames[0], room); end {
 			return err, true
 		}
 	}
-	if err != nil {
-		code := string(runnerwire.Malformed)
-		var refusal *runnerwire.Refusal
-		if errors.As(err, &refusal) {
-			if c, ok := runnerwire.CloseCode(*refusal); ok {
-				code = c
-			}
-		}
-		return s.close(code)
-	}
+	s.takes()
 	return nil, false
 }
 
-// onFrame handles one of the runner's frames.
-func (s *relayState) onFrame(f runnerwire.Frame) (error, bool) {
+// takes gives the spawn the relay's word for all that came.
+func (s *relayState) takes() {
+	for ; s.owed > 0; s.owed-- {
+		s.p.Spawn.Taken()
+	}
+}
+
+// onFrame handles one of the runner's frames, which has room until its request was
+// sent on.
+func (s *relayState) onFrame(f runnerwire.Frame, room *request) (error, bool) {
 	switch f.Kind {
 	case runnerwire.KindHostCall:
-		return s.hostCall(f)
+		return s.hostCall(f, room)
 	case runnerwire.KindFetch:
-		return s.fetchFrame(f)
+		return s.fetchFrame(f, room)
+	case runnerwire.KindFetchBody:
+		return s.onFetchBody(f, room)
+	}
+	room.gone()
+	switch f.Kind {
 	case runnerwire.KindCredit:
 		return s.onCredit(f.Re)
 	case runnerwire.KindClose:
@@ -390,7 +565,12 @@ func (s *relayState) onFrame(f runnerwire.Frame) (error, bool) {
 
 // hostCall verifies one of the runner's host calls and posts it, or closes
 // the channel naming why.
-func (s *relayState) hostCall(f runnerwire.Frame) (error, bool) {
+func (s *relayState) hostCall(f runnerwire.Frame, room *request) (_ error, end bool) {
+	defer func() {
+		if end {
+			room.gone()
+		}
+	}()
 	if f.Op == "take_rate" {
 		return s.close("take_rate")
 	}
@@ -407,8 +587,18 @@ func (s *relayState) hostCall(f runnerwire.Frame) (error, bool) {
 		return s.close(reason)
 	}
 	p := &poster{re: f.Seq, attempt: f.Attempt, op: f.Op, fields: fields, asked: asked(f.Op, args)}
+	switch {
+	case p.asked != nil:
+		p.reads = &reading{half: workerauth.Answer}
+	case p.op == "admit_child":
+		p.reads = &reading{half: workerauth.Admits}
+	}
+	p.asks = room
+	p.asks.keeps(len(f.Body))
+	p.ctx, p.cancel = context.WithTimeout(s.ctx, callWindow)
+	p.asks.goes(func(*request) { p.cancel() })
 	s.calls[p] = true
-	go s.post(p, b.opening, f.Header, f.Body)
+	go s.post(p, b.opening, f.Header, &stream.Question{Body: f.Body, Went: func() { p.asks.goes(nil) }, Sent: p.asks.gone})
 	return nil, false
 }
 
@@ -503,8 +693,7 @@ func asked(op string, args map[string]any) *heldPin {
 // where ctx ended before it was. Whoever has something of an answer for the runner
 // takes it from where it comes and holds it in its turn alone, until the runner
 // took it: so a relay holds one piece at a time, however many answers come and
-// however long its runner takes. Nobody waits in its turn for what is to come: what
-// the runner has to have whole is whole before.
+// however long its runner takes. Nobody waits in its turn for what is to come.
 func (s *relayState) inTurn(ctx context.Context, do func()) bool {
 	select {
 	case s.turn <- struct{}{}:
@@ -516,16 +705,43 @@ func (s *relayState) inTurn(ctx context.Context, do func()) bool {
 	return true
 }
 
-// longestAdmission is the longest answer to an admit_child: the child's call at a
-// host call's bound, and beside it what admits it.
-const longestAdmission = hostapi.MaxBodyBytes + 64<<10
+// errUntold is a piece that the runner never took: its call or fetch, or the relay,
+// is over.
+var errUntold = errors.New("runtime: nobody is left to take it")
+
+// passes hands on the next left bytes of an answer of the home's as they come: each
+// piece is taken in the relay's turn, once some of it is there, and hands has the
+// relay write it, left being what comes after it.
+func (s *relayState) passes(ctx context.Context, from *stream.Body, left uint64, hands func(piece []byte, left uint64) bool) error {
+	for left > 0 {
+		if err := from.Await(); err != nil {
+			return err
+		}
+		err := ctx.Err()
+		s.inTurn(ctx, func() {
+			piece := make([]byte, min(left, runnerwire.MaxPieceBytes))
+			n, ended := from.Read(piece)
+			if left -= uint64(n); n == 0 {
+				err = ended
+			} else if !hands(piece[:n], left) {
+				err = errUntold
+			}
+		})
+		if err = cmp.Or(err, ctx.Err()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // post asks the home for one call, by the call's own window, and hands its answer
 // on as it comes (hands). Where none arrives, or not all of one, the runner is told
 // so, a panic here among the reasons.
-func (s *relayState) post(p *poster, o *Opening, header string, body []byte) {
+func (s *relayState) post(p *poster, o *Opening, header string, q *stream.Question) {
+	defer p.cancel()
 	whole := false
 	defer func() {
+		p.asks.gone()
 		if r := recover(); r != nil {
 			s.p.Log.Error("runner %s: a host call's poster failed; its answer is lost", s.p.Runner)
 		}
@@ -533,93 +749,120 @@ func (s *relayState) post(p *poster, o *Opening, header string, body []byte) {
 			s.hand(answerWord{p: p})
 		}
 	}()
-	ctx, cancel := context.WithTimeout(s.ctx, callWindow)
-	defer cancel()
-	reply, err := o.Open(ctx, p.op, header, body)
+	reply, err := o.Open(p.ctx, p.op, header, q)
 	if err != nil {
 		return
 	}
 	defer reply.Close()
-	whole = s.hands(ctx, p, o, reply)
+	whole = s.hands(p.ctx, p, reply)
 }
 
 // hands hands the runner the answer that reply is, and answers whether it did so
 // whole. A refusal past the bound of any answer keeps its status, which is what it
 // says; any other past its bound did not arrive.
-func (s *relayState) hands(ctx context.Context, p *poster, o *Opening, reply *stream.Reply) bool {
+func (s *relayState) hands(ctx context.Context, p *poster, reply *stream.Reply) bool {
 	if reply.Bytes == nil {
 		return false
 	}
-	w := answerWord{p: p, status: reply.Status, left: *reply.Bytes}
-	granted := reply.Status == http.StatusOK
+	status, left := reply.Status, *reply.Bytes
+	granted := status == http.StatusOK
 	switch {
-	case w.left == 0:
-		return s.hand(w)
-	case !granted && w.left > hostapi.MaxAnswerBytes:
-		w.left = 0
-		return s.hand(w)
-	case granted && p.op == "admit_child":
-		return w.left <= longestAdmission && s.admission(ctx, w, o, reply.Body)
-	case granted && p.asked != nil:
-		return w.left <= pinAnswer && s.pin(ctx, w, reply.Body)
+	case left == 0, !granted && left > hostapi.MaxAnswerBytes:
+		return s.hand(answerWord{p: p, status: status})
+	case left > hostapi.MaxAnswerBytes, granted && p.asked != nil && left > pinAnswer:
+		return false
+	case !granted:
+		p.reads = nil
 	}
-	return w.left <= hostapi.MaxAnswerBytes && s.pieces(ctx, w, reply.Body, reply.Body.Await)
-}
-
-// pieces hands on what is left of an answer as it comes, w its first word: each
-// piece is taken from from in the relay's turn, once comes says that some of it is
-// there.
-func (s *relayState) pieces(ctx context.Context, w answerWord, from io.Reader, comes func() error) bool {
-	for w.left > 0 {
-		if comes() != nil {
+	reads := p.reads
+	free := func() {}
+	defer func() { free() }()
+	part := func(n uint64) bool {
+		left -= n
+		return s.passes(ctx, reply.Body, n, func(piece []byte, more uint64) bool {
+			if reads != nil {
+				reads.take(piece, left+more)
+			}
+			w := answerWord{p: p, status: status, piece: piece, left: left + more}
+			status = 0
+			handed := s.hand(w)
+			if reads != nil && reads.found {
+				// The relay read it: another's long one may come.
+				reads = nil
+				free()
+				free = func() {}
+			}
+			return handed
+		}) == nil
+	}
+	if reads != nil && left > pinAnswer {
+		if !part(pinAnswer) {
 			return false
 		}
-		handed := false
-		s.inTurn(ctx, func() {
-			piece := make([]byte, min(w.left, runnerwire.MaxPieceBytes))
-			n, _ := from.Read(piece)
-			w.piece, w.left = piece[:n], w.left-uint64(n)
-			handed = n > 0 && s.hand(w)
-		})
-		if !handed {
-			return false
+		if reads != nil {
+			// More than every call may keep: one of the runner's at a time.
+			select {
+			case s.long <- struct{}{}:
+				free = func() { <-s.long }
+			case <-ctx.Done():
+				return false
+			}
 		}
-		w = answerWord{p: w.p, left: w.left}
 	}
-	return true
+	return part(left)
 }
 
-// pin hands on an answer that may grant a pin, which the relay reads before the
-// runner has it.
-func (s *relayState) pin(ctx context.Context, w answerWord, body *stream.Body) (handed bool) {
-	w.piece, w.left = make([]byte, w.left), 0
-	if _, err := io.ReadFull(body, w.piece); err != nil {
-		return false
-	}
-	w.whole = w.piece
-	s.inTurn(ctx, func() { handed = s.hand(w) })
-	return handed
+// reading is what the relay reads of an answer as it passes on to the runner, still
+// sealed: all of a pin's, or what admits a child, which is a sealed document of its
+// own before the rest (workerauth.Admits).
+type reading struct {
+	half workerauth.Direction
+	text []byte
+	// found is that all of it came.
+	found bool
 }
 
-// admission hands on a child's admission, which the relay reads whole before the
-// runner has any of it, so that the child's first frame finds it here. It has its
-// room of the count, within its home's share, until the runner has all of it.
-func (s *relayState) admission(ctx context.Context, w answerWord, o *Opening, body *stream.Body) bool {
-	frames := int(w.left/runnerwire.MaxPieceBytes) + 1
-	g, ok := s.p.Options.Count.AskOf(ctx, o.Home, int64(runnerwire.Held(int(w.left), frames)))
-	if !ok {
-		return false
+// maxAdmits is more than what admits a child spans, sealed, for all that a manifest
+// can name (crates/opus/tests/opus/host/children.rs holds a home to it).
+const maxAdmits = 96 << 10
+
+// take takes the next piece of the answer, which left more comes after.
+func (r *reading) take(piece []byte, left uint64) {
+	if r.found {
+		return
 	}
-	defer g.Return()
-	w.whole = make([]byte, w.left)
-	if _, err := io.ReadFull(body, w.whole); err != nil {
-		return false
+	if at := bytes.IndexByte(piece, workerauth.AdmissionDot); at >= 0 && r.half == workerauth.Admits {
+		piece, r.found = piece[:at], true
 	}
-	return s.pieces(ctx, w, bytes.NewReader(w.whole), func() error { return nil })
+	if r.text = append(r.text, piece...); len(r.text) > maxAdmits || left == 0 && !r.found && r.half == workerauth.Admits {
+		// It admits nobody.
+		r.text, r.found = nil, true
+	}
+	r.found = r.found || left == 0
 }
 
-// hand has the relay write one word of an answer, and answers whether it did: not
-// where the relay is over.
+// says is what the answer to p grants, or nil for one that refuses, or that was not
+// sealed for the call. It is read once.
+func (s *relayState) says(p *poster) any {
+	text := p.reads.text
+	half := p.reads.half
+	p.reads = nil
+	plain, err := workerauth.OpenCall(s.attempts[p.attempt].sealKey, half, p.fields, string(text))
+	if err != nil {
+		return nil
+	}
+	decoded, err := wirejson.Read(plain)
+	if err != nil {
+		return nil
+	}
+	if reading, value, _, _ := workerwire.ReadAnswer(decoded); reading == workerwire.Answered {
+		return value
+	}
+	return nil
+}
+
+// hand has the relay write one word of an answer, and answers whether the runner
+// took it: not where the relay is over.
 func (s *relayState) hand(w answerWord) bool {
 	w.written = make(chan struct{})
 	s.r.in.Put(relayIn{answered: &w})
@@ -632,65 +875,41 @@ func (s *relayState) hand(w answerWord) bool {
 }
 
 // answer writes one piece of a posted call's answer to the runner, or that none
-// arrives, what the relay itself reads of it first.
+// arrives. What the relay reads of one it has read before the runner has all of it.
 func (s *relayState) answer(w *answerWord) (error, bool) {
-	defer close(w.written)
 	if !s.calls[w.p] {
+		close(w.written)
 		return nil, false
 	}
 	if w.left == 0 {
 		delete(s.calls, w.p)
 	}
-	switch {
-	case w.whole == nil:
-	case w.p.op == "admit_child":
-		s.admitted(w.p, w.whole)
-	default:
-		s.pinned(w.p, w.whole)
+	if r := w.p.reads; r != nil && r.found && len(r.text) > 0 {
+		if said := s.says(w.p); w.p.asked != nil {
+			s.pinned(w.p, said)
+		} else {
+			s.admitted(w.p, said)
+		}
 	}
 	return s.send(runnerwire.Frame{Kind: runnerwire.KindHostAnswer, Attempt: w.p.attempt, Re: w.p.re,
-		Status: w.status, Left: w.left, Body: w.piece})
+		Status: w.status, Left: w.left, Body: w.piece}, w.written)
 }
 
 // pinned keeps the pin an egress_pin answer grants the attempt, with what
 // it was asked with.
-func (s *relayState) pinned(p *poster, body []byte) {
-	b := s.attempts[p.attempt]
-	plain, err := workerauth.OpenCall(b.sealKey, workerauth.Answer, p.fields, string(body))
-	if err != nil {
-		return
+func (s *relayState) pinned(p *poster, said any) {
+	if pin, ok := pinned.Read(said); ok {
+		s.attempts[p.attempt].remember(heldPin{pin: pin, purpose: p.asked.purpose, from: p.asked.from})
 	}
-	decoded, err := wirejson.Read(plain)
-	if err != nil {
-		return
-	}
-	reading, value, _, _ := workerwire.ReadAnswer(decoded)
-	if reading != workerwire.Answered {
-		return
-	}
-	pin, ok := pinned.Read(value)
-	if !ok {
-		return
-	}
-	b.remember(heldPin{pin: pin, purpose: p.asked.purpose, from: p.asked.from})
 }
 
 // admitted carries the child an admit_child answer admits: its keys open
 // under its parent's seal key, as the runner opens them, and it is its
 // parent's: on this service and boot, and of the same opening.
-func (s *relayState) admitted(p *poster, body []byte) {
+func (s *relayState) admitted(p *poster, said any) {
 	parent := s.attempts[p.attempt]
-	plain, err := workerauth.OpenCall(parent.sealKey, workerauth.Answer, p.fields, string(body))
-	if err != nil {
-		return
-	}
-	decoded, err := wirejson.Read(plain)
-	if err != nil {
-		return
-	}
-	reading, value, _, _ := workerwire.ReadAnswer(decoded)
-	answer, isObject := value.(map[string]any)
-	if reading != workerwire.Answered || !isObject {
+	answer, isObject := said.(map[string]any)
+	if !isObject {
 		return
 	}
 	token, _ := answer["assignment"].(string)
@@ -716,35 +935,57 @@ func (s *relayState) admitted(p *poster, body []byte) {
 	}
 }
 
-// send encodes and writes one frame to the runner; a frame that does not
-// encode or a write that fails ends the relay.
-func (s *relayState) send(f runnerwire.Frame) (error, bool) {
+// send encodes one frame for the runner and has it written, which written, where
+// there is one, closes after; a frame that does not encode ends the relay.
+func (s *relayState) send(f runnerwire.Frame, written chan struct{}) (error, bool) {
 	data, err := s.channel.Encode(f)
 	if err != nil {
 		return s.writeFailed(err)
 	}
-	return s.write(data)
-}
-
-// write writes one encoded frame to the runner, for as long as that takes: a write
-// that fails ends the relay.
-func (s *relayState) write(data []byte) (error, bool) {
-	if err := s.p.Spawn.Write(context.Background(), frame.StreamRelay, data); err != nil {
-		s.p.Log.Warn("runner %s's relay failed: a write failed", s.p.Runner)
-		return errors.New("closed: write_failed"), true
-	}
+	s.put(data, written)
 	return nil, false
 }
 
-// close closes the channel: the runner hears why, the stream ends, and the
-// relay ends.
+// put has one encoded frame written.
+func (s *relayState) put(data []byte, written chan struct{}) {
+	s.ahead++
+	s.out.Put(outgoing{frame: data, written: written})
+}
+
+// close closes the channel: the runner hears why, the stream ends, and the relay
+// ends, once the runner took that or had the time a write has.
 func (s *relayState) close(code string) (error, bool) {
 	s.p.Log.Warn("runner %s's relay closed: %s", s.p.Runner, code)
 	if s.root != "" {
 		if data, err := s.channel.Encode(runnerwire.Frame{Kind: runnerwire.KindClose, Attempt: s.root, Reason: code}); err == nil {
-			_ = s.p.Spawn.Write(context.Background(), frame.StreamRelay, data)
+			s.put(data, nil)
 		}
 	}
-	s.p.Spawn.CloseRelay()
+	s.out.Put(outgoing{})
+	s.flush()
 	return errors.New("closed: " + code), true
+}
+
+// flush waits until all there is was written, for keeperclient.WriteBound at most,
+// and takes meanwhile what the runner sends, unread.
+func (s *relayState) flush() {
+	bound := time.NewTimer(keeperclient.WriteBound)
+	defer bound.Stop()
+	for {
+		select {
+		case <-s.flushed:
+			return
+		case <-bound.C:
+			return
+		case <-s.r.in.C():
+			for _, in := range s.r.in.Take() {
+				if in.stop || in.ended {
+					return
+				}
+				if in.data != nil {
+					s.p.Spawn.Taken()
+				}
+			}
+		}
+	}
 }

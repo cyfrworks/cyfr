@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
@@ -61,6 +62,8 @@ type Opening struct {
 	// the openings before it among them (home.reports): a home that asks and
 	// lets go, however fast, has no more of any here.
 	starts, orders, reports chan struct{}
+	// runners is how many runners hold a run of the opening's.
+	runners atomic.Int64
 
 	mu     sync.Mutex
 	live   *stream.Stream
@@ -130,6 +133,14 @@ func (o *Opening) silentFor() time.Duration {
 	return o.clock() - o.heard
 }
 
+// lentEach is what an opening's stream is lent beyond every exchange's first for
+// each runner that it has.
+const lentEach = 192 << 10
+
+// lends is what the opening's stream is lent (stream.Options.Lends): what no runner
+// reads yet is as much as its runners can be handed soon, and no more.
+func (o *Opening) lends() uint64 { return uint64(max(o.runners.Load(), 1)) * lentEach }
+
 // attach makes s the opening's stream; what it had before is over.
 func (o *Opening) attach(s *stream.Stream) {
 	o.mu.Lock()
@@ -161,13 +172,13 @@ func (o *Opening) close() {
 // ask asks op of the home, over the stream it has or, by ctx, the next it
 // makes: an exchange none of which was sent is asked again over that one.
 // Its error is stream.ErrUnsent where nothing of it was sent.
-func (o *Opening) ask(ctx context.Context, op, header string, body []byte) (*stream.Reply, error) {
+func (o *Opening) ask(ctx context.Context, op, header string, q *stream.Question) (*stream.Reply, error) {
 	for {
 		o.mu.Lock()
 		s, turned := o.live, o.turned
 		o.mu.Unlock()
 		if s != nil {
-			reply, err := s.Ask(ctx, op, header, body)
+			reply, err := s.AskOnce(ctx, op, header, q)
 			if !errors.Is(err, stream.ErrUnsent) || ctx.Err() != nil {
 				return reply, err
 			}
@@ -197,11 +208,11 @@ type Posted struct {
 
 const (
 	// smallAnswer is the longest answer the service reads for itself, to its own
-	// calls and reports, and the longest refusal of an attached fetch, which goes to
-	// its runner in one frame.
+	// calls and reports, and the longest refusal of an attached fetch.
 	smallAnswer = 64 << 10
-	// pinAnswer is the longest answer to a runner's call for a pin, which the relay
-	// reads too: every call a runner may have open may be one.
+	// pinAnswer is the longest answer to a runner's call for a pin, and what the
+	// relay may keep of the front of any answer it reads as it passes: every call a
+	// runner may have open may be one.
 	pinAnswer = 4 << 10
 )
 
@@ -217,7 +228,7 @@ const (
 // Nothing a call carries (its header, its body, its answer) is logged or
 // shows in any error the opening answers.
 func (o *Opening) Post(ctx context.Context, callback, header string, body []byte) Posted {
-	reply, err := o.Open(ctx, callback, header, body)
+	reply, err := o.Open(ctx, callback, header, &stream.Question{Body: body})
 	if err != nil {
 		return Posted{Unsent: errors.Is(err, stream.ErrUnsent)}
 	}
@@ -244,14 +255,14 @@ func past(reply *stream.Reply) Posted {
 	return Posted{}
 }
 
-// Open asks once, by ctx's deadline, and answers the home's reply as it begins,
+// Open asks q once, by ctx's deadline, and answers the home's reply as it begins,
 // whose body is the caller's to read and close; an error where no status reached
 // the service, whether or not anything of the call was sent.
-func (o *Opening) Open(ctx context.Context, callback, header string, body []byte) (*stream.Reply, error) {
+func (o *Opening) Open(ctx context.Context, callback, header string, q *stream.Question) (*stream.Reply, error) {
 	if !hostapi.Known(callback) {
 		return nil, stream.ErrUnsent
 	}
-	return o.ask(ctx, callback, header, body)
+	return o.ask(ctx, callback, header, q)
 }
 
 // callWindow is a host call's own window, the callback's timeout.

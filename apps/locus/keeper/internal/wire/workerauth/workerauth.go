@@ -161,9 +161,12 @@ func readAttempt(named string) (macenvelope.Message, bool) {
 // Direction is which half of a host call a sealed value is.
 type Direction string
 
+// Admits is what admits a child, beside the answer to its admit_child: all of an
+// admission that a worker service opens (Admission).
 const (
 	Body   Direction = "body"
 	Answer Direction = "answer"
+	Admits Direction = "admits"
 )
 
 func (d Direction) label() (string, bool) {
@@ -172,6 +175,8 @@ func (d Direction) label() (string, bool) {
 		return "cyfr-locus/v1/runtime/call-body", true
 	case Answer:
 		return "cyfr-locus/v1/runtime/call-answer", true
+	case Admits:
+		return "cyfr-locus/v1/runtime/call-admits", true
 	}
 	return "", false
 }
@@ -207,6 +212,10 @@ func OpenCall(sealKey macenvelope.Key, d Direction, call macenvelope.Message, se
 	}
 	return plain, nil
 }
+
+// AdmissionDot parts an admission's two sealed texts, what admits the child and the
+// answer beside it; neither, nor an answer that admits nobody, has one of its own.
+const AdmissionDot = '.'
 
 // HostCallHeader is the header for a host call of body, signed with the
 // attempt's call key.
@@ -270,17 +279,17 @@ func FrameBytes(head [FrameHeadBytes]byte) (int, error) {
 	}
 }
 
-// FrameBodyBytes is the body bytes a frame, its kind byte and sealed
-// value, carries, read from the sealed value's length without opening it:
+// FrameBodyBytes is the body bytes a frame of bytes bytes, its kind byte and
+// sealed value, carries, read from the sealed value's length without opening it:
 // a chunk's plaintext length under the seal's layout (unpadded base64url
 // of the 12-byte IV, the 16-byte tag and the ciphertext); every other
 // kind carries none, nor does a length no seal produces
 // (Prima.WorkerAuth.frame_body_bytes/1).
-func FrameBodyBytes(frame []byte) int {
-	if len(frame) == 0 || frame[0] != 'c' {
+func FrameBodyBytes(kind byte, bytes int) int {
+	if kind != 'c' {
 		return 0
 	}
-	n := len(frame) - 1
+	n := bytes - 1
 	var decoded int
 	switch n % 4 {
 	case 0:
