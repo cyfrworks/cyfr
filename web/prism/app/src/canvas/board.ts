@@ -11,24 +11,25 @@
 
 import type { Appearance } from "../appearance.ts";
 import { type Cards, cardView } from "../cards.ts";
-import { type View, button, el } from "../dom.ts";
+import { type View, button, el, floating } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { LENSES } from "../themes.ts";
-import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
+import { Camera, Gestures, LEGIBLE, REACH, type Size, type Under, common, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, aquaOf, called, mount, sliderFigure } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
-import type { Spoken } from "./landmarks.ts";
+import { type Spoken, itemsOf } from "./landmarks.ts";
 import { Outline } from "./outline.ts";
 import { connectorPath, nearPath, paint, paintOver } from "./paint.ts";
 import { POINTED, pointing } from "./pick.ts";
 import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
+import { Sent } from "./sent.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -93,6 +94,9 @@ export interface CanvasView extends View {
 
 /** How far past the view a node is still mounted, in pixels of the screen. */
 const NEAR = 240;
+/** The side of a note a hand adds, in units of the board, and the most letters it says. */
+const NOTE_SIDE = 200;
+const NOTE_CHARS = 2000;
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
@@ -179,7 +183,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** What of those a world has no use for: it has no scale, and nobody follows a walk. */
   const flat = [zoomed, looks[4] as HTMLElement];
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, flip);
+  /** A note of a person's own hand: their words, put on the board where they look. */
+  const words = el("textarea", { rows: "3", maxlength: String(NOTE_CHARS), "aria-label": "What the note says", placeholder: "Write a note" });
+  const sent = new Sent(words);
+  const unadded = el("p", { class: "trouble", role: "alert" });
+  const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
+  const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
+  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, flip);
 
   const store = new CanvasStore(port, thread, notice);
   const presence = new Presence(
@@ -213,19 +223,32 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const old = new Set<NodeId>();
   /** Nodes whose drawing waits for an input method to finish. */
   const waiting = new Set<NodeId>();
-  /** The picture of each image node: what was decoded of it, or why nothing was. */
+  /** One decoding of a file as this screen holds it: what came of it, or why nothing did. What the ledger counts for it is its own, and goes with it. */
   interface Picture {
-    of: string;
     bitmap?: ImageBitmap;
     why?: string;
-    pending?: AbortController;
+    /** Calls off the reading of its file. */
+    reading?: AbortController;
+    /** Its file is being decoded, which nothing calls off: it is kept, with its room, until that has ended. */
+    isDecoding?: true;
+    /** The bytes it takes, where there was no room for them: it is read again once there is. */
+    waits?: number;
+    /** It is read again once the home is in reach. */
     retry?: true;
+    /** A node that shows it is on the screen, and not only near it. */
+    isSeen: boolean;
   }
-  const pictures = new Map<NodeId, Picture>();
+  /** One picture for each way of decoding a file, however many nodes show it. */
+  const pictures = new Map<string, Picture>();
+  /** Which picture each image node near the view shows. A picture no node shows is let go of. */
+  let showing = new Map<NodeId, string>();
   /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
   const decoding = (blob: string) => `${blob}@${options.posture()}`;
+  const pictureOf = (node: NodeId) => pictures.get(showing.get(node) ?? "");
+  /** The charts there are, the one that lies over the others first. */
+  let plots: Plot[] = [];
   /** What was last done with each control, as its home told it: for which node of the name and which revision, and the act once it is read. */
-  const lastActs = new Map<NodeId, { of: string; act?: Acted }>();
+  const lastActs = new Map<NodeId, { of: string; act?: Acted; unread?: true }>();
   /** What became of the last use of each control: which node of its name it was, and what is said of it. */
   const statuses = new Map<NodeId, { made: number; says: string }>();
   /** What the canvas as a whole holds past what one may: worked out once for each change. */
@@ -249,6 +272,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     store,
     cards: options.cards,
     palette,
+    ledger: viewports.ledger,
     name,
     shared,
     audience: shared ? "everyone here" : "you and your Aqua",
@@ -262,6 +286,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
     showActs,
     showCard,
     lastAct,
+    readLastAct: (node) => {
+      lastActs.delete(node);
+      mounted.get(node)?.made.attributed();
+    },
     select: (node, row) => choose(node, undefined, row),
     moving: (node, value) => {
       moving = value === undefined ? undefined : { node, value };
@@ -293,8 +321,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     name,
     messages: () => options.messages?.() ?? [],
     picture: (node) => {
-      const held = pictures.get(node);
-      return held?.bitmap && { of: held.of, image: held.bitmap };
+      const of = showing.get(node);
+      const held = pictureOf(node);
+      return of !== undefined && held?.bitmap ? { of, image: held.bitmap } : undefined;
     },
     opened: () => {
       // Whoever looks at the board sees this screen's person at what they opened.
@@ -345,7 +374,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const parts: Part[] = [];
       for (let after: string | undefined; ; ) {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
-        if (!("parts" in answer)) break;
+        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR answered with something that is no list of this file's parts.");
         parts.push(...answer.parts.parts);
         // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
         const { next } = answer.parts;
@@ -356,6 +385,33 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     faces: (blob, node_index) => viewports.faces(blob, node_index),
   });
+
+  /**
+   * Puts what was written on the board as a note, in the middle of what is
+   * looked at and within the board's reach. What was typed stays until the
+   * home has written it, and so does anything typed while it was on its way.
+   */
+  async function addNote(): Promise<void> {
+    const text = words.value.trim();
+    if (text === "") return words.focus();
+    const within = (middle: number) => Math.max(-REACH, Math.min(REACH - NOTE_SIDE, Math.round(middle - NOTE_SIDE / 2)));
+    unadded.textContent = "";
+    // Some browsers give a button that is pressed no focus: whoever pressed it is at it all the same.
+    add.focus();
+    add.disabled = true;
+    sent.begin();
+    const unkept = await store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } } }]);
+    if (unkept === undefined) await sent.take();
+    add.disabled = false;
+    if (ended) return;
+    if (unkept !== undefined) return void (unadded.textContent = unkept);
+    // Whoever went on to the field writes on in it.
+    const at = document.activeElement;
+    if (words.value.trim() !== "" || at === words) return;
+    adding.open = false;
+    // Whoever stayed at Add stays at the control. A button that is disabled may leave the focus to the page itself.
+    if (at === add || at === document.body) (adding.children[0] as HTMLElement).focus();
+  }
 
   /** Begins the reading again, where it ended and nothing reads it. */
   const again = button("Read it again", () => store.open(), { class: "cv-again", hidden: "" });
@@ -434,12 +490,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * itself is not drawn anew, so what its person types into it is not
    * disturbed.
    */
-  function lastAct(of: NodeView): Acted | undefined {
+  function lastAct(of: NodeView): Acted | "unread" | undefined {
     if (!of.acted) return undefined;
     const key = `${of.made}:${of.acted.last}`;
     const held = lastActs.get(of.node);
-    if (held?.of === key) return held.act;
-    const mine: { of: string; act?: Acted } = { of: key };
+    if (held?.of === key) return held.unread ? "unread" : held.act;
+    const mine: { of: string; act?: Acted; unread?: true } = { of: key };
     lastActs.set(of.node, mine);
     const { last } = of.acted;
     const finds = (page: readonly Acted[]): boolean => {
@@ -448,13 +504,18 @@ export function canvasView(options: CanvasOptions): CanvasView {
       return act !== undefined;
     };
     const wanted = () => lastActs.get(of.node) === mine;
-    void readActs(of, finds, wanted).then(
-      (read) => {
-        const drawn = mounted.get(of.node);
-        if (read && mine.act && wanted() && drawn?.view.made === of.made && drawn.view.acted?.last === last) drawn.made.attributed();
-      },
-      () => {},
-    );
+    const drawn = () => {
+      const made = mounted.get(of.node);
+      return wanted() && made?.view.made === of.made && made.view.acted?.last === last ? made.made : undefined;
+    };
+    /** Says the act. One that did not come, or was in no page, is said to be unread, with the way to read it again, and is not taken for an act nobody did. */
+    const says = () => {
+      if (!mine.act) mine.unread = true;
+      drawn()?.attributed();
+    };
+    void readActs(of, finds, wanted).then((read) => {
+      if (read) says();
+    }, says);
     return undefined;
   }
 
@@ -502,13 +563,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
     dirty = true;
     nextFrame(() => {
       dirty = false;
+      if (ended) return;
+      const [screen, ratio] = [onScreen(body), pixelRatio(globalThis.devicePixelRatio ?? 1)];
+      for (const plot of plots) plot.draw(screen, ratio);
       if (stage.hidden) return;
       // The layers are painted at the size the stage has now, whatever told of its last change.
       const now = stage.getBoundingClientRect();
       if (now.width !== size.width || now.height !== size.height) return view.resize();
-      const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1);
       const [wide, high] = [Math.round(size.width * ratio), Math.round(size.height * ratio)];
-      const painted = { camera, size, ratio, store, palette, selected, marquee, others: presence.others, name, picture: (node: NodeId) => pictures.get(node)?.bitmap };
+      const painted = { camera, size, ratio, store, palette, selected, marquee, others: presence.others, name, picture: (node: NodeId) => pictureOf(node)?.bitmap };
       for (const [layer, paints] of [[ink, paint], [over, paintOver]] as const) {
         const context = (layer as Partial<HTMLCanvasElement>).getContext?.("2d");
         if (!context) continue;
@@ -518,68 +581,168 @@ export function canvasView(options: CanvasOptions): CanvasView {
     });
   }
 
-  /** Why a node is not drawn as itself, where it is not: from its asset's facts, and from what became of its file. */
-  function refusal(of: NodeView): string | undefined {
-    const image = propsOf(of, "image");
-    if (!image) return undefined;
-    const asset = store.asset(image.asset);
+  /** What is drawn stands elsewhere on the screen, or there is other room for it: the scenes, the charts and the layers are drawn again. */
+  function redraw(): void {
+    viewports.moved();
+    repaint();
+  }
+
+  /** Why an image node's file is not one this screen reads at all, from its asset's facts. */
+  function unfit(of: NodeView): string | undefined {
+    const asset = store.asset(propsOf(of, "image")?.asset);
     if (!asset) return "its picture is not on this canvas.";
     if (asset.model || asset.media === "ktx2") return "what it names is no picture a board shows.";
     const past = canvasFit().assets.get(asset.asset);
     if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
-    if ("refused" in fits) return fits.refused;
-    const held = pictures.get(of.node);
-    return held?.of === decoding(asset.blob) ? held.why : undefined;
+    return "refused" in fits ? fits.refused : undefined;
   }
 
-  function dropPicture(node: NodeId): void {
-    const held = pictures.get(node);
-    pictures.delete(node);
-    held?.pending?.abort();
-    held?.bitmap?.close();
-    if (held?.bitmap && !ended) repaint();
+  /** Why a node is not drawn as itself, where it is not: from its asset's facts, and from what became of its file. */
+  function refusal(of: NodeView): string | undefined {
+    const image = propsOf(of, "image");
+    if (!image) return undefined;
+    return unfit(of) ?? pictures.get(decoding(store.asset(image.asset)?.blob ?? ""))?.why;
   }
 
-  /** Asks for the pictures of the image nodes that are near, once each: held to its own first bytes, and decoded at the size this screen holds it. */
-  function picture(of: NodeView): void {
-    const asset = store.asset(propsOf(of, "image")?.asset);
-    const was = pictures.get(of.node);
-    // What is held is kept only while it is this file's, decoded for this way of holding the screen, and the canvas still has room for the file.
-    if (asset && was?.of === decoding(asset.blob) && refusal(of) === was.why) return;
-    // What was decoded of another file, or for another way of holding the screen, is let go of before anything stands in its place.
-    dropPicture(of.node);
-    if (store.away || !asset || refusal(of) !== undefined) return;
-    const pending = new AbortController();
-    const held: Picture = { of: decoding(asset.blob), pending };
-    pictures.set(of.node, held);
-    /** Nothing is drawn of it, and why is said in its place. */
+  /** Lets go of a picture: what reads it is called off, and what was decoded of it is closed and counted no more. One that is being decoded is let go of as that ends. */
+  function dropPicture(of: string): void {
+    const held = pictures.get(of);
+    if (!held || held.isDecoding) return;
+    pictures.delete(of);
+    held.reading?.abort();
+    held.bitmap?.close();
+    viewports.ledger.release(held);
+    if (held.bitmap && !ended) repaint();
+  }
+
+  /** There may be room for what there was none for: once whatever gave it is done, what waits is asked for again. */
+  let easing = false;
+  viewports.ledger.eased = () => {
+    if (easing || ended) return;
+    easing = true;
+    queueMicrotask(() => {
+      easing = false;
+      if (ended) return;
+      if ([...pictures.values()].some(({ waits }) => waits !== undefined)) sync();
+      else redraw();
+      world.changed();
+    });
+  };
+
+  /**
+   * Works out which pictures are looked at, and has each of them: those on
+   * the screen before those that are only near it. A group is looked into
+   * wherever its own frame is, since what it holds may reach past it, and a
+   * card shows no more than itself. While the board is hidden or has no size
+   * yet, and below a legible size, where a picture is drawn as a proxy, no
+   * picture is read, and what was read is kept. The list of a hand says a
+   * picture in words, and needs none.
+   */
+  function look(walks: boolean, column: boolean): void {
+    const shows = new Map<NodeId, string>();
+    const files = new Map<string, { blob: string; isSeen: boolean }>();
+    const isDrawn = walks || (!stage.hidden && size.width > 0 && camera.zoom >= LEGIBLE);
+    const looksAt = (of: NodeView, isSeen: boolean) => {
+      const asset = store.asset(propsOf(of, "image")?.asset);
+      if (!asset || unfit(of) !== undefined) return;
+      const key = decoding(asset.blob);
+      shows.set(of.node, key);
+      files.set(key, { blob: asset.blob, isSeen: isSeen || files.get(key)?.isSeen === true });
+    };
+    const within = (container: NodeId | undefined, origin: Point, near: Placed, screen: Placed | undefined) => {
+      for (const of of store.inside(container)) {
+        if (of.hidden || !of.rect) continue;
+        const kind = kindOf(of);
+        const rect = { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
+        const card = kind === "card" ? common(rect, near) : undefined;
+        if (kind === "image" && meets(rect, near)) looksAt(of, screen !== undefined && meets(rect, screen));
+        else if (kind === "group") within(of.node, rect, near, screen);
+        else if (card) within(of.node, rect, card, screen && common(rect, screen));
+      }
+    };
+    // A world shows each picture on what stands for it, and the one its card is open on before the others.
+    if (walks) for (const of of itemsOf(store).items) kindOf(of) === "image" && looksAt(of, of.node === world.node);
+    else if (!column) within(undefined, { x: 0, y: 0 }, camera.seen(size, NEAR), isDrawn ? camera.seen(size) : undefined);
+
+    showing = shows;
+    for (const of of [...pictures.keys()]) if (!files.has(of)) dropPicture(of);
+    for (const [of, { isSeen }] of files) {
+      const held = pictures.get(of);
+      if (!held) continue;
+      held.isSeen = isSeen;
+      viewports.ledger[isSeen ? "viewed" : "unseen"](held);
+    }
+    if (isDrawn) for (const now of [true, false]) for (const [of, { blob, isSeen }] of files) if (isSeen === now) picture(of, blob, isSeen);
+  }
+
+  /** What is on the screen takes the room of what is not, and what is only near it none but what is free: two that are both looked at never take turns. */
+  const roomFor = (held: Picture, bytes: number) => viewports.ledger.reserve(held, bytes, undefined, held.isSeen ? "unseen" : "none");
+
+  /** Has a picture that is looked at read, unless it was: one there was no room for is read again once its room is taken. */
+  function picture(of: string, blob: string, isSeen: boolean): void {
+    const was = pictures.get(of);
+    const held: Picture = { isSeen };
+    if (was && (was.waits === undefined || store.away || !roomFor(held, was.waits))) return;
+    pictures.set(of, held);
+    if (store.away) Object.assign(held, { why: "its picture cannot be read while your CYFR is out of reach.", retry: true });
+    else void readsPicture(of, blob, held);
+  }
+
+  /**
+   * Reads a file and decodes it, once for all the nodes that show it: held
+   * to its own first bytes, decoded at the size this screen holds it, and
+   * counted in the ledger from before it is decoded until that has ended,
+   * and for as long as what came of it is held. Its size is the one for how
+   * the screen is held as it is asked for, which is what `of` names and what
+   * its room is taken for, however the screen is held once its file is here.
+   */
+  async function readsPicture(of: string, blob: string, held: Picture): Promise<void> {
+    const { ledger } = viewports;
+    const budget = budgetOf(options.posture());
+    /** Nothing is drawn of it, and every node that shows it says why in its place. */
     const refuse = (why: string) => {
-      if (pictures.get(of.node) !== held) return;
+      ledger.release(held);
       held.why = why;
-      old.add(of.node);
       sync();
     };
-    void (async () => {
-      try {
-        const { bytes } = await port.asset(thread, asset.blob, pending.signal);
-        if (pending.signal.aborted) return;
-        const read = checked(() => readPicture(new Uint8Array(bytes), budgetOf(options.posture()), 16));
-        if ("refused" in read) return refuse(read.refused);
-        const { media, width, height, shrink } = read.ok;
-        const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: Math.ceil(width / shrink), resizeHeight: Math.ceil(height / shrink), resizeQuality: "high" } : {};
-        const bitmap = await (options.bitmap ?? createImageBitmap)(new Blob([bytes], { type: `image/${media}` }), sized);
-        if (pictures.get(of.node) !== held) return bitmap.close();
-        held.bitmap = bitmap;
-        repaint();
-        world.changed();
-      } catch (error) {
-        if (assetInterrupted(error)) held.retry = true;
-        refuse("its picture could not be read.");
-      } finally {
-        delete held.pending;
+    const { signal } = (held.reading = new AbortController());
+    try {
+      const { bytes } = await port.asset(thread, blob, signal);
+      if (signal.aborted) return;
+      delete held.reading;
+      const read = checked(() => readPicture(new Uint8Array(bytes), budget, 16));
+      if ("refused" in read) return refuse(read.refused);
+      const { media, width, height, shrink } = read.ok;
+      const [wide, high] = [Math.ceil(width / shrink), Math.ceil(height / shrink)];
+      const takes = wide * high * 4;
+      if (ledger.of(held) === 0 && !roomFor(held, takes)) {
+        held.waits = takes;
+        return refuse("this screen has no memory left for its picture.");
       }
-    })();
+      held.isDecoding = true;
+      const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: wide, resizeHeight: high, resizeQuality: "high" } : {};
+      const bitmap = await (options.bitmap ?? createImageBitmap)(new Blob([bytes], { type: `image/${media}` }), sized);
+      delete held.isDecoding;
+      held.bitmap = bitmap;
+      // Nobody looks at it any more: it goes as it comes.
+      if (ended || ![...showing.values()].includes(of)) return dropPicture(of);
+      ledger.settles(held, () => {
+        bitmap.close();
+        delete held.bitmap;
+        held.waits = takes;
+        held.why = "its picture was let go of to make room for what is looked at now.";
+      });
+      repaint();
+      world.changed();
+    } catch (error) {
+      if (signal.aborted) return;
+      delete held.reading;
+      delete held.isDecoding;
+      if (ended) return dropPicture(of);
+      if (assetInterrupted(error)) held.retry = true;
+      refuse("its picture could not be read.");
+    }
   }
 
   /**
@@ -599,6 +762,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     made.element.classList.toggle("cv-cut", !!rect && cut.length > 0 && ((cut[0] as number) + (cut[2] as number) >= rect.h || (cut[1] as number) + (cut[3] as number) >= rect.w));
   }
 
+  /** A mounting of a node is over, and all it holds is let go of: the place of its scene, the surface of its chart, and what its card hears of the home. */
+  function unmount(node: NodeId): void {
+    const held = mounted.get(node);
+    mounted.delete(node);
+    viewports.hide(node);
+    held?.made.end?.();
+  }
+
   /** One node as elements: made anew where its view is another, and left alone under an input method. */
   function shown(of: NodeView): Mounted {
     const why = refusal(of);
@@ -616,8 +787,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (held) {
       made.inside.append(...held.made.inside.children);
       held.made.element.replaceWith(made.element);
-      held.made.end?.();
-      viewports.hide(of.node);
+      unmount(of.node);
     }
     mounted.set(of.node, { view: of, why, made });
     return made;
@@ -642,6 +812,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const wanted = new Set<NodeId>();
     const near = camera.seen(size, NEAR);
     viewports.postured();
+    look(walks, column);
     /** What is shown one under another, at the size its words need. */
     const flows = column || walks;
     /** What is left to be seen inside a container, in its own space: a card shows no more than itself, and a group whatever the cards around it do. */
@@ -652,18 +823,19 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const [x, y] = [Math.max(0, moved.x), Math.max(0, moved.y)];
       return { x, y, w: Math.max(0, Math.min(rect.w, moved.x + moved.w) - x), h: Math.max(0, Math.min(rect.h, moved.y + moved.h) - y) };
     };
+    /** Whether a node on the board is near the view, or of a group anything it holds, which may reach past it. */
+    const isNear = (of: NodeView, rect: Placed): boolean => meets(rect, near) || (kindOf(of) === "group" && store.inside(of.node).some((one) => !one.hidden && one.rect && isNear(one, { ...one.rect, x: rect.x + one.rect.x, y: rect.y + one.rect.y })));
     const walk = (container: NodeId | undefined, into: HTMLElement, origin: Point, seen?: Placed, only?: NodeId) => {
       const row: HTMLElement[] = [];
       for (const of of only === undefined ? store.inside(container) : [store.view(only) as NodeView]) {
         if (of.hidden) continue;
         const kind = kindOf(of);
         const rect = of.rect && { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
-        if (kind === "image" && (flows || (rect && meets(rect, near)))) picture(of);
         // In the column every node has a line, and so has what a world's card is open on. On the board only the kinds that are elements do, and a picture that is not drawn.
         if (!flows && !ELEMENTS.includes(kind) && refusal(of) === undefined) continue;
         // A scene that fills the stage is drawn wherever the board is looked at.
         const lone = of.node === inspected && !walks;
-        if (!flows && !lone && (camera.zoom < LEGIBLE || !rect || (container === undefined && !meets(rect, near)))) continue;
+        if (!flows && !lone && (camera.zoom < LEGIBLE || !rect || (container === undefined && !isNear(of, rect)))) continue;
         const made = shown(of);
         wanted.add(of.node);
         if (lone) {
@@ -678,8 +850,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (row.length !== into.children.length || row.some((one, nth) => into.children[nth] !== one)) into.replaceChildren(...row);
     };
     if (walks) {
-      // A world shows each picture on what stands for it, and the one node its card is open on as itself.
-      for (const { view: of } of store.outline()) if (kindOf(of) === "image" && !of.hidden) picture(of);
+      // Of a world, only the one node its card is open on is shown as itself.
       if (world.node !== undefined && store.view(world.node)) walk(undefined, world.slot, { x: 0, y: 0 }, undefined, world.node);
       else world.slot.replaceChildren();
     } else walk(undefined, column ? stack : plane, { x: 0, y: 0 });
@@ -690,30 +861,23 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     for (const [node, { made }] of mounted) {
       if (wanted.has(node)) continue;
-      if (kindOf(mounted.get(node)?.view as NodeView) === "scene") viewports.hide(node);
+      unmount(node);
       made.element.remove();
-      made.end?.();
-      mounted.delete(node);
       old.delete(node);
     }
     for (const node of [...lastActs.keys()]) if (!store.view(node)) lastActs.delete(node);
-    for (const node of [...pictures.keys()]) {
-      const view = store.view(node);
-      const asset = view && store.asset(propsOf(view, "image")?.asset);
-      if (!asset || pictures.get(node)?.of !== decoding(asset.blob)) dropPicture(node);
-    }
+    plots = [...wanted].reverse().flatMap((node) => mounted.get(node)?.made.plot ?? []);
     // One scene alone fills the stage, in the same context.
     const lone = walks || inspected === undefined ? undefined : mounted.get(inspected)?.made;
     if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
     if (lone) place(lone, undefined, true);
     marks();
-    viewports.moved();
-    repaint();
+    redraw();
   }
 
   function told(change: Told): void {
     whole = undefined;
-    for (const node of change.all ? pictures.keys() : change.remade) dropPicture(node);
+    if (change.all) for (const of of [...pictures.keys()]) dropPicture(of);
     for (const node of change.remade) statuses.delete(node);
     // What a hand holds of a node that is another by now, or gone, it holds no more.
     for (const held of [dragging, pressed?.from]) for (const [node, { made }] of held ?? []) if (change.all || store.view(node)?.made !== made) held?.delete(node);
@@ -910,7 +1074,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
       // Each is written as the node it was when the hand took it.
-      else if (ops.length > 0) store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
+      else if (ops.length > 0) void store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
     } else if (ended === "marquee" && marquee) {
       const within = marquee;
       selected = store.inside().flatMap((of) => (of.rect && !of.hidden && meets(of.rect, within) ? [of.node] : [])).slice(0, POINTED);
@@ -971,8 +1135,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     pointing: () => (selected.length === 0 ? undefined : pointing(picked?.revision ?? store.revision, selected, { ...(picked?.pick ? { pick: picked.pick } : {}), ...(picked?.row === undefined ? {} : { row: picked.row }) })),
     reach(live, restarted = false) {
       if (!restarted && store.away === !live) return;
-      for (const [node, held] of pictures) {
-        if ((live && held.retry) || (!live && held.pending)) dropPicture(node);
+      for (const [of, held] of [...pictures]) {
+        if ((live && held.retry) || (!live && held.reading)) dropPicture(of);
       }
       store.reach(live, restarted);
       viewports.reach(live);
@@ -987,11 +1151,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     resize() {
       recolour();
-      if (world.isShown) return world.resize();
-      const over = stage.getBoundingClientRect();
-      size = { width: over.width, height: over.height };
-      if (store.standing === "live" && !fitted && size.width > 0) return fit();
+      if (!world.isShown) {
+        const over = stage.getBoundingClientRect();
+        size = { width: over.width, height: over.height };
+        if (store.standing === "live" && !fitted && size.width > 0) return fit();
+      }
+      // The screen may be held another way by now, in a world too: what it holds is what that way holds.
       sync();
+      world.resize();
     },
     end() {
       ended = true;
@@ -1003,9 +1170,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
       store.end();
       presence.end();
       viewports.end();
-      for (const { made } of mounted.values()) made.end?.();
+      for (const node of [...mounted.keys()]) unmount(node);
       closeCard();
-      for (const node of pictures.keys()) dropPicture(node);
+      for (const of of [...pictures.keys()]) dropPicture(of);
     },
   };
 
@@ -1019,6 +1186,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   document.addEventListener?.("visibilitychange", seen);
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => view.resize());
   observer?.observe(body);
+  // What scrolls in the list, or in a card of a world, brings other scenes and charts onto the screen.
+  body.addEventListener("scroll", redraw, { capture: true, passive: true });
 
   const unwatch = options.appearance?.subscribe(() => {
     recolour();

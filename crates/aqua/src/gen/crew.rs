@@ -127,7 +127,7 @@ pub mod crew {
     impl ::prima::op::Bounded for CrewSetArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.brain {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("brain", value)?;
             }
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             if let Some(value) = &self.seen {
@@ -143,9 +143,14 @@ pub mod crew {
             }
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 0, 48)?;
-                for item in value {
-                    ::prima::op::check_text("tools", item, 1, 65)?;
-                }
+                ::prima::op::check_each(
+                    "tools",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("tools", item, 1, 65)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -199,6 +204,15 @@ pub mod crew {
         };
         type Args = CrewSetArgs;
         type Answer = CrewSetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CrewSetAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    CrewSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -221,10 +235,10 @@ pub mod crew {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Model(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("model", held)?;
                 }
                 Self::Program(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("program", held)?;
                 }
             }
             Ok(())
@@ -249,7 +263,7 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for Member {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.brain)?;
+            ::prima::op::check_within("brain", &self.brain)?;
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             ::prima::op::check_integer(
                 "revision",
@@ -259,9 +273,14 @@ pub mod crew {
             )?;
             ::prima::op::check_text("text", &self.text, 0, 16384)?;
             ::prima::op::check_len("tools", self.tools.len(), 0, 48)?;
-            for item in &self.tools {
-                ::prima::op::check_text("tools", item, 1, 65)?;
-            }
+            ::prima::op::check_each(
+                "tools",
+                &self.tools,
+                |item| {
+                    ::prima::op::check_text("tools", item, 1, 65)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }

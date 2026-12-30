@@ -33,15 +33,16 @@ use opus::testkit::Hosts;
 use opus::{EgressPolicy, LocusEndpoint, Opus};
 use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::op::CameTo;
 use prima::teller::{Answer, CredentialKind, Job, Placement};
 use prima::{
-    AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId,
-    StandingId, TurnId,
+    AthanorId, Catalog, Class, EntryId, GateRejection, Generation, Operation, PersonId, Refusal,
+    RunId, StandingId, TurnId,
 };
 use sanctum::testing::{
-    AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, Rights,
-    Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people, person, revokes,
-    store,
+    AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Outside,
+    Parts, Rights, Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people,
+    person, revokes, store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -209,6 +210,7 @@ impl Home {
         let compendium = Arc::new(Compendium::new(
             sanctum.clone(),
             Arc::new(FakeBuilds::default()),
+            Arc::new(Outside::default()),
             Arc::new(NoQuota),
             Vec::new(),
         ));
@@ -1785,13 +1787,13 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
     let id = home.asked.load(Ordering::Relaxed);
     let wrong = json!({ "jsonrpc": "2.0", "id": id, "result": {} }).to_string();
     let huge = vec![b' '; 9 * 1024 * 1024];
-    for (n, (status, body)) in [
+    for (n, (status, body, why_not)) in [
         // The answer to the request before, one past every bound, none at
         // all, and one of a gateway that waited no longer.
-        (200, wrong.as_bytes()),
-        (200, &huge),
-        (200, b""),
-        (504, b""),
+        (200, wrong.as_bytes(), "tool_use_uncertain"),
+        (200, &huge, "tool_use_unread"),
+        (200, b"", "tool_use_uncertain"),
+        (504, b"", "tool_use_uncertain"),
     ]
     .into_iter()
     .enumerate()
@@ -1800,7 +1802,7 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
         home.asked.fetch_add(1, Ordering::Relaxed);
         home.responds(status, &[("content-type", "application/json")], body);
         let call = uses(Some(&key), "get", json!({}));
-        let lost = (Class::Uncertain, "tool_use_uncertain".to_owned());
+        let lost = (Class::Uncertain, why_not.to_owned());
         assert_eq!(why(home.call(&who, call.clone()).await), lost);
         assert_eq!(
             why(home.call(&who, call).await),
@@ -1869,6 +1871,11 @@ async fn a_tool_that_failed_says_so_and_one_its_server_no_longer_has_has_it_aske
     home.answers(json!({ "content": [{ "type": "text", "text": "no repo" }], "isError": true }));
     let used = home.call(&who, uses(None, "get", json!({}))).await.unwrap();
     assert_eq!(used["returned"]["failed"], true);
+    // What its record keeps of the answer says so too.
+    let came_to = |answer| ToolserverCall::comes_to(&serde_json::from_value(answer).unwrap());
+    assert_eq!(came_to(used), Some(CameTo::Failed));
+    let well = json!({ "returned": { "content": "ok", "failed": false, "cut": false } });
+    assert_eq!(came_to(well), Some(CameTo::Done));
     home.clock.advance_ms(2 * 60 * 1_000);
     home.round().await;
     let before = home.sent().len();

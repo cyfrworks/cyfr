@@ -89,6 +89,17 @@ pub mod toolserver {
         };
         type Args = ToolserverCallArgs;
         type Answer = ToolserverCallAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ToolserverCallAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ToolserverCallAnswer::Returned { failed, .. } if *failed => {
+                        ::prima::op::CameTo::Failed
+                    }
+                    ToolserverCallAnswer::Returned { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -116,13 +127,18 @@ pub mod toolserver {
     }
     impl ::prima::op::Bounded for ToolserverCreateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.at)?;
+            ::prima::op::check_within("at", &self.at)?;
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 1, 24)?;
-                for item in value {
-                    ::prima::op::check_text("tools", item, 1, 200)?;
-                }
+                ::prima::op::check_each(
+                    "tools",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("tools", item, 1, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -169,6 +185,10 @@ pub mod toolserver {
         };
         type Args = ToolserverCreateArgs;
         type Answer = ToolserverCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -233,6 +253,10 @@ pub mod toolserver {
         };
         type Args = ToolserverDeleteArgs;
         type Answer = ToolserverDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -442,7 +466,7 @@ pub mod toolserver {
     }
     impl ::prima::op::Bounded for ToolserverUpdateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.at)?;
+            ::prima::op::check_within("at", &self.at)?;
             ::prima::op::check_integer(
                 "seen",
                 i128::from(self.seen),
@@ -452,9 +476,14 @@ pub mod toolserver {
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 1, 24)?;
-                for item in value {
-                    ::prima::op::check_text("tools", item, 1, 200)?;
-                }
+                ::prima::op::check_each(
+                    "tools",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("tools", item, 1, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -501,6 +530,10 @@ pub mod toolserver {
         };
         type Args = ToolserverUpdateArgs;
         type Answer = ToolserverUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -526,7 +559,7 @@ pub mod toolserver {
     impl ::prima::op::Bounded for Address {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.attached {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("attached", value)?;
             }
             ::prima::op::check_text("url", &self.url, 9, 512)?;
             Ok(())
@@ -550,7 +583,7 @@ pub mod toolserver {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Url(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("url", held)?;
                 }
                 Self::Program(held) => {
                     ::prima::op::check_text("program", held, 1, 40)?;
@@ -706,7 +739,7 @@ pub mod toolserver {
     }
     impl ::prima::op::Bounded for Server {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.reached)?;
+            ::prima::op::check_within("reached", &self.reached)?;
             if let Some(value) = &self.reason {
                 ::prima::op::check_text("reason", value, 1, 1024)?;
             }

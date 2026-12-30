@@ -14,6 +14,7 @@ use arca::{
 use prima::chat::Platform;
 use prima::digest::Digest;
 use prima::link::PeerKey;
+use prima::op::CameTo;
 use prima::teller::{Envelope, Held};
 use prima::{
     AthanorId, CardId, EntryId, Ingress, PersonId, RestoreId, ScopeId, SessionId, ShareId,
@@ -29,8 +30,8 @@ use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
     CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
     DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, Paused, PendingCode, PendingGrant, PersonRow,
-    RateRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow,
-    StandingRow, StandingState, Subject, ThreadKind, ThreadState,
+    SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow,
+    StandingState, Subject, ThreadKind, ThreadState,
 };
 use crate::witness::takes::{Takes, shuts};
 
@@ -61,7 +62,6 @@ arca::domain! {
         sanctum_disclosures: Security,
         sanctum_decisions: Security,
         sanctum_decision_places: Security,
-        sanctum_rates: Security,
         sanctum_settings: Security,
         sanctum_setup: Security,
         sanctum_link_peers: Security,
@@ -253,20 +253,15 @@ arca::statements! { SanctumTables;
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
     END_EVERY_SESSION = update sanctum_sessions set "ended = 1" where "ended = 0";
 
-    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE decision_id = :decision_id";
-    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
-    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
+    DECISION = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE decision_id = :decision_id";
+    DECISION_OF = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND idem = :idem AND keyed = 1";
+    DECISIONS_BEFORE = query "SELECT decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more FROM sanctum_decisions WHERE person_id = :person_id AND stream = 0 AND decision_id < :before AND (:named IS NULL OR named = :named) AND (:admitted IS NULL OR admitted = :admitted) ORDER BY decision_id DESC LIMIT :limit";
     DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
     LAST_DECISION = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE id = 1";
     SET_LAST_DECISION = update sanctum_decision_places set "last = :last" where "id = 1";
-    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, read_scopes);
-    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, read_scopes = :read_scopes" where "decision_id = :decision_id";
+    ADD_DECISION = insert sanctum_decisions (decision_id, person_id, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more);
+    SET_DECISION = update sanctum_decisions set "keyed = :keyed, refusal = :refusal, ended_at = :ended_at, answer_bytes = :answer_bytes, came_to = :came_to, read_scopes = :read_scopes" where "decision_id = :decision_id";
     DROP_DECISION = delete sanctum_decisions where "decision_id = :decision_id";
-
-    RATE = query "SELECT caller, bucket, began_at, count FROM sanctum_rates WHERE caller = :caller AND bucket = :bucket";
-    ADD_RATE = insert sanctum_rates (caller, bucket, began_at, count);
-    SET_RATE = update sanctum_rates set "began_at = :began_at, count = :count" where "caller = :caller AND bucket = :bucket";
-    DROP_RATES_BUT = delete sanctum_rates where "began_at <> :began_at";
 
     SETUP = query "SELECT token_hash, spent_at, at FROM sanctum_setup WHERE id = 1";
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
@@ -1012,7 +1007,9 @@ impl Record for DecisionRow {
             at: read.number("at")?,
             ended_at: read.maybe_number("ended_at")?,
             answer_bytes: read.number("answer_bytes")?,
+            came_to: read.maybe_parsed("came_to", |it| CameTo::parse(it).ok_or(()))?,
             read_scopes: read.maybe_text("read_scopes")?.map(str::to_owned),
+            more: read.number("more")?,
         })
     }
 }
@@ -1034,7 +1031,9 @@ fn decision(row: &DecisionRow) -> Binds {
         ("at", number(row.at)),
         ("ended_at", maybe(row.ended_at, number)),
         ("answer_bytes", number(row.answer_bytes)),
+        ("came_to", maybe(row.came_to, |it| text(it.as_str()))),
         ("read_scopes", maybe(row.read_scopes.as_ref(), text)),
+        ("more", number(row.more)),
     ])
 }
 
@@ -1339,30 +1338,6 @@ impl Record for DisclosureRow {
             at: read.number("at")?,
         })
     }
-}
-
-impl Record for RateRow {
-    fn read(row: &Row<'_>) -> Kept<Self> {
-        let read = Read {
-            row,
-            table: "sanctum_rates",
-        };
-        Ok(Self {
-            caller: read.text("caller")?.to_owned(),
-            bucket: read.text("bucket")?.to_owned(),
-            began_at: read.number("began_at")?,
-            count: read.number("count")?,
-        })
-    }
-}
-
-fn rate(row: &RateRow) -> Binds {
-    Binds(vec![
-        ("caller", text(&row.caller)),
-        ("bucket", text(&row.bucket)),
-        ("began_at", number(row.began_at)),
-        ("count", number(row.count)),
-    ])
 }
 
 impl Record for SettingsRow {
@@ -1736,11 +1711,6 @@ impl Rows<'_, '_> {
     /// What was disclosed to `recipient`.
     pub(crate) fn disclosures_to(&self, recipient: &str) -> Kept<Vec<DisclosureRow>> {
         self.many(DISCLOSURES_TO, Binds(vec![("recipient", text(recipient))]))
-    }
-
-    pub(crate) fn rate(&self, caller: &str, bucket: &str) -> Kept<Option<RateRow>> {
-        let binds = Binds(vec![("caller", text(caller)), ("bucket", text(bucket))]);
-        self.one(RATE, binds)
     }
 
     /// The home's setup token. None for a home that was given none.
@@ -2176,23 +2146,6 @@ impl RowsMut<'_, '_> {
         self.run(DROP_DISCLOSURES, binds)
     }
 
-    /// Keeps `row` in the place of what was counted for the same caller and
-    /// bucket before.
-    pub(crate) fn put_rate(&self, row: &RateRow) -> Kept<()> {
-        let change = match self.rate(&row.caller, &row.bucket)? {
-            Some(_) => SET_RATE,
-            None => ADD_RATE,
-        };
-        self.run(change, rate(row))
-    }
-
-    /// Drops what was counted in every window but the one that began at
-    /// `began_at`.
-    pub(crate) fn drop_rates_but(&self, began_at: u64) -> Kept<()> {
-        let binds = Binds(vec![("began_at", number(began_at))]);
-        self.run(DROP_RATES_BUT, binds)
-    }
-
     /// Keeps `row` as the home's setup token, in the place of any other.
     pub(crate) fn put_setup(&self, row: &SetupRow) -> Kept<()> {
         self.replaces(self.setup()?, row)?;
@@ -2508,6 +2461,14 @@ impl RowsMut<'_, '_> {
         self.run(ADD_DECISION, decision(row))
     }
 
+    /// Gives a decision's number to none. It changes a row, and says nothing of
+    /// anyone.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn skip_decision(&self) -> Kept<()> {
+        let next = self.last_decision()? + 1;
+        self.run(SET_LAST_DECISION, Binds(vec![("last", number(next))]))
+    }
+
     pub(crate) fn set_decision(&self, row: &DecisionRow) -> Kept<()> {
         let names = [
             "decision_id",
@@ -2515,6 +2476,7 @@ impl RowsMut<'_, '_> {
             "refusal",
             "ended_at",
             "answer_bytes",
+            "came_to",
             "read_scopes",
         ];
         self.run(SET_DECISION, decision(row).only(&names))

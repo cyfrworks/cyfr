@@ -57,6 +57,8 @@ pub(crate) const MAX_CHUNK_BYTES: usize = 784_845;
 const MAX_OUTPUT_LINE_BYTES: usize = 1024 * 1024;
 /// The most a result spans, which is the most any line does.
 const MAX_LINE_BYTES: usize = 1_079_592;
+/// The most values of a request's body, and of a line.
+const MAX_VALUES: usize = 1 << 16;
 /// The most a build says at once, and the most a refusal's sentence spans.
 const MAX_SAID_BYTES: usize = 65_536;
 /// The most the lines of a build's log span together.
@@ -207,7 +209,7 @@ fn decode(text: &[u8]) -> Vec<u8> {
 
 /// The members of a body or a line, once it is an object of this version.
 pub(crate) fn versioned(text: &[u8]) -> Result<Members, Unread> {
-    let Ok(Value::Object(members)) = json::read_carried(text) else {
+    let Ok(Value::Object(members)) = json::read_carried(text, MAX_VALUES) else {
         return Err(Unread::NotJson);
     };
     match members.get("version") {

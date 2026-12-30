@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
@@ -56,7 +57,7 @@ func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Close(time.Time{})
 	if _, err := Serve(name, l.inbox, l); err == nil {
 		t.Fatal("a space has one listener")
 	}
@@ -106,7 +107,7 @@ func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
 	l.refuse = ""
 	last := asked[Result](name, Request{Op: "call", Name: "files"})
 	turn()
-	s.Close()
+	s.Close(time.Time{})
 	if got := <-last; !got.IsError || !strings.Contains(got.Text, "closed the session") {
 		t.Fatalf("a call held at the close is answered an error: %v", got)
 	}
@@ -118,10 +119,19 @@ func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
 // Arguments past a line of the wire refuse the call with words its model
 // reads, and no part of them is in the refusal.
 func TestACallPastALineIsNotShown(t *testing.T) {
-	big := json.RawMessage(`{"text":"` + strings.Repeat("CANARY", brainwire.MaxLineBytes/6) + `"}`)
 	c := brainwire.NewConn("test", io.Discard, io.Discard)
-	if e, refusal := Shown(c, "a", "files", big); e != nil || !strings.Contains(refusal, "past what CYFR takes") || strings.Contains(refusal, "CANARY") {
-		t.Fatalf("refused in the driver's words: %.200s", refusal)
+	numbers := func(many int) string { return "[" + strings.Repeat("0,", many-1) + "0]" }
+	for _, big := range []string{
+		`{"text":"` + strings.Repeat("CANARY", brainwire.MaxLineBytes/6) + `"}`,
+		`{"CANARY":` + numbers(brainwire.MaxLineValues) + `}`,
+		`{"CANARY":` + strings.Repeat("[", 200) + strings.Repeat("]", 200) + `}`,
+	} {
+		if e, refusal := Shown(c, "a", "files", json.RawMessage(big)); e != nil || !strings.Contains(refusal, "past what CYFR takes") || strings.Contains(refusal, "CANARY") {
+			t.Fatalf("refused in the driver's words: %.200s", refusal)
+		}
+	}
+	if e, refusal := Shown(c, "a", "run_start", json.RawMessage(`{"input":{"samples":`+numbers(65_536)+`}}`)); e == nil || refusal != "" {
+		t.Fatalf("a run's samples are shown: %q", refusal)
 	}
 	if e, refusal := Shown(c, "a", "files", json.RawMessage(`{}`)); e == nil || refusal != "" {
 		t.Fatalf("a call of no work is shown: %q", refusal)

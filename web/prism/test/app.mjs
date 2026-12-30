@@ -481,7 +481,8 @@ await proof(async (keep) => {
     });
   };
   // From one to the next and back before any is loaded: nothing is made for what nobody waits for. Studio's own context goes with it, and comes back with its scenes.
-  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl") !== null);
+  // Its surface is there before anything draws on it, and has the board's size only once something does.
+  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl")?.width > 300);
   await page.call(APP, () => {
     globalThis.contexts = [];
     globalThis.studio = document.querySelector("canvas.cv-gl");

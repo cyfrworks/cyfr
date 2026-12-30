@@ -498,7 +498,7 @@ try {
   step("a bot on Discord listens on a socket the teller put its token into; closed, its session goes on where it said to, and what was written meanwhile is answered once");
 
   await store("chat", "WhatsApp bot", WHATSAPP, "graph.facebook.com");
-  await store("signing", "WhatsApp app", SIGNS, "graph.facebook.com");
+  await store("signing", "WhatsApp app", SIGNS);
   const { code, address, word: given } = await pair("WhatsApp", "WhatsApp bot", "WhatsApp app");
   Object.assign(word, inventory({ "verify token": given }));
   assert.match(address, /^https:\/\/home\.test\/chat\/whatsapp\/std_[0-9a-f-]{36}$/);

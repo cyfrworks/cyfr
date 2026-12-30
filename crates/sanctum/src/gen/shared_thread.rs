@@ -65,6 +65,10 @@ pub mod shared_thread {
         };
         type Args = SharedThreadAddArgs;
         type Answer = SharedThreadAddAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -125,6 +129,10 @@ pub mod shared_thread {
         };
         type Args = SharedThreadCreateArgs;
         type Answer = SharedThreadCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -256,6 +264,10 @@ pub mod shared_thread {
         };
         type Args = SharedThreadPairArgs;
         type Answer = SharedThreadPairAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -400,6 +412,10 @@ pub mod shared_thread {
         };
         type Args = SharedThreadRemoveArgs;
         type Answer = SharedThreadRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -489,6 +505,10 @@ pub mod shared_thread {
         };
         type Args = SharedThreadUpdateArgs;
         type Answer = SharedThreadUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
@@ -562,7 +582,7 @@ pub mod shared_thread {
                 ::prima::op::check_text("title", value, 1, 120)?;
             }
             if let Some(value) = &self.with {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("with", value)?;
             }
             Ok(())
         }

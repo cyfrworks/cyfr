@@ -132,6 +132,10 @@ pub mod system {
         };
         type Args = SystemBroadenArgs;
         type Answer = SystemBroadenAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -256,6 +260,10 @@ pub mod system {
         };
         type Args = SystemForgetArgs;
         type Answer = SystemForgetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -316,6 +324,10 @@ pub mod system {
         };
         type Args = SystemReenableArgs;
         type Answer = SystemReenableAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -397,6 +409,10 @@ pub mod system {
         };
         type Args = SystemSettleArgs;
         type Answer = SystemSettleAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -664,9 +680,14 @@ pub mod system {
                 )?;
             }
             ::prima::op::check_len("facts", self.facts.len(), 0, 32)?;
-            for item in &self.facts {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "facts",
+                &self.facts,
+                |item| {
+                    ::prima::op::check_within("facts", item)?;
+                    Ok(())
+                },
+            )?;
             if let Some(value) = &self.link {
                 ::prima::op::check_text("link", value, 1, 512)?;
             }

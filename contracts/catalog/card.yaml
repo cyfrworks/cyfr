@@ -52,6 +52,7 @@ operations:
           reason: { type: string, enum: [stale] }
           at: { type: integer, minimum: 0, maximum: 249 }
           revision: { $ref: "#/$defs/Revision" }
+    comes_to: { acted: done, refused: nothing }
     words:
       title: Use these cards
       labels: { thread: Thread, acts: What to do }
