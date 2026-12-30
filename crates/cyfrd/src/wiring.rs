@@ -208,7 +208,9 @@ pub(crate) fn home(
         fences: Arc::new(OwnersFences),
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
-        definitions: Arc::new(DefinitionTable),
+        definitions: Arc::new(DefinitionTable {
+            egress: prepared.egress.clone(),
+        }),
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),
         freshness: prepared.freshness,

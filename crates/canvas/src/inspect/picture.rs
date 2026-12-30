@@ -16,6 +16,9 @@ pub(super) struct Picture {
     pub(super) edges: (u32, u32),
     /// What it takes once it is decoded.
     pub(super) bytes: u64,
+    /// Whether its colours are as sRGB has them, as all are but a texture's
+    /// that says otherwise.
+    pub(super) is_srgb: bool,
 }
 
 /// Reads the header `bytes` begin with, or answers none where they begin as
@@ -48,6 +51,7 @@ fn sized(media: Media, edges: Option<(u32, u32)>) -> Result<Picture, Refusal> {
         media,
         edges: (width, height),
         bytes: pixels.saturating_mul(16).div_ceil(3),
+        is_srgb: true,
     })
 }
 

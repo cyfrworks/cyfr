@@ -10,41 +10,78 @@ import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
-import { why } from "./thread.ts";
-import { type Choice, begun, sharedThreads, titled, told, untitled } from "../../shared/src/names.ts";
+import { isShared, why } from "./thread.ts";
+import { type Choice, apart, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
+/** The day it is, as the home counts them. */
+export const day = (): number => Math.floor(Date.now() / DAY_MS);
+/** The day of a thread that is one of a day: its home made it on that day, and its id says when. */
+export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DAY_MS);
+/** What the thread of a day is called, once that is over. */
+export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
-/** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
-export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number };
+/** How a thread stands, as its home last said. What was not said of it is left out. */
+export interface Stands {
+  /** One of the person's own, as the home lists it. */
+  listed?: Thread;
+  /** Of the one of a day: which day. */
+  day?: number;
+  /** What someone titled it, if anyone did. It is never what the other of a pair is called. */
+  title?: string;
+  /** Of a pair: who the other one is. */
+  with?: string;
+  kind?: "group" | "pair";
+  others?: string[];
+  seated?: number;
+  /** Whether the person put it away. */
+  archived?: boolean;
+  /** Of a shared one: whether what is said there reaches the person's Aqua. */
+  aqua_listens?: boolean;
+  /** A change of it is on its way, or it is read again after the home was out of reach: nothing is asked of it meanwhile. */
+  asks?: true;
+  /** Of today's, while there is none: whether that is because the person has said nothing here yet at all, or nothing today. */
+  empty?: "first" | "day";
+  /** Of the one that is open: whether it is known who answers there. */
+  answers?: Answers;
+}
+/** The list is read in two parts. */
+type Part = "own" | "shared";
+/** What a person changes of a thread. */
+export type Change = { title?: string; archived?: boolean; aqua_listens?: boolean };
+
 /** A title as a thread has it here, where anything of it can be seen. */
 const named = (title: string | undefined): { title?: string } => {
   const seen = titled(title);
   return seen === undefined ? {} : { title: seen };
 };
-/** One of the person's own, by its title as it is shown. */
-const shownAs = (thread: Thread): Thread => ({ ...thread, title: titled(thread.title) ?? "" });
+/** How one of the person's own stands, by its row. */
+const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...(listed.kind === "daily" && listed.day !== undefined && { day: listed.day }), ...named(listed.title) });
+/** Where in a UUIDv7 its version stands, which is 7 in each, and its variant, which is one of 8, 9, a and b. */
+const [VERSION, VARIANT] = [14, 19];
 /** The name right after `thread`'s, whether or not a thread has it: what was made before that begins with this one. */
 function after(thread: string): string {
   const digits = [...thread];
-  for (let at = digits.length - 1; at >= 0 && digits[at] !== "_"; at--) {
-    if (digits[at] === "-") continue;
-    const next = parseInt(digits[at] as string, 16) + 1;
-    digits[at] = (next % 16).toString(16);
-    if (next < 16) break;
+  const uuid = thread.indexOf("_") + 1;
+  for (let at = digits.length - 1; at >= uuid; at--) {
+    if (digits[at] === "-" || at === uuid + VERSION) continue;
+    const [first, many] = at === uuid + VARIANT ? [8, 4] : [0, 16];
+    const next = parseInt(digits[at] as string, 16) - first + 1;
+    digits[at] = (first + (next % many)).toString(16);
+    if (next < many) break;
   }
   return digits.join("");
 }
 
-/** Every shared thread the person sits in, as the home has it: those put away, those that are not, or all where neither is said. The list of them and whoever chooses among them read this. */
-async function shared({ kernel }: Ground, archived?: boolean): Promise<Map<string, Shared>> {
-  const sits = new Map<string, Shared>();
+/** Every shared thread the person sits in, as the home has it, those they put away among them. The list of them and whoever chooses among them read this. */
+async function shared({ kernel }: Ground): Promise<Map<string, Stands>> {
+  const sits = new Map<string, Stands>();
   for (let after: string | undefined, more = true; more; ) {
     const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
-    for (const { thread, title, others, seated, ...how } of page.threads) {
-      const other = how.kind === "pair" ? others[0] : undefined;
-      if (archived === undefined || how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...named(title), ...(other !== undefined && { with: other }) });
+    for (const { thread, kind, title, others, seated, archived, aqua_listens } of page.threads) {
+      const other = kind === "pair" ? others[0] : undefined;
+      sits.set(thread, { kind, others, seated, archived, aqua_listens, ...named(title), ...(other !== undefined && { with: other }) });
     }
     after = page.threads.at(-1)?.thread;
     more = page.more && after !== undefined;
@@ -82,8 +119,8 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
 }
 
 /** The shared threads to choose among, and those put away too where `all` are wanted, by what each is called as that is asked. */
-export async function sharedChoices(ground: Ground, all = false): Promise<() => Choice[]> {
-  const threads = [...(await shared(ground, all ? undefined : false))].map(([thread, sits]) => ({ thread, ...sits }));
+export async function sharedChoices(ground: Ground, all = false): Promise<() => readonly Choice[]> {
+  const threads = [...(await shared(ground))].filter(([, { archived }]) => all || !archived).map(([thread, sits]) => ({ thread, ...sits }));
   return () => sharedThreads(threads, (person) => ground.people.name(person));
 }
 
@@ -92,49 +129,82 @@ export class Threads {
   readonly #ground: Ground;
   /** Told that today's thread is known, or that the list is another. */
   readonly #changed: () => void;
-  #own: Thread[] = [];
-  /** The one that is open, as it was read by itself: it need not be among those that are listed. */
-  #opened: Thread | undefined;
-  /** The last reading of the list that had begun when `#opened` was asked for: what that one says of it is older. */
-  #openedAt = 0;
+  /** What the home said last of each thread, whichever reading or change it was said to: the list and the thread that is open read it here, and keep nothing of it. */
+  readonly #said = new Map<string, Stands>();
+  /** Those with a change on its way. */
+  readonly #asks = new Set<string>();
+  /** Those of which the home said nothing since it was out of reach. Somebody may have changed them meanwhile, here or elsewhere. */
+  #old = new Set<string>();
+  /** The person's own that are listed, and the shared ones they sit in. */
+  #own: string[] = [];
+  /** None before the home said which. */
+  #sits: string[] | undefined;
+  /** The one that was read by itself last, and the last reading of the list that had begun by then: what that one says of it is older. */
+  #found: { thread: string; at: number } | undefined;
   #answers: Answers = "known";
   #looking = 0;
+  /** The open one that is being read by itself, because the list that is shown has it not. */
+  #finding: string | undefined;
   #next: string | undefined;
+  /** All of the person's own that are in use were listed. */
+  #isWhole = false;
+  /** There were none. */
+  #isNew = false;
+  /** Whether those that were put away are listed, in place of those that are not. */
   #archived = false;
-  /** The shared threads the person sits in, by what each is called here, and one that is open from an address. */
-  #shared = new Map<string, Shared>();
+  readonly #put = button("Show those put away", () => {
+    this.#turn(!this.#archived);
+    void this.read();
+  }, { class: "thread-history" });
   #here: string | undefined;
   #focused: HTMLButtonElement | undefined;
-  #reading = 0;
+  /** The last reading of each part of the list. */
+  readonly #readings = { own: 0, shared: 0 };
+  /** The parts that could not be read. */
+  readonly #missing = new Map<Part, { says: string; again: () => unknown }>();
   readonly #groups = el("div", { class: "thread-groups" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
+  readonly #again = el("div", { class: "acts" });
 
   constructor(ground: Ground, changed: () => void) {
     this.#ground = ground;
     this.#changed = changed;
-    const put = button("Show those put away", () => {
-      this.#archived = !this.#archived;
-      put.textContent = this.#archived ? "Show those in use" : "Show those put away";
-      void this.read();
-    }, { class: "thread-history" });
     this.element.append(
-      this.#groups, this.#trouble, this.#begin(), put,
+      this.#groups, this.#trouble, this.#again, this.#begin(), this.#put,
     );
     ground.people.says(this.element, () => this.#draw());
   }
 
+  /** Lists those that were put away, or those that are in use. */
+  #turn(archived: boolean): void {
+    this.#archived = archived;
+    this.#put.textContent = archived ? "Show those in use" : "Show those put away";
+  }
+
   /** Today's thread, once something was said in it. */
   get today(): string | undefined {
-    const day = Math.floor(Date.now() / DAY_MS);
-    return this.#own.find((thread) => thread.kind === "daily" && thread.day === day)?.id;
+    return this.daily(day()) ?? undefined;
   }
 
-  listed(thread: string | undefined): Thread | undefined {
-    return this.#own.find(({ id }) => id === thread) ?? (this.#opened?.id === thread ? this.#opened : undefined);
+  /** The thread of the day `of`: null where there is none, and nothing where that is not known. */
+  daily(of: number): string | null | undefined {
+    for (const [id, is] of this.#said) if (is.day === of) return id;
+    return this.#isWhole ? null : undefined;
   }
 
-  get answers(): Answers {
-    return this.#answers;
+  /** Whether the person may still say something in `thread`, for all that is known. */
+  sits(thread: string): boolean {
+    return !isShared(thread) || !this.#sits || this.#sits.includes(thread);
+  }
+
+  #listed(): Thread[] {
+    return this.#own.flatMap((id) => this.#said.get(id)?.listed ?? []);
+  }
+
+  /** How `thread` stands. */
+  stands(thread: string | undefined): Stands {
+    if (thread === undefined) return this.daily(day()) === null ? { empty: this.#isNew ? "first" : "day" } : {};
+    return { ...this.#said.get(thread), ...((this.#asks.has(thread) || this.#old.has(thread)) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
   }
 
   /**
@@ -145,25 +215,47 @@ export class Threads {
   async look(): Promise<void> {
     const looking = ++this.#looking;
     const thread = this.#here;
-    const before = this.listed(thread);
-    const reading = this.#reading;
-    const isKnown = thread === undefined || !thread.startsWith("thr_") || (before !== undefined && before.member === undefined);
+    const { listed: before, day: of } = (thread !== undefined && this.#said.get(thread)) || {};
+    const reading = this.#readings.own;
+    const isKnown = thread === undefined || !thread.startsWith("thr_") || of !== undefined || (before !== undefined && before.member === undefined);
     this.#answers = isKnown ? "known" : "asked";
     this.#changed();
-    if (isKnown) return;
+    // One that is not listed just now is read by itself all the same where what is known of it is old.
+    if (thread === undefined || (isKnown && !(before && this.#old.has(thread)))) return;
     try {
       const now = await this.#row(thread, before?.archived);
       if (looking !== this.#looking) return;
-      this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
+      if (!isKnown) this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
       if (now) {
-        [this.#opened, this.#openedAt] = [now, reading];
-        this.#keepOpened();
+        this.#says(thread, own(now));
+        this.#found = { thread, at: reading };
       }
     } catch (error) {
-      if (looking !== this.#looking) return;
+      if (looking !== this.#looking || isKnown) return;
       this.#answers = { unknown: why(error, "Your threads could not be read.") };
     }
     this.#changed();
+  }
+
+  /** The home is out of reach: what it said is of before. */
+  lost(): void {
+    // Whatever was still being read is of before too.
+    this.#readings.own++;
+    this.#readings.shared++;
+    this.#old = new Set(this.#said.keys());
+    this.#changed();
+  }
+
+  /** It is back: how the threads stand is read again, and who answers in the one that is open. */
+  back(): void {
+    void this.read();
+    void this.look();
+  }
+
+  /** The home said how `thread` stands. */
+  #says(thread: string, is: Stands): void {
+    this.#said.set(thread, is);
+    this.#old.delete(thread);
   }
 
   /** The row of `thread` as it is now, wherever in the list it is. */
@@ -171,71 +263,126 @@ export class Threads {
     for (const away of [archived, !archived]) {
       const { threads } = await this.#ground.kernel.call("thread.list", { ...(away ? { archived: true } : {}), before: after(thread) });
       const now = threads.threads.find(({ id }) => id === thread);
-      if (now) return shownAs(now);
+      if (now) return now;
     }
   }
 
-  /** What was read of the open one by itself stands in the list too. */
-  #keepOpened(): void {
-    const opened = this.#opened;
-    if (opened) this.#own = this.#own.map((one) => (one.id === opened.id ? opened : one));
+  /** Reads the list from its start: the person's own, and those they share. */
+  async read(): Promise<void> {
+    await Promise.all([this.#readOwn(), this.#readShared()]);
   }
 
-  shared(thread: string | undefined): Shared | undefined {
-    return thread === undefined ? undefined : this.#shared.get(thread);
-  }
-
-  /** Reads the list from its start, or `on` from where it ended. */
-  async read(on = false): Promise<void> {
-    const reading = ++this.#reading;
-    this.#trouble.textContent = "";
-    try {
-      const own = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
-      // A person's own are shown whatever became of the rest.
-      const kept = (error: unknown) => {
-        if (reading === this.#reading) this.#trouble.textContent = why(error, "The threads you share could not be read.");
-        return this.#shared;
-      };
-      const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : shared(this.#ground, this.#archived).catch(kept)]);
-      if (reading !== this.#reading) return;
-      this.#shared = sits;
-      this.#names();
-      const read = threads.threads.map(shownAs);
-      this.#own = on ? [...this.#own, ...read] : read;
+  /** Reads the person's own, from the newest, or `on` from where the list ended. */
+  #readOwn(on = false): Promise<void> {
+    const asked = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
+    return this.#part("own", asked, ({ threads }, reading) => {
+      for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#says(listed.id, own(listed));
+      this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
       this.#next = threads.next;
-      if (reading <= this.#openedAt) this.#keepOpened();
+      if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
+    }, "Your own threads could not be read.", () => this.#readOwn(on));
+  }
+
+  #readShared(): Promise<void> {
+    return this.#part("shared", shared(this.#ground), (sits) => {
+      for (const [id, is] of sits) this.#says(id, is);
+      this.#sits = [...sits.keys()];
+    }, "The threads you share could not be read.", () => this.#readShared());
+  }
+
+  /**
+   * One part of the list that was asked for. What it says counts whatever
+   * becomes of the other, and only a later reading of the same part takes its
+   * place. Where it failed that is said, and it can be asked for `again`.
+   */
+  async #part<Read>(part: Part, asked: Promise<Read>, takes: (read: Read, reading: number) => void, otherwise: string, again: () => unknown): Promise<void> {
+    const reading = ++this.#readings[part];
+    this.#lacks(part);
+    try {
+      const read = await asked;
+      if (reading !== this.#readings[part]) return;
+      takes(read, reading);
     } catch (error) {
-      if (reading !== this.#reading) return;
-      this.#trouble.textContent = why(error, "Your threads could not be read.");
+      if (reading !== this.#readings[part]) return;
+      this.#lacks(part, { says: [otherwise, why(error, "")].filter(Boolean).join(" "), again });
     }
     this.#draw();
     this.#changed();
   }
 
+  /** Says what is missing of the list, with the way to read just that again. */
+  #lacks(part: Part, missing?: { says: string; again: () => unknown }): void {
+    if (missing) this.#missing.set(part, missing);
+    else this.#missing.delete(part);
+    const all = [...this.#missing.values()];
+    this.#trouble.textContent = all.map(({ says }) => says).join(" ");
+    this.#again.replaceChildren(...(all.length > 0 ? [button("Try again", () => Promise.all(all.map(({ again }) => again())))] : []));
+  }
+
   /** Shows which thread is open. */
   show(place: Place): void {
     this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
-    this.#opened = this.listed(this.#here);
     void this.look();
-    this.#names();
     this.#draw();
   }
 
-  /** The thread that is open is in the list, though it was put away or is not read yet. */
-  #names(): void {
-    if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, {});
+  /** `thread` is one of a day, whatever can be read of it by now. The word of it may come on the next day. */
+  begun(thread: string): void {
+    if (!this.#said.has(thread)) this.#said.set(thread, { day: dayIn(thread) });
   }
 
-  /** A thread was renamed, put away or left. */
-  change(thread: string, { title, gone }: { title?: string; gone?: true }): void {
-    if (gone) this.#shared.delete(thread);
-    const shared = this.#shared.get(thread);
-    if (shared && title !== undefined) {
-      const { title: _, ...sits } = shared;
-      this.#shared.set(thread, { ...sits, ...named(title) });
+  /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
+  opens(thread: string): void {
+    if (isShared(thread)) return;
+    const is = this.#said.get(thread);
+    if (!is?.listed) void this.#finds(thread);
+    if (this.#here === thread || (!is?.listed && is?.day === undefined)) return;
+    this.#here = thread;
+    void this.look();
+    this.#draw();
+  }
+
+  async #finds(thread: string): Promise<void> {
+    if (this.#finding === thread) return;
+    this.#finding = thread;
+    const now = await this.#row(thread).catch(() => undefined);
+    // One that could not be read is looked for again with the next reading of the list.
+    if (this.#finding === thread) this.#finding = undefined;
+    if (!now) return;
+    this.#says(thread, own(now));
+    this.#changed();
+  }
+
+  /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */
+  async change(thread: string, change: Change): Promise<void> {
+    if (this.#asks.has(thread)) return;
+    this.#asks.add(thread);
+    this.#changed();
+    const { kernel } = this.#ground;
+    try {
+      if (isShared(thread)) await kernel.call("shared_thread.update", { thread, ...change });
+      else await kernel.call("thread.update", { thread, ...change });
+      const { listed, title, ...is } = this.#said.get(thread) ?? {};
+      const { title: called = title, ...how } = change;
+      this.#said.set(thread, { ...is, ...how, ...named(called), ...(listed && { listed: { ...listed, ...change } }) });
+      // One that is brought back is seen among those in use.
+      if (change.archived === false) this.#turn(false);
+      // What was being read is of before.
+      void this.read();
+    } finally {
+      this.#asks.delete(thread);
+      this.#draw();
+      this.#changed();
     }
+  }
+
+  /** The person sits in `thread` no more. */
+  left(thread: string): void {
+    this.#said.delete(thread);
+    this.#sits = this.#sits?.filter((id) => id !== thread);
+    this.#changed();
     void this.read();
   }
 
@@ -246,39 +393,51 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     this.#focused = undefined;
-    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
-      const current = (place.thread ?? "today") === this.#here;
-      const made = button(label, () => go(place), {
-        class: pair ? "thread-link pair" : "thread-link",
-        title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
-        "aria-description": seat ? (pair ? `With ${seat} alone` : `With ${seat}`) : undefined,
-        "aria-current": current ? "page" : undefined,
-      });
+    const today = this.today;
+    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false, since = "") => {
       // Of what it says, the title alone is cut short: whom a pair is with always stands.
       // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
-      const beside = seat !== undefined && (!pair || seat !== label);
-      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, `With ${seat}`)));
+      const beside = seat !== undefined && (!pair || seat !== label) && `With ${seat}`;
+      const current = (place.thread ?? "today") === this.#here || (place.thread === undefined && today !== undefined && today === this.#here);
+      const made = button(label, () => go(place), {
+        class: pair ? "thread-link pair" : "thread-link",
+        title: [label, beside, since].filter(Boolean).join(" · "),
+        "aria-description": [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined,
+        "aria-current": current ? "page" : undefined,
+      });
+      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
       if (current || this.#focused === undefined) this.#focused = made;
       return made;
     };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
-    // A group says who else sits there, so that two of one title are told apart.
-    const shared = (id: string, { title, with: other, others = [], seated = 1 }: Shared) => {
-      const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
-      return open(title ?? seat ?? untitled(id), { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
+    // A group says who else sits there, so that two of one title are told apart, and when it was begun where another reads the same.
+    const shared = (ids: string[]) => {
+      const rows = ids.map((id) => {
+        const { title, with: other, others = [], seated = 1 } = this.stands(id);
+        const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
+        return { id, label: title ?? seat ?? "Shared thread", seat, isPair: other !== undefined };
+      });
+      return rows.map(({ id, label, seat, isPair }) => {
+        const alike = isPair ? [] : rows.filter((other) => !other.isPair && other.label === label && other.seat === seat);
+        // Those that were begun in one moment are numbered.
+        const since = alike.length > 1 ? apart(alike.map(({ id }) => [id, `Begun ${begun(id)}`]), []).find(([of]) => of === id)?.[1] : "";
+        return open(label, { page: "thread", thread: id }, isPair ? "person" : "shared", seat, isPair, since);
+      });
     };
     const daily = open("Today", { page: "thread" }, "today");
-    const today = this.today;
-    const days = (thread: Thread) => (thread.day === undefined ? thread.title : new Date(thread.day * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" }));
-    const own = this.#own.filter(({ id }) => id !== today);
+    const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
+    // The one that is open is listed though it is not among those that are, or not read yet.
+    const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
+    if (isShared(this.#here) && !sits.includes(this.#here as string)) sits.push(this.#here as string);
     const group = (title: string, buttons: HTMLElement[]) => buttons.length > 0 && el("section", { class: "thread-group" }, el("h2", {}, title), ...buttons);
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
-    const more = this.#next !== undefined && button("Older", () => this.read(true), { class: "thread-history" });
+    const more = this.#next !== undefined && button("Older", () => this.#readOwn(true), { class: "thread-history" });
+    const called = (id: string) => this.#said.get(id)?.title ?? "No title";
     const groups = [
-      group("Your threads", of("workspace").map(({ id, title }) => open(title || "No title", { page: "thread", thread: id }, "threads"))),
-      group("With your crew", of("crew").map(({ id, title, member }) => open(member ? `${title || "No title"} (${member})` : title || "No title", { page: "thread", thread: id }, "threads"))),
-      group("Shared threads", [...this.#shared].map(([id, sits]) => shared(id, sits))),
-      group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
+      group("Your threads", of("workspace").map(({ id }) => open(called(id), { page: "thread", thread: id }, "threads"))),
+      group("With your crew", of("crew").map(({ id, member }) => open(member ? `${called(id)} (${member})` : called(id), { page: "thread", thread: id }, "threads"))),
+      group("Shared threads", shared(sits)),
+      group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];
     this.#groups.replaceChildren(
       daily,
@@ -319,14 +478,19 @@ export class Threads {
         if (kind.value === "shared") {
           const people = several.read();
           const { created } = await kernel.call("shared_thread.create", { title: called, ...(people.length > 0 && { people }) });
-          this.#shared.set(created.thread, { kind: "group", ...named(called), others: people, seated: 1 + people.length });
-          return open(created.thread, true);
+          this.#said.set(created.thread, { kind: "group", ...named(called), others: people, seated: 1 + people.length, archived: false, aqua_listens: false });
+          this.#sits?.push(created.thread);
+          open(created.thread, true);
+          // What was being read is of before there was this one.
+          return void this.read();
         }
         if (whom !== undefined && kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          // One the two have already keeps what they titled it.
-          this.#shared.set(paired.thread, { ...this.#shared.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
-          return open(paired.thread);
+          // One the two have already keeps what they titled it, and whether it is put away: the list says that.
+          this.#said.set(paired.thread, { ...this.#said.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+          if (!this.#sits?.includes(paired.thread)) this.#sits?.push(paired.thread);
+          open(paired.thread);
+          return void this.read();
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: crew.value.trim() } : {}) });
         await this.read();

@@ -14,7 +14,7 @@ use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerR
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
 use serde::de::DeserializeOwned;
 
-use crate::called;
+use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
 use crate::custody::refusal;
 use crate::deck::{Stands, gives_instead, is_read, is_sent};
@@ -383,7 +383,7 @@ pub(crate) fn called(
                 held.map(|row| row.name)
             }
         };
-        called.extend(name.map(|name| (arg, Says::NameAndId(called::name(&name)))));
+        called.extend(name.map(|name| (arg, Says::NameAndId(quoted(&name)))));
     }
     Ok(called)
 }

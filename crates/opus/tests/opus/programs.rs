@@ -307,7 +307,9 @@ impl Home {
             custody,
             fences: Arc::new(Open(turns.clone())),
             tools: Arc::new(opus::ports::ToolTable),
-            definitions: Arc::new(opus::ports::DefinitionTable),
+            definitions: Arc::new(opus::ports::DefinitionTable {
+                egress: opus::EgressPolicy::default(),
+            }),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };

@@ -39,7 +39,7 @@ export class Bar {
     };
     this.#guard.arm();
     this.#guard.on(act, () => end(true));
-    this.element.replaceChildren(el("p", {}, ...question), this.#guard.button("Cancel", () => end(false), {}, true), act);
+    this.element.replaceChildren(el("p", {}, ...question), this.#guard.button("Cancel", () => end(false), {}, "nothing"), act);
     this.element.hidden = false;
     return () => end(false);
   }

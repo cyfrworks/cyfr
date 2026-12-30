@@ -53,8 +53,8 @@ const (
 	HeaderSize = 5
 	// MaxPayload bounds one frame's payload; writers split larger data.
 	MaxPayload = 64 << 10
-	// OwnPayload is the most the relay sends of a spawn's control and relay streams in one
-	// frame: what a role holds of each of its runners, twice.
+	// OwnPayload is the most the relay sends in one frame of a spawn that has a control
+	// stream, whichever of its streams it is of: what a role holds of each of its runners, twice.
 	OwnPayload = 16 << 10
 )
 

@@ -10,14 +10,16 @@
 // `account`), signs in; signs in the same tab for a change they ask for, and has
 // it done once; asks for one whose passkey is refused, and nothing is done;
 // is not let in while the account service answers nobody, and is after; and is
-// let in no more once their account is closed for good.
+// let in no more once their account is closed for good. Somebody else, who has
+// no account, makes one, and a second recovery code for it, and is told to wait
+// at each.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { Home } from "../lib/home.mjs";
-import { closeAccount, confirmHere, passkeys, readLog, refusedPasskey, sessionCookie, signIn, whileUnreachable } from "./account.mjs";
-import { ask as asks, homeOf, launchBrowser, readHomes, redact, routedNamed, startProxy } from "./lib.mjs";
+import { beginAccount, closeAccount, confirmHere, finishAccount, passkeys, readLog, readShownCode, refusedPasskey, sessionCookie, signIn, whileUnreachable } from "./account.mjs";
+import { ask as asks, askHome, homeOf, launchBrowser, readHomes, redact, routedNamed, startProxy } from "./lib.mjs";
 
 const [host, file, outDir] = process.argv.slice(2);
 const { credential } = JSON.parse(readFileSync(file, "utf8"));
@@ -71,6 +73,67 @@ try {
   assert.equal(down.landed, false);
   assert.equal((await fresh()).landed, true);
   step("nobody signs in while the account service answers nobody, and they do once it does");
+
+  const newcomer = await browser.newContext();
+  const [desk, theirs] = [await newcomer.newPage(), passkeys()];
+  // The stand-in limits nobody, so the first request at each of these is refused
+  // here as cyfr.run refuses one too many, with the wait, and the rest go on.
+  const WAIT_S = 8;
+  const limited = async (path, body) => {
+    const asked = [];
+    await desk.route(path, (route) => {
+      asked.push(Date.now());
+      if (asked.length > 1) return route.continue();
+      return route.fulfill({ status: 429, contentType: "application/json", headers: { "Retry-After": String(WAIT_S) }, body: JSON.stringify(body) });
+    });
+    return asked;
+  };
+  const again = desk.locator("#retry");
+  const over = async (error) => {
+    await desk.locator(error, { hasText: "You can try again now." }).waitFor({ timeout: 15_000 });
+    await again.click();
+  };
+  // The service's own name for itself has the port the homes read it at.
+  const { directory: serves } = JSON.parse((await askHome(directory, "/account/config.json")).body);
+  const accepts = await limited("**/v1/legal/accept", { errors: [{ code: "RATE_LIMITED", message: "rate limit exceeded" }] });
+  const begun = await beginAccount(desk, theirs, { directory: { origin: serves }, name: "newcomer", secrets });
+  assert.equal(begun.section, "show-code", begun.error);
+  const told = await finishAccount(desk, theirs, begun);
+  assert.deepEqual([told.section, told.error], ["working", `Too many tries. Try again in ${WAIT_S} seconds.`]);
+  assert.equal(await again.getAttribute("aria-disabled"), "true");
+  await desk.reload();
+  await desk.locator("#resume-code").fill(begun.code.code);
+  await desk.locator("#resume-continue").click();
+  await desk.locator("#working-error", { hasText: /^Too many tries\. Try again in [1-8] seconds?\.$/ }).waitFor({ timeout: 15_000 });
+  await again.click({ force: true });
+  assert.equal(accepts.length, 1, "nothing is asked before the time is over");
+  await over("#working-error");
+  await desk.locator("#done:not([hidden])").waitFor({ timeout: 15_000 });
+  assert.deepEqual([accepts.length, accepts[1] - accepts[0] >= WAIT_S * 1_000], [2, true], `asked again after ${accepts[1] - accepts[0]} ms`);
+  step("somebody told to wait at a sign-up reads for how long, in the page loaded again too, and goes on once it is over");
+
+  const recovers = async (code) => {
+    await desk.goto("about:blank");
+    await desk.goto(`${serves}/account/recover`);
+    await desk.locator("#code-input").fill(code);
+    await desk.locator("#enter-code").click();
+    await desk.locator("#account:not([hidden])").waitFor({ timeout: 15_000 });
+  };
+  await recovers(begun.code.code);
+  const appends = await limited("**/append", { error: "rate_limited", retry_after: WAIT_S });
+  await desk.locator("#add-code").click();
+  const second = await readShownCode(desk, secrets);
+  await desk.locator("#saved").click();
+  await desk.locator("#code-note", { hasText: "Your new recovery code may not work until this is done." }).waitFor({ timeout: 15_000 });
+  await desk.locator("#replace").click();
+  await desk.locator("#account-error", { hasText: "Try again in" }).waitFor({ timeout: 15_000 });
+  assert.equal(await desk.locator("#show-code").isVisible(), false, "no other code is given meanwhile");
+  await over("#account-error");
+  await desk.locator("#code-note").waitFor({ state: "hidden", timeout: 15_000 });
+  assert.equal(appends.length, 2);
+  await recovers(second.code);
+  await newcomer.close();
+  step("a recovery code saved while the account service says to wait opens the account once its change is made");
 
   await closeAccount(ask, identifier);
   assert.equal((await readLog(directory, identifier)).status, 410);

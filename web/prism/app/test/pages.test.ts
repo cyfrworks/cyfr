@@ -14,12 +14,13 @@ import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
+import { Drafts } from "../src/drafts.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import { Choices, type Ground, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
-import { plain } from "../src/programs.ts";
+import { ASKS, plain } from "../src/programs.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
@@ -27,10 +28,13 @@ import { BUILT_NOTHING } from "../src/reasons.ts";
 import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
-import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
+import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, page, settle } from "./page.ts";
+import { Page, happens, page, settle } from "./page.ts";
+
+/** What a thread's page asks of the list above it, where nothing is asked. */
+const update = async () => {};
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -93,15 +97,43 @@ function chooses(made: Page, legend: string, which: "all" | "only" | "", names: 
   }
 }
 
-/** Fills in the rows of the field `legend`, each by the names of its parts, in the place of those that are there. */
-function rowsOf(made: Page, legend: string, adds: string, filled: Record<string, string>[]): void {
+/** The part `label` of a row, which is one a person can see. */
+function partIn(row: Page, label: string): Page {
+  const part = row.tagged("input", "select", "textarea").find((one) => one.getAttribute("aria-label") === label);
+  assert.ok(part, label);
+  for (let one: Page | undefined = part; one && one !== row; one = one.parentElement) assert.equal(one.hidden, false, `${label} is not on the screen`);
+  return part;
+}
+const offeredIn = (row: Page, label: string) => partIn(row, label).tagged("option").map(({ textContent }) => textContent);
+/** Says one part of a row: of a few, by what one of them reads. */
+async function says(row: Page, label: string, value: string): Promise<void> {
+  const part = partIn(row, label);
+  const option = part.tagged("option").find(({ textContent }) => textContent === value);
+  if (part.tagName === "select") assert.ok(option, `${value} in ${label}: ${offeredIn(row, label).join(" | ")}`);
+  part.value = option?.getAttribute("value") ?? value;
+  part.dispatch("change");
+  await settle();
+}
+/** Fills in one field of a form, as its person does before the next. */
+async function sets(made: Page, label: string, value: string): Promise<void> {
+  const field = made.tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("input", "select", "textarea")[0];
+  assert.ok(field, label);
+  field.value = value;
+  field.dispatch("change");
+  await settle();
+}
+/** What is said under a row, or beside a field, as it stands. */
+const wrongIn = (made: Page) => made.classed("row-trouble").map(({ textContent }) => textContent).join("");
+/** Fills in the rows of the field `legend`, each by the names of its parts and in their order, in the place of those that are there. */
+async function rowsOf(made: Page, legend: string, adds: string, filled: Record<string, string>[]): Promise<Page[]> {
   const field = made.tagged("fieldset").find((held) => held.tagged("legend")[0]?.textContent === legend) as Page;
   for (const remove of field.tagged("button").filter(({ textContent }) => textContent === "Remove")) remove.click();
   for (const values of filled) {
     field.button(adds).click();
-    const row = field.classed("filled-row").at(-1) as Page;
-    for (const [label, value] of Object.entries(values)) (row.tagged("input", "select", "textarea").find((part) => part.getAttribute("aria-label") === label) as Page).value = value;
+    await settle();
+    for (const [label, value] of Object.entries(values)) await says(field.classed("filled-row").at(-1) as Page, label, value);
   }
+  return field.classed("filled-row");
 }
 /** Presses a button that asks to be pressed again. */
 async function twice(on: Page, label: string): Promise<void> {
@@ -129,6 +161,59 @@ test("every page shows what the home holds, and none of what an outsider wrote i
     assert.deepEqual(troubles, [], name);
     assert.deepEqual(made.tagged("img", "script", "iframe", "svg", "a", "form"), [], name);
     for (const part of made.all) for (const [attribute] of part.attributes) assert.equal(/^on|^href|^src|^style/.test(attribute), false, `${attribute} on ${name}`);
+    view.end?.();
+  }
+});
+
+test("each page says behind the mark at its title what to do there first, by names that stand on it, and one that says it by itself has no mark", async () => {
+  const scroll = { ...reads("entry.inspect", { entry: "s:local.cyfr" })?.entry, entry: "s:local.cyfr" };
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry: named }: Json) => ({ entry: { ...scroll, entry: named, ...(named.endsWith(".idle") ? { active: undefined } : named.endsWith(".unbuilt") ? { active: undefined, versions: [], origin: undefined, described: undefined, follows: undefined, offered: undefined } : {}) } }),
+  });
+  const views: [string, () => View, names: string[] | undefined, says?: string][] = [
+    ["entries", () => entries(on), ["Details"]],
+    ["a reagent", () => entry(on, "r:local.http"), ["Show its functions", "Run"]],
+    ["a reagent nothing uses", () => entry(on, "r:local.idle"), ["Versions"], "It runs once"],
+    ["a scroll", () => entry(on, "s:local.cyfr"), ["Its files"], "Press Its files to read a version. The one in use goes"],
+    ["a scroll nothing uses", () => entry(on, "s:local.idle"), ["Its files", "Use this version"], "Press Its files to read a version. None is in use"],
+    // One that is not built yet says itself what to do, and has no versions to choose among.
+    ["a scroll that is not built", () => entry(on, "s:local.unbuilt"), undefined],
+    ["a reagent that is not built", () => entry(on, "r:local.unbuilt"), undefined],
+    ["a tincture", () => entry(on, "t:local.weather-lookup"), undefined],
+    ["automation", () => automation(on), ["New schedule"]],
+    ["a run", () => run(on, RUN), undefined],
+    ["files", () => files(on), ["Offered files"]],
+    ["a file", () => files(on, "data/notes.md"), undefined],
+    ["appearance", () => settings(on, "appearance"), undefined],
+    ["credentials", () => settings(on, "credentials"), ["Add a credential"]],
+    ["shares", () => settings(on, "shares"), ["Share a credential"]],
+    ["chats", () => settings(on, "chats"), ["Pair a chat"]],
+    ["devices", () => settings(on, "devices"), []],
+    ["aqua", () => settings(on, "aqua"), ["Change", "Add one to your crew"]],
+    ["servers", () => settings(on, "servers"), ["Connect this server", "Its tools"]],
+    ["registries", () => settings(on, "registries"), []],
+    ["usage", () => settings(on, "usage"), []],
+    ["people", () => settings(on, "people"), ["Invitations"]],
+    ["home", () => settings(on, "home"), ["Decisions"]],
+  ];
+  assert.ok(SECTIONS.every((section) => views.some(([name]) => name === section)));
+  (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = "1.2.3-rc.4";
+  for (const [name, make, names, begins = ""] of views) {
+    const view = make();
+    const made = await shown(view);
+    const [mark] = made.classed("help");
+    assert.equal(mark !== undefined, names !== undefined, name);
+    if (mark && names) {
+      const says = mark.tagged("p")[0]?.textContent ?? "";
+      assert.ok(says.startsWith(begins) && says.split(". ").length <= 2, `${name}: ${says}`);
+      const labels = made.tagged("button", "summary", "h2").map(({ textContent }) => textContent);
+      for (const label of names) assert.ok(says.includes(label) && labels.includes(label), `${name}: ${label}`);
+      // One way out, to the guide of the release that runs.
+      assert.deepEqual(mark.tagged("button").map(({ textContent }) => textContent), ["The whole guide"]);
+      mark.button("The whole guide").click();
+      await settle();
+      assert.deepEqual(kernel.hosted.at(-1), ["open_link", "https://github.com/cyfrworks/cyfr/blob/1.2.3-rc.4/README.md"]);
+    }
     view.end?.();
   }
 });
@@ -313,33 +398,39 @@ test("what asks for a second press waits for it however long that takes, and no 
   page();
   let done = 0;
   const made = sure("Remove", () => void done++) as unknown as Page;
+  document.body.append(made as unknown as Node);
   made.click();
   t.mock.timers.tick(3_600_000);
-  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  assert.deepEqual([made.says, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
   made.click();
-  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+  assert.deepEqual([made.says, done], ["Remove", 1]);
 
   made.click();
   made.dispatch("blur");
-  assert.equal(made.textContent, "Remove");
+  assert.equal(made.says, "Remove");
+  // Where the page is another size the button may be elsewhere: it is asked anew.
   made.click();
-  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
+  happens("resize");
+  assert.equal(made.says, "Remove");
+  made.click();
+  assert.deepEqual([made.says, done], ["Remove: press again", 1]);
 });
 
 test("what a first press reads is there before the second is asked for, and one that was let go or pressed again meanwhile asks nothing", async () => {
   page();
   const done: string[] = [];
   const ready: ((found?: { label: string; seen: string }) => void)[] = [];
-  const made = sure<string>("Dismiss", (seen) => void done.push(seen), () => new Promise((resolve) => ready.push(resolve))) as unknown as Page;
+  const made = sure<string>("Dismiss", (seen) => void done.push(seen), { look: () => new Promise((resolve) => ready.push(resolve)) }) as unknown as Page;
+  document.body.append(made as unknown as Node);
   const finds = async (look: number, seen?: string) => {
     ready[look]?.(seen === undefined ? undefined : { label: `Dismiss ${seen}`, seen });
     await settle();
-    return made.textContent;
+    return made.says;
   };
   // Pressed again while it reads, it reads anew: what the older press finds asks nothing.
   made.click();
   made.click();
-  assert.deepEqual([made.textContent, ready.length, done], ["Dismiss", 2, []]);
+  assert.deepEqual([made.says, ready.length, done], ["Dismiss", 2, []]);
   assert.equal(await finds(0, "one"), "Dismiss");
   made.dispatch("blur");
   assert.equal(await finds(1, "two"), "Dismiss");
@@ -349,7 +440,7 @@ test("what a first press reads is there before the second is asked for, and one 
   made.click();
   assert.equal(await finds(3, "four"), "Dismiss four: press again");
   made.click();
-  assert.deepEqual([made.textContent, done], ["Dismiss", ["four"]]);
+  assert.deepEqual([made.says, done], ["Dismiss", ["four"]]);
 });
 
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
@@ -481,28 +572,52 @@ test("an entry says which of the changed defaults its version does not use", asy
 
 test("whoever is let in may be made an administrator or removed, whoever is not is let back in, and what they left is erased while it is there", async () => {
   // Whoever is let in again has nothing here until they sign in: what they had may be erased by then.
-  const known = [["live", true], ["archived", false], ["purging", false], ["erased", false], ["erased", true]] as const;
-  const people = known.map(([state, admitted], nth) => ({ account: `${state}-${admitted}`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: fixtureId("usr", nth), name: `${state}-${admitted}`, state }));
+  // From when on it can be erased is the home's to say: this one's time has come by the browser's clock, and by the home's it has not.
+  const later = Date.now() - 3 * 86_400_000;
+  const known = [["live", true], ["archived", false], ["archived", false, later], ["purging", false], ["erased", false], ["erased", true]] as const;
+  const people = known.map(([state, admitted, erasable_at], nth) => ({ account: `a${nth}`, administrator: false, admitted, bytes: state === "erased" ? 0 : 5, person: fixtureId("usr", nth), name: erasable_at === later ? "just-out" : `${state}-${admitted}`, state, erasable: state === "archived" && !erasable_at, ...(erasable_at ? { erasable_at } : {}) }));
   const { ground: on } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
   const made = await shown(settings(on, "people"));
   const offered = made.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("pill").map(({ textContent }) => textContent), row.tagged("button").map(({ textContent }) => textContent)]);
-  const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
+  const [deny = "", erase = "", promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [
     ["@live-true", [], [promote, deny]],
     ["@archived-false", ["Removed"], ["Let back in", erase]],
+    // What cannot be erased yet says from when it can be, and has no button that is refused.
+    ["@just-out", ["Removed"], ["Let back in"]],
     ["@purging-false", ["Removed", "Being erased"], []],
     ["@erased-false", ["Removed", "Erased"], ["Let back in"]],
     ["@erased-true", ["Not signed in yet"], [promote, deny]],
   ]);
+  assert.deepEqual(made.classed("row").map(({ textContent }) => textContent.includes("Can be erased from")), [false, false, true, false, false, false]);
+  assert.ok(made.classed("row")[2]?.textContent.includes(`Can be erased from ${when(later)}`));
   assert.equal(made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet")?.hidden, true);
+  // What would come of it is said as a first press asks, at that button alone, and is of that very person.
+  const says = () => made.classed("row").map((row) => row.classed("asks").map(({ textContent }) => textContent.replace(/^.*?: press again/, "")).join());
+  const presses = async (nth: number, label: string) => {
+    const pressed = (made.classed("row")[nth] as Page).button(label);
+    pressed.click();
+    await settle();
+    const said = says();
+    pressed.dispatch("blur");
+    return said;
+  };
+  const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
+  assert.ok(says().every((said) => said === ""));
+  only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
+  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused/, await presses(1, "Let back in"));
+  only(1, /deleted for good/, await presses(1, erase));
+  only(4, /^What they kept was erased/, await presses(4, "Let back in"));
+  // Of somebody who left nothing here, nothing is said to stay.
+  only(5, /^They cannot sign in any more\. Nothing of theirs is kept here\.$/, await presses(5, deny));
 });
 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
 async function withBob() {
   let isIn = true;
   const account = "bob";
-  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived" });
-  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, person: ME, name: "alice", state: "live" };
+  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived", erasable: false, ...(isIn ? {} : { erasable_at: Date.now() + 86_400_000 }) });
+  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "alice", state: "live" };
   const made = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
     "door.deny": () => ((isIn = false), { denied: { account, person: OTHER_PERSON } }),
@@ -521,26 +636,33 @@ test("whoever was removed is let back in where they stand, by the name they had,
   const { title: remove } = words("door.deny");
   const isIn = ["@bob", [], [words("door.promote").title, remove]];
   assert.deepEqual(stands(), isIn);
+  // Whoever would remove themselves is told of themselves.
+  const mine = made.classed("row")[0] as Page;
+  mine.button(remove).click();
+  assert.match(mine.classed("asks")[0]?.textContent ?? "", /: press againYou are signed out everywhere\..* until an administrator lets you back in\.$/);
   await twice(row(), remove);
   for (let turn = 0; turn < 5; turn++) await settle();
   // The page says how he stands by now, and nobody chooses him any more.
-  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in", words("athanor.erase").title]]);
+  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in"]]);
+  // It is said in his row, and not above the list: that would push somebody else's button under the pointer.
+  const came = () => (made.classed("feedback")[0]?.textContent ? "above the list" : row().classed("row-says")[0]?.textContent);
+  assert.equal(came(), "@bob was removed. What they kept stays sealed until you let them back in.");
   assert.deepEqual((await on.people.others())(), []);
   row().button("Let back in").click();
   await settle();
   assert.equal(asked("door.allow"), 0);
   row().button("Let back in: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  assert.deepEqual([asked("door.allow"), stands()], [1, isIn]);
+  assert.deepEqual([asked("door.allow"), stands(), came()], [1, isIn, "@bob was let back in. They find what they kept."]);
   assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
   // There is no other way in on the page than an invitation.
-  assert.equal(made.tagged("details").length, 0);
+  assert.equal(made.classed("body")[0]?.tagged("details").length, 0);
 });
 
 test("whoever a name is not enough for is told by the end of their account, as on the card, and an administrator's names stay on the page", async () => {
   const [gone, here, nameless] = [fixtureId("usr", 1), fixtureId("usr", 2), fixtureId("usr", 3)];
   // Their accounts end otherwise than their ids here: the card for a change to them says the account, and no id is on it.
-  const of = (person: string, end: string, name?: string) => ({ account: `per_${"0".repeat(60)}${end}`, administrator: person === ME, admitted: person !== gone, bytes: 1, person, ...(name ? { name } : {}), state: person === gone ? "archived" : "live" });
+  const of = (person: string, end: string, name?: string) => ({ account: `per_${"0".repeat(60)}${end}`, administrator: person === ME, admitted: person !== gone, bytes: 1, erasable: false, person, ...(name ? { name } : {}), state: person === gone ? "archived" : "live" });
   const pages = [[of(gone, "beef", "bob"), of(nameless, "8690")], [of(here, "cafe", "bob"), of(ME, "f00d", "alice")]];
   let isRead = false;
   const { ground: on } = await ground({
@@ -618,7 +740,7 @@ test("whoever takes their own administration away is shown how they stand, and n
 test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
   let says: "administers" | "stands" | "nothing" = "administers";
   const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
-  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
   const { ground: on, gone } = await ground({
     "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
@@ -652,6 +774,91 @@ test("a home that refuses the people, or does not say who asks, leaves nobody's 
   assert.deepEqual([names(made), troubles(made)], [["You", "@rook"], []]);
 });
 
+test("what came of it is said as the home says it, in a row of a later piece of the list too", async () => {
+  // Rook is on the second piece. What they kept is erased by another administrator as this one asks.
+  let state = "live";
+  let isIn = true;
+  const member = (nth: number) => ({ account: `per_${`${nth}`.padStart(4, "0")}`, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", nth), name: `p${nth}`, state: "live" });
+  const rook = () => ({ ...member(200), name: "rook", admitted: isIn, state });
+  const { ground: on, kernel } = await ground({
+    "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: after ? { more: false, people: [member(100), rook()] } : { more: true, people: [member(1), member(2)] } }),
+    "door.deny": () => (([isIn, state] = [false, "archived"]), { denied: { account: rook().account } }),
+    "door.allow": () => ((isIn = true), { allowed: { account: rook().account } }),
+  });
+  const made = await shown(settings(on, "people"));
+  made.button("More").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  const row = () => made.classed("row")[3] as Page;
+  const does = async (label: string) => {
+    await twice(row(), label);
+    for (let turn = 0; turn < 6; turn++) await settle();
+    return [made.classed("row").length, row().classed("row-says")[0]?.textContent, made.classed("feedback")[0]?.textContent];
+  };
+  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
+  row().button("Let back in").click();
+  assert.match(row().classed("asks")[0]?.textContent ?? "", /^Let back in: press againThey find what they kept/);
+  state = "erased";
+  row().button("Let back in: press again").click();
+  for (let turn = 0; turn < 6; turn++) await settle();
+  // What was promised is not so any more: nobody was let in by it, and they are asked anew.
+  assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false);
+  assert.equal(row().classed("row-says")[0]?.textContent, "They were not let in yet: what they kept was erased.");
+  assert.deepEqual(await does("Let back in"), [4, "@rook was let back in. What they kept was erased, and they begin anew.", ""]);
+  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
+  assert.ok(kernel.calls.filter(([op, { after }]) => op === "door.list" && after).length > 0);
+});
+
+test("a second press that changes nothing says so by how the home says they stand by then", async () => {
+  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const by: [string, Json[], string, string][] = [
+    ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They were let back in already. They find what they kept.", ""],
+    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They were let back in already. What they kept was erased, and they begin anew.", ""],
+    ["being erased", [{ ...rook, state: "purging" }], "They were not let in: what they kept is being erased. They can be once that is done.", ""],
+    ["on a piece of the list that is not read", [], "", "Nothing was changed. Look for @rook in the list again."],
+  ];
+  for (const [how, now, inRow, beneath] of by) {
+    let people: Json[] = [rook];
+    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
+    const made = await shown(settings(on, "people"));
+    made.button("Let back in").click();
+    people = now;
+    made.button("Let back in: press again").click();
+    for (let turn = 0; turn < 6; turn++) await settle();
+    const everyone = made.classed("part")[0] as Page;
+    assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
+    assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false, how);
+  }
+});
+
+test("what came of a change goes with the people it names", async () => {
+  // Whoever let Rook in is an administrator as that is done and as the page is read again, and is refused the people by then.
+  let isRefused = false;
+  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const { ground: on } = await ground({
+    "athanor.get": () => athanor(true),
+    "door.list": ({ show }: Json) => (isRefused ? refusal("not_found", "There is nothing here.", "not_found") : { [show]: { more: false, [show]: show === "people" ? [rook] : [] } }),
+    "door.allow": () => ((isRefused = true), { allowed: { account: rook.account } }),
+  });
+  const made = await shown(settings(on, "people"));
+  await twice(made.classed("row")[0] as Page, "Let back in");
+  for (let turn = 0; turn < 8; turn++) await settle();
+  assert.deepEqual([made.classed("row").length, made.textContent.includes("rook")], [0, false]);
+  made.button("Try again");
+});
+
+test("what came of a change is said under the list where the row it was done in is there no more", async () => {
+  let people: Json[] = [{ account: "per_0000beef", administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" }];
+  const { ground: on } = await ground({
+    "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }),
+    "door.deny": () => ((people = []), { denied: { account: "per_0000beef" } }),
+  });
+  const made = await shown(settings(on, "people"));
+  await twice(made.classed("row")[0] as Page, words("door.deny").title);
+  for (let turn = 0; turn < 6; turn++) await settle();
+  const everyone = made.classed("part")[0] as Page;
+  assert.deepEqual(everyone.classed("feedback").map(({ textContent }) => textContent), ["@rook was removed."]);
+});
+
 test("rules for accounts nobody has come in by are found behind those of people who are here", async () => {
   const pages: Json[] = [
     { more: true, rules: [{ account: "a1", person: ME, rule: "allow" }, { account: "a2", person: OTHER_PERSON, rule: "deny" }] },
@@ -662,7 +869,7 @@ test("rules for accounts nobody has come in by are found behind those of people 
   const outside = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet") as Page;
   assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)May come inKeep out", "Someone (…10beef)Kept outLet in"]]);
   assert.deepEqual(kernel.calls.filter(([, { show }]) => show === "rules").map(([, { after }]) => after), [undefined, "a2"]);
-  // Let in or kept out, it is asked once more first.
+  // Let in or kept out, it is asked once more first, and says what that is.
   await twice(outside, "Keep out");
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
@@ -706,13 +913,13 @@ test("a decision says what was asked, what came of it and why, in words a person
     `FailedYou · ${when(at)} · This confirmation was already used.`,
     `Not knownA run · ${when(at)}`,
   ]);
-  const text = made.textContent ?? "";
+  const text = made.says ?? "";
   assert.ok(text.includes("Add this credential") && text.includes("Something this CYFR does not know"), text);
   for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
-  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
+  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
   await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
@@ -727,12 +934,11 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
 
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
   assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
-  const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "only", ["a.example", "b.example"]);
-  rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", "Text or credential": "b=c" }, { Variable: "KEY", "What it is": "entry", "Text or credential": credential }, {}]);
+  await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "weather, sent to a.example" }, {}]);
   await fill(made, "Add this program", { Called: "shell", Command: "bash", "Megabytes of a folder it keeps, or 0": "50" });
-  assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
+  assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
 });
@@ -945,7 +1151,7 @@ test("a run that returned its error is told from one that did what it was asked,
   await settle();
   assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["running", "returned an error"]);
   assert.ok(made.tagged("dd").some((fact) => fact.textContent === "returned an error"));
-  assert.ok(made.textContent.includes('{"url":"https://bad.example/","all":"of it"}'));
+  assert.ok(made.says.includes('{"url":"https://bad.example/","all":"of it"}'));
   view.end?.();
   // One that says nothing of what it was given has no part for it.
   const silent = await shown(run(on, fixtureId("exec", 4)));
@@ -1110,16 +1316,312 @@ async function programming(is: () => Json = () => ({}), folder: Json = { scratch
   return { made: await shown(view), kernel, end: () => view.end?.() };
 }
 
-test("a program is given a provider's key by the provider's own address, or another's", async () => {
-  const { made, kernel, end } = await programming();
+/** What a person stored: a key for each of two providers, one for a gateway, and what is no key for any program. */
+const stored = (n: number, name: string, more: Json): Json => ({ entry: fixtureId("ent", n), name, kind: "api_key", state: "live", hosts: [], disclosable: false, placement: "authorization: Bearer {}", ...more });
+const VAULT = [
+  stored(1, "claude", { hosts: ["api.anthropic.com"], placement: "x-api-key: {}" }),
+  stored(2, "openai", { hosts: ["api.openai.com"] }),
+  stored(3, "gateway", { hosts: ["*.example"], kind: "oauth" }),
+  stored(4, "claude, sent wrong", { hosts: ["api.anthropic.com"] }),
+  stored(5, "old openai", { hosts: ["api.openai.com"], state: "revoked" }),
+  stored(6, "login", { kind: "registry", hosts: ["api.openai.com"] }),
+  stored(7, "weather", { hosts: ["api.weather.example"], disclosable: true }),
+  stored(8, "passwords", { kind: "bundle", disclosable: true, placement: undefined }),
+];
+const TO = { scheme: "https", port: 443, methods: ["GET", "HEAD", "POST"], paths: [] };
+/** What a home answers of them: their list, and of one all that is known of it, with where it goes as `to` has it. */
+const vault = (entries: Json[], to: Record<string, Json> = {}) => ({ entry }: Json) => {
+  const { hosts, ...one } = entries.find((held) => held.entry === entry) ?? {};
+  const { placement = one.placement, ...where } = to[one.name] ?? {};
+  return entry ? { entry: { entry: { ...one, placement, destination: { ...TO, hosts, ...where } } } } : { entries: { entries, more: false } };
+};
+/** A program for thinking that is being added, with `command`. */
+const thinks = async (made: Page, command: string): Promise<Page> => {
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "all");
-  rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: ENTRY }, { Provider: "openai", Credential: ENTRY, "Its address": "https://gateway.example/v1" }]);
-  await fill(made, "Add this program", { Called: "claude", "Used as": "brain", Command: "cyfr-claude-code claude", "Megabytes of a folder it keeps, or 0": "50" });
+  await sets(adding, "Used as", "brain");
+  await sets(adding, "Command", command);
+  return adding;
+};
+/** Sends a form, and says why it stays. */
+const sendsOf = async (made: Page, title: string): Promise<string> => {
+  await fill(made, title, {});
+  await turns();
+  // One that was sent is over, and may be there no more.
+  return (form(made, title) as Page | undefined)?.classed("trouble")[0]?.textContent ?? "";
+};
+
+test("a program's key is chosen of those that go to its provider, or to the address that is asked instead", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-opencode opencode");
+  const [first, second] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "claude, sent to api.anthropic.com" }, { Provider: "openai", "Its address": "https://gateway.example/v1", Credential: "gateway, sent to *.example" }])) as [Page, Page];
+  assert.deepEqual(offeredIn(first, "Credential"), ["Choose one", "claude, sent to api.anthropic.com"]);
+  assert.deepEqual(offeredIn(second, "Credential"), ["Choose one", "gateway, sent to *.example"]);
+  await fill(made, "Add this program", { Called: "claude", "Megabytes of a folder it keeps, or 0": "50" });
   assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
-    { provider: "anthropic", entry: ENTRY, url: "https://api.anthropic.com" },
-    { provider: "openai", entry: ENTRY, url: "https://gateway.example/v1" },
+    { provider: "anthropic", entry: fixtureId("ent", 1), url: "https://api.anthropic.com" },
+    { provider: "openai", entry: fixtureId("ent", 3), url: "https://gateway.example/v1" },
   ]);
+  assert.equal(made.textContent.includes("ent_"), false);
+  end();
+});
+
+test("a key is offered for the providers that the program's driver asks, and for none where it takes none", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = form(made, "Add this program");
+  const adds = () => [adding.button("Add a key").disabled, adding.textContent.match(/Only a program your Aqua thinks with[^.]*\.|A key is given to[^.]*\.|cyfr-antigravity takes no key\./)?.[0]];
+  // It is at its terminal until its person says otherwise.
+  assert.deepEqual(adds(), [true, "Only a program your Aqua thinks with is given a provider's key."]);
+  await thinks(made, "");
+  assert.deepEqual(adds(), [false, undefined]);
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "claude, sent to api.anthropic.com" }])) as [Page];
+  assert.deepEqual(offeredIn(row, "Provider"), ["anthropic", "openai", "xai"]);
+  await sets(adding, "Called", "codex");
+  // What was chosen is neither changed nor left out unsaid.
+  for (const [command, says] of [
+    ["cyfr-codex codex", "cyfr-codex asks openai with a key, and not anthropic. Choose another provider, or remove this key."],
+    ["/opt/cyfr/bin/cyfr-antigravity agy", "cyfr-antigravity takes no key. Sign in to it instead. Remove this key."],
+    ["bash", "A key is given to a program that begins with its driver, and bash is none of cyfr-claude-code, cyfr-codex, cyfr-opencode, cyfr-grok. Remove this key."],
+  ] as const) {
+    await sets(adding, "Command", command);
+    assert.deepEqual([wrongIn(row), await sendsOf(made, "Add this program"), partIn(row, "Provider").value], [says, says, "anthropic"]);
+  }
+  await sets(adding, "Command", "cyfr-codex codex");
+  await says(row, "Provider", "openai");
+  assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "openai, sent to api.openai.com"], ""]);
+  assert.match(await sendsOf(made, "Add this program"), /^Which credential is the key for openai has to be chosen, or the key removed/);
+  assert.deepEqual(kernel.asked("program.create"), []);
+  end();
+});
+
+test("a key that is not sent as its provider is asked is said to be, as it is chosen and before anything is sent", async () => {
+  for (const [to, url, why] of [
+    [{ methods: ["GET"] }, "", /^openai goes with GET, and this is asked with POST\. Choose another/],
+    [{ port: 8443 }, "", /^openai goes to https at port 8443, and this address is https at port 443\./],
+    [{}, "https://api.openai.com:8443/v1", /^openai goes to https at port 443, and this address is https at port 8443\./],
+    [{ scheme: "http" }, "", /^openai goes to http at port 443/],
+    [{ placement: "x-api-key: {}" }, "", /^openai is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
+    // Which paths it goes to is asked of each request.
+    [{ paths: ["/other"] }, "", undefined],
+  ] as [Json, string, RegExp | undefined][]) {
+    const { made, kernel, end } = await programming();
+    kernel.answers["vault.list"] = vault(VAULT, { openai: to });
+    const adding = await thinks(made, "cyfr-codex codex");
+    await sets(adding, "Called", "codex");
+    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": url, Credential: "openai, sent to api.openai.com" }])) as [Page];
+    await turns();
+    const said = [wrongIn(row), await sendsOf(made, "Add this program")];
+    if (why) {
+      for (const says of said) assert.match(says, why);
+      assert.deepEqual(kernel.asked("program.create"), []);
+    } else assert.deepEqual([said, kernel.asked("program.create").length], [["", ""], 1]);
+    end();
+  }
+});
+
+/** The drivers Locus ships, each with the providers it asks with a key. */
+const DRIVERS = JSON.parse(readFileSync(new URL("../../../../apps/locus/keeper/internal/drivers/drivers.json", import.meta.url), "utf8")).drivers as { driver: string; keys: { providers: string[] } }[];
+test("the providers a key is offered for are those of the drivers Locus ships", () => {
+  assert.deepEqual(ASKS, Object.fromEntries(DRIVERS.map(({ driver, keys }) => [driver, keys.providers])));
+});
+
+test("where no credential fits, what is missing is said, and one that is stored then is there to be chosen", async () => {
+  const { made, kernel, end } = await programming();
+  const adding = await thinks(made, "cyfr-opencode opencode");
+  const [variable] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "KEY", "What it is": "A credential" }])) as [Page];
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
+  assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. You sign for a new one, and what you filled in here is gone afterwards\./);
+  assert.match(variable.textContent, /You have no credential that code may see\./);
+  // Another address is another place it has to go to.
+  await says(key, "Its address", "https://grok.example/v1");
+  assert.match(key.textContent, /sent to grok\.example as/);
+  // Whoever gives it up has nothing read again as they come back.
+  const reads = () => kernel.asked("vault.list").length;
+  const before = reads();
+  kernel.comes = { state: "closed" };
+  for (let time = 0; time < 3; time++) key.button("Add a credential").click();
+  await turns();
+  happens("focus");
+  await turns();
+  assert.equal(reads(), before);
+  // It is signed for after the form that asks for it is over, and is there once its person is back.
+  kernel.comes = { state: "signing" };
+  for (let time = 0; time < 2; time++) key.button("Add a credential").click();
+  await turns();
+  assert.deepEqual(offeredIn(key, "Credential"), ["None fits"]);
+  kernel.answers["vault.list"] = vault(VAULT);
+  happens("focus");
+  await turns();
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "gateway, sent to *.example"]);
+  assert.deepEqual(offeredIn(variable, "Credential"), ["Choose one", "weather, sent to api.weather.example", "passwords"]);
+  for (const row of [key, variable]) assert.throws(() => row.button("Add a credential"));
+  // It is read once for all of them, and no more once it is there.
+  assert.equal(reads(), before + 1);
+  happens("focus");
+  await turns();
+  assert.equal(reads(), before + 1);
+  end();
+});
+
+test("a credential that was replaced under a form that stands is looked into as it is by now", async () => {
+  const [name, GETS, BY_GET] = ["openai, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^openai goes with GET, and this is asked with POST\./];
+  for (const isChosenAnew of [true, false]) {
+    const { made, kernel, end } = await programming();
+    kernel.answers["vault.list"] = vault(VAULT, GETS);
+    const adding = await thinks(made, "cyfr-codex codex");
+    await sets(adding, "Called", "codex");
+    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: name }])) as [Page];
+    await turns();
+    const again = async () => {
+      if (!isChosenAnew) return;
+      await says(row, "Credential", "Choose one");
+      await says(row, "Credential", name);
+      await turns();
+    };
+    assert.match(wrongIn(row), BY_GET);
+    // Good by now, it is not held to what it was.
+    kernel.answers["vault.list"] = vault(VAULT);
+    await again();
+    assert.equal(wrongIn(row) === "", isChosenAnew);
+    // And one that is good no more is let through by nothing it was.
+    kernel.answers["vault.list"] = vault(VAULT, GETS);
+    await again();
+    assert.match(await sendsOf(made, "Add this program"), BY_GET);
+    assert.match(wrongIn(row), BY_GET);
+    assert.deepEqual(kernel.asked("program.create"), []);
+    kernel.answers["vault.list"] = vault(VAULT);
+    assert.equal(await sendsOf(made, "Add this program"), "");
+    assert.equal(kernel.asked("program.create").length, 1);
+    end();
+  }
+});
+
+test("what is said under a key is of the credential as it is once the form is sent", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-codex codex");
+  await sets(adding, "Called", "codex");
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  await turns();
+  assert.equal(wrongIn(row), "");
+  kernel.answers["vault.list"] = vault(VAULT, { openai: { methods: ["GET"] } });
+  const says = await sendsOf(made, "Add this program");
+  assert.match(says, /^openai goes with GET/);
+  assert.deepEqual([wrongIn(row), kernel.asked("program.create")], [says, []]);
+  end();
+});
+
+test("one that could not be looked into is said to be, and is its home's to judge", async () => {
+  const { made, kernel, end } = await programming();
+  const all = vault(VAULT);
+  kernel.answers["vault.list"] = (args: Json) => (args.entry ? refusal("busy", "Not now.", "unavailable") : all(args));
+  const adding = await thinks(made, "cyfr-codex codex");
+  await sets(adding, "Called", "codex");
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  await turns();
+  assert.match(row.textContent, /could not be read, so your CYFR says it once this is sent\./);
+  await sendsOf(made, "Add this program");
+  assert.equal(kernel.asked("program.create").length, 1);
+  end();
+});
+
+test("nobody is sent to store a key that the program's driver does not take", async () => {
+  const { made, end } = await programming();
+  const adding = await thinks(made, "cyfr-claude-code claude");
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": "https://gateway.example" }])) as [Page];
+  assert.ok(key.button("Add a credential"));
+  await sets(adding, "Command", "cyfr-codex codex");
+  assert.match(wrongIn(key), /Choose another provider, or remove this key\./);
+  assert.throws(() => key.button("Add a credential"));
+  // Nor for one that takes none, from a row that nothing was filled in yet either.
+  for (const [use, command] of [["brain", "cyfr-antigravity agy"], ["brain", "bash"], ["terminal", "cyfr-codex codex"]] as const) {
+    await thinks(made, "cyfr-codex codex");
+    const [blank] = (await rowsOf(adding, KEYS, "Add a key", [{}])) as [Page];
+    assert.ok(blank.button("Add a credential"));
+    await sets(adding, "Used as", use);
+    await sets(adding, "Command", command);
+    assert.throws(() => blank.button("Add a credential"), `${use} ${command}`);
+    assert.doesNotMatch(blank.textContent, /undefined|You have no credential/);
+  }
+  end();
+});
+
+test("a page that was left reads no credential any more", async () => {
+  const { made, kernel, end } = await programming();
+  const adding = await thinks(made, "cyfr-opencode opencode");
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
+  kernel.comes = { state: "signing" };
+  key.button("Add a credential").click();
+  await turns();
+  const before = kernel.asked("vault.list").length;
+  end();
+  happens("focus");
+  await turns();
+  assert.equal(kernel.asked("vault.list").length, before);
+});
+
+test("a variable is a text or a credential that code may see, and a bundle's says which of it", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault([...VAULT, stored(10, "logins", { kind: "bundle", disclosable: true, placement: undefined })]);
+  const adding = form(made, "Add this program");
+  chooses(adding, "May reach", "all");
+  await sets(adding, "Called", "shell");
+  await sets(adding, "Command", "bash");
+  const [row] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", Text: "typed first", "What it is": "A credential" }])) as [Page];
+  // A credential that nobody chose is asked for, and no text is sent in its place.
+  assert.match(await sendsOf(made, "Add this program"), /^Which credential TOKEN is has to be chosen/);
+  await says(row, "Credential", "passwords");
+  assert.match(await sendsOf(made, "Add this program"), /^TOKEN is one of the secrets of a bundle\. Say which\./);
+  // What was typed of one bundle is of that one alone.
+  await says(row, "Which of a bundle's", "db");
+  await says(row, "Credential", "logins");
+  assert.equal(partIn(row, "Which of a bundle's").value, "");
+  await says(row, "Which of a bundle's", "mail");
+  await says(row, "Credential", "weather, sent to api.weather.example");
+  assert.throws(() => partIn(row, "Which of a bundle's"));
+  assert.deepEqual(kernel.asked("program.create"), []);
+  await sendsOf(made, "Add this program");
+  assert.deepEqual(kernel.asked("program.create").at(-1)?.environment, [{ name: "TOKEN", is: { credential: { entry: fixtureId("ent", 7) } } }]);
+  end();
+});
+
+test("a credential that a program was given stays as its form is opened, also where it cannot be used any more", async () => {
+  const is = {
+    command: "cyfr-codex codex",
+    environment: [{ name: "OLD", is: { credential: { entry: fixtureId("ent", 5) } } }],
+    keys: [{ provider: "openai", entry: fixtureId("ent", 5), url: "https://api.openai.com/v1" }, { provider: "anthropic", entry: fixtureId("ent", 9), url: "https://api.anthropic.com" }],
+    folder: { scratch: {} },
+  };
+  const { made, kernel, end } = await programming(() => is);
+  // Nor is it lost where the list could not be read, which is read once more by the next form. What was not touched is not looked into.
+  for (const answer of [refusal("busy", "Not now.", "unavailable"), vault(VAULT)]) {
+    kernel.answers["vault.list"] = answer;
+    made.button("Change").click();
+    await turns();
+    await fill(made, "Change shell", { Command: "cyfr-codex codex" });
+    assert.deepEqual(kernel.asked("program.update").at(-1), { program: "shell", seen: 7, ...is });
+  }
+  made.button("Change").click();
+  await turns();
+  const [variable, key, gone] = form(made, "Change shell").classed("filled-row") as [Page, Page, Page];
+  assert.ok(offeredIn(variable, "Credential").includes("old openai, which cannot be used here"));
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "openai, sent to api.openai.com", "old openai, which cannot be used here"]);
+  assert.ok(offeredIn(gone, "Credential").includes("Not in this list any more"));
+  assert.deepEqual(kernel.asked("vault.list").filter(({ entry }) => entry), []);
+  // Once it is to go elsewhere, another is asked for: a key is never left out unsaid.
+  await says(key, "Its address", "https://gateway.example/v1");
+  assert.equal(partIn(key, "Credential").value, "");
+  assert.match(await sendsOf(made, "Change shell"), /^Which credential is the key for openai has to be chosen, or the key removed/);
+  await says(key, "Credential", "gateway, sent to *.example");
+  // So does a command whose driver asks another provider.
+  await sets(form(made, "Change shell"), "Command", "cyfr-claude-code claude");
+  assert.match(await sendsOf(made, "Change shell"), /^cyfr-claude-code asks anthropic with a key, and not openai\./);
+  const sent = kernel.asked("program.update").length;
+  key.button("Remove").click();
+  await sendsOf(made, "Change shell");
+  assert.deepEqual(kernel.asked("program.update").slice(sent).map(({ keys }) => keys), [[is.keys[1]]]);
   end();
 });
 
@@ -1175,16 +1677,17 @@ test("a program is changed from how it is, and what was read of it goes back to 
   end();
 });
 
-test("the id of a credential, and an address, are read without what was pasted around them", async () => {
+test("a provider's address is read without what was pasted around it, and a text to the letter", async () => {
   const { made, kernel, end } = await programming();
-  const adding = form(made, "Add this program");
-  chooses(adding, "May reach", "all");
-  rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", "What it is": "entry", "Text or credential": ` ${ENTRY}\n` }, { Variable: "TZ", "Text or credential": " UTC " }]);
-  rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", Credential: ` ${ENTRY} `, "Its address": " https://gateway.example/v1 " }, { Provider: "xai", Credential: ENTRY, "Its address": " " }]);
-  await fill(made, "Add this program", { Called: "claude", Command: "bash" });
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-codex codex");
+  await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TZ", Text: " UTC " }]);
+  await rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", "Its address": " https://gateway.example/v1 ", Credential: "gateway, sent to *.example" }, { Provider: "openai", "Its address": " ", Credential: "openai, sent to api.openai.com" }]);
+  await fill(made, "Add this program", { Called: "codex" });
+  await turns();
   const [asked] = kernel.asked("program.create") as Json[];
-  assert.deepEqual(asked?.environment, [{ name: "TOKEN", is: { credential: { entry: ENTRY } } }, { name: "TZ", is: { text: " UTC " } }]);
-  assert.deepEqual(asked?.keys, [{ provider: "openai", entry: ENTRY, url: "https://gateway.example/v1" }, { provider: "xai", entry: ENTRY, url: "https://api.x.ai/v1" }]);
+  assert.deepEqual(asked?.environment, [{ name: "TZ", is: { text: " UTC " } }]);
+  assert.deepEqual(asked?.keys.map(({ url }: Json) => url), ["https://gateway.example/v1", "https://api.openai.com/v1"]);
   end();
 });
 
@@ -1193,7 +1696,7 @@ test("a program that can no longer be used says so, and is there to be removed",
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
   const view = automation(on);
   const made = await shown(view);
-  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  assert.match(made.says, /Can no longer be used\. You can remove it\./);
   for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
   await twice(made, "Remove this program");
   assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
@@ -1228,7 +1731,7 @@ test("a program for thinking is installed from its row, and what came of it is s
 test("a program for thinking that keeps no folder is not installed, and says why", async () => {
   const { made, end } = await programming();
   for (const label of ["Install or update", "Sign in"]) assert.throws(() => made.button(label));
-  assert.match(made.textContent, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
+  assert.match(made.says, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
   assert.ok(made.button("Open a terminal"));
   end();
 });
@@ -1254,6 +1757,13 @@ test("the folder a program keeps is looked at and emptied from its row", async (
   made.button("Its folder").click();
   await settle();
   assert.match(panel() ?? "", /is not known now\.$/);
+  // Something is never said to be nothing.
+  for (const [bytes, says] of [[0, "0"], [1, "less than 0.1"], [4096, "less than 0.1"], [104_857, "less than 0.1"], [104_858, "0.1"]] as const) {
+    kernel.answers["program.folder"] = { folder: { program: "shell", folder: ANOTHER, megabytes: 64, bytes } };
+    made.button("Its folder").click();
+    await settle();
+    assert.equal(panel(), `It keeps up to 64 megabytes. It holds ${says} of them.`);
+  }
   view.end?.();
 });
 
@@ -1414,6 +1924,19 @@ test("what runs of a program at no terminal is ended from its row, and what a to
   view.end?.();
 });
 
+test("a terminal that opens once its page was left is read by nobody", async () => {
+  let opens!: (answer: unknown) => void;
+  const { ground: on, kernel } = await ground({ "program.session": () => new Promise((resolve) => (opens = resolve)) });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  view.end?.();
+  opens({ opened: { session: "s1" } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.equal(kernel.reading.has("program.output"), false);
+});
+
 test("what is answered late of one program leaves alone what is looked at since", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { kept: { megabytes: 16 } }, environment: [], keys: [], sessions: ["s1", "s2"].map((session) => ({ session, way: "terminal", state: "open", opened_at: 1 })), ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   let answers = (_: unknown) => {};
@@ -1457,7 +1980,28 @@ test("what cannot be taken back says what it comes to before it is done", async 
   const { made, kernel } = await serving(() => ({}));
   made.button("Disconnect this server").click();
   assert.deepEqual(kernel.asked("toolserver.delete"), []);
-  assert.match(made.classed("feedback")[0]?.textContent ?? "", /stays under Programs with its folder/);
+  // It is said at the button, and over the page: nothing there moves, and nothing above the button is said.
+  const asks = made.classed("asks")[0] as Page;
+  assert.match(asks.textContent, /^Disconnect this server: press again.*stays under Programs with its folder/);
+  assert.deepEqual([asks.parentElement?.button("Disconnect this server").textContent, made.classed("feedback")[0]?.textContent], ["Disconnect this server", ""]);
+});
+
+test("a second press counts on the button that was pressed first, and on no other", async () => {
+  const entries = ["One", "Two"].map((name, nth) => ({ entry: fixtureId("ent", nth), name, kind: "api_key", state: "live", destination: { scheme: "https", hosts: ["api.example"], port: 443, methods: ["GET"], paths: ["/v1"] } }));
+  const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries, more: false } }, "vault.revoke": ({ entry }: Json) => ({ revoked: { entry } }) });
+  const made = await shown(settings(on, "credentials"));
+  const { title } = words("vault.revoke");
+  const [one, two] = made.tagged("button").filter(({ textContent }) => textContent === title) as [Page, Page];
+  const asking = () => made.classed("asks").map((note) => note.parentElement?.closest(".row")?.tagged("strong")[0]?.textContent);
+  one.click();
+  assert.deepEqual([asking(), kernel.asked("vault.revoke")], [["One"], []]);
+  // A press on another is a first press there, and takes back the one before.
+  one.dispatch("blur");
+  two.click();
+  assert.deepEqual([asking(), kernel.asked("vault.revoke"), one.says], [["Two"], [], title]);
+  two.click();
+  await settle();
+  assert.deepEqual([made.classed("asks").length, kernel.asked("vault.revoke")], [0, [{ entry: fixtureId("ent", 1) }]]);
 });
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
@@ -1705,6 +2249,84 @@ test("what is downloaded before a file is replaced is the one that was described
   assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
 
+test("whatever turns a question away does so from the first press on, and what is read by then counts for nothing", async () => {
+  const away: [string, (made: Page) => void][] = [
+    ["another size", () => happens("resize")],
+    ["the button scrolled elsewhere", (made) => {
+      made.rect = { ...made.rect, y: made.rect.y - 40 };
+      happens("scroll");
+    }],
+    ["something else", (made) => made.dispatch("blur")],
+    ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
+  ];
+  for (const [how, turns] of away) {
+    const body = page();
+    const done: number[] = [];
+    let found = () => {};
+    let reads = 0;
+    const made = sure<number>("Delete this", (seen) => void done.push(seen), { reads: "Counting…", look: () => new Promise((resolve) => (found = () => resolve({ label: "Delete 14 files", seen: ++reads, comes: "All of them." }))) }) as unknown as Page;
+    body.append(made);
+    const note = () => body.classed("asks").map(({ textContent }) => textContent);
+    const press = async () => (made.click(), settle());
+    // While it is read, and once it is asked: each is over by it, and the next press is a first one.
+    await press();
+    // A scroll that was over before the press is told of after it, and moves the button no more.
+    happens("scroll");
+    assert.deepEqual(note(), ["Counting…"], how);
+    turns(made);
+    found();
+    await settle();
+    assert.deepEqual([note(), made.says, made.getAttribute("aria-describedby")], [[], "Delete this", null], how);
+    await press();
+    found();
+    await settle();
+    assert.deepEqual([note(), made.says, made.getAttribute("aria-describedby")], [["Delete 14 files: press againAll of them."], "Delete 14 files: press again", body.classed("asks")[0]?.getAttribute("id")], how);
+    turns(made);
+    assert.deepEqual([note(), made.says], [[], "Delete this"], how);
+    await press();
+    assert.deepEqual([note(), done], [["Counting…"], []], how);
+    found();
+    await settle();
+    await press();
+    assert.deepEqual([note(), done], [[], [3]], how);
+  }
+});
+
+test("a note is read to its end by the keys, and a key that is held down presses once", () => {
+  const body = page();
+  let done = 0;
+  const made = sure("Remove", () => void done++, { comes: "All of it." }) as unknown as Page;
+  body.append(made);
+  /** Whether the browser is kept from pressing by this one, as it does by each Enter it is told of. */
+  const keeps = (more: object) => {
+    let is = false;
+    made.dispatch("keydown", { ...more, preventDefault: () => (is = true) });
+    return is;
+  };
+  assert.equal(keeps({ key: "Enter", repeat: false }), false);
+  made.click();
+  assert.deepEqual([keeps({ key: "Enter", repeat: true }), keeps({ key: " ", repeat: true }), done], [true, true, 0]);
+  const note = body.classed("asks")[0] as Page;
+  assert.equal(keeps({ key: "PageDown" }), false);
+  Object.assign(note, { scrollHeight: 900, clientHeight: 300 });
+  assert.deepEqual([keeps({ key: "PageDown" }), keeps({ key: "ArrowUp" }), note.scrollTop], [true, true, 230]);
+  // The key was let go, and is pressed again.
+  assert.equal(keeps({ key: "Enter", repeat: false }), false);
+  made.click();
+  assert.equal(done, 1);
+});
+
+test("a folder that cannot be counted says so at the button that was pressed", async () => {
+  let isAway = true;
+  const { ground: on } = await ground({ "file.list": ({ whole }: Json) => (whole && isAway ? refusal("busy", "Try again in a moment.") : { files: { files: whole ? [] : [{ folder: "notes" }], ...(whole ? { whole: { files: 2, size: 1, digest: fixtureDigest(1) } } : {}) } }) });
+  const view = files(on);
+  const made = await shown(view);
+  const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
+  assert.deepEqual(await press(), [["Try again in a moment."], []]);
+  isAway = false;
+  assert.deepEqual(await press(), [["Delete 2 files in notes/: press again"], []]);
+});
+
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
   let digest = fixtureDigest(1);
   const { ground: on, kernel } = await ground({
@@ -1742,6 +2364,37 @@ test("a folder that is gone by the first press is said to be, and leaves the lis
   made.button("Delete this").click();
   await shown(view);
   assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["notes/ is gone already.", [], []]);
+});
+
+test("a folder that turns out to be gone after its person turned away changes nothing beneath what they pressed since", async () => {
+  // Turned away by Escape and then another button, or by that button at once.
+  for (const key of ["Escape", undefined]) {
+    let answers = () => {};
+    const { ground: on, kernel } = await ground({
+      "file.list": ({ whole }: Json) => (whole ? new Promise((resolve) => (answers = () => resolve({ files: { files: [] } }))) : { files: { files: [{ folder: "old" }, { file: { name: "report.txt", revision: 3, size: 1, written_at: 1 } }] } }),
+      "file.delete": { deleted: { files: 1 } },
+    });
+    const view = files(on);
+    const made = await shown(view);
+    const [folder, report] = made.classed("row") as [Page, Page];
+    const old = folder.button("Delete this");
+    old.click();
+    if (key) old.dispatch("keydown", { key });
+    old.dispatch("blur");
+    const other = report.button("Delete this");
+    other.click();
+    const stands = () => [made.classed("asks").map(({ textContent }) => textContent), other.says, made.classed("feedback")[0]?.textContent, kernel.asked("file.list").length];
+    const before = stands();
+    assert.deepEqual([(before[0] as string[]).length, before[1]], [1, "Delete this: press again"]);
+    answers();
+    await shown(view);
+    // The very rows that were there are there.
+    assert.ok(made.classed("row").every((row, nth) => row === [folder, report][nth]));
+    assert.deepEqual(stands(), before);
+    other.click();
+    await shown(view);
+    assert.deepEqual(kernel.asked("file.delete"), [{ path: "data/report.txt", seen: 3 }]);
+  }
 });
 
 test("the file that keeps how a person's Prism looks says what it is, and is changed in Settings and not deleted", async () => {
@@ -1849,7 +2502,7 @@ test("a card its Aqua changed is drawn as it is now once the home says the threa
   const task = { card: fixtureId("tcd", 1), by: ME, holds: "0".repeat(16), key: "C1", revision: 1, card_kind: "task", title: "Move the blog", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
   let held: Json = task;
   const { ground: on, kernel } = await ground({ "card.list": () => ({ cards: { cards: [held] } }) });
-  const view = threadView(on, { known() {}, changed() {} }, THREAD);
+  const view = threadView(on, { listed: { id: THREAD, kind: "workspace", title: "Plans", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD);
   const made = await shown(view);
   kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Move the blog", at: 1, author: { aqua: ME } } }, 1);
   await settle();
@@ -1872,7 +2525,7 @@ test("a thread is said in, its cards read and answered where they were put, its 
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } }, "card.list": { cards: { cards: [move] } }, "card.act": { acted: { cards: [{ card: fixtureId("tcd", 1), revision: 2 }] } } };
   const { ground: on, kernel } = await ground(sent);
   const changes: Json[] = [];
-  const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED);
+  const view = threadView(on, { title: "Plans", known() {}, changed: (change) => void changes.push(change), update: async (change) => void changes.push(change) }, SHARED);
   const made = await shown(view);
   kernel.says(SHARED, { message: { id: "m1", body: "**hello** from bob", at: 1, author: { person: OTHER_PERSON } } }, 1);
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
@@ -1921,15 +2574,32 @@ test("a thread is said in, its cards read and answered where they were put, its 
   await settle();
   await twice(manage, "Leave");
   await settle();
-  assert.deepEqual([kernel.asked("shared_thread.update"), kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, title: "New plans" }], [{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
+  assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("files that were attached and not sent are attached still when their person comes back, and are sent with the words", async () => {
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m9", seq: 9, thread: THREAD } } });
+  const desk = new Drafts(kernel.as).at(THREAD);
+  const open = () => threadView(on, { known() {}, changed() {}, update }, THREAD, true, desk);
+  const first = open();
+  const made = await shown(first);
+  kernel.picked = [{ name: "a.txt", media: "text/plain", size: 2, bytes: new Uint8Array(Buffer.from("hi")).buffer }];
+  made.button("Attach files").click();
+  await settle();
+  first.end?.();
+  const again = await shown(open());
+  assert.equal(again.classed("chosen")[0]?.textContent, "a.txt ×");
+  again.button("Send").click();
+  await settle();
+  assert.deepEqual([kernel.asked("message.send"), desk.held()], [[{ thread: THREAD, body: "", attachments: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }] }], []]);
 });
 
 test("a name that comes late is said where the other was: in the lines drawn, the seats and the heading, and nothing typed is lost", async () => {
   const roster = { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON }] as { person: string; name?: string }[] } };
   const { ground: on, kernel } = await ground({ "shared_thread.everyone": () => roster });
-  const view = threadView(on, { with: OTHER_PERSON, known() {}, changed() {} }, SHARED);
+  const view = threadView(on, { with: OTHER_PERSON, known() {}, changed() {}, update }, SHARED);
   const made = await shown(view);
   const nameless = `Someone (…${OTHER_PERSON.slice(-4)})`;
   kernel.says(SHARED, { message: { id: "m1", body: "hello", at: 1, author: { person: OTHER_PERSON } } }, 1);
@@ -1954,7 +2624,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   assert.deepEqual([first?.textContent, put(), heading.textContent, seats(), body.value], ["@bobhello", "@bob’s Aqua", "@bob", ["You", "@bob"], "half a thought"]);
 
   // It stays between the two: nobody is added to it, and nothing offers to.
-  assert.equal(manage.tagged("button").some(({ textContent }) => textContent === "Add someone"), false);
+  assert.equal(manage.classed("acts").find(({ textContent }) => textContent === "Add someone"), undefined);
   assert.ok(manage.textContent.includes("This thread is between the two of you, and stays so."));
 
   // What two people's thread is called by is no title: it has none to send until someone writes one.
@@ -1966,7 +2636,7 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   // Whatever it is titled, it says under its title that it is two people's, and with whom.
   const kind = made.classed("with")[0] as Page;
   assert.deepEqual([kind.textContent, kind.getAttribute("class")], ["With @bob", "quiet with pair"]);
-  view.rename("Plans");
+  view.stands({ with: OTHER_PERSON, title: "Plans" });
   assert.deepEqual([heading.textContent, kind.textContent], ["Plans", "With @bob"]);
   view.end?.();
 });
@@ -1974,11 +2644,13 @@ test("a name that comes late is said where the other was: in the lines drawn, th
 test("whoever is seated or unseated by the person themselves is told to the list at once", async () => {
   const { ground: on, kernel } = await ground({ "shared_thread.remove": { unseated: { open: true, person: OTHER_PERSON, thread: SHARED } }, "shared_thread.add": { seated: { person: OTHER_PERSON, thread: SHARED } } });
   const changes: Json[] = [];
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change), update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   manage.open = true;
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
+  // What it comes to is said before it is done.
+  assert.match(manage.textContent, /Whoever leaves or is removed: They read nothing said there after this, and what they share with this thread ends for good\. What they said stays\./);
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -1995,7 +2667,7 @@ test("someone is added to a group by what they are called, of those who are not 
     "shared_thread.add": ({ person }: Json) => (sits.push(person), { seated: { person, thread: SHARED } }),
   });
   const changes: Json[] = [];
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change) }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change), update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const opens = async (open: boolean) => {
     manage.open = open;
@@ -2057,6 +2729,43 @@ test("what is shared is said by the names of the credential, the people and the 
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
 });
 
+test("no two shares stand in the same words, and each row ends the one it says", async () => {
+  const people = [OTHER_PERSON, fixtureId("usr", 7), fixtureId("usr", 8), fixtureId("usr", 9)];
+  // Two groups that were begun in one moment, whose titles are told apart only past what is said of them, and two keys whose names read alike.
+  const groups = ["East", "West"].map((side, nth) => ({ thread: fixtureId("sth", nth + 1), kind: "group", archived: nth === 0, others: people.slice(0, 3), seated: 5, title: `${"\u0958".repeat(6)}${"x".repeat(107)}-${side}` }));
+  const entries = [{ entry: fixtureId("ent", 1), name: "OpenAI" }, { entry: fixtureId("ent", 2), name: "OpenAI\u200b" }];
+  const yours = [
+    ...groups.map(({ thread }) => ({ subject: entries[0]?.entry, audience: { thread } })),
+    ...entries.map(({ entry }) => ({ subject: entry, audience: { everyone: {} } })),
+  ].map((share, nth) => ({ ...share, share: fixtureId("shr", nth + 1), caps: {}, state: "live", used_today: 0 }));
+  /** What each row says, by the share that its button ends. */
+  const ends = async (listed: typeof yours) => {
+    const said = new Map<string, string>();
+    for (const nth of listed.keys()) {
+      const { ground: on, kernel } = await ground({
+        "shared_thread.everyone": { everyone: { more: false, people: [ME, ...people].map((person, at) => ({ person, name: `p${at}` })) } },
+        "vault.list": { entries: { more: false, entries } },
+        "shared_thread.list": { threads: { more: false, threads: groups } },
+        "share.list": { shares: { more: false, offered: [], yours: listed } },
+        "share.revoke": { revoked: { share: listed[nth]?.share } },
+      });
+      const row = (await shown(settings(on, "shares"))).classed("row")[nth] as Page;
+      const words = row.textContent;
+      await twice(row, "Stop sharing");
+      const [asked] = kernel.asked("share.revoke") as { share: string }[];
+      said.set(asked?.share as string, words);
+    }
+    return said;
+  };
+  const said = await ends(yours);
+  assert.deepEqual([...said.keys()], yours.map(({ share }) => share));
+  assert.equal(new Set(said.values()).size, yours.length);
+  assert.match(said.get(fixtureId("shr", 1)) ?? "", /…”, begun .* \(1 of 2\)/);
+  assert.match(said.get(fixtureId("shr", 4)) ?? "", /OpenAI \(2 of 2\)/);
+  // In whatever order they come, each is called the same.
+  for (const [share, words] of await ends([...yours].reverse())) assert.equal(words, said.get(share));
+});
+
 test("what a share names and could not be read is said to be that, and never that it is gone", async () => {
   const KEY = fixtureId("ent", 1);
   let [threads, held]: unknown[] = [refusal("unavailable", "No."), refusal("unavailable", "No.")];
@@ -2090,7 +2799,7 @@ test("whoever was chosen and cannot be any more is not added, and is asked for a
   const everyone = { more: false, people: here };
   const sits = [ME];
   const { ground: on, kernel } = await ground({ "shared_thread.everyone": () => ({ everyone }), "shared_thread.people": () => ({ people: { more: false, people: [...sits] } }), "shared_thread.add": { seated: { person: EVE, thread: SHARED } } });
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const opens = async () => {
     manage.open = true;
@@ -2129,7 +2838,7 @@ test("nobody is offered a seat before all who sit in a thread were read, and wha
     "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }, { person: EVE, name: "eve" }] } },
     "shared_thread.people": ({ after }: Json) => reads(after),
   });
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const rests = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
@@ -2168,7 +2877,7 @@ test("nobody is added while who sits in a thread is read again, and who was chos
     "shared_thread.people": () => reads(),
     "shared_thread.add": { seated: { person: EVE, thread: SHARED } },
   });
-  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED);
+  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED);
   const made = await shown(view);
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const rests = async () => {
@@ -2236,13 +2945,13 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   });
   // Opened by its address: which it is comes with the list of threads.
   const opened = async () => {
-    const view = threadView(on, { known() {}, changed() {} }, SHARED);
+    const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
     const made = await shown(view);
     const manage = made.classed("manage")[0] as Page & { open: boolean };
     manage.open = true;
     manage.dispatch("toggle");
     for (let turn = 0; turn < 8; turn++) await settle();
-    const has = () => manage.tagged("button").map(({ textContent }) => textContent).filter((label) => /^(Leave|Remove|Add someone)/.test(label));
+    const has = () => manage.tagged("button").map(({ says }) => says).filter((label) => /^(Leave|Remove|Add someone)/.test(label));
     return { view, manage, has };
   };
 
@@ -2251,7 +2960,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   const [who, add, leave] = [pair.manage.tagged("select")[0] as Page, pair.manage.button("Add someone"), pair.manage.button("Leave")];
   who.value = EVE;
   who.dispatch("change");
-  pair.view.relist({ kind: "pair", with: OTHER_PERSON }, "known");
+  pair.view.stands({ kind: "pair", with: OTHER_PERSON });
   assert.deepEqual([pair.has(), pair.manage.classed("row").map((one) => one.textContent)], [[], ["You", "@bob"]]);
   assert.ok(pair.manage.textContent.includes("This thread is between the two of you, and stays so."));
   // A press that was on its way as the list came adds nobody.
@@ -2266,7 +2975,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
   chosen.value = EVE;
   chosen.dispatch("change");
   group.manage.button("Leave").click();
-  for (let times = 0; times < 2; times++) group.view.relist({ kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2 } as Json, "known");
+  for (let times = 0; times < 2; times++) group.view.stands({ kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2 } as Json);
   assert.deepEqual([group.has(), chosen.value], [["Leave: press again", "Remove", "Add someone"], EVE]);
   group.manage.button("Leave: press again").click();
   await settle();
@@ -2311,7 +3020,7 @@ test("where who is here could not be read, nobody is said to have left, and an o
 
 test("nobody is offered a seat while the home is out of reach, and who is not seated is once it is back", async () => {
   const { ground: on } = await ground();
-  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED, false);
+  const view = threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED, false);
   const made = await shown(view);
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const words = async () => {
@@ -2328,7 +3037,7 @@ test("nobody is offered a seat while the home is out of reach, and who is not se
 
 test("a title is shown without what nobody sees in it, wherever a thread is named", async () => {
   const { ground: on } = await ground();
-  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed() {}, update }, SHARED));
   assert.equal(made.tagged("h1")[0]?.textContent, "Plans");
   for (const [written, seen] of [["@b\u200bob", "@bob"], ["\u202esnalP", "snalP"], ["Pl\u00adans\n\tnow", "Plans now"], ["\u2060\u3164\u2800 ", undefined], ["Café ☕", "Café ☕"]] as const) assert.equal(titled(written), seen);
 });
@@ -2336,7 +3045,7 @@ test("a title is shown without what nobody sees in it, wherever a thread is name
 test("who is here to choose from is read again where it could not be", async () => {
   let everyone: unknown = refusal("unavailable", "No.");
   const { ground: on } = await ground({ "shared_thread.everyone": () => everyone });
-  const made = await shown(threadView(on, { kind: "group", known() {}, changed() {} }, SHARED));
+  const made = await shown(threadView(on, { kind: "group", known() {}, changed() {}, update }, SHARED));
   const manage = made.classed("manage")[0] as Page & { open: boolean };
   const words = async () => {
     manage.open = true;
@@ -2351,15 +3060,15 @@ test("who is here to choose from is read again where it could not be", async () 
 
 test("an open group that is titled as a pair is called never looks like the pair", async () => {
   const { ground: on } = await ground();
-  const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {} }, SHARED));
-  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {} }, SHARED.replace(/.$/, "1")));
+  const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {}, update }, SHARED));
+  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {}, update }, SHARED.replace(/.$/, "1")));
   const says = (made: Page) => [made.tagged("h1")[0]?.textContent, made.classed("with")[0]?.textContent];
   assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group"]]);
 });
 
 test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
   const { ground: on, kernel, gone } = await ground();
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
@@ -2385,7 +3094,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
   const retired = { ...listed, retired: true };
   const reads: string[] = [];
-  const view = threadView(on, { listed: retired, known() {}, stale: () => void reads.push(THREAD), changed() {} }, THREAD);
+  const view = threadView(on, { listed: retired, known() {}, stale: () => void reads.push(THREAD), changed() {}, update }, THREAD);
   const made = await shown(view);
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const INSTEAD = "scout is retired: your Aqua answers what you say here.";
@@ -2397,7 +3106,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.equal(told(), `${INSTEAD} Your Aqua is working…`);
   kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 3);
   // They are brought back: that an Aqua gave the last answer says nothing of the next.
-  view.relist({ listed }, "known");
+  view.stands({ listed });
   assert.equal(told(), "");
   kernel.says(THREAD, { turn: { id: "v", state: "working", member: "scout" } }, 4);
   assert.equal(told(), "scout is working…");
@@ -2410,11 +3119,182 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.deepEqual(reads, [THREAD]);
 });
 
+test("a thread with one of the crew speaks of who answers there, in what is asked, said and placed, and of one's Aqua once that one is retired", async () => {
+  const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+  const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
+  const view = threadView(on, { listed, fresh: true, known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  const asks = () => made.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder");
+  const blank = made.classed("message-empty")[0] as Page;
+  assert.deepEqual([asks(), blank.hidden, blank.textContent], ["Say something to scout", false, "No messages yetSend a message to start working with scout."]);
+  const says = (id: string, seq: number) => kernel.says(THREAD, { message: { id, body: id, at: seq, author: { aqua: ME } } }, seq);
+  const turns = (state: string, seq: number, begun: number, more: object = {}) => kernel.says(THREAD, { turn: { id: idAt("turn", begun), state, ...more } }, seq);
+  const by = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+  // What is held may begin in the midst of a turn: how that ends says whose it was.
+  says("m1", 1);
+  turns("answered", 2, 0, { member: "scout" });
+  turns("working", 3, 3, { member: "scout" });
+  // While the messages are out of sight, who is at work is said at the way back to them.
+  made.button("Hide messages").click();
+  assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "scout is working");
+  made.classed("pane-toggle")[0]?.click();
+  kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Water them", at: 4, author: { aqua: ME } } }, 4);
+  says("m2", 5);
+  turns("answered", 6, 3, { member: "scout" });
+  // Retired, their person's Aqua answers from then on: what scout said stays scout's.
+  view.stands({ listed: { ...listed, retired: true } });
+  assert.equal(asks(), "Say something to your Aqua");
+  turns("working", 7, 7);
+  says("m3", 8);
+  assert.deepEqual(by(), ["scout", "scout", "scout", "Your Aqua"]);
+  view.stands({ listed });
+  assert.equal(asks(), "Say something to scout");
+  view.end?.();
+
+  const own = await shown(threadView(on, { listed: { id: THREAD, kind: "workspace", title: "Plans", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD));
+  assert.equal(own.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to your Aqua");
+});
+
+test("each message shows when it was said, and the first of a day on which day", async () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 11, day, hour, minute).getTime();
+  const time = (of: number) => new Date(of).toLocaleTimeString(undefined, { timeStyle: "short" });
+  for (const thread of [THREAD, SHARED]) {
+    const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+    const made = await shown(threadView(on, { known() {}, changed() {}, update }, thread));
+    const says = (seq: number, of: number, author: object) => kernel.says(thread, { message: { id: `m${seq}`, body: "Hello", at: of, author } }, seq);
+    // The second is heard before the first: what stands first of a day says that, however it came.
+    const [first, second, third, next] = [at(29, 9, 5), at(29, 9, 6), at(29, 23, 59), at(30, 0, 1)];
+    says(2, second, { aqua: ME });
+    says(1, first, { person: thread === SHARED ? OTHER_PERSON : ME });
+    says(3, third, { person: ME });
+    says(4, next, { aqua: ME });
+    const shows = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at") ?? (line as Page).classed("by")[0]?.getAttribute("data-at"));
+    assert.deepEqual(shows(), [when(first), time(second), time(third), when(next)]);
+  }
+});
+
+test("one's own message shows no time and begins no day before the home said when it was said", async () => {
+  const [first, night] = [new Date(2026, 11, 30, 23, 40).getTime(), new Date(2026, 11, 30, 23, 59).getTime()];
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m2", seq: 2, thread: THREAD } } });
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const shows = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at"));
+  kernel.says(THREAD, { message: { id: "m1", body: "Good evening", at: first, author: { aqua: ME } } }, 1);
+  const words = made.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  words.value = "Good night";
+  words.dispatch("input");
+  made.button("Send").click();
+  await settle();
+  assert.deepEqual(shows(), [when(first), null]);
+  kernel.says(THREAD, { message: { id: "m2", body: "Good night", at: night, author: { person: ME } } }, 2);
+  assert.deepEqual(shows(), [when(first), new Date(night).toLocaleTimeString(undefined, { timeStyle: "short" })]);
+});
+
+test("the words of a message's time are made once, however much comes after it", async (t) => {
+  const { ground: on, kernel } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [time, whole] = [t.mock.method(Date.prototype, "toLocaleTimeString"), t.mock.method(Date.prototype, "toLocaleString")];
+  const at = new Date(2026, 11, 29, 9, 0).getTime();
+  // Then one that is heard last and stands first of the day: only which of the words are shown changes.
+  for (const seq of [...Array.from({ length: 100 }, (_, nth) => nth + 2), 1]) kernel.says(THREAD, { message: { id: `m${seq}`, body: "Hello", at: at + seq * 60_000, author: { aqua: ME } } }, seq);
+  assert.deepEqual([time.mock.callCount(), whole.mock.callCount()], [101, 101]);
+  const shows = (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at") ?? "");
+  assert.deepEqual([shows[0], shows.slice(1).some((words) => words.includes("2026"))], [when(at + 60_000), false]);
+});
+
+test("the times and days of a thread that is open are those of the time zone there is now", async (t) => {
+  const before = process.env.TZ;
+  t.after(() => void (before === undefined ? delete process.env.TZ : (process.env.TZ = before)));
+  process.env.TZ = "UTC";
+  // One day in the first zone, and two in the second.
+  const [first, second] = [Date.UTC(2026, 11, 29, 9, 0), Date.UTC(2026, 11, 29, 16, 0)];
+  const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+  const view = threadView(on, { listed: { id: THREAD, kind: "workspace", title: "Plans", archived: false, at: 1 }, known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  kernel.says(THREAD, { message: { id: "m1", body: "Hello", at: first, author: { aqua: ME } } }, 1);
+  kernel.says(THREAD, { message: { id: "m2", body: "Hello", at: second, author: { person: ME } } }, 2);
+  kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Water them", at: second, author: { aqua: ME } } }, 3);
+  const lines = () => (made.classed("said")[0] as Page).children as Page[];
+  const shows = () => lines().map((line) => [line.getAttribute("data-at"), line.getAttribute("title")]);
+  const time = (of: number) => new Date(of).toLocaleTimeString(undefined, { timeStyle: "short" });
+  const drawn = lines();
+  assert.deepEqual(shows(), [[when(first), `Your Aqua, ${when(first)}`], [time(second), `You, ${when(second)}`], [null, when(second)]]);
+  const was = shows();
+  for (const seen of ["focus", "visibilitychange"]) {
+    process.env.TZ = "Asia/Tokyo";
+    happens(seen);
+    assert.deepEqual(shows(), [[when(first), `Your Aqua, ${when(first)}`], [when(second), `You, ${when(second)}`], [null, when(second)]]);
+    assert.notDeepEqual(shows(), was);
+    // Nothing is drawn anew for it: what is open or typed there stays.
+    assert.deepEqual(lines().map((line, nth) => line === drawn[nth]), [true, true, true]);
+    process.env.TZ = "UTC";
+    happens(seen);
+    assert.deepEqual(shows(), was);
+  }
+  view.end?.();
+  process.env.TZ = "Asia/Tokyo";
+  happens("focus");
+  assert.deepEqual(shows(), was);
+});
+
+test("what another turn may have made is signed by nobody before it is known whether the thread is with one of the crew, and by one's Aqua where it is not", async () => {
+  const row = (more: object) => ({ id: THREAD, title: "Finds", archived: false, at: 1, ...more });
+  for (const [listed, signed] of [[row({ kind: "crew", member: "scout" }), ""], [row({ kind: "workspace" }), "Your Aqua"]] as const) {
+    const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+    const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+    const made = await shown(view);
+    kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Water them", at: 6, author: { aqua: ME } } }, 6);
+    const by = () => made.classed("said")[0]?.classed("by")[0]?.textContent;
+    const card = made.classed("said")[0]?.children[0];
+    assert.equal(by(), "");
+    view.stands({ listed: listed as never });
+    assert.deepEqual([by(), made.classed("said")[0]?.children[0] === card], [signed, true]);
+  }
+  // A day's is always one's Aqua's.
+  const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+  const made = await shown(threadView(on, { day: 1, known() {}, changed() {}, update }, THREAD));
+  kernel.says(THREAD, { card: { id: fixtureId("tcd", 1), card_kind: "task", title: "Water them", at: 6, author: { aqua: ME } } }, 6);
+  assert.equal(made.classed("said")[0]?.classed("by")[0]?.textContent, "Your Aqua");
+});
+
+test("what came of a turn is signed by whoever answered that, as it is said and as the thread is read anew with the last change of each turn alone, and by nobody where another turn may have made it", async () => {
+  const says = (id: string, seq: number) => [{ message: { id, body: id, at: seq, author: { aqua: ME } } }, seq] as const;
+  const card = (seq: number) => [{ card: { id: fixtureId("tcd", seq), card_kind: "task", title: `C${seq}`, at: seq, author: { aqua: ME } } }, seq] as const;
+  const turn = (begun: number, state: string, seq: number, member?: string) => [{ turn: { id: idAt("turn", begun), state, ...(member ? { member } : {}) } }, seq] as const;
+  const cases: [name: string, live: ReturnType<typeof says | typeof card | typeof turn>[], signed: string[]][] = [
+    // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
+    ["one after another", [turn(1, "working", 1, "scout"), card(2), says("m1", 3), turn(1, "answered", 4, "scout"), turn(5, "working", 5), card(6), says("m2", 7), turn(5, "answered", 8), turn(9, "working", 9, "scout"), card(10), says("m3", 11)], ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    // Scout waits for its person while their Aqua answers, and goes on after it. What scout placed is scout's: the other turn was not begun by then.
+    ["one waits while another is answered", [turn(1, "working", 1, "scout"), card(2), turn(1, "waiting", 3, "scout"), turn(4, "working", 4), card(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), card(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    // Both wait, and the older goes on first: what it placed then may be the other's.
+    ["two wait", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3), turn(3, "waiting", 4), turn(1, "working", 5, "scout"), card(6), says("m1", 7), turn(1, "answered", 8, "scout"), turn(3, "working", 9), says("m2", 10), turn(3, "answered", 11)], ["", "scout", "Your Aqua"]],
+    // Where all that may have made it are scout's, it is scout's.
+    ["two of one", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3, "scout"), card(4), turn(3, "waiting", 5, "scout"), turn(1, "failed", 6, "scout")], ["scout"]],
+  ];
+  for (const [name, live, signed] of cases) {
+    const isLast = (id: string, seq: number) => !live.some(([event, at]) => "turn" in event && event.turn.id === id && at > seq);
+    const held = live.filter(([event, seq]) => !("turn" in event) || isLast(event.turn.id, seq));
+    const by = async (events: typeof live, retired: boolean) => {
+      const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+      const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1, ...(retired ? { retired } : {}) };
+      const made = await shown(threadView(on, { listed, known() {}, changed() {}, update }, THREAD));
+      for (const [event, seq] of events) kernel.says(THREAD, event, seq);
+      return (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+    };
+    for (const retired of [false, true]) assert.deepEqual([await by(live, retired), await by(held, retired)], [signed, signed], name);
+    // Read anew at any time, it is signed as it stands by then for whoever saw it said.
+    for (let to = 1; to < live.length; to++) {
+      const now = live.slice(0, to);
+      const last = now.filter(([event, seq]) => !("turn" in event) || !now.some(([other, at]) => "turn" in other && other.turn.id === event.turn.id && at > seq));
+      assert.deepEqual(await by(last, false), await by(now, false), `${name}, ${to}`);
+    }
+  }
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   assert.equal(made.button("Send").disabled, true);
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   const pick = async (...files: File[]) => {
@@ -2447,7 +3327,7 @@ test("what is attached is read here, no more and no larger than a message carrie
 
 test("blank words and an empty file cannot make a message", async () => {
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
-  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   const body = made.tagged("textarea")[0] as Page;
   body.value = "\uFEFF\u0085\u200B";
   body.dispatch("input");
@@ -2482,7 +3362,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
     return name ? { piece: { name, media_type, size: whole.length, base64: whole.toString("base64") } } : refusal("no_such_attachment", "There is no such file there.", "not_found");
   };
   const { ground: on, kernel } = await ground({ "message.attachment": piece });
-  const view = threadView(on, { known() {}, changed() {} }, SHARED);
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
   const made = await shown(view);
   const says = (id: string, seq: number, listed: [string, string][]) => kernel.says(SHARED, { message: { id, body: "", at: 1, author: { person: OTHER_PERSON }, attachments: listed.map(([name, media_type]) => ({ name, media_type, size: 3 })) } }, seq);
   says(first, 1, files[first]);
@@ -2700,6 +3580,8 @@ test("what nobody chose of one of the crew is shown as CYFR comes with it, and i
   // A program goes with its model, effort and access, and another begins with its own.
   const opus = { ...mine, brain: { program: { ...program, model: "opus" } } };
   assert.deepEqual(await sends(opus, { [Program]: "codex" }), [{ ...own, ...mine, brain: { program: { name: "codex" } } }]);
+  // The same model written once more is one that was chosen for it.
+  assert.deepEqual(await sends(opus, { [Program]: "codex", [Model]: "opus" }), [{ ...own, ...mine, brain: { program: { name: "codex", model: "opus" } } }]);
   assert.deepEqual(await sends(opus, { [Program]: "codex", [Model]: "gpt-5.2" }), [{ ...own, ...mine, brain: { program: { name: "codex", model: "gpt-5.2" } } }]);
 
   const half = await changesCrew(aqua(), { [labels.brain]: "model", [Reagent]: "r:local.openrouter:2.0.4" });
@@ -2962,6 +3844,32 @@ test("an editor holds still while a button of its own is on its way, and closes 
       assert.deepEqual(kernel.asked("crew.set").at(-1), { name: "aqua", seen: 3, release: 1, brain: { program: { name: "claude", model: "sonnet" } } }, on_);
     }
   }
+});
+
+test("what is said of a draft once it was kept is not said where another editor was opened meanwhile", async () => {
+  const aqua = whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." });
+  let looks = 0;
+  let reads!: (one: Json) => void;
+  const { ground: on } = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...aqua, shipped: false }] } },
+    // It is read as it is opened, and once more as its words were taken.
+    "crew.inspect": ({ name }: Json) => (name !== "aqua" ? { crew: { crew: whole(name, 1, {}, { text: "Be kind." }) } } : ++looks === 1 ? { crew: { crew: aqua } } : new Promise((resolve) => (reads = (one) => resolve({ crew: { crew: one } })))),
+    "crew.set": { set: { revision: 3 } },
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.button("Change").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  const model = form(made, "Change aqua").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Which model")?.tagged("input")[0] as Page;
+  model.types("haiku");
+  made.button("Take these words").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  made.button("Change the rules").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.ok(form(made, "Change rules"));
+  reads({ ...aqua, revision: 3 });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.doesNotMatch(made.textContent, /is still here, and is not saved/);
+  assert.ok(form(made, "Change rules"));
 });
 
 test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
@@ -3842,7 +4750,9 @@ function writes(entry: string, held: Json = {}) {
       else files.set(path, content.text);
       return { written: { revision: (state.revision = ++state.last) } };
     },
-    "entry.inspect": ({ file, log }: Json) => {
+    "entry.search": ({ after }: Json) => ({ entries: after ? { entries: [{ entry: "r:local.http", origin: "seed", active: "2.0.4" }, { entry, origin: "built" }], more: false } : { entries: [{ entry: "r:local.begun" }], more: true } }),
+    "entry.inspect": ({ entry: asked, file, log }: Json) => {
+      if (asked === "r:local.http") return { entry: { entry: asked, active: "2.0.4", versions: ["2.1.0", "2.0.4"].map((version) => ({ version, digest: fixtureDigest(1), origin: "seed", stored_at: 1 })) } };
       if (log) return { log: { build: log, text: state.logs[log] } };
       if (!isThere()) return refusal("entry_not_found", "There is no such entry here.", "not_found");
       if (file) return files.has(file) ? { file: { path: file, revision: state.revision, content: { text: files.get(file) } } } : refusal("file_not_found", "The source has no such file.", "not_found");
@@ -3854,6 +4764,12 @@ function writes(entry: string, held: Json = {}) {
     "build.validate": () => ({ valid: { entry: `${entry}:0.1.0`, toolchain: "rust" } }),
   };
   return { files, state, answers };
+}
+/** Has a build of the entry on the page have a reagent built in, chosen of those there are and by its version. */
+async function buildsIn(made: Page): Promise<void> {
+  const [row] = (await rowsOf(form(made, "Build this"), "Built in", "Add a reagent", [{ Reagent: "r:local.http" }])) as [Page];
+  assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
+  await says(row, "Version", "2.0.4, in use");
 }
 const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.1.0/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
@@ -3960,7 +4876,8 @@ test("a source is built as the version its manifest names, and the page says how
   made.button("Check this source").click();
   await turns();
   assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
-  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  await buildsIn(made);
+  await fill(made, "Build this", {});
   assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
 
   rowOf(made, "src/lib.rs").button("Edit").click();
@@ -4010,7 +4927,8 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   await turns();
   assert.deepEqual([home.files.get("c.txt"), areaOf(made).value], ["c", "what I wrote"]);
 
-  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  await buildsIn(made);
+  await fill(made, "Build this", {});
   await turns();
   form(made, "Build this").button("Save and build").click();
   await turns();
@@ -4034,6 +4952,18 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   view.end?.();
 });
 
+test("a reagent may have an earlier version of itself built in", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built", versions: [{ version: "0.1.0", digest: fixtureDigest(1), origin: "built", stored_at: 1 }] });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on, kernel } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  await rowsOf(form(made, "Build this"), "Built in", "Add a reagent", [{ Reagent: "r:local.mine", Version: "0.1.0" }]);
+  await fill(made, "Build this", {});
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.mine:0.1.0"] }]);
+  view.end?.();
+});
+
 test("what was saved and could not be built is said to be saved, with what to do about the build", async () => {
   const home = writes("r:local.mine", { revision: 3, origin: "built", versions: [{ version: "0.1.0", digest: `sha256:${"a".repeat(64)}`, origin: "built", stored_at: 1 }] });
   home.files.set("src/lib.rs", "a").set("b.txt", "b").set("cyfr-manifest.json", "0.1.0");
@@ -4046,7 +4976,8 @@ test("what was saved and could not be built is said to be saved, with what to do
     rowOf(made, path).button("Edit").click();
     await turns();
     areaOf(made).value = text;
-    await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+    await buildsIn(made);
+    await fill(made, "Build this", {});
     await turns();
     form(made, "Build this").button("Save and build").click();
     await turns(16);
@@ -4379,17 +5310,15 @@ test("no entry offers to be published", async () => {
 const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const OLD_REGISTRY_CREDENTIAL = fixtureId("ent", 2);
 /** What a home answers of registries, whatever each change of them asks for. */
-const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = []) => {
+const KEPT = { entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: ["registry.example", "more.example"], placement: "authorization: Bearer {}" };
+const OLD_KEPT = { ...KEPT, entry: OLD_REGISTRY_CREDENTIAL, name: "Old", state: "suspended", hosts: ["old.example"] };
+const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = [], more: Json[] = [], to: Record<string, Json> = {}) => {
   const everyones = { revision: 3, registries: defaults, namespaces: theirs };
   const standing = { registries: { revision: 7, registries, namespaces, defaults: everyones } };
   return {
     ...Object.fromEntries(["inspect", "set", "add"].map((name) => [`registry.${name}`, standing])),
     ...Object.fromEntries(["defaults", "offer"].map((name) => [`registry.${name}`, { defaults: everyones }])),
-    "vault.list": ({ after }: Json) => ({
-      entries: after
-        ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
-        : { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, { entry: OLD_REGISTRY_CREDENTIAL, name: "Old", kind: "registry", state: "suspended", hosts: [] }], more: true },
-    }),
+    "vault.list": ({ after, entry }: Json) => (entry ? vault([KEPT, ...more], to)({ entry }) : { entries: after ? { entries: [KEPT, ...more], more: false } : { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, OLD_KEPT], more: true } }),
   };
 };
 
@@ -4416,16 +5345,23 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   const made = await shown(settings(on, "registries"));
   assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
   assert.equal(made.textContent.includes("ent_"), false);
-  const choice = form(made, "Use a registry").tagged("select")[0] as Page;
-  assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
+  const using = form(made, "Use a registry");
+  const NOBODYS = "None: what is public needs none";
+  assert.deepEqual(offeredIn(using, "Credential"), ["Choose one", NOBODYS, "Work registry, sent to registry.example, more.example"]);
+  // One that cannot be used any more is there by its name, and stays until another is chosen.
+  const [, old] = made.tagged("details").filter((one) => one.tagged("summary")[0]?.textContent === "Choose its credential") as [Page, Page];
+  assert.deepEqual([offeredIn(old, "Credential"), partIn(old, "Credential").value], [["Choose one", NOBODYS, "Old, which cannot be used here"], OLD_REGISTRY_CREDENTIAL]);
 
   // Another address is added by itself, which its person signs for.
-  await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
+  await sets(using, "Address", "https://more.example");
+  await says(using, "Credential", "Work registry, sent to registry.example, more.example");
+  await sendsOf(made, "Use a registry");
   assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", entry: REGISTRY }]);
   // Anything else is what was read with one thing changed, at the revision it was read at.
   const whole = { seen: 7, registries: [USED, OLD], namespaces: [PLACED] };
   const last = () => kernel.asked("registry.set").at(-1);
-  await fill(made, "Choose its credential", { Credential: "" });
+  await says(form(made, "Choose its credential"), "Credential", NOBODYS);
+  await sendsOf(made, "Choose its credential");
   assert.deepEqual(last(), { ...whole, registries: [{ address: AT }, OLD] });
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: HOMES });
   assert.deepEqual(last(), { ...whole, namespaces: [PLACED, { namespace: "bob", registry: HOMES }] });
@@ -4434,6 +5370,46 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   await settle();
   assert.deepEqual(last(), { ...whole, registries: [OLD, USED] });
   assert.equal(kernel.asked("registry.add").length, 1);
+});
+
+test("a registry's credential is one that its address reads, and one that was chosen for another address is chosen no more", async () => {
+  const NEAR = { ...KEPT, entry: fixtureId("ent", 7), name: "Near", hosts: ["near.example"] };
+  const adds = async (to: Json = {}) => {
+    const { ground: on, kernel } = await ground(chosen([], [], [], [], [NEAR], { "Work registry": to }));
+    const made = await shown(settings(on, "registries"));
+    const using = form(made, "Use a registry");
+    await sets(using, "Address", "https://registry.example");
+    await says(using, "Credential", "Work registry, sent to registry.example, more.example");
+    await turns();
+    return { made, kernel, using };
+  };
+  for (const [to, why] of [
+    [{ methods: ["GET", "POST"] }, /^Work registry goes with GET, POST, and this is asked with GET and HEAD\./],
+    [{ paths: ["/different"] }, /^Work registry goes to \/different alone, and this is asked under \/v2\/\./],
+    [{ port: 5000 }, /^Work registry goes to https at port 5000/],
+    [{ paths: ["/v2"] }, undefined],
+    [{ paths: ["/v2/alice"] }, undefined],
+    [{ paths: ["/"] }, undefined],
+  ] as [Json, RegExp | undefined][]) {
+    const { made, kernel, using } = await adds(to);
+    const said = [wrongIn(using), await sendsOf(made, "Use a registry")];
+    if (why) for (const says of said) assert.match(says, why);
+    else assert.deepEqual(said, ["", ""]);
+    assert.equal(kernel.asked("registry.add").length, why ? 0 : 1, JSON.stringify(to));
+  }
+
+  const { ground: bare } = await ground({ ...chosen([], [], []), "vault.list": { entries: { entries: [], more: false } } });
+  assert.match(form(await shown(settings(bare, "registries")), "Use a registry").textContent, /You keep none for a registry\. Add one under/);
+  const { made, kernel, using } = await adds();
+  await sets(using, "Address", "https://near.example");
+  assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: what is public needs none", "Near, sent to near.example"], ""]);
+  assert.match(await sendsOf(made, "Use a registry"), /^What was chosen does not go to this address\. Choose another credential, or none\./);
+  assert.deepEqual(kernel.asked("registry.add"), []);
+  await sets(using, "Address", "https://far.example");
+  assert.match(using.textContent, /You keep none that goes to far\.example\. Add one under Settings, Credentials\./);
+  await says(using, "Credential", "None: what is public needs none");
+  await sendsOf(made, "Use a registry");
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://far.example" }]);
 });
 
 test("a registry goes with what comes from it said first, and each of that is placed or let go in the same step", async () => {

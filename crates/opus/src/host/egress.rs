@@ -8,7 +8,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use arca::WriteTx;
-use compendium::Moved;
+use compendium::{Moved, Runnable};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
@@ -25,8 +25,8 @@ use sanctum::Attach;
 use sanctum::cards::{Allowed, Fact, LineKind, To};
 
 use super::{
-    CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
-    standing_answer, unconnected, unplaced, unread,
+    CALL_WITHIN, Guarded, LOST, Live, Of, Step, answered, by_number, decide, denied, once,
+    provider, standing_answer, unconnected, unplaced, unread,
 };
 use crate::core::egress::chosen;
 use crate::core::{self, Asked, Standing, Url};
@@ -88,6 +88,25 @@ fn blocked(addresses: &[(IpAddr, Verdict)]) -> &'static str {
     } else {
         "denied"
     }
+}
+
+/// Has the `run` say that it was refused a request nobody was asked about, for
+/// where that would go, and counts the request as one of its rate.
+fn unasked(live: &Live<'_, '_>, run: &Of, runnable: &Runnable) -> Result<(), Refusal> {
+    denied(live, "private_ip_blocked")?;
+    let bucket = format!("http:{}", runnable.entry);
+    rows::take(&live.rows, run.run, &bucket, &runnable.limits, now_ms())?;
+    Ok(())
+}
+
+/// What code is told whose credential goes nowhere, by the name `why` of what
+/// refuses its host.
+fn not_sent_to(why: &str) -> Answer {
+    let kind = match why {
+        "resolution" => "dns_error",
+        _ => "private_ip_blocked",
+    };
+    Answer::guest(kind, "That address is not one CYFR sends to.")
 }
 
 fn method_of(name: &str) -> Option<Method> {
@@ -161,7 +180,7 @@ impl sanctum::Addresses for Dialed<'_> {
             "The account's provider could not be reached.",
         );
         Box::pin(async move {
-            let judged = self.0.judged(host, host.parse().ok()).await;
+            let judged = self.0.judged(host).await;
             let address = chosen(&judged).ok_or(NOWHERE)?;
             Ok(SocketAddr::new(address, port))
         })
@@ -213,12 +232,20 @@ impl Opus {
 
     /// The addresses `host` is at, or the one it is itself, each as the one
     /// rule judges it.
-    async fn judged(&self, host: &str, literal: Option<IpAddr>) -> Vec<(IpAddr, Verdict)> {
-        let addresses = match literal {
-            Some(address) => vec![address],
+    async fn judged(&self, host: &str) -> Vec<(IpAddr, Verdict)> {
+        let addresses = match self.egress.known(host) {
+            Some(addresses) => addresses,
             None => self.names.lookup(host).await,
         };
         self.egress.judge(host, addresses)
+    }
+
+    /// Why no request goes to `url`, where that is known before its host is
+    /// looked up: nobody is asked about one that is refused all the same.
+    fn is_refused(&self, url: &Url) -> Option<&'static str> {
+        let addresses = self.egress.known(url.name())?;
+        let judged = self.egress.judge(url.name(), addresses);
+        chosen(&judged).is_none().then(|| blocked(&judged))
     }
 
     /// May this URL be requested, and at which address?
@@ -241,7 +268,7 @@ impl Opus {
         if request.recheck {
             return self.recheck_pin(of, ask_no, digest).await;
         }
-        let (at, asked) = (of.clone(), url.clone());
+        let (at, asked, refused) = (of.clone(), url.clone(), self.is_refused(&url));
         let written = core::authority(&request.url).to_owned();
         let decided = self.guarded(&of, move |tx, looked| {
             let live = at.live(tx, false)?;
@@ -258,6 +285,10 @@ impl Opus {
                 if from.is_none() {
                     denied(&live, "domain_blocked")?;
                 }
+                return answered(Answer::refused(why));
+            }
+            if let Some(why) = refused {
+                unasked(&live, &at, &runnable)?;
                 return answered(Answer::refused(why));
             }
             let guarded = Guarded {
@@ -282,7 +313,7 @@ impl Opus {
         if let Some(pin) = held.filter(|pin| pin.expires_at > now_ms()) {
             return Answer::Ok(pin.to_json());
         }
-        let judged = self.judged(url.name(), url.literal()).await;
+        let judged = self.judged(url.name()).await;
         let Some(address) = chosen(&judged) else {
             return Answer::refused(blocked(&judged));
         };
@@ -384,7 +415,7 @@ impl Opus {
         }
         bound.push_str(&Digest::of(&request.body).to_string());
         let digest = Digest::of(bound.as_bytes());
-        let (at, asked) = (of.clone(), url.clone());
+        let (at, asked, refused_at) = (of.clone(), url.clone(), self.is_refused(&url));
         let (connection, verb) = (request.connection.clone(), request.method);
         let own: Vec<_> = request.headers.iter().map(|it| it.0.clone()).collect();
         let written = core::authority(&request.url).to_owned();
@@ -427,6 +458,10 @@ impl Opus {
                 denied(&live, "domain_blocked")?;
                 let message = "The credential is not sent there.";
                 return answered(Answer::guest("domain_blocked", message));
+            }
+            if let Some(why) = refused_at {
+                unasked(&live, &at, &runnable)?;
+                return answered(not_sent_to(why));
             }
             let guarded = Guarded {
                 ask_no,
@@ -487,17 +522,8 @@ impl Opus {
             // Allowed, and only now looked up. The teller dials what the home
             // pins: a public address, or a private one of a host the operator
             // listed.
-            let judged = self.judged(url.name(), url.literal()).await;
-            let Some(address) = chosen(&judged) else {
-                let kind = match blocked(&judged) {
-                    "resolution" => "dns_error",
-                    _ => "private_ip_blocked",
-                };
-                return Err(Answer::guest(
-                    kind,
-                    "That address is not one CYFR sends to.",
-                ));
-            };
+            let judged = self.judged(url.name()).await;
+            let address = chosen(&judged).ok_or_else(|| not_sent_to(blocked(&judged)))?;
             let timeout = prima::locus::authority::parse_duration(&limits.timeout);
             let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
             let timeout_ms = timeout.unwrap_or(30_000);

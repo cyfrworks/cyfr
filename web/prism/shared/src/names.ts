@@ -35,6 +35,9 @@ function tail(id: string, others: string[]): string {
   return its.slice(1);
 }
 
+/** An account as a host says who is signed in: by the name it holds, where it holds one, and always by a short end of its id, which tells apart two that are called the same and one that is called nothing. */
+export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(…${letters(person).slice(-TAIL)})`;
+
 /** What `person` is called among everyone `names` has. Whoever reads it is `mine`, and is taken for nobody else. */
 export function called(person: string, names: Names, mine?: string): string {
   const name = names.get(person);
@@ -52,7 +55,7 @@ export function among(some: readonly string[], all: number, name: (person: strin
 }
 
 /** What a shared thread is called that has no title, and whose others are not known. */
-export const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
+const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
 
 /** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
 export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
@@ -65,7 +68,7 @@ export const titled = (title: string | undefined): string | undefined => (title 
 /** The most characters of what somebody wrote that are said between marks, and compared, with a sign where it goes on: a card of the home's has room for no more. */
 const MOST_QUOTED = 120;
 /** `text` between marks, with none of them in it: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
-const quoted = (text: string | undefined): string | undefined => {
+const withinMarks = (text: string | undefined): string | undefined => {
   const seen = titled(text);
   if (seen === undefined) return undefined;
   const all = [...seen];
@@ -73,8 +76,13 @@ const quoted = (text: string | undefined): string | undefined => {
   return `“${said.replace(/[“”„‟"]/g, "'")}”`;
 };
 
-/** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
-export const begun = (id: string): string => new Date(parseInt(letters(id).slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+/** What a credential is called among other words: whatever its name is, it is taken for none of them, nor for where the credential goes. By itself, in a field or a row, a name stands as it is. */
+export const quoted = (name: string): string => withinMarks(name) ?? "No name";
+
+/** When `id` was given, in milliseconds: it is a UUIDv7, whose first 48 bits are that time. */
+export const givenAt = (id: string): number => parseInt(letters(id).slice(0, 12), 16);
+/** When something was begun, as the id it was given then says. */
+export const begun = (id: string): string => new Date(givenAt(id)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 /** Adds what `more` says to each of `these` that reads as another does. */
 export function told<One extends { words: string }>(these: One[], more: (one: One) => string): void {
@@ -85,17 +93,18 @@ export function told<One extends { words: string }>(these: One[], more: (one: On
  * `threads` to choose among. Each says first what kind it is and who else sits
  * in it, as the home has them, and then its title, as a title: whatever
  * somebody wrote there is taken for no person. Those that read alike say when
- * they were begun.
+ * they were begun, and are numbered where that is the same too: no two stand
+ * anywhere in the same words.
  */
-export function sharedThreads(threads: readonly Sits[], name: (person: string) => string): Choice[] {
+export function sharedThreads(threads: readonly Sits[], name: (person: string) => string): readonly Choice[] {
   const these = threads.map(({ thread, kind, title, others = [], seated = 1 }) => {
     const who = among(others, seated - 1, name);
     const sits = kind === "pair" ? `With ${who ?? "one person"} alone` : `Group with ${who ?? "nobody else"}`;
-    const called = quoted(title);
+    const called = withinMarks(title);
     return { thread, words: called === undefined ? sits : `${sits}: ${called}` };
   });
   told(these, ({ thread }) => `, begun ${begun(thread)}`);
-  return these.map(({ thread, words }) => [thread, words]);
+  return apart(these.map(({ thread, words }) => [thread, words]), []);
 }
 
 /** `choices` as they are shown beside what a picker says of itself, `own`, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
@@ -120,4 +129,4 @@ export function apart(choices: readonly Choice[], own: readonly string[]): reado
 }
 
 /** `credentials`, each by its id and its name, to choose one to share from: by its name between marks, with a number behind them where another reads alike. */
-export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name) ?? "No name"]), []);
+export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]), []);

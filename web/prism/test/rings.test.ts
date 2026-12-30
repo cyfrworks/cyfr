@@ -23,7 +23,7 @@ import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
 import { Confirmations } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, until, send } from "../kernel/test/fakes.ts";
+import { type FakeElement, FakeStore, type Json, fakeDocument, until, send, known } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
 import { OTHER_PERSON } from "../kernel/test/stub-roster.ts";
@@ -97,17 +97,21 @@ function rings(store = new FakeStore()) {
   );
   const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
-  const guard = new Guard(() => now);
+  const guard = known(new Guard(() => now));
   stands.push(() => void (now += GUARD_MS));
-  const forms = new Forms(confirmations, () => layer.open, guard, () => {});
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, async copy() {} });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    own: ({ card }) => confirmations.holds(card),
+    shown() {},
+    later() {},
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
   const bridge = new Bridge({
+    app: "app1",
     sync, calls: confirmations, forms, bar: new Bar(guard, () => layer.open || forms.dialog.open), assets, host: { copy: async () => {}, save() {} },
     tell(message, bytes = []) {
       kernelEnd.postMessage(message, bytes);
@@ -375,7 +379,7 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   await answer("Send an email", "Always allow");
   assert.equal(await asked, "allow_always");
   await until(() => dialog.querySelectorAll("h2")[0]?.textContent === "Your CYFR was restored");
-  assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((button) => button.textContent), ["Dismiss", "Later"]);
   await answer("Your CYFR was restored", "Dismiss");
   assert.equal(await restored, "dismiss");
   await until(() => !dialog.open);
@@ -400,7 +404,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
   const thread = new Thread(app, (state) => void states.push(state));
-  await thread.send("What is the weather in Paris?");
+  await thread.send({ text: "What is the weather in Paris?", aside: false, files: [] });
   await until(() => thread.working);
   await answer("Send your OpenAI key?", "Allow once");
   await until(() => thread.state.turn?.state === "answered");
@@ -412,7 +416,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   assert.deepEqual(sys.at(-1), [false, 0]);
 
   // A turn that waits at a card is stopped, and its card is withdrawn.
-  await thread.send("And tomorrow?");
+  await thread.send({ text: "And tomorrow?", aside: false, files: [] });
   await until(() => thread.state.turn?.state === "waiting" && sys.at(-1)?.[0] === true);
   await thread.stop();
   await until(() => thread.state.turn?.state === "stopped" && sys.at(-1)?.[0] === false);

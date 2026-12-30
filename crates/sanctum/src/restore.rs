@@ -17,6 +17,7 @@ use prima::digest::Digest;
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
+use crate::called::quoted;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::devices::is_suspended;
@@ -141,7 +142,7 @@ impl Group {
 /// cannot be shown.
 fn called(device: DeviceRow) -> String {
     if is_name(&device.name) {
-        device.name
+        quoted(&device.name)
     } else {
         device.kid.to_string()
     }
@@ -151,7 +152,7 @@ fn called(device: DeviceRow) -> String {
 fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -> Kept<Vec<Group>> {
     let entries = rows.entries(athanor.id)?.into_iter();
     let entries = entries.filter(|entry| entry.state == EntryState::Suspended);
-    let entries = entries.map(|entry| entry.name).collect();
+    let entries = entries.map(|entry| quoted(&entry.name)).collect();
     let mut groups = vec![Group::of("Suspended credentials", entries)];
 
     let mut devices = Vec::new();
@@ -210,9 +211,9 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
 fn name(rows: &RowsMut<'_, '_>, standing: &StandingRow) -> Kept<Option<String>> {
     Ok(match standing.kind {
         StandingKind::Channel => rows.channel(standing.id)?.and_then(|row| match row.by {
-            Carried::Token { label, .. } => Some(label),
+            Carried::Token { label, .. } => Some(quoted(&label)),
             Carried::Bridge(Bridged { platform, chat, .. }) => {
-                Some(format!("{} {}", platform.name(), chat?))
+                Some(format!("{} {}", platform.name(), quoted(&chat?)))
             }
         }),
         StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => {
