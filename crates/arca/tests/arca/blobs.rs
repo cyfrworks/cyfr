@@ -400,6 +400,36 @@ async fn row_bytes_share_the_blob_limit_and_roll_back_on_refusal() {
 }
 
 #[tokio::test]
+async fn row_bytes_roll_back_a_replacement_when_the_caller_catches_the_refusal() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let allowance = unlimited(&store).allowance(payer).await.unwrap();
+    mine(&store, move |rows| {
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, 1), RowQuota::Within(&allowance))
+    })
+    .await
+    .unwrap();
+
+    for limit in [1, 0] {
+        let allowance = blobs(&store, CapacityCeiling::At(limit))
+            .allowance(payer)
+            .await
+            .unwrap();
+        let refused = mine(&store, move |rows| {
+            rows.run(DROP_NOTE, [("note", Value::Integer(1))])?;
+            let replacement =
+                rows.run_charged(PAID_NOTE, paid_note(1, 1, 2), RowQuota::Within(&allowance));
+            assert_eq!(replacement, Err(StoreError::StorageQuota));
+            Ok(())
+        })
+        .await;
+        assert_eq!(refused, Err(StoreError::StorageQuota), "ceiling {limit}");
+        assert_eq!(stored(&store, &cap, payer).await, 1);
+    }
+}
+
+#[tokio::test]
 async fn row_bytes_leave_storage_on_delete_cascade_and_purge() {
     let Opening { store, cap, .. } = home_with_row_bytes().await;
     let cap = Arc::new(cap);
