@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
-use prima::chat::{Credential, Platform};
+use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
 use prima::digest::Digest;
@@ -43,7 +43,7 @@ use crate::ops::SystemBroaden;
 use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
-use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
+use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept};
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
@@ -199,6 +199,12 @@ pub(crate) const UNSHOWN: Refusal = Refusal::new(
     Reason::new("line_not_shown"),
     "This cannot be shown before it is allowed.",
 );
+const MORE_THAN_A_CARD: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("line_not_shown"),
+    "This is more than a card can show, so nobody was asked and nothing was done. Do less of it \
+     at once.",
+);
 
 /// The one fact of a line that every chat of its person is told.
 const ASKED_FROM: &str = "Asked from";
@@ -230,7 +236,7 @@ impl Shown {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ShownFact {
     pub(crate) label: String,
     pub(crate) value: String,
@@ -262,6 +268,8 @@ pub(crate) struct Surface {
     pub(crate) of: authority::Surface,
     /// The chat it is, where it is one.
     pub(crate) chat: Option<StandingId>,
+    /// The platform a bridge of this home's writes to it on.
+    platform: Option<Platform>,
     /// Whether a chat's person enabled it to allow once.
     pub(crate) allows_once: bool,
 }
@@ -271,6 +279,7 @@ impl Surface {
     pub(crate) const KERNEL: Self = Self {
         of: authority::Surface::Kernel,
         chat: None,
+        platform: None,
         allows_once: false,
     };
 
@@ -284,9 +293,14 @@ impl Surface {
         let caller = standings::caller_of(row.kind).ok_or(NOT_HERE)?;
         let of = authority::tables().surface(caller).ok_or(NOT_HERE)?;
         let channel = rows.channel(standing)?;
+        let platform = channel.as_ref().and_then(|channel| match &channel.by {
+            Carried::Bridge(bridged) => Some(bridged.platform),
+            Carried::Token { .. } => None,
+        });
         Ok(Self {
             of,
             chat: Some(standing),
+            platform,
             allows_once: channel.is_some_and(|channel| channel.allow_once),
         })
     }
@@ -303,6 +317,79 @@ impl Surface {
             begun_by == Some(BegunBy::Standing(chat))
         })
     }
+
+    /// Whether one message there holds all that a card asks. What stands
+    /// below that goes with it where there is room. The home's own page has
+    /// room for any.
+    fn holds(self, asked: (&str, Option<&str>), facts: &[ShownFact]) -> bool {
+        let on = |platform: Platform| platform.holds_card(asked, &facts_of(facts));
+        self.platform.is_none_or(on)
+    }
+
+    /// As many of `facts` as one message there holds beside the word that
+    /// there is more, where it is answered and `link`, with no text among
+    /// them that is cut.
+    fn told(
+        self,
+        asked: (&str, Option<&str>),
+        mut facts: Vec<ShownFact>,
+        link: Option<&str>,
+    ) -> Vec<ShownFact> {
+        let mut told = Vec::new();
+        while let Some(first) = facts.first() {
+            // The pieces of one text have one label, and stand together.
+            let label = first.label.clone();
+            let rest = facts.iter().position(|it| it.label != label);
+            let rest = facts.split_off(rest.unwrap_or(facts.len()));
+            let next = [&told[..], &facts, &[longer()]].concat();
+            let on = |platform: Platform| {
+                let text = platform.card(asked, &facts_of(&next), (false, link));
+                text.is_whole
+            };
+            if !self.platform.is_none_or(on) {
+                break;
+            }
+            told.append(&mut facts);
+            facts = rest;
+        }
+        told.push(longer());
+        told
+    }
+}
+
+/// `facts` as a chat's card is made of them.
+fn facts_of(facts: &[ShownFact]) -> Vec<CardFact<'_>> {
+    let each = facts.iter().map(|fact| CardFact {
+        label: &fact.label,
+        value: &fact.value,
+        untrusted: fact.untrusted,
+    });
+    each.collect()
+}
+
+/// What a chat is told in place of what one message has no room for.
+fn longer() -> ShownFact {
+    ShownFact {
+        label: "More".to_owned(),
+        value: "It is longer than a message here holds. Read all of it in CYFR.".to_owned(),
+        untrusted: false,
+    }
+}
+
+/// Whether `surface` is told all that `row` asks, which nobody allows from
+/// anywhere else: a chat that takes more than one message for it may be left
+/// with the buttons and a part of what they answer. It is of the card alone,
+/// which its revision names: neither what the chat may answer nor where its
+/// person is signed in, and so where it is led to, makes another of it. One
+/// that is told nothing of it, or whose person signs, is not asked about here.
+fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, Refusal> {
+    let asks = matches!(row.kind, CardKind::Line | CardKind::Ask);
+    if !asks || !surface.is_told(row) {
+        return Ok(true);
+    }
+    let shown = shown_of(row)?;
+    let asked = (&*shown.title, sentence_of_line(&core.catalog, row));
+    Ok(surface.holds(asked, &shown.facts))
 }
 
 /// What stands in the line of an operation in the place of its digest's kind,
@@ -347,21 +434,32 @@ fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
 }
 
 /// What is so as `surface` answers `row`, with the home's storage as it was
-/// last found. Nobody allows from a chat what the chat is not told.
-fn circumstances(core: &Core, row: &CardRow, surface: Surface) -> authority::Circumstances {
-    authority::Circumstances {
-        channel_allows_once: surface.allows_once && surface.is_told(row),
+/// last found. Nobody allows from a chat what the chat is not told, or not in
+/// one message.
+fn circumstances(
+    core: &Core,
+    row: &CardRow,
+    surface: Surface,
+) -> Result<authority::Circumstances, Refusal> {
+    let allows_once =
+        surface.allows_once && surface.is_told(row) && is_told_whole(core, row, surface)?;
+    Ok(authority::Circumstances {
+        channel_allows_once: allows_once,
         depleted: core.store.reserve() == ReserveState::Depleted,
         reduces_authority: reduces(&core.catalog, row),
-    }
+    })
 }
 
 /// Every verdict `surface` may give the waiting card `row` now, as
 /// `contracts/authority.json` lists them. One that is not here is refused,
 /// whoever sends it.
-pub(crate) fn verdicts(core: &Core, row: &CardRow, surface: Surface) -> Vec<Verdict> {
-    let now = circumstances(core, row, surface);
-    authority::tables().verdicts(answered_as(&core.catalog, row), surface.of, now)
+pub(crate) fn verdicts(
+    core: &Core,
+    row: &CardRow,
+    surface: Surface,
+) -> Result<Vec<Verdict>, Refusal> {
+    let so = circumstances(core, row, surface)?;
+    Ok(authority::tables().verdicts(answered_as(&core.catalog, row), surface.of, so))
 }
 
 /// What a person is told of the change a signed record is for: its
@@ -408,11 +506,11 @@ fn is_unspent(row: &CardRow) -> bool {
     row.state == CardState::Settled && row.verdict == Some(Verdict::AllowOnce)
 }
 
-/// Whether what `by` asked about under `number` was allowed, and the card lets
-/// nothing on by itself at `now`: what it allowed once was done or is too
-/// late, and what it allowed for good is the standing answer's to say. A card
-/// nobody answered was not allowed, nor one that was refused, nor one there is
-/// none of.
+/// Whether the card `by` asked on under `number` is over at `now`, so that the
+/// same thing again is another question: what it allowed once was done or is
+/// too late, what it allowed for good is the standing answer's to say, or it
+/// was withdrawn with what it was about. One that waits, that was refused or
+/// that nobody answered in time is not, nor one there is none of.
 pub(crate) fn is_used_up(
     rows: &Rows<'_, '_>,
     by: Actor,
@@ -428,12 +526,12 @@ pub(crate) fn is_used_up(
     let is_as_shown = row.as_ref().map(|row| is_as_shown(rows, row));
     let is_as_shown = is_as_shown.transpose()?.unwrap_or(true);
     Ok(row.is_some_and(|row| match row.state {
-        CardState::Spent => true,
+        CardState::Spent | CardState::Withdrawn => true,
         CardState::Settled => match row.verdict {
             Some(Verdict::AllowOnce) => lapsed(&row, now) || !is_as_shown,
             verdict => verdict == Some(Verdict::AllowAlways),
         },
-        CardState::Open | CardState::Left | CardState::Expired | CardState::Withdrawn => false,
+        CardState::Open | CardState::Left | CardState::Expired => false,
     }))
 }
 
@@ -603,29 +701,31 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
     }
 }
 
-/// The details of `preview` that `labels` name, each under its label. The items
-/// of a list too long for one fact have one each, or are filled into as few as
-/// hold them.
+/// The details of `preview` that `labels` name, each under its label.
 fn details(preview: &Preview, labels: &[&(String, String)], are_filled: bool) -> Vec<system::Fact> {
-    let mut facts = Vec::new();
-    for (name, label) in labels {
-        match preview.details.get(name) {
-            Some(Detail::Text(text)) => facts.push(fact(label, text.clone())),
-            Some(Detail::List(items)) => {
-                let joined = items.join(", ");
-                let is_quoted = items.iter().any(|item| item.starts_with('“'));
-                if !is_quoted && joined.chars().count() <= MAX_VALUE_CHARS {
-                    facts.push(fact(label, joined));
-                } else if are_filled {
-                    facts.extend(filled(items).map(|line| fact(label, line)));
-                } else {
-                    facts.extend(items.iter().map(|item| fact(label, item.clone())));
-                }
-            }
-            None => {}
-        }
+    let labelled = labels.iter().filter_map(|(name, label)| {
+        let values = values(preview.details.get(name)?, are_filled).into_iter();
+        Some(values.map(move |value| fact(label, value)))
+    });
+    labelled.flatten().collect()
+}
+
+/// The value of each fact that shows `detail`. The items of a list too long for
+/// one fact have one each, or are filled into as few as hold them.
+pub(crate) fn values(detail: &Detail, are_filled: bool) -> Vec<String> {
+    let items = match detail {
+        Detail::Text(text) => return vec![text.clone()],
+        Detail::List(items) => items,
+    };
+    let joined = items.join(", ");
+    let is_quoted = items.iter().any(|item| item.starts_with('“'));
+    if !is_quoted && joined.chars().count() <= MAX_VALUE_CHARS {
+        vec![joined]
+    } else if are_filled {
+        filled(items).collect()
+    } else {
+        items.clone()
     }
-    facts
 }
 
 /// `items` in as few lines as hold them, each of them whole in one.
@@ -708,16 +808,29 @@ pub(crate) fn item(
         CardState::Withdrawn => system::CardState::Withdrawn,
     };
     let may = if waiting {
-        verdicts(core, row, surface)
+        verdicts(core, row, surface)?
     } else {
         Vec::new()
+    };
+    let link = if waiting {
+        link(core, rows, now, row, &may)?
+    } else {
+        None
     };
     let catalog = &core.catalog;
     let mut payload = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
-            let shown = shown_of(row)?;
+            let mut shown = shown_of(row)?;
+            let sentence = sentence_of_line(catalog, row);
+            if waiting && surface.is_told(row) {
+                let asked = (&*shown.title, sentence);
+                if !surface.holds(asked, &shown.facts) {
+                    shown.facts = surface.told(asked, shown.facts, link.as_deref());
+                    shown.payload = None;
+                }
+            }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
                 label: fact.label,
                 untrusted: fact.untrusted,
@@ -729,7 +842,7 @@ pub(crate) fn item(
                 facts.extend(always.about.into_iter().map(|it| fact("Always allows", it)));
             }
             payload = shown.payload.filter(|_| waiting);
-            let sentence = sentence_of_line(catalog, row).map(str::to_owned);
+            let sentence = sentence.map(str::to_owned);
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
                 CardKind::RestoreChecklist => system::CardKind::RestoreChecklist,
@@ -761,11 +874,6 @@ pub(crate) fn item(
         facts.retain(|fact| fact.label == ASKED_FROM && !fact.untrusted);
         payload = None;
     }
-    let link = if waiting {
-        link(core, rows, now, row, &may)?
-    } else {
-        None
-    };
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     Ok(system::Card {
         card: row.id,
@@ -815,7 +923,7 @@ fn link(
     row: &CardRow,
     may: &[Verdict],
 ) -> Result<Option<String>, Refusal> {
-    let kernels = verdicts(core, row, Surface::KERNEL);
+    let kernels = verdicts(core, row, Surface::KERNEL)?;
     if kernels.iter().all(|verdict| may.contains(verdict)) {
         return Ok(None);
     }
@@ -1684,7 +1792,7 @@ fn named(
             let declared = declared.map_err(Stop::Failed)?.ok_or(NO_TOOL)?;
             let said = (server, tool, declared.digest);
             let said = serde_json::to_string(&said).map_err(|_| UNSHOWN)?;
-            let line = format!("tool:served:{}", Digest::of(said.as_bytes()));
+            let line = format!("{}{}", tools_of(server), Digest::of(said.as_bytes()));
             one(line, format!("Use {tool} of {server}"))
         }
         LineKind::Operation {
@@ -1889,9 +1997,8 @@ fn entry_of(line: &str) -> Option<&str> {
     is_one.then_some(entry)
 }
 
-/// Drops the standing answers about `entry`, which is removed, withdraws the
-/// cards that wait about it, and ends what was allowed once of it and is not
-/// used yet. With `doing`, those alone that are about that operation, of an
+/// Drops all that was answered and is asked about `entry`, which is removed,
+/// as `drops` does. With `doing`, those alone that are about that operation, of an
 /// entry that stays.
 pub(crate) fn forgets(
     rows: &RowsMut<'_, '_>,
@@ -1904,19 +2011,48 @@ pub(crate) fn forgets(
         let does = |name: &OpName| line.split(':').nth(1) == Some(name.as_str());
         entry_of(line) == Some(entry.as_str()) && doing.is_none_or(does)
     };
-    for answer in rows.answers_to_operations(athanor)? {
+    drops(rows, athanor, "operation", is_of_it)
+}
+
+/// The same of every tool of the server `server`, which is disconnected.
+pub(crate) fn forgets_server(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    server: &str,
+) -> Result<(), Refusal> {
+    let of = tools_of(server);
+    drops(rows, athanor, "tool", |line| line.starts_with(&of))
+}
+
+/// What the line of every tool of the server `server` begins with, which no
+/// line of another's does: a server's name has no `:` in it.
+fn tools_of(server: &str) -> String {
+    format!("tool:{server}:")
+}
+
+/// Drops the standing answers of the kind `kind` that `is_of_it`, withdraws
+/// the cards that wait about it, and ends what was allowed once of it and is
+/// not used yet.
+fn drops(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    kind: &str,
+    is_of_it: impl Fn(&str) -> bool,
+) -> Result<(), Refusal> {
+    for answer in rows.answers_of(athanor, kind)? {
         if is_of_it(&answer.line) {
             rows.drop_answer(&answer)?;
         }
     }
     for mut row in rows.cards_waiting(athanor)? {
-        if row.line.as_deref().is_some_and(is_of_it) {
+        if row.line.as_deref().is_some_and(&is_of_it) {
             row.state = CardState::Withdrawn;
             close(rows, &mut row)?;
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
-        if is_unspent(&row) && row.line.as_deref().is_some_and(is_of_it) {
+        let is_given = is_unspent(&row) && row.deadline != Some(0);
+        if is_given && row.line.as_deref().is_some_and(&is_of_it) {
             lapse(rows, &mut row)?;
         }
     }
@@ -2298,7 +2434,7 @@ fn shown(
     };
     // One more for each thing that allowing it always would allow.
     if facts.len() + best.about.len() > MAX_FACTS || !facts.iter().all(bounded) {
-        return Err(UNSHOWN);
+        return Err(MORE_THAN_A_CARD);
     }
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let about = best.about.iter();
@@ -2536,7 +2672,7 @@ pub(crate) fn waiting(
     let own = |row: &CardRow| row.athanor == found.athanor;
     let row = row.filter(own).ok_or(NOT_FOUND)?;
     let surface = Surface::of(rows, found.via)?;
-    let so = circumstances(core, &row, surface);
+    let so = circumstances(core, &row, surface)?;
     let (tables, card) = (authority::tables(), answered_as(&core.catalog, &row));
     if !tables.settles(card, surface.of, settlement.verdict, so) {
         // What the surface may give and a depleted home does not take is
@@ -2883,12 +3019,17 @@ fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str)
 }
 
 /// Whether any item of the list `signed` shows as `argument`, or one within
-/// it, `is_it`. What is shown under another argument was signed for as that.
+/// it, `is_it`, those among them that are new of it or given again. What is
+/// shown under another argument was signed for as that.
 fn shows_an_item(signed: &Confirmed<'_>, argument: &str, is_it: impl Fn(&Members) -> bool) -> bool {
-    let Some(Detail::List(items)) = signed.details.get(argument) else {
-        return false;
-    };
-    let mut waiting: Vec<Value> = items.iter().map(|it| item_shown(it)).collect();
+    let apart = ["new", "again"].map(|how| format!("{how}_{argument}"));
+    let shown = [argument.to_owned()].into_iter().chain(apart);
+    let lists = shown.filter_map(|name| signed.details.get(&name));
+    let items = lists.flat_map(|detail| match detail {
+        Detail::List(items) => items.as_slice(),
+        Detail::Text(_) => &[],
+    });
+    let mut waiting: Vec<Value> = items.map(|it| item_shown(it)).collect();
     while let Some(value) = waiting.pop() {
         let Value::Object(members) = &value else {
             if let Value::List(items) = value {

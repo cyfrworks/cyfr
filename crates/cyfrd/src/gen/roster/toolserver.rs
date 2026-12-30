@@ -29,6 +29,16 @@ pub(super) mod toolserver {
                 },
             );
         table
+            .operation::<
+                ::opus::ops::ToolserverCheck,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.check(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::opus::ops::ToolserverCreate,
             >(
@@ -100,6 +110,7 @@ pub(super) mod toolserver {
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::opus::ops::ToolserverCall>().await;
+        held.operation::<::opus::ops::ToolserverCheck>().await;
         held.operation::<::opus::ops::ToolserverCreate>().await;
         held.operation::<::opus::ops::ToolserverDelete>().await;
         held.operation::<::opus::ops::ToolserverInspect>().await;

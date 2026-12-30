@@ -212,7 +212,7 @@ impl Elsewhere {
             if places.iter().eq(["*"]) {
                 return vec![Fact::said(label, "Any public host")];
             }
-            Fact::whole(label, places)
+            Fact::listed(label, places)
         };
         let others = &self.others;
         let left = if self.requests.is_empty() {

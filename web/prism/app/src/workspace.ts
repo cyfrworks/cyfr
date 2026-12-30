@@ -43,6 +43,7 @@ export function workspace(transport: Transport): void {
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
+  let shown: View | undefined;
   let threadShown: ThreadView | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
@@ -57,6 +58,7 @@ export function workspace(transport: Transport): void {
       appearance.reach(live, restarted);
       if (live) void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
+      if (shown !== threadShown) shown?.reach?.(live, restarted);
       // While it was out of reach whoever answers may have become another.
       if (live && !wasLive) void threads.look();
       if (draft !== undefined) {
@@ -105,7 +107,6 @@ export function workspace(transport: Transport): void {
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
-  let shown: View | undefined;
   /** The view of today's thread, while it is not known which that is. */
   let today: ThreadView | undefined;
   /** Which thread is shown, where that is known by its address. */
