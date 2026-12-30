@@ -806,6 +806,55 @@ sleep 60`
 	}
 }
 
+// A stage that does not read its spec holds up its own spawn alone: the
+// keeper answers its roles meanwhile, and the spawn is refused at its bound.
+func TestAStageThatReadsNoSpecHoldsUpItsSpawnAlone(t *testing.T) {
+	k := boundedKeeper(t)
+	bound := stageTimeout
+	stageTimeout = 4 * time.Second
+	t.Cleanup(func() { stageTimeout = bound })
+	deaf := filepath.Join(filepath.Dir(k.helper), "deaf")
+	script := "#!/bin/sh\n[ \"$1\" = stage ] && exec sleep 60\nexec " + k.s.self + " \"$@\"\n"
+	if err := os.WriteFile(deaf, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	k.s.self = deaf
+	// More than a pipe holds.
+	env := map[string]string{}
+	for i := range 4 {
+		env["LONG_"+strconv.Itoa(i)] = strings.Repeat("a", 30_000)
+	}
+	refused := make(chan struct{})
+	go func() {
+		defer close(refused)
+		k.handleSpawn(t, spawnRequest(t, k.attach, "1", "true", env, false, 64<<20))
+	}()
+	eventually(t, "the stage", func() bool {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		return len(k.s.waiters) > 0
+	})
+	time.Sleep(200 * time.Millisecond) // sleep-ok: the spec's write begins just after the stage's start, and nothing says so
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		k.s.handlePool(k.c, &protocol.Request{ID: "p", Pool: "runner"})
+	}()
+	select {
+	case <-answered:
+	case <-time.After(2 * time.Second):
+		t.Error("the keeper answers nobody while a stage does not read its spec")
+	}
+	if state := k.reply(t); state["id"] != "p" {
+		t.Errorf("the first answer is %v, want the pool's state", state)
+	}
+	refusal := k.reply(t)
+	if refusal["type"] != protocol.TypeError || refusal["code"] != protocol.CodeExecFailed {
+		t.Errorf("the spawn is answered %v", refusal)
+	}
+	<-refused
+}
+
 func TestRunnerExitEndsItsControlStreamAndRetiresIt(t *testing.T) {
 	k := boundedKeeper(t)
 	spawnID, uid, rc := k.spawn(t, "2", `printf 'bye\n' >&3; exit 7`, map[string]string{}, true)

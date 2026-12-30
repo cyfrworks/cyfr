@@ -1786,13 +1786,13 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
     let id = home.asked.load(Ordering::Relaxed);
     let wrong = json!({ "jsonrpc": "2.0", "id": id, "result": {} }).to_string();
     let huge = vec![b' '; 9 * 1024 * 1024];
-    for (n, (status, body)) in [
+    for (n, (status, body, why_not)) in [
         // The answer to the request before, one past every bound, none at
         // all, and one of a gateway that waited no longer.
-        (200, wrong.as_bytes()),
-        (200, &huge),
-        (200, b""),
-        (504, b""),
+        (200, wrong.as_bytes(), "tool_use_uncertain"),
+        (200, &huge, "tool_use_unread"),
+        (200, b"", "tool_use_uncertain"),
+        (504, b"", "tool_use_uncertain"),
     ]
     .into_iter()
     .enumerate()
@@ -1801,7 +1801,7 @@ async fn a_tool_whose_answer_is_lost_is_not_used_again() {
         home.asked.fetch_add(1, Ordering::Relaxed);
         home.responds(status, &[("content-type", "application/json")], body);
         let call = uses(Some(&key), "get", json!({}));
-        let lost = (Class::Uncertain, "tool_use_uncertain".to_owned());
+        let lost = (Class::Uncertain, why_not.to_owned());
         assert_eq!(why(home.call(&who, call.clone()).await), lost);
         assert_eq!(
             why(home.call(&who, call).await),

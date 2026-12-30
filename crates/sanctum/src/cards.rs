@@ -809,11 +809,7 @@ impl Cards {
     ) -> Result<SystemSettleAnswer, Refusal> {
         let core = self.core.clone();
         let args = call.args();
-        let settlement = Settlement {
-            card: args.card,
-            revision: args.revision,
-            verdict: args.verdict,
-        };
+        let settlement = Settlement::of(args);
         let found = call.found();
         if args.verdict == Verdict::Sign {
             let session = call.session().map(|session| session.id());
@@ -862,16 +858,16 @@ impl Cards {
             signed_by(&core, found.person, &home, &request, &signed).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
-        // While the home's storage is depleted an answer is taken in the
-        // lane of what only takes authority away, and only one that does is
-        // taken there (`deck::settle`).
+        // While the home's storage is depleted any answer is taken where what
+        // takes authority away is, and only one that does is taken there
+        // (`deck::settle`): any other is told what its surface may not.
         let lane = match self.core.store.reserve() {
-            ReserveState::Ok => Lane::Normal,
+            ReserveState::Ok => call.lane(),
             ReserveState::Depleted => Lane::Control,
         };
         let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
-            deck::settle(&core, tx, &found, &settlement)
+            deck::settle(&core, tx, call.admission(), &settlement)
         });
         Ok(SystemSettleAnswer::Settled {
             card,

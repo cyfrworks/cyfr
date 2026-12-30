@@ -10,19 +10,13 @@ use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits, TellerRefusal};
 use prima::{Class, Reason, Refusal};
 
-use crate::custody::{self, Attached};
+use crate::custody::{self, ANSWER_TOO_LARGE, Attached};
 
 /// Nothing is sent to where a request's host is.
 pub const ELSEWHERE: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("outward_address_refused"),
     "The server is at an address CYFR does not send to.",
-);
-/// The server answers more than whoever asked reads.
-pub const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_too_long"),
-    "The server answered more than CYFR reads.",
 );
 /// Its answer began and did not end.
 pub const CUT: Refusal = Refusal::new(
@@ -52,7 +46,7 @@ impl Unheard {
         let is = |reasons: [Reason; 2]| reasons.contains(&why.reason);
         if is([ELSEWHERE.reason, by_teller(TellerRefusal::AddressRefused)]) {
             Some(Self::Elsewhere)
-        } else if is([TOO_LONG.reason, by_teller(TellerRefusal::TooLarge)]) {
+        } else if is([ANSWER_TOO_LARGE.reason, by_teller(TellerRefusal::TooLarge)]) {
             Some(Self::TooLong)
         } else if why.reason == custody::UNAVAILABLE.reason {
             Some(Self::Ourselves)
@@ -93,6 +87,7 @@ pub trait OutwardHttp: Send + Sync {
     /// Sends `request` once, to its address if the home's one rule lets its
     /// host be there and nowhere else, and answers what came back as it came:
     /// a redirect is an answer like any other. A refusal of class `uncertain`
-    /// says that it may have left, and any other that it did not.
+    /// says that it may have left, and any other that it did not. A body that
+    /// goes past the request's limits ends with [`ANSWER_TOO_LARGE`].
     fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
 }

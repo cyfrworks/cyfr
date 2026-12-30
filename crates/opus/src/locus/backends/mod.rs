@@ -42,6 +42,9 @@ pub const NO_BOOT: &str = "-";
 pub const MAX_CONTROL_BYTES: usize = 1024 * 1024;
 pub const MAX_SESSION_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_HEALTH_BYTES: usize = 4096;
+/// The most values of a message. An answer with as many lines as the service
+/// keeps of one process has three for each.
+const MAX_VALUES: usize = 1 << 18;
 /// The most bytes of one line to or from a process, without its end.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// The most bytes of one input to a terminal, and of one chunk from it.

@@ -65,7 +65,7 @@ func TestAHomesFoldersAreEachItsUsersAlone(t *testing.T) {
 	if err := h.Make(t.Context(), home); err == nil {
 		t.Error("it was made over another")
 	}
-	if err := h.Unmake(t.Context(), home); err != nil {
+	if err := h.Unmake(t.Context(), home, true); err != nil {
 		t.Error(err)
 	}
 	if _, err := os.Lstat(home.Folder); !os.IsNotExist(err) {
