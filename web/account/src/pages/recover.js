@@ -39,7 +39,7 @@ export class Recovery {
   }
 
   constructor(env, place, identifier, key) {
-    Object.assign(this, {env, place, identifier, key, state: null, entries: null, fresh: null, pending: null, landed: null, called: null})
+    Object.assign(this, {env, place, identifier, key, state: null, entries: null, pending: null, landed: null, called: null})
   }
 
   /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
@@ -80,23 +80,23 @@ export class Recovery {
     if (this.state.keys.some((key) => key.kid === kid)) await this.submit(await this.sign("remove_key", {kid}))
   }
 
-  /** Draw a new code; it is shown and saved before `addCode` or `replace` names it. */
+  /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. */
   async drawCode() {
-    this.fresh = await drawRecovery(this.env.random)
-    const code = await codeFor(this.identifier, this.fresh.secret)
-    this.fresh.secret.fill(0)
-    return code
+    const {secret, key} = await drawRecovery(this.env.random)
+    const code = await codeFor(this.identifier, secret)
+    secret.fill(0)
+    return {code, key}
   }
 
-  async addCode() {
+  async addCode(key) {
     await this.reread()
-    return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, this.fresh.key.pubText]}))
+    return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, key.pubText]}))
   }
 
-  /** Every key removed and the new code the only one: the account starts again from that code. */
-  async replace() {
+  /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
+  async replace(key) {
     await this.reread()
-    return this.submit(await this.sign("recover", {keys: [], recovery: [this.fresh.key.pubText]}))
+    return this.submit(await this.sign("recover", {keys: [], recovery: [key.pubText]}), key)
   }
 
   sign(kind, own) {
@@ -105,20 +105,17 @@ export class Recovery {
 
   /**
    * Append `entry`, then read the log again; with no entry, retry the one
-   * still pending. An entry stays pending until a read shows it: after a
-   * lost response, or a read that failed (`appendOnce`).
+   * still pending. Once it lands, `key` signs what follows. An entry stays
+   * pending until a read shows it: after a lost response, or a read that
+   * failed (`appendOnce`).
    */
-  async submit(entry) {
+  async submit(entry, key = this.key) {
     const retry = entry === undefined
-    if (!retry) this.pending = entry
-    const landed = this.pending
-    const {kind} = landed
-    const read = await appendOnce(this.place.directory, this.identifier, landed, retry, () => (this.pending = null))
+    if (!retry) this.pending = {entry, key}
+    const landing = this.pending
+    const read = await appendOnce(this.place.directory, this.identifier, landing.entry, retry, () => (this.pending = null))
     this.pending = null
-    this.landed = landed
-    if (kind === "recover") this.key = this.fresh.key
-    if (kind === "recover" || kind === "add_recovery") this.fresh = null
-    Object.assign(this, read)
+    Object.assign(this, read, {landed: landing.entry, key: landing.key})
   }
 }
 
@@ -200,18 +197,19 @@ export async function run(doc, env) {
   const addPasskey = $(doc, "add-passkey")
   addPasskey.addEventListener("click", () => act(addPasskey, () => recovery.addPasskey()))
 
-  const showCode = async (then) => {
-    const code = await recovery.drawCode()
+  // `change` is given the key of the code shown here, whatever is drawn after.
+  const showCode = async (change) => {
+    const {code, key} = await recovery.drawCode()
     drawCode(doc, $(doc, "code"), code)
     $(doc, "copy").textContent = "Copy"
     $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
-    afterSaved = then
+    afterSaved = () => change(key)
     only(doc, "show-code")
   }
   const addCode = $(doc, "add-code")
-  addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode(() => recovery.addCode())))
+  addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode((key) => recovery.addCode(key))))
   const replace = $(doc, "replace")
-  replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode(() => recovery.replace())))
+  replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode((key) => recovery.replace(key))))
   $(doc, "print").addEventListener("click", () => env.print())
   const saved = $(doc, "saved")
   saved.addEventListener("click", () => {

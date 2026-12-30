@@ -7,7 +7,9 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -99,6 +101,7 @@ type fakeRouteGuard struct {
 type routeCall struct {
 	op      string
 	spawnID string
+	whose   string
 	reach   string
 	hosts   []guard.Host
 	port    uint16
@@ -107,8 +110,8 @@ type routeCall struct {
 	uid     int
 }
 
-func (g *fakeRouteGuard) Admit(spawnID, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error) {
-	return g.admit(routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, hosts: hosts}, netns, udp, tcp)
+func (g *fakeRouteGuard) Admit(spawnID, whose, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error) {
+	return g.admit(routeCall{op: guard.TypeAdmit, spawnID: spawnID, whose: whose, reach: reach, hosts: hosts}, netns, udp, tcp)
 }
 
 func (g *fakeRouteGuard) AdmitRole(spawnID string, port uint16, private bool, netns, udp, tcp *os.File) (guard.Route, error) {
@@ -147,10 +150,10 @@ func (g *fakeRouteGuard) admit(call routeCall, netns, udp, tcp *os.File) (guard.
 	return guard.Route{Conn: conn}, nil
 }
 
-func (g *fakeRouteGuard) AdmitMachine(spawnID string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error) {
+func (g *fakeRouteGuard) AdmitMachine(spawnID, whose string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.calls = append(g.calls, routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, hosts: hosts, conn: g.conn, uid: uid})
+	g.calls = append(g.calls, routeCall{op: guard.TypeAdmit, spawnID: spawnID, whose: whose, reach: reach, hosts: hosts, conn: g.conn, uid: uid})
 	if g.refuse {
 		return guard.Machine{}, errors.New("refused")
 	}
@@ -178,6 +181,8 @@ func (g *fakeRouteGuard) Machines() string {
 	defer g.mu.Unlock()
 	return g.machines
 }
+
+func (g *fakeRouteGuard) Heard() {}
 
 func (g *fakeRouteGuard) Live(r guard.Route) bool {
 	g.mu.Lock()
@@ -367,7 +372,7 @@ func TestASpawnResolvingAsItsRoleEndsNeverStarts(t *testing.T) {
 	// The role's process ends: its end begins as endClient's does, and
 	// waits for the start in flight.
 	k.s.mu.Lock()
-	k.c.ended = true
+	k.c.endBegins()
 	k.s.mu.Unlock()
 	waited := make(chan bool, 1)
 	go func() { waited <- k.s.awaitStarts(k.c) }()
@@ -391,13 +396,16 @@ func TestASpawnResolvingAsItsRoleEndsNeverStarts(t *testing.T) {
 
 // Two routed spaces at once: each binds the same port on its own loopback
 // and reaches its own listener there, and each has the route of its own
-// start's hosts, whatever the other's.
+// start's hosts, whatever the other's, for the person whose place it is in.
 func TestEachRoutedSpaceHasItsOwnLoopbackAndHosts(t *testing.T) {
 	fakeResolver(t, map[string][]string{"api.example.com": {"203.0.113.7"}})
 	k := routedKeeper(t)
 	listed := spawnRequest(t, k.attach, "a", `"$TEST_BINARY" own 3000 first 3; echo done`, map[string]string{"TEST_BINARY": k.helper}, false, 64<<20)
 	listed.Hosts = []string{"api.example.com"}
-	k.handleSpawn(t, listed)
+	if placed := k.placeOf(t, "a", k.kind(), "ath_1"); placed["type"] != protocol.TypePlaced {
+		t.Fatalf("its place is answered %v", placed)
+	}
+	k.s.handleSpawn(k.c, listed)
 	first := k.reply(t)
 	k.handleSpawn(t, spawnRequest(t, k.attach, "b", `"$TEST_BINARY" own 3000 second 0; echo done`, map[string]string{"TEST_BINARY": k.helper}, false, 64<<20))
 	second := k.reply(t)
@@ -415,7 +423,7 @@ func TestEachRoutedSpaceHasItsOwnLoopbackAndHosts(t *testing.T) {
 	}
 	calls := k.guard.taken()
 	want := map[string]routeCall{
-		first["spawn_id"].(string):  {op: guard.TypeAdmit, spawnID: first["spawn_id"].(string), reach: guard.ReachHosts, hosts: []guard.Host{{Name: "api.example.com", Addresses: []string{"203.0.113.7"}}}, conn: 1},
+		first["spawn_id"].(string):  {op: guard.TypeAdmit, spawnID: first["spawn_id"].(string), whose: "ath_1", reach: guard.ReachHosts, hosts: []guard.Host{{Name: "api.example.com", Addresses: []string{"203.0.113.7"}}}, conn: 1},
 		second["spawn_id"].(string): {op: guard.TypeAdmit, spawnID: second["spawn_id"].(string), reach: guard.ReachIsland, conn: 1},
 	}
 	if len(calls) < 2 || !reflect.DeepEqual(calls[0], want[calls[0].spawnID]) || !reflect.DeepEqual(calls[1], want[calls[1].spawnID]) {
@@ -622,7 +630,7 @@ func TestAReleaseJustBeforeTheGuardsEndIsKilledByIt(t *testing.T) {
 }
 
 // An admitted whose connection is no longer live at the release refuses the
-// spawn: its command never runs.
+// spawn: its command never runs, and the guard is asked to withdraw its route.
 func TestAnAdmittedOfAConnectionNotLiveRefusesTheSpawn(t *testing.T) {
 	k := routedKeeper(t)
 	marker := filepath.Join(filepath.Dir(k.homes), "ran")
@@ -630,7 +638,9 @@ func TestAnAdmittedOfAConnectionNotLiveRefusesTheSpawn(t *testing.T) {
 	k.guard.dead = true
 	k.guard.mu.Unlock()
 	k.handleSpawn(t, spawnRequest(t, k.attach, "d", `touch `+marker, map[string]string{}, false, 64<<20))
-	k.expect(t, protocol.NewReleased(k.refusedMade(t, "d", protocol.CodeGuardUnavailable)))
+	spawnID := k.refusedMade(t, "d", protocol.CodeGuardUnavailable)
+	k.expect(t, protocol.NewReleased(spawnID))
+	k.guard.waitOps(t, spawnID, guard.TypeAdmit, guard.TypeClear)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the command of a route not live ran: %v", err)
 	}
@@ -650,7 +660,7 @@ func TestBootProvesTheGuard(t *testing.T) {
 	}
 	missing := filepath.Join(t.TempDir(), "absent.sock")
 	k.s.cfg.Guard = missing
-	k.s.guard = guard.NewClient(missing, "net:[x]", nil)
+	k.s.guard = guard.NewClient(missing, "net:[x]", nil, nil)
 	err := k.s.proveGuard(spec)
 	if err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("a missing guard: %v", err)
@@ -687,5 +697,57 @@ func TestAGivenResolverIsAskedTheHosts(t *testing.T) {
 		}
 	default:
 		t.Fatal("the given resolver was asked nothing")
+	}
+}
+
+func notNamed(host string) protocol.RefusedHost {
+	return protocol.RefusedHost{Host: host, Reason: protocol.ReasonNotNamed}
+}
+
+// A host the guard refuses a spawn reaches its role once, after the spawned
+// that names the spawn however early the guard said it, and none of a route
+// the keeper runs no spawn on.
+func TestARefusedHostIsToldTheRoleAfterItsSpawn(t *testing.T) {
+	k := routedKeeper(t)
+	var early string
+	k.guard.before = func(spawnID string) {
+		early = spawnID
+		k.s.hostRefused(spawnID, notNamed("early.example.com"))
+	}
+	req := spawnRequest(t, k.attach, "r1", "sleep 30", map[string]string{}, false, 64<<20)
+	k.handleSpawn(t, req)
+	spawned := k.reply(t)
+	if spawned["type"] != protocol.TypeSpawned || spawned["spawn_id"] != early {
+		t.Fatalf("answered %v before its spawned", spawned)
+	}
+	k.s.hostRefused("ffffffffffffffffffffffffffffffff", notNamed("nobody.example.com"))
+	for _, host := range []string{"early.example.com", "late.example.com", "late.example.com", "not a host", "last.example.com"} {
+		k.s.hostRefused(early, notNamed(host))
+	}
+	for _, want := range []string{"early.example.com", "late.example.com", "last.example.com"} {
+		if got := k.reply(t); got["type"] != protocol.TypeHostRefused || got["spawn_id"] != early || got["host"] != want || got["reason"] != protocol.ReasonNotNamed {
+			t.Errorf("told %v, want %s refused", got, want)
+		}
+	}
+}
+
+// What a person's VM's guest says was refused to a session is told its role as
+// the session's own, and held to what the guard says of one.
+func TestAGuestSaysOfItsSessionsNoMoreThanAGuard(t *testing.T) {
+	c := &client{wake: make(chan struct{}, 1)}
+	sp := &spawn{id: "aa", client: c, hostsTold: true}
+	l := &guestLink{s: &server{}, spawns: map[string]*spawn{"00112233445566778899aabbccddeeff": sp}}
+	say := func(host string) {
+		line, _ := json.Marshal(protocol.NewHostRefused("00112233445566778899aabbccddeeff", notNamed(host)))
+		if l.dispatch(line) {
+			t.Fatal("a refused host answers a request")
+		}
+	}
+	say("Not a host")
+	for i := range 2 * guard.MaxUnreached {
+		say(fmt.Sprintf("h%d.example.com", i))
+	}
+	if len(c.out) != guard.MaxUnreached || c.out[0] != any(protocol.NewHostRefused("aa", notNamed("h0.example.com"))) {
+		t.Fatalf("the role is told %v", c.out)
 	}
 }

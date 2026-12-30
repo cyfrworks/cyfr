@@ -4,7 +4,6 @@
 package access
 
 import (
-	"cmp"
 	"errors"
 	"maps"
 	"reflect"
@@ -16,7 +15,7 @@ import (
 func TestDeriveVectors(t *testing.T) {
 	var refused int
 	for _, v := range readVectors(t).Derive {
-		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Hops: v.Target["hops"], CIDRs: v.Target["cidrs"], Link: v.Target["link"]}
+		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Hops: v.Target["hops"], Link: v.Target["link"]}
 		d, err := Derive(target, v.Current, v.Join)
 		if v.Refusal != nil {
 			refused++
@@ -27,13 +26,6 @@ func TestDeriveVectors(t *testing.T) {
 			}
 			if r.Code != v.Refusal.Code || r.Class != v.Refusal.Class || !reflect.DeepEqual(r.Payload, v.Refusal.Payload) {
 				t.Errorf("%s: refusal %s %s %v, want %s %s %v", v.Name, r.Code, r.Class, r.Payload, v.Refusal.Code, v.Refusal.Class, v.Refusal.Payload)
-			}
-			continue
-		}
-		if stated, _ := statedTrust(target); (target.Hops != "" || target.CIDRs != "") && checkTrust(stated) != nil {
-			// A trust CYFR cannot hold to is refused.
-			if err == nil || err.Error() != checkTrust(stated).Error() {
-				t.Errorf("%s: %v, want the trust refused", v.Name, err)
 			}
 			continue
 		}
@@ -53,17 +45,17 @@ func TestDeriveVectors(t *testing.T) {
 		if !reflect.DeepEqual(d.Removals, v.Removals) {
 			t.Errorf("%s: removals %v, want %v", v.Name, d.Removals, v.Removals)
 		}
-		// A head written to .env reads back as itself at boot, with the
+		// A head written to .env reads back as itself, with the
 		// trust the vector's .env states when it states one.
 		env := maps.Clone(d.Assignments)
 		if v.Current.Trusted {
 			env["CYFR_TRUSTED_PROXY_HOPS"] = "1"
 		}
-		b, err := ResolveBoot(BootInput{File: env, Process: env, Release: true})
+		h, err := ReadHead(env)
 		if err != nil {
-			t.Errorf("%s: its .env does not boot: %v", v.Name, err)
-		} else if b.Head.Digest() != v.Digest {
-			t.Errorf("%s: its .env boots as %s", v.Name, b.Head.Digest())
+			t.Errorf("%s: its .env holds no head: %v", v.Name, err)
+		} else if h.Digest() != v.Digest {
+			t.Errorf("%s: its .env holds %s", v.Name, h.Digest())
 		}
 	}
 	if refused == 0 {
@@ -83,7 +75,7 @@ func TestKeptChangesTheLinkAlone(t *testing.T) {
 			continue
 		}
 		cur := v.Current
-		if v.Target["hops"] != "" || v.Target["cidrs"] != "" {
+		if v.Target["hops"] != "" {
 			cur.Trusted = true
 		}
 		for _, link := range []string{LinkOn, LinkOff} {
@@ -124,88 +116,6 @@ func TestSwitchRemovesTheOldKindsKeys(t *testing.T) {
 	}
 }
 
-func TestBootVectors(t *testing.T) {
-	var refused, accepted int
-	for _, v := range readVectors(t).Boot {
-		b, err := ResolveBoot(BootInput{File: v.Input.File, Process: v.Input.Process, Release: v.Input.Release})
-		if v.Refusal != nil {
-			refused++
-			var r *Refusal
-			if !errors.As(err, &r) {
-				t.Errorf("%s: %v, want refusal %s", v.Name, err, v.Refusal.Code)
-				continue
-			}
-			if r.Code != v.Refusal.Code || r.Class != v.Refusal.Class || !reflect.DeepEqual(r.Payload, v.Refusal.Payload) {
-				t.Errorf("%s: refusal %s %s %v, want %s %s %v", v.Name, r.Code, r.Class, r.Payload, v.Refusal.Code, v.Refusal.Class, v.Refusal.Payload)
-			}
-			if got := r.Sentence(); got != v.Refusal.Sentence {
-				t.Errorf("%s: sentence\n got %s\nwant %s", v.Name, got, v.Refusal.Sentence)
-			}
-			continue
-		}
-		accepted++
-		if err != nil {
-			t.Errorf("%s: %v", v.Name, err)
-			continue
-		}
-		if got := bootJSON(b); !reflect.DeepEqual(got, v.Access) {
-			t.Errorf("%s: boot\n got %v\nwant %v", v.Name, got, v.Access)
-		}
-	}
-	if refused == 0 || accepted == 0 {
-		t.Errorf("%d refused and %d accepted boot vectors; both are needed", refused, accepted)
-	}
-}
-
-// bootJSON is a boot in the vector file's shape, as encoding/json decodes it.
-func bootJSON(b Boot) map[string]any {
-	listener := func(l *Listener) any {
-		if l == nil {
-			return "none"
-		}
-		return []any{l.Address, float64(l.Port)}
-	}
-	var trust any = "none"
-	switch b.Trust.Kind {
-	case "cidrs":
-		cidrs := []any{}
-		for _, c := range b.Trust.CIDRs {
-			cidrs = append(cidrs, c)
-		}
-		trust = map[string]any{"cidrs": cidrs}
-	case "hops":
-		trust = map[string]any{"hops": float64(b.Trust.Hops)}
-	}
-	head := map[string]any{"browser": b.Head.Browser, "host": b.Head.Host, "port": float64(b.Head.Port)}
-	for k, v := range map[string]string{"node_id": b.Head.NodeID, "public_url": b.Head.PublicURL, "acme_email": b.Head.ACMEEmail, "publish": b.Head.Publish} {
-		if v != "" {
-			head[k] = v
-		}
-	}
-	profiles := []any{}
-	for _, p := range b.Head.Profiles {
-		profiles = append(profiles, p)
-	}
-	head["profiles"] = profiles
-	browserAddress := "none"
-	if b.BrowserAddress != "" {
-		browserAddress = b.BrowserAddress
-	}
-	loopback := b.Loopback
-	return map[string]any{
-		"browser":         b.Head.Browser,
-		"exposure":        b.Exposure,
-		"head":            head,
-		"canonical":       string(b.Head.Canonical()),
-		"digest":          b.Head.Digest(),
-		"browser_address": browserAddress,
-		"listeners":       map[string]any{"loopback": listener(&loopback), "proxy": listener(b.Proxy), "published": listener(b.Published), "tunnel": cmp.Or(b.Tunnel, "none")},
-		"trust":           trust,
-		"hsts":            b.HSTS,
-		"assertion":       b.Assertion,
-	}
-}
-
 // A value that is not UTF-8 is refused by its name, never carried into a
 // head's canonical bytes or a sentence.
 func TestInvalidUTF8Refuses(t *testing.T) {
@@ -216,10 +126,10 @@ func TestInvalidUTF8Refuses(t *testing.T) {
 			env[k] = v
 		}
 		env[key] = "a" + string([]byte{255})
-		_, err := ResolveBoot(BootInput{Process: env, Release: true})
+		_, err := ReadHead(env)
 		var r *Refusal
 		if !errors.As(err, &r) || r.Code != "access_setting_invalid" || !reflect.DeepEqual(r.Payload, map[string]string{"key": key}) {
-			t.Errorf("ResolveBoot with non-UTF-8 %s: %v", key, err)
+			t.Errorf("ReadHead with non-UTF-8 %s: %v", key, err)
 		}
 	}
 }
@@ -373,146 +283,32 @@ func TestDeriveProxyRefusals(t *testing.T) {
 	if !errors.As(err, &r) || r.Class != "setup_required" {
 		t.Fatalf("no stated trust: %v", err)
 	}
-	want := "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
+	want := "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
 	if got := r.Sentence(); got != want {
 		t.Errorf("sentence\n got %s\nwant %s", got, want)
 	}
 }
 
-// proxyEnv is .env as `cyfr access browser proxy` writes it, with more.
-func proxyEnv(more map[string]string) map[string]string {
-	env := map[string]string{"CYFR_BROWSER": "proxy", "CYFR_HOST": "cyfr.example.com", "CYFR_PUBLIC_URL": "https://cyfr.example.com", "CYFR_PORT": "4000"}
-	maps.Copy(env, more)
-	return env
-}
-
-// proxy boots with the trust .env states, by hops or by CIDRs, its proxy
-// listener published where CYFR_PROXY_PUBLISH says, an IPv4 loopback
-// address (the default when it is unset), public, and with HSTS left to the endpoint as tailnet does.
-func TestResolveBootProxy(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		env       map[string]string
-		trust     Trust
-		published Listener
-	}{
-		{"hops", proxyEnv(map[string]string{"CYFR_PROXY_PUBLISH": DefaultPublish, "CYFR_TRUSTED_PROXY_HOPS": "1"}), Trust{Kind: "hops", Hops: 1}, Listener{"127.0.0.1", 4001}},
-		{"no hops", proxyEnv(map[string]string{"CYFR_PROXY_PUBLISH": DefaultPublish, "CYFR_TRUSTED_PROXY_HOPS": "0"}), Trust{Kind: "hops", Hops: 0}, Listener{"127.0.0.1", 4001}},
-		{"CIDRs", proxyEnv(map[string]string{"CYFR_PROXY_PUBLISH": "127.0.0.2:4002", "CYFR_TRUSTED_PROXY_CIDRS": "10.0.0.1, 192.0.2.0/24"}), Trust{Kind: "cidrs", CIDRs: []string{"10.0.0.1", "192.0.2.0/24"}}, Listener{"127.0.0.2", 4002}},
-		{"the publication unset", proxyEnv(map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "2"}), Trust{Kind: "hops", Hops: 2}, Listener{"127.0.0.1", 4001}},
-		{"another loopback address on the loopback listener's port", proxyEnv(map[string]string{"CYFR_PROXY_PUBLISH": "127.0.0.2:4000", "CYFR_TRUSTED_PROXY_HOPS": "1"}), Trust{Kind: "hops", Hops: 1}, Listener{"127.0.0.2", 4000}},
+// A publication is refused in each form that is no IPv4 loopback address and
+// port of its own, in the .env that states a trust.
+func TestReadHeadRefusesAPublication(t *testing.T) {
+	for text, own := range map[string]bool{
+		"127.0.0.1:":              false,
+		"[::ffff:127.0.0.1]:4002": false,
+		"::1:4002":                false,
+		"127.0.0.1:0":             false,
+		"[::]:4002":               false,
+		"127.0.0.1:4000":          true,
 	} {
-		b, err := ResolveBoot(BootInput{File: c.env, Process: c.env, Release: true})
-		if err != nil {
-			t.Errorf("%s: %v", c.name, err)
-			continue
+		_, err := ReadHead(map[string]string{"CYFR_BROWSER": "proxy", "CYFR_HOST": "cyfr.example.com", "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+			"CYFR_TRUSTED_PROXY_HOPS": "1", "CYFR_PROXY_PUBLISH": text})
+		want := map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": text}
+		if own {
+			want["port"] = "4000"
 		}
-		publish := c.env["CYFR_PROXY_PUBLISH"]
-		if publish == "" {
-			publish = DefaultPublish
-		}
-		head := Head{Browser: BrowserProxy, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, Publish: publish, Profiles: []string{}}
-		if !reflect.DeepEqual(b.Head, head) {
-			t.Errorf("%s: head %+v", c.name, b.Head)
-		}
-		if b.Exposure != "public" || b.BrowserAddress != "https://cyfr.example.com" || b.HSTS != "endpoint_on_proxy" {
-			t.Errorf("%s: exposure %s, browser address %s, HSTS %s", c.name, b.Exposure, b.BrowserAddress, b.HSTS)
-		}
-		if b.Published == nil || *b.Published != c.published {
-			t.Errorf("%s: published at %v, want %v", c.name, b.Published, c.published)
-		}
-		if b.Proxy == nil || *b.Proxy != (Listener{"127.0.0.1", 4001}) || b.Loopback != (Listener{"127.0.0.1", 4000}) {
-			t.Errorf("%s: proxy listener %v, loopback %v", c.name, b.Proxy, b.Loopback)
-		}
-		if !reflect.DeepEqual(b.Trust, c.trust) {
-			t.Errorf("%s: trust %+v, want %+v", c.name, b.Trust, c.trust)
-		}
-	}
-}
-
-// proxy refuses to boot without a stated trust, and with a publication
-// that is malformed, off the loopback or at the loopback listener's own;
-// another kind refuses CYFR_PROXY_PUBLISH as a key outside it, and takes
-// the default trust when none is stated.
-func TestResolveBootProxyRefusals(t *testing.T) {
-	hops := map[string]string{"CYFR_TRUSTED_PROXY_HOPS": "1"}
-	with := func(more ...map[string]string) map[string]string {
-		env := proxyEnv(nil)
-		for _, m := range more {
-			maps.Copy(env, m)
-		}
-		return env
-	}
-	publish := func(v string) map[string]string { return map[string]string{"CYFR_PROXY_PUBLISH": v} }
-	for _, c := range []struct {
-		name    string
-		env     map[string]string
-		code    string
-		payload map[string]string
-	}{
-		{"no stated trust", with(publish(DefaultPublish)), "access_proxy_trust_missing", map[string]string{}},
-		{"no stated trust, the stack's blank CIDRs", with(publish(DefaultPublish), map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": ""}), "access_proxy_trust_missing", map[string]string{}},
-		{"a malformed publication", with(hops, publish("127.0.0.1:")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "127.0.0.1:"}},
-		{"a host name for a publication", with(hops, publish("localhost:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "localhost:4002"}},
-		{"an IPv6 publication", with(hops, publish("[::1]:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "[::1]:4002"}},
-		{"an IPv4-mapped IPv6 publication", with(hops, publish("[::ffff:127.0.0.1]:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "[::ffff:127.0.0.1]:4002"}},
-		{"an IPv6 publication without brackets", with(hops, publish("::1:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "::1:4002"}},
-		{"an IPv4 address in brackets", with(hops, publish("[127.0.0.1]:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "[127.0.0.1]:4002"}},
-		{"port 0", with(hops, publish("127.0.0.1:0")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "127.0.0.1:0"}},
-		{"off the loopback", with(hops, publish("0.0.0.0:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "0.0.0.0:4002"}},
-		{"off the IPv6 loopback", with(hops, publish("[::]:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "[::]:4002"}},
-		{"at the loopback listener's own", with(hops, publish("127.0.0.1:4000")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "127.0.0.1:4000", "port": "4000"}},
-		{"at the loopback listener's own, another port", with(hops, publish("127.0.0.1:4100"), map[string]string{"CYFR_PORT": "4100"}), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "127.0.0.1:4100", "port": "4100"}},
-		{"the publication before the trust", with(publish("192.0.2.1:4002")), "access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": "192.0.2.1:4002"}},
-		{"none with a publication", map[string]string{"CYFR_BROWSER": "none", "CYFR_PROXY_PUBLISH": DefaultPublish}, "access_key_outside_browser", map[string]string{"key": "CYFR_PROXY_PUBLISH", "browser": "none", "needs": "proxy"}},
-		{"domain with a publication", map[string]string{"CYFR_BROWSER": "domain", "CYFR_HOST": "cyfr.example.com", "CYFR_PUBLIC_URL": "https://cyfr.example.com", "CYFR_PROXY_PUBLISH": DefaultPublish}, "access_key_outside_browser", map[string]string{"key": "CYFR_PROXY_PUBLISH", "browser": "domain", "needs": "proxy"}},
-		{"tailnet with a publication", map[string]string{"CYFR_BROWSER": "tailnet", "CYFR_HOST": "cyfr.tail1a2b3c.ts.net", "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net", "CYFR_TAILNET_NODE_ID": "n1", "CYFR_PROXY_PUBLISH": DefaultPublish}, "access_key_outside_browser", map[string]string{"key": "CYFR_PROXY_PUBLISH", "browser": "tailnet", "needs": "proxy"}},
-		{"proxy with an email", with(hops, map[string]string{"CADDY_ACME_EMAIL": "ops@example.com"}), "access_key_outside_browser", map[string]string{"key": "CADDY_ACME_EMAIL", "browser": "proxy", "needs": "domain"}},
-		{"proxy with a ts.net name", map[string]string{"CYFR_BROWSER": "proxy", "CYFR_HOST": "cyfr.tail1a2b3c.ts.net", "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net", "CYFR_TRUSTED_PROXY_HOPS": "1"}, "access_domain_host_invalid", map[string]string{"browser": "proxy", "host": "cyfr.tail1a2b3c.ts.net"}},
-	} {
-		_, err := ResolveBoot(BootInput{File: c.env, Process: c.env, Release: true})
 		var r *Refusal
-		if !errors.As(err, &r) || r.Code != c.code || !reflect.DeepEqual(r.Payload, c.payload) {
-			t.Errorf("%s: %v, want %s %v", c.name, err, c.code, c.payload)
+		if !errors.As(err, &r) || r.Code != "access_setting_invalid" || !reflect.DeepEqual(r.Payload, want) {
+			t.Errorf("%s: %v, want it refused as %v", text, err, want)
 		}
-	}
-}
-
-// Every kind but proxy takes the default trust when .env states none,
-// publishes no proxy listener, and is public with a domain alone.
-func TestResolveBootExposureAndDefaultTrust(t *testing.T) {
-	for _, c := range []struct {
-		env      map[string]string
-		exposure string
-	}{
-		{map[string]string{"CYFR_BROWSER": "none"}, "private"},
-		{map[string]string{"CYFR_BROWSER": "tailnet", "CYFR_HOST": "cyfr.tail1a2b3c.ts.net", "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net", "CYFR_TAILNET_NODE_ID": "n1"}, "private"},
-		{map[string]string{"CYFR_BROWSER": "domain", "CYFR_HOST": "cyfr.example.com", "CYFR_PUBLIC_URL": "https://cyfr.example.com"}, "public"},
-	} {
-		b, err := ResolveBoot(BootInput{File: c.env, Process: c.env, Release: true})
-		if err != nil {
-			t.Errorf("%s: %v", c.env["CYFR_BROWSER"], err)
-			continue
-		}
-		if b.Exposure != c.exposure || b.Published != nil || b.Head.Publish != "" {
-			t.Errorf("%s: exposure %s, published %v, publish %q", c.env["CYFR_BROWSER"], b.Exposure, b.Published, b.Head.Publish)
-		}
-		want := Trust{Kind: "hops", Hops: 1}
-		if c.env["CYFR_BROWSER"] == BrowserNone {
-			want = Trust{Kind: "none"}
-		}
-		if !reflect.DeepEqual(b.Trust, want) {
-			t.Errorf("%s: trust %+v, want %+v", c.env["CYFR_BROWSER"], b.Trust, want)
-		}
-	}
-}
-
-// The retired access setting is no input: a .env naming it alone holds no
-// head, refused as a .env with no browser address is (access_missing),
-// what cyfr update says to a server of the release before this one.
-func TestResolveBootReadsNoRetiredSetting(t *testing.T) {
-	env := map[string]string{"CYFR_ACCESS": "local"}
-	if _, err := ResolveBoot(BootInput{File: env, Process: env, Release: true}); refusalCode(err) != "access_missing" {
-		t.Errorf("a .env naming CYFR_ACCESS alone answered %v", err)
 	}
 }

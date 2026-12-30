@@ -275,7 +275,7 @@ async fn whoever_has_the_turn_answers_its_calls_and_its_questions() {
     let replied = brain
         .reply("q", &BrainReply::Chosen("yes".to_owned()))
         .await;
-    assert_eq!(replied, Ok(BrainPosted::Taken));
+    assert_eq!(replied, Ok(opus::BrainReplied::Taken));
     assert_eq!(hears(&mut brain).await, "rests after p");
     assert_eq!(program.heard("answer").len(), 1);
     assert_eq!(program.heard("reply").len(), 1);
