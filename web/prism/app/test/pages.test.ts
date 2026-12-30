@@ -15,7 +15,7 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import type { Ground } from "../src/parts.ts";
+import { type Ground, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
@@ -250,6 +250,19 @@ test("whoever is let in may be made an administrator or removed, and what someon
   });
   const [deny, erase, promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [[[], [promote, deny]], [["Archived"], [erase]], [["Purging"], []], [["Erased"], []], [["Erased"], [promote, deny]]]);
+});
+
+test("a decision that stands for many says how many more there were, and until when", async () => {
+  const at = Date.UTC(2026, 11, 30, 9, 0);
+  const until = at + 20 * 60_000;
+  const decision = { operation: "vault.list", actor: "person", admitted: false, class: "invalid_argument", at };
+  const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
+  const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
+  const made = await shown(settings(on, "home"));
+  const said = made.classed("setting-meta").map((meta) => meta.textContent);
+  assert.equal(said.length, 2);
+  assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
+  assert.ok(said[1]?.endsWith(when(at)), said[1]);
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {

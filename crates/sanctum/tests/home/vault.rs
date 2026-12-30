@@ -750,10 +750,14 @@ async fn a_depleted_home_narrows_a_credential_and_ends_one_and_changes_nothing_e
         .await
     };
     assert_eq!(why(widens().await), no_room);
+    // Nothing is written of any of them until there is room, and nothing of
+    // its key is kept then.
+    assert_eq!(testing::decided(&home.sanctum).await.len(), since);
+    home.has_room(true);
+    assert_eq!(testing::tallied(&home.sanctum).await, 1);
     let written = testing::decided(&home.sanctum).await.split_off(since);
     let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
     assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
-    home.has_room(true);
     let widened = at(Class::Forbidden, "binding_widened", Stage::Handler);
     assert_eq!(why(widens().await), widened);
     home.depletes();

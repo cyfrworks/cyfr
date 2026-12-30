@@ -46,7 +46,7 @@ use crate::custody::{
 use crate::deck;
 use crate::events::StandingChange;
 use crate::gate::{
-    Admission, Basis, Caller, Decided, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS,
+    Admission, Basis, Caller, Ended, Execution, Footing, Found, Going, IDEMPOTENCY_RETENTION_MS,
     Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
     STILL_AT_WORK, Session, StandingCaller,
 };
@@ -60,6 +60,7 @@ use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
+use crate::tally::Unsaid;
 use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -542,70 +543,52 @@ impl Decisions {
             .collect()
     }
 
-    fn record(
-        &self,
-        core: &Core,
-        met: &Met,
-        decided: &Decided<'_>,
-    ) -> Result<Recorded, GateRejection> {
-        let mut rows = lock(&self.0);
-        let now = core.store.now();
-        let mut row = Row {
+    fn row(core: &Core, met: &Met) -> Row {
+        Row {
             person: met.caller.person(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
-            admitted: false,
-            at: now,
+            admitted: true,
+            at: core.store.now(),
             ended: None,
-        };
-        let written = match decided {
-            Decided::Refused(why) => Err(why.refusal().clone()),
-            Decided::Admitted => {
-                let of_its_key = |(at, it): (usize, &Row)| {
-                    let is_over = now.0.saturating_sub(it.at.0) >= IDEMPOTENCY_RETENTION_MS;
-                    let holds = !is_over || core.at_work.has(RecordId(at as u64));
-                    it.admitted && holds && it.person == row.person && it.idem == row.idem
-                };
-                let earlier = rows.iter().enumerate().position(of_its_key);
-                let earlier = earlier.filter(|_| met.once);
-                match earlier.and_then(|at| Some((RecordId(at as u64), rows.get(at)?))) {
-                    None => Ok(()),
-                    Some((_, it)) if it.named != row.named || it.digest != row.digest => {
-                        Err(KEY_TAKEN)
-                    }
-                    Some((record, Row { ended: None, .. })) if core.at_work.has(record) => {
-                        Err(STILL_AT_WORK)
-                    }
-                    Some((_, Row { ended: None, .. })) => Err(NOT_KNOWN),
-                    Some((
-                        _,
-                        Row {
-                            ended: Some(Err(why)),
-                            ..
-                        },
-                    )) => Err(why.clone()),
-                    Some((
-                        record,
-                        Row {
-                            ended: Some(Ok(read)),
-                            ..
-                        },
-                    )) => return Ok(Recorded::Again(record, read.clone())),
-                }
-            }
-        };
-        row.admitted = written.is_ok();
-        row.ended = written.as_ref().err().cloned().map(Err);
-        rows.push(row);
-        let record = RecordId(rows.len() as u64 - 1);
-        match (decided, written) {
-            // Whoever refused it says so. This wrote it down.
-            (Decided::Refused(_), _) => Ok(Recorded::First(None)),
-            // At work before anyone else can read the row.
-            (Decided::Admitted, Ok(())) => Ok(Recorded::First(Some(core.at_work.begin(record)))),
-            (Decided::Admitted, Err(why)) => Err(why.into()),
         }
+    }
+
+    fn record(&self, core: &Core, met: &Met) -> Result<Recorded, Refusal> {
+        let mut rows = lock(&self.0);
+        let row = Self::row(core, met);
+        let of_its_key = |(at, it): (usize, &Row)| {
+            let is_over = row.at.0.saturating_sub(it.at.0) >= IDEMPOTENCY_RETENTION_MS;
+            let holds = !is_over || core.at_work.has(RecordId(at as u64));
+            it.admitted && holds && it.person == row.person && it.idem == row.idem
+        };
+        let earlier = rows.iter().enumerate().position(of_its_key);
+        let earlier = earlier.filter(|_| met.once);
+        if let Some((at, it)) = earlier.and_then(|at| Some((at, rows.get(at)?))) {
+            let record = RecordId(at as u64);
+            if it.named != row.named || it.digest != row.digest {
+                return Err(KEY_TAKEN);
+            }
+            return match &it.ended {
+                None if core.at_work.has(record) => Err(STILL_AT_WORK),
+                None => Err(NOT_KNOWN),
+                Some(Err(why)) => Err(why.clone()),
+                Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
+            };
+        }
+        rows.push(row);
+        // At work before anyone else can read the row.
+        let record = RecordId(rows.len() as u64 - 1);
+        Ok(Recorded::First(Some(core.at_work.begin(record))))
+    }
+
+    fn keep(&self, core: &Core, met: &Met, ended: Result<(), &Refusal>) {
+        lock(&self.0).push(Row {
+            admitted: ended.is_ok(),
+            ended: Some(ended.map(|()| ScopeSet::new()).map_err(Clone::clone)),
+            ..Self::row(core, met)
+        });
     }
 
     fn finish(&self, record: RecordId, ended: Ended) {
@@ -747,16 +730,33 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        decided: Decided<'a>,
-    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let recorded = self.decisions.record(core, met, &decided);
+        _basis: &'a Basis,
+        _footing: &'a Arc<Footing>,
+    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+        let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        met: &'a Met,
+        ended: Result<(), &'a Refusal>,
+    ) -> BoxFuture<'a, ()> {
+        self.decisions.keep(core, met, ended);
+        Box::pin(async {})
+    }
+
+    /// Every call that is let in has its row here.
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
     }
 
     fn finish<'a>(
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
+        _reduces: bool,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -916,16 +916,33 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        decided: Decided<'a>,
-    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let recorded = self.decisions.record(core, met, &decided);
+        _basis: &'a Basis,
+        _footing: &'a Arc<Footing>,
+    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+        let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        met: &'a Met,
+        ended: Result<(), &'a Refusal>,
+    ) -> BoxFuture<'a, ()> {
+        self.decisions.keep(core, met, ended);
+        Box::pin(async {})
+    }
+
+    /// Every call that is let in has its row here.
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
     }
 
     fn finish<'a>(
         &'a self,
         _core: &'a Arc<Core>,
         record: RecordId,
+        _reduces: bool,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         self.decisions.finish(record, ended);
@@ -1130,6 +1147,13 @@ pub async fn athanor_kept(sanctum: &Sanctum, person: PersonId) -> AthanorId {
     read.await.expect("the person has an athanor")
 }
 
+/// Changes a row in `tx` that is nobody's, in the place of what a call's owner
+/// changes there.
+pub fn changes(sanctum: &Sanctum, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+    sanctum.core.rows_mut(tx).skip_decision()?;
+    Ok(())
+}
+
 /// The home lets `person` in no more from here on in `tx`: all of what the
 /// door ends when it removes someone.
 pub fn departs(sanctum: &Sanctum, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
@@ -1301,6 +1325,31 @@ pub async fn tells(sanctum: &Sanctum) -> bool {
 pub async fn forget(sanctum: &Sanctum) -> usize {
     let dropped = crate::purge::forget(&sanctum.core, &Token::default()).await;
     dropped.expect("the decisions are looked for")
+}
+
+/// Writes down what was only counted, as an open home does every hour, and says
+/// how many rows that made.
+pub async fn tallied(sanctum: &Sanctum) -> usize {
+    let written = sweeps_tallies(sanctum).await;
+    written.expect("what was counted is written")
+}
+
+/// The same, or why it is not written yet.
+pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
+    crate::tally::write(&sanctum.core, Lane::Audit).await
+}
+
+/// Does what an open home does every hour until `token` says that it closes,
+/// and then what it does last. It says how that ended.
+pub async fn sweeps_until(sanctum: &Sanctum, token: Token) -> Exit {
+    crate::purge::sweeps(sanctum.core.clone(), token).await
+}
+
+/// The last of that alone.
+pub async fn sweeps_last(sanctum: &Sanctum) -> Exit {
+    let (closes, token) = Token::new();
+    closes.cancel();
+    sweeps_until(sanctum, token).await
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test

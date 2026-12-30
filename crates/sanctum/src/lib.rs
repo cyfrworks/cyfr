@@ -55,6 +55,8 @@ mod shares;
 mod source;
 mod standings;
 mod tables;
+mod taken;
+mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
@@ -153,6 +155,10 @@ struct Core {
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How often anyone did anything this minute.
+    counts: rates::Counts,
+    /// What of this hour's calls is counted and not written down.
+    tallies: tally::Tallies,
     /// How many calls and subscriptions of nobody were refused.
     nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
@@ -163,7 +169,7 @@ struct Core {
     /// The devices that are connected, what of an unlock waits, and what
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
-    unlocking: devices::Unlocking,
+    unlocking: Arc<devices::Unlocking>,
     installation: devices::Installation,
     /// What this opening knows of the link: its control channels, the
     /// sockets peers hold and who is joining.
@@ -272,11 +278,13 @@ impl Sanctum {
             chats: ports.chats,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            counts: rates::Counts::default(),
+            tallies: tally::Tallies::default(),
             nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
             connections: Arc::default(),
-            unlocking: devices::Unlocking::default(),
+            unlocking: Arc::default(),
             installation: devices::Installation::default(),
             link: Arc::default(),
             witnessing: witness::Witnessing::by(ports.witness),
@@ -332,9 +340,9 @@ impl Sanctum {
     /// platform posts what is written, or refuses it past what one posts in
     /// a minute: before anything of it is read or kept, whichever it names
     /// and whether there is one.
-    pub async fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
+    pub fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
         let tried = rates::Tried::from(client, rates::Kind::Delivery);
-        self.core.count(vec![tried]).await
+        self.core.count(&[tried])
     }
 
     pub fn flow(&self) -> Flow {

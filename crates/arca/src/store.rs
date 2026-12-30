@@ -145,9 +145,9 @@ pub enum Lane {
     Control,
     /// Everything else. It is refused while the reserve is depleted.
     Normal,
-    /// Decision records. What is refused is written down too, so a depleted
-    /// reserve does not stop them. Only so many wait, and one more is
-    /// refused with what it is of.
+    /// Decision records, but for those of what only takes authority away.
+    /// They are refused while the reserve is depleted, and only so many wait:
+    /// whoever has one that is not taken says what becomes of it.
     Audit,
 }
 

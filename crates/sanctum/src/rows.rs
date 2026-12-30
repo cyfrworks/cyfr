@@ -530,15 +530,6 @@ pub(crate) struct DisclosureRow {
     pub(crate) at: u64,
 }
 
-/// How often a caller did one kind of thing since `began_at`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RateRow {
-    pub(crate) caller: String,
-    pub(crate) bucket: String,
-    pub(crate) began_at: u64,
-    pub(crate) count: u64,
-}
-
 /// How the home is set up, as JSON, and how often that changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SettingsRow {
@@ -691,4 +682,8 @@ pub(crate) struct DecisionRow {
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
+    /// How many more calls of its caller it stands for: those of the same
+    /// name that came after it, by `ended_at`, ended in the same class and
+    /// were only counted (`tally`).
+    pub(crate) more: u64,
 }
