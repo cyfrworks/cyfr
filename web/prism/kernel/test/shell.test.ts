@@ -532,13 +532,13 @@ test("a home that names no accounts has nothing to press, whatever link opens it
 });
 
 test("what another service answers is handed to the home once, and is in no address, store or frame", async () => {
-  const page = "/auth/oauth/callback";
-  const query = "state=st%2Bte&code=c0%2Fde&scope=email";
+  const { callback_path: page, pages, scheme, path } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/oauth_return.json", import.meta.url), "utf8"));
+  const { query, posts } = pages.find((asked: Json) => asked.posts && asked.query.includes("%2F"));
   // A hand-off this tab never came back from is not taken for this return, whatever fragment a service adds.
   const store = new FakeStore();
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
   const kernel = await document_({ store, page, query, fragment: "_=_" });
-  assert.deepEqual(kernel.posts, [[page, JSON.stringify({ state: "st+te", code: "c0/de" }), {}]]);
+  assert.deepEqual(kernel.posts, [[page, JSON.stringify(posts), {}]]);
   // The address was the home's own before anything was posted.
   assert.deepEqual([kernel.shown, kernel.address(), kernel.home.sockets.length], [[["/", []]], "/", 1]);
   kernel.home.greet();
@@ -546,17 +546,32 @@ test("what another service answers is handed to the home once, and is in no addr
   await until(() => app.messages[0]?.t === "home");
   assert.deepEqual([kernel.status.textContent, kernel.frames()], ["", [["iframe", "/_app/app1/index.html"]]]);
   const everywhere = JSON.stringify([[...store.held], kernel.home.sockets.map(({ texts }) => texts), app.messages, kernel.fetched()]);
-  for (const word of ["st+te", "c0/de", "st%2Bte", "c0%2Fde"]) assert.equal(everywhere.includes(word), false, word);
+  for (const word of [posts.state, posts.code, encodeURIComponent(posts.code)]) assert.equal(everywhere.includes(word), false, word);
   kernel.end();
 
-  // One that holds no answer posts nothing, and one the home refuses is not posted again: either way it says so.
-  for (const [asked, refuses] of [["error=access_denied&state=s", false], ["code=c", false], ["state=&code=c", false], ["state=s&code=", false], ["", false], [query, true]] as const) {
-    const failed = await document_({ page, query: asked, refuses });
-    assert.deepEqual([failed.posts.length, failed.address(), failed.home.sockets.length], [refuses ? 1 : 0, "/", 1], asked);
-    failed.home.greet();
-    assert.deepEqual([failed.status.textContent, failed.frames().length], ["That account was not connected.", 1], asked);
-    failed.end();
+  for (const asked of pages) {
+    const back = await document_({ page, query: asked.query });
+    assert.equal(back.address(), "/", asked.why);
+    if (asked.link) {
+      // The app asked. The page offers the one way back to it, and asks the home nothing.
+      const [link, ...more] = back.stage.elements;
+      assert.deepEqual([link?.tagName, link?.getAttribute("href"), link?.textContent, more], ["a", asked.link, "Return to the CYFR app", []], asked.why);
+      assert.ok(asked.link.startsWith(`${scheme}:${path}?`));
+      assert.deepEqual([back.posts, back.home.sockets, back.signIn.hidden, back.own.hidden], [[], [], true, true], asked.why);
+      continue;
+    }
+    assert.deepEqual(back.posts, asked.posts ? [[page, JSON.stringify(asked.posts), {}]] : [], asked.why);
+    back.home.greet();
+    assert.deepEqual([back.status.textContent, back.frames().length], [asked.posts ? "" : "That account was not connected.", 1], asked.why);
+    back.end();
   }
+
+  // One that the home refuses is not posted again, and it says so.
+  const failed = await document_({ page, query, refuses: true });
+  assert.deepEqual([failed.posts.length, failed.address(), failed.home.sockets.length], [1, "/", 1]);
+  failed.home.greet();
+  assert.deepEqual([failed.status.textContent, failed.frames().length], ["That account was not connected.", 1]);
+  failed.end();
 });
 
 test("another session's ready drops all that the last one showed, and shows what is the new one's", async () => {

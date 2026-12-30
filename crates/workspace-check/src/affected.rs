@@ -419,6 +419,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/ci/image-boots.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
@@ -442,6 +443,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/emissary/",
             "enterprise/",
             "scripts/lib/run-names.sh",
+            // The image the daemon runs from, which is made there too.
+            "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/browser/",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
@@ -1071,7 +1075,11 @@ mod tests {
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
                 "scripts/release/enterprise.Dockerfile",
-                "compose hosting tooling update",
+                "compose homes hosting tooling update",
+            ),
+            (
+                "scripts/release/hosting-image.sh",
+                "compose homes hosting tooling update",
             ),
             (
                 "scripts/release/scaffold.sh",

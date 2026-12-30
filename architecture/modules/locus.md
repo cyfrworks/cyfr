@@ -132,6 +132,8 @@ Outside a rest the host asked for, the end of the control or memory connection e
 
 A session that ends with its VM exits by `SIGKILL` with no memory cause. The reason is in the keeper's log alone: the keeper protocol carries no word for it.
 
+A process that writes a line longer than 1 MiB is ended for it, and its home hears only that it ended: whoever waited is told that the program stopped, and the reason is with the keeper alone.
+
 A session does not outlive the keeper.
 
 ## 9. What is said of a VM

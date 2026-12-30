@@ -14,11 +14,13 @@ use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
 use prima::digest::Digest;
-use prima::task::{BoxFuture, Exit};
+use prima::task::{BoxFuture, Exit, Token, Work};
 use prima::{ScopeId, ScopeSet, SharedThreadId};
-use sanctum::testing::{athanor_of, person};
+use sanctum::authority::StandingKind;
+use sanctum::testing::{self, athanor_of, person};
 use serde_json::{Value, json};
 
+use super::assistant::hears;
 use super::turns::{Home, home_with_programs, lines, me, raw, turn, turns_of};
 
 const COMMAND: &str = "cyfr-claude-code";
@@ -469,8 +471,8 @@ fn card() -> prima::CardId {
 /// `me` says yes on the card, and whoever asked hears of it.
 async fn says_yes(home: &Home) {
     home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
-    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
-    super::assistant::hears(home, "aqua.card").await;
+    testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(home, "aqua.card").await;
 }
 
 /// The program's call waits at a card. Whoever carried the turn has left by
@@ -480,13 +482,13 @@ async fn says_yes(home: &Home) {
 #[tokio::test]
 async fn a_program_goes_on_once_its_person_said_yes_and_is_told_what_its_call_came_to() {
     let (home, program, _service) = thinking(lists_notes()).await;
-    sanctum::testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, me()).await;
     home.tool_says(&super::assistant::asked_on(card()), ScopeSet::new());
     let thread = home.say("k1", "What do I know?").await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
     // That its session ended ends no turn that waits for its person.
-    super::assistant::hears(&home, "aqua.work").await;
+    hears(&home, "aqua.work").await;
     assert_eq!(last(&home, thread).await, "Waiting");
 
     says_yes(&home).await;
@@ -537,6 +539,55 @@ async fn a_program_is_told_what_was_said_since_it_last_spoke() {
     assert_eq!(texts(&posts[1]["content"]), ["What is she called?"]);
     let before = ["Your person said:\nMy sister is called Ada."];
     assert_eq!(texts(&posts[1]["context"]), before);
+}
+
+/// What a chat asked waited for its person's account, and what she asked behind
+/// it was answered. The program is told the chat's once: as what it is asked
+/// once it may be, or, where she stopped it, before what she says next.
+#[tokio::test]
+async fn a_program_is_told_once_what_waited_while_others_were_answered() {
+    for is_stopped in [false, true] {
+        let (home, program, _service) = thinking(|_| None).await;
+        testing::resident(&home.sanctum, me()).await;
+        let made = testing::Made {
+            number: 1,
+            kind: StandingKind::Channel,
+            by_token: true,
+            suspended: None,
+            revoked: false,
+        };
+        let bot = prima::EntryId::mint(1, [1; 10]);
+        let chat = testing::stands(&home.sanctum, me(), bot, made).await;
+        let thread = home.say("k1", "Hi").await;
+        home.carry().await;
+        testing::pauses_from_outside(&home.sanctum, me()).await;
+        let asks = json!({ "body": "Water the plants" });
+        let chat = testing::channel(chat, me());
+        home.send(&chat, "chat", asks).await.unwrap();
+        assert!(home.begun().is_none());
+        home.say("k2", "And tidy up").await;
+        home.carry().await;
+        if is_stopped {
+            home.stop(me(), thread).await.unwrap();
+            home.say("k3", "Go on").await;
+        } else {
+            testing::resumes(&home.sanctum, me()).await;
+            hears(&home, "aqua.next").await;
+        }
+        home.carry().await;
+        let posts = program.heard("post");
+        assert_eq!(posts.len(), 3);
+        let [context, content] = ["context", "content"].map(|it| texts(&posts[2][it]));
+        let told: Vec<_> = context.iter().chain(&content).collect();
+        let once = told.iter().filter(|it| it.contains("Water the plants"));
+        assert_eq!(once.count(), 1, "{is_stopped}: {told:?}");
+        let asked = if is_stopped {
+            "Go on"
+        } else {
+            "Water the plants"
+        };
+        assert_eq!(content, [asked], "{told:?}");
+    }
 }
 
 /// A driver whose program is slow to answer the first it is asked, and has
@@ -812,7 +863,7 @@ fn waters_and_is_slow() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync +
 async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
     use super::assistant::{asked_on, fires, hears, schedule, workspace};
     let (home, program, _service) = thinking(waters_and_is_slow()).await;
-    sanctum::testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
@@ -834,7 +885,7 @@ async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
     assert!(home.begun().is_none());
 
     home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
-    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    testing::settle(&home.sanctum, me(), card(), true).await;
     hears(&home, "aqua.card").await;
     home.carry().await;
     assert!(home.begun().is_none());
@@ -1217,16 +1268,19 @@ async fn a_turn_whose_program_was_written_to_by_another_session_has_read_what_th
     }
 }
 
-/// A turn in a thread of its own that has read nothing yet, whose program is
-/// told by another session what the studio says: what it says of that is all
-/// it says. The home cannot write down just then what the turn has read by it.
-async fn is_told_and_cannot_write_it() -> (
-    Home,
-    FakeBrain,
-    FakeBackends,
-    prima::ThreadId,
-    BoxFuture<'static, Exit>,
-) {
+/// A turn in a thread of its own that has read nothing yet and waits for what
+/// its program says next, and whoever carries it.
+struct Waits {
+    home: Home,
+    program: FakeBrain,
+    service: FakeBackends,
+    thread: prima::ThreadId,
+    /// What starts it, as often as whoever carried it is gone.
+    work: Work,
+    carried: BoxFuture<'static, Exit>,
+}
+
+async fn waits_for_its_program() -> Waits {
     let answers = is_written_to();
     let (home, program, service) = thinking(move |told| {
         let mut says = answers(told)?;
@@ -1236,13 +1290,15 @@ async fn is_told_and_cannot_write_it() -> (
         Some(says)
     })
     .await;
+    testing::resident(&home.sanctum, me()).await;
     let thread = super::assistant::workspace(&home).await;
     hears_of_the_studio(&home, &program, thread).await;
     let other = home.say("k1", "Hello.").await;
     home.carry().await;
     let said = json!({ "body": "Is it green?", "thread": other });
     home.send(&person(me()), "green", said).await.unwrap();
-    let mut carried = home.carried().unwrap();
+    let work = home.begun().unwrap();
+    let mut carried = work(Token::default());
     until_posted(&mut carried, &program, 3).await;
     // Until it asks for nothing but what the program says next.
     let mut asked = home.steps.asked();
@@ -1253,20 +1309,52 @@ async fn is_told_and_cannot_write_it() -> (
         }
         asked = home.steps.asked();
     }
-
-    home.steps.refuses(asked);
-    let running = service.until_running(1).await;
-    let work = program.heard("work").last().unwrap()["work"].clone();
-    let peer = json!({
-        "t": "idle", "answered": [], "stop": "end_turn",
-        "from": { "name": "Docs", "text": "The studio says it is." },
-    });
-    let work = work.as_str().unwrap();
-    FakeBrain::says(&service, &running[0].0, work, vec![peer]);
-    while home.steps.asked() == asked {
-        goes_on_for(&mut carried, 1).await;
+    Waits {
+        home,
+        program,
+        service,
+        thread: other,
+        work,
+        carried,
     }
-    (home, program, service, other, carried)
+}
+
+impl Waits {
+    /// The program is told by another session what the studio says, and says
+    /// no more than that. The home cannot write down just then what the turn
+    /// has read by it.
+    async fn is_told(&mut self) {
+        let asked = self.home.steps.asked();
+        self.home.steps.refuses(asked);
+        let running = self.service.until_running(1).await;
+        let work = self.program.heard("work").last().unwrap()["work"].clone();
+        let peer = json!({
+            "t": "idle", "answered": [], "stop": "end_turn",
+            "from": { "name": "Docs", "text": "The studio says it is." },
+        });
+        let work = work.as_str().unwrap();
+        FakeBrain::says(&self.service, &running[0].0, work, vec![peer]);
+        while self.home.steps.asked() == asked {
+            goes_on_for(&mut self.carried, 1).await;
+        }
+    }
+
+    /// Whoever carried the turn is gone, and nothing starts them again.
+    fn is_left(&mut self) {
+        self.carried = Box::pin(std::future::ready(Exit::Done));
+        self.work = Box::new(|_| Box::pin(std::future::ready(Exit::Done)));
+    }
+
+    /// The turn has read the studio, and so has the next that goes on with
+    /// its session.
+    async fn has_read_the_studio(&self) {
+        let turn = *turns_of(&self.home, self.thread).await.last().unwrap();
+        has_read(&self.home, turn, &[studio()]).await;
+        let next = asks_in(&self.home, self.thread, "And now?").await;
+        let started = self.program.heard("start");
+        assert_eq!(started.last().unwrap()["session"], "session-1");
+        has_read(&self.home, next, &[studio()]).await;
+    }
 }
 
 /// Has `carried`, which is not done by then, go on for so many milliseconds.
@@ -1276,52 +1364,90 @@ async fn goes_on_for(carried: &mut BoxFuture<'static, Exit>, ms: u64) {
 }
 
 /// What the turn's program was told by another session is not lost with the
-/// turn, where its person stops it before that could be written down: the
-/// turn has read it, and so has the next that goes on with the session.
+/// turn, where its person stops it before that could be written down.
 #[tokio::test]
 async fn a_stop_loses_nothing_of_what_another_session_wrote_to_the_turns_program() {
-    let (home, program, _service, thread, carried) = is_told_and_cannot_write_it().await;
-    home.stop(me(), thread).await.unwrap();
-    assert_eq!(carried.await, Exit::Done);
-    assert_eq!(last(&home, thread).await, "Stopped");
-    has_read(
-        &home,
-        *turns_of(&home, thread).await.last().unwrap(),
-        &[studio()],
-    )
-    .await;
-
-    let next = asks_in(&home, thread, "And now?").await;
-    assert_eq!(
-        program.heard("start").last().unwrap()["session"],
-        "session-1"
-    );
-    has_read(&home, next, &[studio()]).await;
+    let mut turn = waits_for_its_program().await;
+    turn.is_told().await;
+    turn.home.stop(me(), turn.thread).await.unwrap();
+    assert_eq!((&mut turn.carried).await, Exit::Done);
+    assert_eq!(last(&turn.home, turn.thread).await, "Stopped");
+    turn.has_read_the_studio().await;
 }
 
 /// The same where the home is closed then: whoever takes the turn over, or
-/// ends it, does not know what its program said last.
+/// ends it, does not know what its program said last. That may be its person,
+/// or the home as it opens, where their account was closed meanwhile.
 #[tokio::test]
 async fn a_home_that_is_closed_loses_nothing_of_what_another_session_wrote_to_a_program() {
-    for is_ended in [false, true] {
-        let (home, _program, _service, thread, carried) = is_told_and_cannot_write_it().await;
-        drop(carried);
-        if is_ended {
+    for (then, ended) in [
+        ("it goes on", "Failed"),
+        ("it is stopped", "Stopped"),
+        ("it is over for good", "Stopped"),
+    ] {
+        let mut turn = waits_for_its_program().await;
+        turn.is_told().await;
+        turn.is_left();
+        let (home, thread) = (&turn.home, turn.thread);
+        if then == "it is stopped" {
             home.stop(me(), thread).await.unwrap();
-            assert_eq!(last(&home, thread).await, "Stopped");
-        } else {
-            aqua::testkit::recovers(&home.aqua).await;
-            home.carry().await;
-            assert_eq!(last(&home, thread).await, "Failed");
         }
-        has_read(
-            &home,
-            *turns_of(&home, thread).await.last().unwrap(),
-            &[studio()],
-        )
-        .await;
-        let next = asks_in(&home, thread, "And now?").await;
-        has_read(&home, next, &[studio()]).await;
+        if then == "it is over for good" {
+            let (sanctum, account) = (home.sanctum.clone(), testing::account(&home.sanctum, me()));
+            let account = account.await;
+            let closes = home.sanctum.store().write(arca::Lane::Control, move |tx| {
+                testing::closes_account(&sanctum, tx, &account)
+            });
+            closes.await.unwrap();
+            testing::resumes(&home.sanctum, me()).await;
+        }
+        aqua::testkit::recovers(&home.aqua).await;
+        home.carry().await;
+        assert_eq!(last(home, thread).await, ended, "{then}");
+        turn.has_read_the_studio().await;
+    }
+}
+
+/// Whoever carries a turn may be gone, and be started again for the same: it
+/// goes on, or its person stops it before that. Nor is anything lost by it of
+/// what they had heard, or had not come to hear.
+#[tokio::test]
+async fn whoever_is_started_again_loses_nothing_of_what_another_session_wrote() {
+    for (is_told, is_stopped) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut turn = waits_for_its_program().await;
+        if is_told {
+            turn.is_told().await;
+        }
+        turn.carried = Box::pin(std::future::ready(Exit::Done));
+        if is_stopped {
+            turn.home.stop(me(), turn.thread).await.unwrap();
+        }
+        assert_eq!((turn.work)(Token::default()).await, Exit::Done);
+        let ended = if is_stopped { "Stopped" } else { "Failed" };
+        assert_eq!(last(&turn.home, turn.thread).await, ended);
+        turn.has_read_the_studio().await;
+    }
+}
+
+/// While its person's account cannot be read nobody goes on with the turn, and
+/// whoever carried it leaves it. Whoever hears that it is read again takes the
+/// turn up, unless its person stops it before.
+#[tokio::test]
+async fn an_account_that_is_read_again_loses_nothing_of_what_another_session_wrote() {
+    for ended in ["Failed", "Stopped"] {
+        let mut turn = waits_for_its_program().await;
+        turn.is_told().await;
+        testing::pauses(&turn.home.sanctum, me()).await;
+        assert_eq!((&mut turn.carried).await, Exit::Done);
+        turn.is_left();
+        if ended == "Stopped" {
+            turn.home.stop(me(), turn.thread).await.unwrap();
+        }
+        testing::resumes(&turn.home.sanctum, me()).await;
+        hears(&turn.home, "aqua.next").await;
+        turn.home.carry().await;
+        assert_eq!(last(&turn.home, turn.thread).await, ended);
+        turn.has_read_the_studio().await;
     }
 }
 
@@ -1342,7 +1468,7 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
         listens(told)
     })
     .await;
-    sanctum::testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
@@ -1385,7 +1511,7 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
 async fn a_program_is_told_what_another_said_whose_session_is_called_the_same() {
     use super::assistant::{asked_on, fires, hears, schedule, workspace};
     let (home, program, _service) = thinking(listens()).await;
-    sanctum::testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, me()).await;
     has_second(&home).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
@@ -1397,7 +1523,7 @@ async fn a_program_is_told_what_another_said_whose_session_is_called_the_same() 
     thinks_with(&home, "second", "c2").await;
     asks_in(&home, thread, "Hello.").await;
     home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
-    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    testing::settle(&home.sanctum, me(), card(), true).await;
     hears(&home, "aqua.card").await;
     home.carry().await;
 
@@ -1448,7 +1574,7 @@ async fn a_session_is_gone_on_with_by_the_program_that_has_it_and_by_no_other() 
 async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhile() {
     use super::assistant::{asked_on, fires, hears, schedule, workspace};
     let (home, program, _service) = thinking(listens()).await;
-    sanctum::testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
@@ -1460,7 +1586,7 @@ async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhi
 
     hears_of_the_studio(&home, &program, thread).await;
     home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
-    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    testing::settle(&home.sanctum, me(), card(), true).await;
     hears(&home, "aqua.card").await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Answered");
@@ -1476,7 +1602,7 @@ async fn a_turn_that_goes_on_from_a_card_goes_on_with_no_session_that_was_said_t
     use super::assistant::{asked_on, fires, hears, schedule, workspace};
     let is_gone = Arc::new(AtomicBool::default());
     let (home, program, _service) = thinking(listens_and_forgets(is_gone.clone())).await;
-    sanctum::testing::resident(&home.sanctum, me()).await;
+    testing::resident(&home.sanctum, me()).await;
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
@@ -1488,7 +1614,7 @@ async fn a_turn_that_goes_on_from_a_card_goes_on_with_no_session_that_was_said_t
     asks_in(&home, thread, "Again.").await;
 
     home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
-    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    testing::settle(&home.sanctum, me(), card(), true).await;
     hears(&home, "aqua.card").await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Answered");

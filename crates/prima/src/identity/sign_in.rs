@@ -373,69 +373,6 @@ impl DeviceAnswer {
     }
 }
 
-/// A passkey a browser made that no log lists yet. It signs nothing: a
-/// device of the account adds it once its person has compared the code.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewPasskey {
-    pub challenge: [u8; CHALLENGE_BYTES],
-    pub identifier: Identifier,
-    pub key: Key,
-}
-
-impl NewPasskey {
-    pub fn read(value: &Value) -> Result<Self, Invalid> {
-        let fields = Fields::of(value, "answer")?;
-        fields.only(&["challenge", "identifier", "key"], &[])?;
-        Ok(Self {
-            challenge: fields.need("challenge", bytes)?,
-            identifier: fields.need("identifier", Identifier::read)?,
-            key: fields.need("key", |value| {
-                Key::read(value).filter(|key| matches!(key, Key::Passkey { .. }))
-            })?,
-        })
-    }
-
-    pub fn to_json(&self) -> Value {
-        object([
-            ("challenge", encoded(&self.challenge)),
-            ("identifier", self.identifier.to_string().as_str().into()),
-            ("key", self.key.to_json()),
-        ])
-    }
-
-    /// What its person compares: the first 16 digits of the key's name.
-    pub fn code(&self) -> String {
-        self.key.kid().hex()[..16].to_owned()
-    }
-
-    /// Whether it was offered in answer to `request`, a sign-in this home
-    /// minted and holds.
-    pub fn verify(&self, request: &Request, home: &Home, now: u64) -> Result<(), Unanswered> {
-        request.is_open(&self.challenge, home, now)?;
-        match request.purpose {
-            Purpose::SignIn => Ok(()),
-            Purpose::Confirm { .. } => Err(Unanswered::WrongPurpose),
-        }
-    }
-}
-
-/// What the account's pages send back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PageAnswer {
-    Passkey(PasskeyAnswer),
-    New(NewPasskey),
-}
-
-impl PageAnswer {
-    pub fn read(value: &Value) -> Result<Self, Invalid> {
-        if value.get("key").is_some() {
-            NewPasskey::read(value).map(Self::New)
-        } else {
-            PasskeyAnswer::read(value).map(Self::Passkey)
-        }
-    }
-}
-
 /// The fragment that carries a request or an answer, as `to_json` has it.
 pub fn fragment(document: &Value) -> String {
     b64::encode_url(written(document).as_bytes())

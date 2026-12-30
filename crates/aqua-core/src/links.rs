@@ -48,13 +48,12 @@ fn is_link(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prima::json::{Value, read_carried};
+    use prima::json::{MAX_VALUES, Value, read_carried};
 
     #[test]
     fn every_text_has_the_links_a_page_finds_in_it() {
-        let read = read_carried(include_bytes!(
-            "../../../contracts/vectors/prose_links.json"
-        ));
+        let texts = include_bytes!("../../../contracts/vectors/prose_links.json");
+        let read = read_carried(texts, MAX_VALUES);
         let read = read.unwrap();
         let texts = read.get("texts").and_then(Value::as_list).unwrap();
         assert!(!texts.is_empty());

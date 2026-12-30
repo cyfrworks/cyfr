@@ -982,7 +982,8 @@ fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuse
 // A document nested past the depth it is read to
 // ============================================================================
 
-use cyfr_runner::wire::MAX_DEPTH;
+use prima::json::MAX_DEPTH;
+use prima::locus::envelope::MAX_ARGUMENT_VALUES;
 
 #[test]
 fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
@@ -1064,6 +1065,19 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
                "abandoned": false, "status": "failed", "uncertain": [],
                "error": "Reagent returned output too large to record: its close is past the \
                          1048576 bytes a host call carries, about 768 KiB of JSON"})
+    );
+}
+
+#[test]
+fn an_output_of_more_values_than_cyfr_reads_fails_its_attempt_in_its_sentence() {
+    let most = MAX_ARGUMENT_VALUES;
+    let output = |values: usize| format!("[{}]", vec!["0"; values - 1].join(","));
+    let fits = cyfr_runner::attempt::recorded(&output(most)).expect("an output");
+    let fits = serde_json::to_value(fits).expect("JSON");
+    assert_eq!(fits.as_array().map(Vec::len), Some(most - 1));
+    assert_eq!(
+        cyfr_runner::attempt::recorded(&output(most + 1)).unwrap_err(),
+        format!("Reagent returned more to record than {most} values")
     );
 }
 
