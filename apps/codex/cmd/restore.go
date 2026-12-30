@@ -647,8 +647,37 @@ func (r *restorer) run() error {
 		return fmt.Errorf("cyfr restore could not cancel the tailnet join waiting for approval (%v); nothing was changed", engineFailure(err))
 	}
 
-	// From the stop on every child runs detached from ctx, and an
-	// interrupt ends the restore at the next step.
+	return sinceTheStop(r.stopAndPutBack())
+}
+
+// assurance is what a refusal says that comes before anything stopped, as most do
+// that a restore meets again later: whose the stack is, what the folder holds, what
+// .env says, and what CYFR's own programs answer.
+var assurance = regexp.MustCompile(` ?Nothing was (?:started or )?changed\.?|(?:;|,? and|,? so|,)? nothing was (?:started or )?changed`)
+
+// sinceTheStop is err as a restore says it that has stopped the stack: without the
+// assurance that nothing was changed. What became of the stack and of CYFR's folder
+// is said by the restore itself.
+func sinceTheStop(err error) error {
+	if err == nil || !assurance.MatchString(err.Error()) {
+		return err
+	}
+	return stoppedFailure{err}
+}
+
+type stoppedFailure struct{ error }
+
+func (e stoppedFailure) Error() string {
+	return strings.TrimSpace(assurance.ReplaceAllString(e.error.Error(), ""))
+}
+
+func (e stoppedFailure) Unwrap() error { return e.error }
+
+// stopAndPutBack is the restore from the stop on.
+func (r *restorer) stopAndPutBack() error {
+	m := r.snap.manifest
+	// Every child runs detached from ctx from here, and an interrupt ends the
+	// restore at the next step.
 	stop := r.stop
 	if r.headless {
 		stop = r.stopHeadless
