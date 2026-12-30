@@ -245,11 +245,9 @@ pub trait RunReaders: Send + Sync {
     /// is asked about a note in it. None where nobody has it.
     fn called(
         &self,
-        _rows: &AthanorRead<'_, '_>,
-        _thread: ThreadId,
-    ) -> Result<Option<String>, Refusal> {
-        Ok(None)
-    }
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<String>, Refusal>;
 }
 
 /// The tools outside servers offer, as each last declared them.
