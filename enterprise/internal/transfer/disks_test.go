@@ -66,6 +66,7 @@ func TestTheNodeThatAHomeGoesToKnowsWhereItKeepsSomething(t *testing.T) {
 	}
 	was := a.is(host)
 	arrives(t, bucket, a, b, home, begins(t, a, b, home, false), was)
+	mine.Live = false // It is the home's own node by now.
 	want := []store.Credential{mine, {Home: home, Node: k.key.ID(), By: b.key.ID(), Epoch: 1}}
 	if got := b.credentials(home); len(got) != 2 || got[0] != want[0] && got[1] != want[0] || got[0] != want[1] && got[1] != want[1] {
 		t.Errorf("it holds %+v, and not %+v", got, want)

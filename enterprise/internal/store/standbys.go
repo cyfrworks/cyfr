@@ -118,8 +118,15 @@ func addStand(tx *sql.Tx, b Stand) error {
 // MoveStand writes down the state that one is in, and with it, in one step, what
 // the node has and is to have of the home's teller. The rest of the row is as it
 // was made, and one that is over stays as it is.
+//
+// A home that this node takes over by it is known to the Locus by no other's word from then
+// on (gives).
 func (s *Store) MoveStand(b Stand) error {
-	return s.one("standby "+b.ID+" that is not over", `UPDATE standbys SET state = ?2, kid = ?3, holds_generation = ?4, holds_revision = ?5, now_generation = ?6, now_revision = ?7, covers_generation = ?8, seq = ?9, witness_seq = ?10, pinned_version = ?11
+	return s.gives(b.Home, func(tx *sql.Tx) error { return moveStand(tx, b) })
+}
+
+func moveStand(tx *sql.Tx, b Stand) error {
+	return one(tx, "standby "+b.ID+" that is not over", `UPDATE standbys SET state = ?2, kid = ?3, holds_generation = ?4, holds_revision = ?5, now_generation = ?6, now_revision = ?7, covers_generation = ?8, seq = ?9, witness_seq = ?10, pinned_version = ?11
 		WHERE id = ?1 AND state NOT IN ('taken', 'cleared')`, b.ID, b.State, b.KID, b.Holds.Generation, b.Holds.Revision, b.Now.Generation, b.Now.Revision, b.Covers, b.Seq, b.WitnessSeq, b.Pinned)
 }
 
@@ -153,7 +160,7 @@ func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.
 		if err := add(tx, h); err != nil {
 			return err
 		}
-		if err := comes(tx, h.ID, b.Node, b.Primary, kept, shown); err != nil {
+		if err := s.comes(tx, h.ID, b.Node, b.Primary, kept, shown); err != nil {
 			return err
 		}
 		return addStand(tx, b)

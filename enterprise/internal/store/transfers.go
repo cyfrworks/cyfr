@@ -101,8 +101,11 @@ func addTransfer(tx *sql.Tx, t Transfer) error {
 // MoveTransfer writes down the state a transfer is in, and with it, in one
 // step, the generations and the key that are known by then. The rest of the
 // row is as it was made, and one that is over stays as it is.
+//
+// A home that is handed to this node by it is known to the Locus by no other's word from
+// then on (gives).
 func (s *Store) MoveTransfer(t Transfer) error {
-	return s.write(func(tx *sql.Tx) error { return moveTransfer(tx, t) })
+	return s.gives(t.Home, func(tx *sql.Tx) error { return moveTransfer(tx, t) })
 }
 
 func moveTransfer(tx *sql.Tx, t Transfer) error {
@@ -113,6 +116,9 @@ func moveTransfer(tx *sql.Tx, t Transfer) error {
 // isTrusted fails unless the node is trusted, by that key: a transfer begins with
 // one that is, or not at all, and Untrust waits for its end from then on.
 func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
+	if err := isNode(tx, id); err != nil {
+		return err
+	}
 	var is bool
 	err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ? AND public_key = ?)", id, []byte(public)).Scan(&is)
 	if err == nil && !is {
@@ -180,7 +186,7 @@ func (s *Store) Expect(h Home, kept bool, shown [][]byte, t Transfer, from ed255
 		if err := add(tx, h); err != nil {
 			return err
 		}
-		if err := comes(tx, h.ID, t.To, t.From, kept, shown); err != nil {
+		if err := s.comes(tx, h.ID, t.To, t.From, kept, shown); err != nil {
 			return err
 		}
 		return addTransfer(tx, t)

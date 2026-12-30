@@ -300,10 +300,29 @@ func (n *Node) Import(ctx context.Context, id, transfer string, bundle []byte) (
 }
 
 // Reclaim has a home that was to go to another node be closed here again, once
-// written has that on the disk, and anybody may open it.
-func (n *Node) Reclaim(ctx context.Context, id string, written func() error) error {
+// written has that on the disk, and anybody may open it. One that is held for a restore
+// is barred instead: nobody opens it before that is declared.
+func (n *Node) Reclaim(ctx context.Context, id string, written func(store.State) error) error {
 	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
-		return home.move(Reclaimed, func(store.State) error { return written() })
+		event := Reclaimed
+		if home.isHeld() {
+			event = RestoreBegun
+		}
+		return home.move(event, written)
+	})
+}
+
+// Waives has no restore wait for a home any more that is on its way, and that is another
+// node's by now: it opens here no more, so nothing is to be declared of it.
+func (n *Node) Waives(ctx context.Context, id string) error {
+	return n.moving(ctx, id, func(_ context.Context, home *Home) error {
+		if err := n.Rows.Waives(id); err != nil {
+			return err
+		}
+		home.mu.Lock()
+		defer home.mu.Unlock()
+		home.held = false
+		return nil
 	})
 }
 

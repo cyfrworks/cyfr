@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -183,13 +182,15 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 }
 
 // What a node made for a home that it stands by for no more is gone but for a certificate, which
-// cannot be deleted. The command goes on with that as it is typed again, by the home's name, and
-// by itself once cyfr-hostd is started again; and the other node is trusted for as long.
+// cannot be deleted. The command goes on with that as it is typed again, by the home's name; and
+// it goes on by itself, also once cyfr-hostd is started again, but not while a restore is under
+// way. The other node is trusted for as long.
 func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 	t.Parallel()
-	for _, again := range []bool{false, true} {
-		t.Run(fmt.Sprintf("started again: %v", again), func(t *testing.T) {
+	for _, how := range []string{"by itself", "started again", "as it is typed again during a restore"} {
+		t.Run(how, func(t *testing.T) {
 			t.Parallel()
+			again, restores := how == "started again", strings.HasSuffix(how, "restore")
 			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
 			args, _ := keeps(t, first, bucket)
 			others, _ := keeps(t, second, bucket)
@@ -201,12 +202,25 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 			does(t, first, "standby", "set", home, "--to", to)
 			a.ask("home.example")
 			current(t, first, second)
+			if restores {
+				b.ends(b.terminate)
+				database := filepath.Join(second, "hostd.db")
+				backup, err := os.ReadFile(database)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows(t, second) // It is opened since.
+				if err := os.WriteFile(database, backup, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				b = must(t, second, others...)
+			}
 			stays := filepath.Join(second, "certs", "home.example")
 			if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
-				refuses(t, second, "goes on by itself", "standby", "clear", "home.example")
+				refuses(t, second, "goes by itself", "standby", "clear", "home.example")
 				if is := standsBy(t, second); is.State != "leaving" {
 					t.Errorf("it is listed as %+v", is)
 				}
@@ -224,6 +238,9 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 			if again {
 				// It takes such a certificate away by itself as it starts.
 				b = must(t, second, others...)
+			}
+			if restores {
+				does(t, second, "standby", "clear", "home.example")
 			}
 			eventually(t, "it is over", func() bool { return standsBy(t, second).State == "cleared" && standsBy(t, first).State == "cleared" })
 			does(t, second, "node", "untrust", from)

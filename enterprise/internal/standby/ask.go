@@ -314,7 +314,7 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 	}
 	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
 		if e.row(t).State == store.StandbyLeaving {
-			err = fmt.Errorf("it is written down, and goes on by itself: `cyfr-hostd standby list` says how far it is. For now it waits: %w", err)
+			err = fmt.Errorf("it is written down. What is left goes by itself, or as this is typed again while a restore is under way: %w", err)
 		}
 		return err
 	}
@@ -337,6 +337,40 @@ func (e *Standbys) leavable(ctx context.Context, row store.Stand) error {
 		return errForged
 	case row.State == store.StandbyTaking && version == row.Pinned:
 		return errors.New("this node began to take the home over, and may have it at any time while the home's claim stands as it did then: `cyfr-hostd standby takeover` goes on with that")
+	}
+	return nil
+}
+
+// Clears is Clear on a node where no standby goes on, since hostd.db was put back and homes are
+// held yet: one whose files are lost can be declared no more, and is not removed while a node
+// stands by for it. Whose the home is by now is the claim's to say, as ever: where the other
+// node took it over since the backup it is signed over to that one, and the standby is over by
+// that.
+func Clears(ctx context.Context, config Config, home string) error {
+	e := still(config)
+	defer e.end()
+	rows, err := e.Rows.Standbys()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(rows, func(row store.Stand) bool { return row.Home == home && !row.State.Finished() && e.own(row) })
+	if i < 0 {
+		return ErrNone
+	}
+	t := of(rows[i])
+	e.under[t.ID] = t
+	if t.Primary != e.self {
+		return e.Clear(ctx, home)
+	}
+	stop := context.AfterFunc(ctx, e.end)
+	defer stop()
+	next := rows[i]
+	next.State = store.StandbyClearing
+	if err := e.is(t, next); err != nil {
+		return err
+	}
+	if err := e.once(t); err != nil {
+		return fmt.Errorf("it is written down, and done once this is typed again: %w", err)
 	}
 	return nil
 }

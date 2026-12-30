@@ -270,12 +270,12 @@ func TestAHomeThatWasOnItsWayIsHeldWhereItWasPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = must(t, first, args...)
-	refuses(t, first, "held for a restore", "transfer", "abandon", id)
+	refuses(t, first, "a restore was under way", "home", "transfer", home, "--to", to)
 	if _, status := a.ask("home.example"); status != http.StatusServiceUnavailable {
 		t.Errorf("it answers %d", status)
 	}
 	out, said, exit := types(t, first, "node", "unbar")
-	if exit != operator.Done || !strings.Contains(out, home) || !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") || !strings.Contains(said, "before it is started again") {
+	if exit != operator.Done || !strings.Contains(out, home) || !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") || !strings.Contains(said, "before it is started again") || !strings.Contains(said, "trusted again, as when the backup was made: "+to) {
 		t.Errorf("it ended with %d, printed %q, and said %s", exit, out, said)
 	}
 	a.ends(a.terminate)

@@ -39,6 +39,9 @@ type Node interface {
 	Stop(ctx context.Context) error
 	Bar(ctx context.Context, ids ...string) (held []string, err error)
 	Unbar(ctx context.Context, ids ...string) (declared []homes.Declared, skipped []string, err error)
+	// Trusts has the other nodes be trusted again that are held since hostd.db was put
+	// back, once no home is, and is their ids.
+	Trusts() (nodes []string, err error)
 	Parts(ctx context.Context) ([]homes.Part, error)
 
 	// Identity is what the other nodes of the hosting group know this one by, and
@@ -84,8 +87,10 @@ type Status struct {
 	// them stay shut until their operator opens them.
 	States   map[store.State]int
 	Reported int
-	// Again is a node that has to do with no other before it is started again: homes were
-	// held for a restore as it started, and none is any more.
+	// Held is what is held yet of a hostd.db that was put back. Again is a node that has to
+	// do with no other before it is started again: something was held as it started, and
+	// nothing is any more.
+	Held  store.Found
 	Again bool
 	// Directory is the account directory every home is told of.
 	Directory Directory
@@ -167,7 +172,9 @@ const (
 // that cannot be undone.
 const (
 	barsFor     = "a barred home leaves by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again"
-	again       = "this cyfr-hostd started while homes were held, and has to do with no other node before it is started again"
+	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
+	trusts      = "trusted again, as when the backup was made: %s. `cyfr-hostd node untrust` takes out one that is not to be"
+	distrusts   = "no other node is trusted yet, since hostd.db was put back: `cyfr-hostd node list` shows them, `cyfr-hostd node untrust` takes out one that is not to be trusted again, and `cyfr-hostd node unbar`, with no home named, has the others be"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
 	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
@@ -186,6 +193,20 @@ func Record(log *slog.Logger, c Command, of []string, exit int) {
 		said = append(said, "transfer", c.Transfer)
 	}
 	log.Info("command", said...)
+}
+
+// rests is what an operator is told once no home is held for a restore any more, and what
+// else that waits for.
+func rests(node Node) string {
+	switch is := node.Status(); {
+	case is.Held.Homes > 0:
+		return ""
+	case is.Held.Nodes > 0:
+		return "cyfr-hostd: " + distrusts + "\n"
+	case is.Again:
+		return "cyfr-hostd: " + again + "\n"
+	}
+	return ""
 }
 
 // Run does the command, and is its answer and the ids of the homes it was
@@ -234,7 +255,9 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		default:
 			return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and nothing is removed", c.Confirm, of[0])), of
 		}
-		return said(about("removed"), node.Remove(ctx, of[0])), of
+		answer := said(about("removed"), node.Remove(ctx, of[0]))
+		answer.Err += rests(node)
+		return answer, of
 	case "home list":
 		all, err := node.List()
 		if err != nil {
@@ -262,6 +285,13 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		// Those that were declared are said, and with how many only where that
 		// is all: whoever reads it takes nothing else for a restore.
 		declared, skipped, err := node.Unbar(ctx, of...)
+		var nodes []string
+		if len(of) == 0 && (err == nil || errors.Is(err, homes.ErrNoneHeld)) {
+			again, failed := node.Trusts()
+			if nodes = again; failed != nil || len(nodes) > 0 {
+				err = failed
+			}
+		}
 		answer := Answer{Out: homes.WriteDeclared(declared)}
 		if err != nil {
 			answer = Refusal(err)
@@ -270,8 +300,11 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		if len(skipped) > 0 {
 			answer.Err += "cyfr-hostd: not held, and not declared: " + strings.Join(skipped, " ") + "\n"
 		}
-		if err == nil && node.Status().Again {
-			answer.Err += "cyfr-hostd: " + again + "\n"
+		if len(nodes) > 0 {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+trusts+"\n", strings.Join(nodes, " "))
+		}
+		if err == nil {
+			answer.Err += rests(node)
 		}
 		if len(of) == 0 {
 			for _, one := range declared {
@@ -284,7 +317,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		if err != nil {
 			return Refusal(err), nil
 		}
-		return parts(all, database, nil, c.JSON), nil
+		return parts(all, database, nil, c), nil
 	case "home transfer":
 		id, err := node.Transfer(ctx, of[0], c.Node, c.Without)
 		if err != nil {
@@ -440,6 +473,13 @@ type standing struct {
 	Directory directory      `json:"directory"`
 	Unknown   int64          `json:"unknown_host_requests"`
 	Runs      *runs          `json:"runs"`
+	// Held is what a restore waits for yet, or nothing where none is under way.
+	Held *held `json:"held,omitempty"`
+}
+
+type held struct {
+	Homes int `json:"homes"`
+	Nodes int `json:"nodes"`
 }
 
 // runs is what a node has as one that runs virtual machines, as a program reads it.
@@ -516,6 +556,10 @@ func status(is Status, asJSON bool) Answer {
 		{"DIRECTORY", is.Directory.URL + " " + asked},
 		{"UNKNOWN-HOST REQUESTS", unknown},
 	}
+	if is.Held != (store.Found{}) {
+		whole.Held = &held{is.Held.Homes, is.Held.Nodes}
+		cells = append(cells, []string{"HELD FOR A RESTORE", is.Held.What() + ": `cyfr-hostd node unbar` ends that"})
+	}
 	switch {
 	case is.Unmeasured != nil:
 		cells = append(cells, []string{"VIRTUAL MACHINES", "not to be measured: " + letters.Printed(is.Unmeasured.Error())})
@@ -556,10 +600,10 @@ func Idle(c Command, database string, beside []string, all []homes.Part) Answer 
 	if c.Do == "node stop" {
 		return Answer{Out: "nothing to stop: no cyfr-hostd serves these homes\n"}
 	}
-	return parts(all, database, beside, c.JSON)
+	return parts(all, database, beside, c)
 }
 
-func parts(all []homes.Part, database string, beside []string, asJSON bool) Answer {
+func parts(all []homes.Part, database string, beside []string, c Command) Answer {
 	whole := copied{Database: database, Beside: beside, Homes: make([]part, 0, len(all))}
 	cells := [][]string{{"HOME", "HOST", "PART", "PATH"}, {"-", "-", "database", database}}
 	for _, path := range beside {
@@ -573,7 +617,14 @@ func parts(all []homes.Part, database string, beside []string, asJSON bool) Answ
 			}
 		}
 	}
-	return printed(whole, cells, asJSON)
+	if !c.Null {
+		return printed(whole, cells, c.JSON)
+	}
+	var out strings.Builder
+	for _, row := range cells[1:] {
+		out.WriteString(row[len(row)-1] + "\x00")
+	}
+	return Answer{Out: out.String()}
 }
 
 // moved is a transfer in a list, as a program reads it.
@@ -647,9 +698,10 @@ func standbys(all []standby.Listed, asJSON bool) Answer {
 
 // trusted is a node in a list, as a program reads it.
 type trusted struct {
-	ID  string `json:"id"`
-	Key string `json:"public_key"`
-	At  string `json:"at"`
+	ID   string `json:"id"`
+	Key  string `json:"public_key"`
+	At   string `json:"at"`
+	Held bool   `json:"held"`
 	runs
 	Reported *int64 `json:"reported_at"`
 	Heard    *int64 `json:"heard_ms"`
@@ -659,7 +711,7 @@ func nodes(all []place.Listed, asJSON bool) Answer {
 	rows := make([]trusted, 0, len(all))
 	cells := [][]string{{"NODE", "KEY", "AT", "STATE", "MEMORY", "RUN", "ASLEEP", "DISKS", "HEARD"}}
 	for _, one := range all {
-		row := trusted{ID: one.ID, Key: identity.WritePublic(one.Public), At: one.Dials, runs: runsOf(one.Node)}
+		row := trusted{ID: one.ID, Key: identity.WritePublic(one.Public), At: one.Dials, Held: one.Held, runs: runsOf(one.Node)}
 		at, heard, has := one.Dials, "-", []string{"-", "-", "-", "-"}
 		if at == "" {
 			at = "-"
@@ -672,8 +724,12 @@ func nodes(all []place.Listed, asJSON bool) Answer {
 			ms := one.Heard.Milliseconds()
 			row.Heard, heard = &ms, one.Heard.Truncate(time.Second).String()+" ago"
 		}
+		state := row.State
+		if row.Held {
+			state = "held"
+		}
 		rows = append(rows, row)
-		cells = append(cells, slices.Concat([]string{row.ID, row.Key, at, row.State}, has, []string{heard}))
+		cells = append(cells, slices.Concat([]string{row.ID, row.Key, at, string(state)}, has, []string{heard}))
 	}
 	return printed(rows, cells, asJSON)
 }

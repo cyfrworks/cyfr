@@ -232,7 +232,7 @@ func TestTheLogOfTheLastFileIsNotPlayedIntoTheOneThatIsPutBack(t *testing.T) {
 					backup, err = os.ReadFile(s.path)
 					must(t, err)
 					// It was opened since, as it is after a backup.
-					must(t, s.runs(numbersOf(s.path), []string{s.number}, true))
+					must(t, s.runs(numbersOf(s.path), []string{s.number}, true, false))
 					must(t, errors.Join(s.Add(home(3)), s.Move(home(1).ID, Removed), s.Remove(home(1).ID)))
 				})
 				log, err := os.ReadFile(path + "-wal")
@@ -346,4 +346,97 @@ func TestAHomeThatIsRemovedHoldsUpNoRestore(t *testing.T) {
 	if is, err := s.Restoring(); err != nil || is {
 		t.Errorf("both are removed, and one is waited for: %v", err)
 	}
+}
+
+// Whom the operator trusted as the backup was made may be one that they trust no more. So no
+// other node's word counts by a hostd.db that was put back, nor what was known here by it,
+// before they say so: that is the last thing a restore waits for, also where there is no home.
+func TestWhoIsTrustedIsHeldWithTheHomes(t *testing.T) {
+	one, two := node("one").ID, node("two").ID
+	path, puts := backup(t, func(s *Store) {
+		trusts(t, s, "one", "two")
+		must(t, errors.Join(heeds(s, other, "one", 3, true), s.Dial(one, "10.0.0.1:7443")))
+	})
+	puts()
+	s := open(t, path)
+	if is := s.Found(); is == nil || *is != (Found{2, 2}) || !strings.Contains(is.String(), "2 homes and the trust in 2 other nodes") {
+		t.Errorf("it is found to hold %v", is)
+	}
+	isUntrusted := func(when string) {
+		t.Helper()
+		if _, err := s.Trusted(one); !errors.Is(err, ErrHeld) || !errors.Is(err, ErrUntrusted) {
+			t.Errorf("%s: it is trusted: %v", when, err)
+		}
+		if err := heeds(s, other, "one", 9, true); !errors.Is(err, ErrUntrusted) {
+			t.Errorf("%s: it is heeded: %v", when, err)
+		}
+		if is, _, err := s.Known(other, "here"); err != nil || is.Live || is.By != one {
+			t.Errorf("%s: what was known by it is %+v, %v", when, is, err)
+		}
+	}
+	isUntrusted("put back")
+	must(t, s.Close())
+	s = open(t, path)
+	if is := s.Found(); is != nil {
+		t.Errorf("it is found once more: %v", is)
+	}
+	isUntrusted("opened again")
+	// The second is trusted no more, as it was since the backup.
+	must(t, s.Untrust(two))
+	if _, err := s.Trusts(); !errors.Is(err, ErrHolds) {
+		t.Errorf("it is trusted before the homes are declared: %v", err)
+	}
+	must(t, errors.Join(s.Declared(home(1).ID), s.Declared(home(2).ID)))
+	if is, err := s.Held(); err != nil || is != (Found{0, 1}) {
+		t.Errorf("it holds %+v, %v", is, err)
+	}
+	isUntrusted("the homes are declared")
+	if got, err := s.Trusts(); err != nil || len(got) != 1 || got[0] != one {
+		t.Errorf("%v are trusted again, %v", got, err)
+	}
+	if _, err := s.Trusted(one); err != nil {
+		t.Error(err)
+	}
+	if is, err := s.Restoring(); err != nil || is {
+		t.Errorf("it waits for something still, %v", err)
+	}
+	if all, err := s.Nodes(); err != nil || len(all) != 1 || all[0].Held || all[0].Dials == "" {
+		t.Errorf("it knows of %+v, %v", all, err)
+	}
+	if got, err := s.Trusts(); err != nil || len(got) != 0 {
+		t.Errorf("asked again: %v, %v", got, err)
+	}
+	must(t, s.Close())
+	// One that the operator says is trusted is, by that alone.
+	puts()
+	s = open(t, path)
+	must(t, s.Trust(one, public("one")))
+	if _, err := s.Trusted(one); err != nil {
+		t.Error(err)
+	}
+	if err := s.Trust(two, public("one")); err == nil {
+		t.Error("it is trusted by another's key")
+	}
+	if _, err := s.Trusted(two); !errors.Is(err, ErrHeld) {
+		t.Errorf("the other is trusted: %v", err)
+	}
+	must(t, s.Close())
+}
+
+// A file that is new, or was left here, is not said to have been put back.
+func TestOnlyAFileThatWasPutBackIsSaidToBe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostd.db")
+	for _, when := range []string{"new", "left here"} {
+		s := open(t, path)
+		if is := s.Found(); is != nil {
+			t.Errorf("%s: it is found to be put back: %v", when, is)
+		}
+		must(t, s.Close())
+	}
+	must(t, os.Remove(numbersOf(path)))
+	s := open(t, path)
+	if is := s.Found(); is == nil || *is != (Found{}) || !strings.Contains(is.String(), "nothing is held") {
+		t.Errorf("one with nothing in it: %v", is)
+	}
+	must(t, s.Close())
 }

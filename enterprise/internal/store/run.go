@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -148,11 +149,42 @@ const held = `UPDATE homes SET held = 1, state = CASE state WHEN 'moving' THEN s
 	WHERE state IN ('closed', 'waking', 'open', 'draining', 'barred')
 	OR state = 'moving' AND EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state IN ('draining', 'shipped'))`
 
+// nobodys is what the other nodes are by such a hostd.db: whom its operator trusted then may
+// be one that they trust no more, so nobody's word counts before they say so (Trusts). What
+// homes were known here by such a word ends.
+const nobodys = `UPDATE credentials SET live = 0 WHERE by_node IN (SELECT id FROM nodes);
+UPDATE nodes SET held = 1`
+
+// Found is what is held of a hostd.db that was found to be put back.
+type Found struct{ Homes, Nodes int }
+
+// What is what is held, in words.
+func (f Found) What() string {
+	many := func(n int, one, more string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, more)
+	}
+	return many(f.Homes, "home", "homes") + " and the trust in " + many(f.Nodes, "other node", "other nodes")
+}
+
+func (f Found) String() string {
+	const says = "hostd.db was put back, or hostd.run beside it is lost: "
+	if f == (Found{}) {
+		return says + "it has no home and no other node, and nothing is held"
+	}
+	return says + f.What() + " are held until `cyfr-hostd node unbar` ends that"
+}
+
+// Found is what is held where this hostd.db was found to be put back as it was opened, or nil.
+func (s *Store) Found() *Found { return s.found }
+
 // runs has the hostd.db that is open be the one that is here from now on, and holds every home
 // of it unless it is the one that was left, which said is what the file beside it says of.
 // Whatever ends it in between is found out by the next as it was: what was left here is one
 // of the two that the file says, and what was put back is none.
-func (s *Store) runs(at string, said []string, left bool) error {
+func (s *Store) runs(at string, said []string, left, isNew bool) error {
 	// What a crash left in the log first: whichever of the two it was, it is in the file then.
 	if err := s.folds(); err != nil {
 		return err
@@ -171,9 +203,14 @@ func (s *Store) runs(at string, said []string, left bool) error {
 	if err := says(at, both...); err != nil {
 		return err
 	}
+	var found *Found
 	err := s.writes(func(tx *sql.Tx) error {
-		if !left {
-			if _, err := tx.Exec(held); err != nil {
+		if !left && !isNew {
+			if _, err := tx.Exec(held + ";\n" + nobodys); err != nil {
+				return err
+			}
+			found = new(Found)
+			if err := tx.QueryRow(waited).Scan(&found.Homes, &found.Nodes); err != nil {
 				return err
 			}
 		}
@@ -192,14 +229,58 @@ func (s *Store) runs(at string, said []string, left bool) error {
 	if s.number == "" {
 		return errors.New("it was given a number, and does not have it")
 	}
+	s.found = found
 	return says(at, next)
 }
 
-// Restoring is whether a home is held yet of a hostd.db that was put back. One that is removed
-// is not waited for, however much of it is left.
-func (s *Store) Restoring() (is bool, err error) {
-	return is, s.db.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE held = 1 AND state <> ?)", Removed).Scan(&is)
+// waited are the homes and the nodes that are held yet. A home that is removed is not waited
+// for, however much of it is left.
+const waited = `SELECT (SELECT count(*) FROM homes WHERE held = 1 AND state <> 'removed'), (SELECT count(*) FROM nodes WHERE held = 1)`
+
+// Held is what is held yet of a hostd.db that was put back, and Restoring whether anything is.
+func (s *Store) Held() (is Found, err error) {
+	return is, s.db.QueryRow(waited).Scan(&is.Homes, &is.Nodes)
 }
+
+func (s *Store) Restoring() (bool, error) {
+	is, err := s.Held()
+	return is != Found{}, err
+}
+
+// Trusts has the nodes be trusted again that are held, and is their ids. It is ErrHolds while a
+// home is held yet: who is trusted is the last that a restore waits for.
+func (s *Store) Trusts() (nodes []string, err error) {
+	return nodes, s.write(func(tx *sql.Tx) error {
+		var is Found
+		if err := tx.QueryRow(waited).Scan(&is.Homes, &is.Nodes); err != nil {
+			return err
+		}
+		if is.Homes > 0 {
+			return ErrHolds
+		}
+		rows, err := tx.Query("UPDATE nodes SET held = 0 WHERE held = 1 RETURNING id")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			nodes = append(nodes, id)
+		}
+		slices.Sort(nodes)
+		return rows.Err()
+	})
+}
+
+// ErrHolds is of a restore that homes wait for yet.
+var ErrHolds = errors.New("homes are held for a restore yet, and no other node is trusted before `cyfr-hostd node unbar` has declared each, or `cyfr-hostd home remove` taken it away")
+
+// Waives has a home be waited for no more that is held and on its way, and that is another
+// node's by its claim: nothing of it opens here again.
+func (s *Store) Waives(id string) error { return s.change(id, "held = 0") }
 
 // Declared writes down that the restore of a home is declared that was barred, or that is
 // held and on its way: it is closed, if it was barred, and its next opening here runs the

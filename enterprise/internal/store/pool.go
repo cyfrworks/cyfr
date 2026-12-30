@@ -140,7 +140,13 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = max(epoch, ?) WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?", c.Epoch, c.Home, c.Node, c.By, c.Live)
 			return err
 		}
-		was, err := word(tx, c.Home, c.Node, c.By, kept, shown)
+		var was Credential
+		if has == c.By {
+			// Nothing is kept here but by its word, since the home was to come here from it.
+			was, _, err = bound(tx, c.Home, c.Node)
+		} else {
+			was, err = word(tx, c.Home, c.Node, c.By, kept, shown)
+		}
 		if err != nil {
 			return err
 		}
@@ -161,7 +167,8 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 // is another's word heeded. So what was allowed before the home came does nothing to it
 // after. It is ErrOwn once this node has a row of the home, *Elses where another's word
 // counts by now, and *Behind where something later was heeded. Of one that is another node's
-// yet (Home.Theirs) that one's word counts, as if there were no row.
+// yet (Home.Theirs) nothing is given by any but that one's word. What the home was known by
+// before it came may be taken away still.
 //
 // The whole of hostd.db waits for do.
 func (s *Store) While(c Credential, do func() error) error {
@@ -172,7 +179,7 @@ func (s *Store) While(c Credential, do func() error) error {
 			return err
 		case own:
 			return ErrOwn
-		case has != "" && has != c.By:
+		case c.Live && has != "" && has != c.By:
 			return &Elses{c.Home, has}
 		}
 		is, _, err := bound(tx, c.Home, c.Node)
@@ -294,7 +301,7 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 	case own:
 		err = ErrOwn
 	case has != "" && has != to:
-		err = &Elses{home, has}
+		err = awaited(tx, home, has)
 	}
 	if err != nil {
 		return was, err
@@ -304,6 +311,30 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 		err = ErrUnknown
 	}
 	return was, err
+}
+
+// Awaited is of a home that this node stands by for, or that is on its way here: who has it
+// alone says what is done with it here, and nobody makes it another's before that is over.
+type Awaited struct {
+	Home, By string
+	// Transfer is the one that the home comes by, or empty where this node stands by for it.
+	Transfer string
+}
+
+func (a *Awaited) Error() string {
+	if a.Transfer == "" {
+		return fmt.Sprintf("this node stands by for the home, which the node %s has: it is placed here by that one's word alone for as long as it does. `cyfr-hostd standby clear %s` ends that, and `cyfr-hostd standby takeover %s` has the home be this node's", a.By, a.Home, a.Home)
+	}
+	return fmt.Sprintf("the home is on its way here from the node %s, by whose word alone it is placed here until then: `cyfr-hostd transfer abandon %s`, typed there, has it stay there", a.By, a.Transfer)
+}
+
+func awaited(tx *sql.Tx, home, has string) error {
+	is := &Awaited{Home: home, By: has}
+	err := tx.QueryRow("SELECT id FROM transfers WHERE home_id = ? AND state = 'preparing'", home).Scan(&is.Transfer)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return is
 }
 
 // Known is the credential that a home has, or had, at the node, and whether there ever
@@ -337,14 +368,15 @@ func whose(tx *sql.Tx, home string) (own bool, has string, err error) {
 
 // isNode fails unless the node has a row: its operator trusts it.
 func isNode(tx *sql.Tx, id string) error {
-	var is bool
-	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = ?)", id).Scan(&is); err != nil {
-		return err
-	}
-	if !is {
+	var held bool
+	err := tx.QueryRow("SELECT held FROM nodes WHERE id = ?", id).Scan(&held)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrUntrusted
+	case err == nil && held:
+		return ErrHeld
 	}
-	return nil
+	return err
 }
 
 // Drain is whether this node, as one that runs virtual machines for the group's
