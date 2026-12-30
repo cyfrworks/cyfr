@@ -294,6 +294,8 @@ The one-hour deadline runs from the start of the turn. When a person answers a c
 
 **One place asks whether a turn may begin.** `Turns::begin` asks `Sanctum::may_go_on` for the person and the standing that asked, in the transaction that begins the turn. Whose standing acts no more has it ended unanswered, and what comes after it is next. Whose account cannot be read ([sanctum.md](sanctum.md) §4.7) has it wait as it is, and so does a turn that is under way: its carrier leaves it, a home that opens passes it by, and `aqua.next` takes both up on `sanctum.person.resumed`. Ending a turn asks neither.
 
+**What has to wait holds up nobody else.** `Turns::begin` takes the oldest that may go on, of the settled turns first and then of what was said. A message it passes over, a chat's while its person's directory is unread, is marked on its own row (`waits`): it is told to no other turn, a later answer does not count as its answer, and it is answered in its place once it may be. A stop holds it back with the rest.
+
 **What can never go on lets the next go on.** A standing that is suspended or revoked while what it asked waits in a thread has `aqua.next` look at that thread again, also where no turn is live. An account that was closed ends all that was asked by then: `may_go_on` is told when the work was asked for or last taken up, and refuses for good what is no later than the closing ([sanctum.md](sanctum.md) §4.7), whoever reads the account since. What its person says, or allows on a card, after that begins as any other.
 
 ### 4.5 Crash recovery
