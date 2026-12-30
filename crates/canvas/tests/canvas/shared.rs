@@ -387,6 +387,55 @@ async fn a_file_that_is_brought_in_is_read_whatever_becomes_of_the_batch() {
     );
 }
 
+/// What falls away with a model's file is told by what that file calls its
+/// parts, and a model that goes takes its file along: a turn that swaps the
+/// one or removes the other has read what the file was made from, though
+/// neither has it any longer.
+#[tokio::test]
+async fn a_turn_that_takes_an_asset_away_has_read_what_that_was_made_from() {
+    let home = Home::new().await;
+    let own = home.athanor(&home.alice);
+    let store = home.sanctum.store();
+    let named = |name: &str| parts_named(std::iter::once(name.to_owned()));
+    let lent = ScopeSet::from_iter([ScopeId::Shared(shared_id(home.pair))]);
+    let files = &home.files;
+    let theirs = files.write(store, own, "data/theirs.glb", named("Tuesday"), lent);
+    let theirs = theirs.await;
+    let mine = files.write(store, own, "data/mine.glb", named("lid"), ScopeSet::new());
+    let mine = mine.await;
+    let model = |node: &str, scene: &str| {
+        let parts = json!([{ "node_index": 0, "hidden": true }]);
+        json!({ "add": { "node": node, "at": { "inside": scene },
+            "is": { "model": { "asset": "theirs", "parts": parts } } } })
+    };
+    // Its person put it there. So no node says where it comes from, and each
+    // stands alone: what is beside one is told with it.
+    let ops = json!([
+        { "add": { "node": "yard", "is": { "scene": {} } } },
+        { "add": { "node": "shed", "is": { "scene": {} } } },
+        { "bring": { "asset": "theirs", "file": "data/theirs.glb", "seen": theirs } },
+        model("swapped", "yard"),
+        model("removed", "shed"),
+    ]);
+    home.draws(&home.alice, home.own, ops).await;
+
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    let all = scopes(&home, &[home.pair], true);
+    let swap = json!([
+        { "bring": { "asset": "mine", "file": "data/mine.glb", "seen": mine } },
+        { "set": { "node": "swapped", "to": { "model": { "asset": "mine" } } } },
+    ]);
+    for (at, ops, fell) in [
+        (1, swap, json!("parts.0")),
+        (2, json!([{ "remove": "removed" }]), Json::Null),
+    ] {
+        home.drew_on(&turn, &[]);
+        let came = home.apply(&turn, batch(home.own, at, ops)).await;
+        assert_eq!(came.is("applied")["replaced"][0]["what"], fell);
+        assert_eq!(came.1, all, "at {at}");
+    }
+}
+
 /// A refusal says something of the file it is for, and of the asset that has
 /// the name another was to have: whoever is refused has read what those were
 /// made from.
