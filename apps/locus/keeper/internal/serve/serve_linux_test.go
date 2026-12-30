@@ -467,6 +467,7 @@ func newKeeperOfPool(t *testing.T, poolName, reach string) *keeper {
 		if r := c.role; r.leaf != nil {
 			r.leaf.KillBy(time.Now())
 			_ = r.leaf.Remove()
+			_ = os.Remove(r.groups.Machines().Dir())
 			_ = os.Remove(r.groups.Dir())
 		}
 		c.channel.Close()

@@ -448,7 +448,7 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 		return protocol.CodeUnavailable
 	}
 	g, code, err := s.startMachine(m, vmBoot{Disk: image, KeptRoot: s.keptRoot(), UID: at.uid, MemoryMiB: m.ceiling, BootMiB: vm.BootMiB(m.ceiling),
-		VCPUs: s.machineVCPUs(r), Groups: r.groups, Start: s.startTool}, known)
+		VCPUs: s.machineVCPUs(r), Groups: r.groups.Machines(), Start: s.startTool}, known)
 	if err != nil {
 		s.log.Error("the VM of a person's disk of uid %d did not start: %v", at.uid, err)
 		return code

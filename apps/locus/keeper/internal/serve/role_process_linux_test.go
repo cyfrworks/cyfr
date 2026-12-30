@@ -141,6 +141,7 @@ func newGoRole(t *testing.T, rs RoleSpec, spec pool.Spec, env map[string]string)
 		}
 		r.leaf.KillBy(time.Now())
 		_ = r.leaf.Remove()
+		_ = os.Remove(r.groups.Machines().Dir())
 		_ = os.Remove(r.groups.Dir())
 	})
 	return rr

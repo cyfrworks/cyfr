@@ -264,10 +264,14 @@ func (s Spec) Validate() error {
 	}
 	// A pooled uid's group is named for its uid; a kept spawn's for the
 	// spawn, since the spawns of one kept home share its uid. Either is in
-	// its role's group in work, or at the namespace root.
-	_, name, ok := cgroup.SplitPath(s.Cgroup)
+	// its role's group in work, or at the namespace root. A person's VMM's is
+	// in its role's group for VMs, and nothing else's is.
+	role, name, ok := cgroup.SplitPath(s.Cgroup)
 	if !ok || (name != cgroup.Name(s.UID) && !(s.Kept && strings.HasPrefix(name, cgroup.SpawnName("")))) {
 		return fmt.Errorf("cgroup %q is not the group of uid %d", s.Cgroup, s.UID)
+	}
+	if role != "" && cgroup.OfMachine(s.Cgroup) != (s.Machine != "") {
+		return fmt.Errorf("cgroup %q is not one for what runs in it: a VM's is its role's for VMs, and no spawn's is", s.Cgroup)
 	}
 	return nil
 }

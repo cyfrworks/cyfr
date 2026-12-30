@@ -432,7 +432,7 @@ func (p *people) left(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	for _, g := range groups {
-		if g.IsDir() {
+		if g.IsDir() && g.Name() != filepath.Base(p.c.role.groups.Machines().Dir()) {
 			out = append(out, "group "+g.Name())
 		}
 	}

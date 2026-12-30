@@ -434,7 +434,10 @@ that node or another, until ` + "`node undrain`" + `.
 
 Typed on another node that trusts it, once that was done, it asks for the same word
 and changes nothing there. Take a machine out of the group only after this printed its
-id, and ask again right before if it was long ago.`,
+id, and ask again right before if it was long ago.
+
+The Locus on that machine has to run each time: how many virtual machines there are is
+known by it alone. Stop it once this is done.`,
 	},
 	{
 		name: "transfer list", typed: "transfer list [--json]", asked: true,
