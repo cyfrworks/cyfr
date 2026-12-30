@@ -151,7 +151,7 @@ pub(super) const NAMED: &str =
     "A credential that is named for a child is not used here. Leave the child's connection out.";
 
 /// What a guest is told of an account whose token could not be renewed.
-pub(super) fn unrenewed(why: &Refusal) -> Answer {
+fn unrenewed(why: &Refusal) -> Answer {
     if why.class == Class::SetupRequired {
         super::unconnected(&why.message)
     } else {
