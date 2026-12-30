@@ -288,6 +288,17 @@ impl ExecutionFences for Steps {
         }
     }
 
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
+
     fn read_scopes(
         &self,
         rows: &AthanorRead<'_, '_>,

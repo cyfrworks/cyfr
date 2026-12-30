@@ -850,6 +850,17 @@ use crate::shares::Sharing;
 use crate::standings::Acting;
 use crate::vault::Keeping;
 
+/// Whether work of a person's may begin or go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoOn {
+    Now,
+    /// Once their account is read again (`PERSON_RESUMED`).
+    Later,
+    /// What started it acts no more, the home lets them in no more, or their
+    /// account was closed since it was asked for.
+    Never,
+}
+
 pub(crate) trait Judge:
     Seats + Acting + Sharing + Keeping + Asking + Speaking + Reacting + Counting + Send + Sync
 {
@@ -964,6 +975,16 @@ pub(crate) trait Judge:
         via: Option<StandingId>,
     ) -> Result<Found, Refusal>;
 
+    /// Whether work of `person`'s, started by the standing `via` if it was by
+    /// one, may begin or go on as `rows` have both now.
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal>;
+
     /// Whether whoever was `found` is let ask for what is the home's own
     /// (`Admitted::administers`): their person, and the standing they act
     /// by or were started by.
@@ -996,6 +1017,13 @@ impl Core {
             let rows = tx.read_athanor(&grant);
             if !self.fences.holds(&rows, execution)? {
                 return Err(NOT_OPEN);
+            }
+            // Whoever does it was cancelled as the account was closed, unless
+            // they had not begun to: the account may be read again by now.
+            if let Some(record) = self.fences.asked_by(&rows, execution)?
+                && crate::live::is_closed_since(&self.rows(tx), found.person, record)?
+            {
+                return Err(ENDED);
             }
         }
         // Counted and written down for whoever answers the call, whichever
@@ -1094,6 +1122,25 @@ impl Core {
             taking: None,
             reduces: false,
         })
+    }
+
+    /// `person`'s athanor for whoever looks after the work `claim`, which is
+    /// still open: to end it, or to ask whether it may go on. It is no right
+    /// to go on with it: neither what started it nor whether their account was
+    /// read is asked.
+    pub(crate) fn looks_after<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        person: PersonId,
+        claim: Execution,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        let found = self.judge.whose(&self.rows(tx), person, None)?;
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, found.standing);
+        if self.fences.holds(&tx.read_athanor(&grant), claim)? {
+            Ok(grant)
+        } else {
+            Err(NOT_OPEN)
+        }
     }
 
     /// The rows of `reach`, and never the right to them.
