@@ -776,14 +776,16 @@ async fn what_a_turn_would_have_start_by_itself_is_told_from_what_its_entry_is_f
         args["function"] = json!(function);
         args
     };
-    let asks: [(&str, &dyn Fn(&str) -> serde_json::Value); 2] =
-        [("schedule.set", &schedule), ("feed.set", &feed)];
-    for (named, args) in asks {
-        let refused = home.outcome(&turn, named, args("api#nothing")).await;
+    let (gone, there) = ("api#nothing", "api#fetch");
+    for (named, of_none, of_one) in [
+        ("schedule.set", schedule(gone), schedule(there)),
+        ("feed.set", feed(gone), feed(there)),
+    ] {
+        let refused = home.outcome(&turn, named, of_none).await;
         let refused = refused.map(drop).unwrap_err();
         assert_eq!(refused.refusal().reason.as_str(), "function_unknown");
         assert!(refused.read().contains(&from), "{named} is refused");
-        let asked = home.outcome(&turn, named, args("api#fetch")).await.unwrap();
+        let asked = home.outcome(&turn, named, of_one).await.unwrap();
         assert!(asked.read.contains(&from), "{named} asks");
     }
 }
