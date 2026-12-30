@@ -33,12 +33,15 @@ pub const APART: [&str; 1] = [graph::RUNNER];
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 5] = [
+const READ_BY: [(&str, &[&str]); 8] = [
     ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
     ("tests/fixtures/canvas_assets/", &["canvas"]),
+    ("tests/teller-proof/probe.json", &["compendium"]),
+    ("tests/teller-proof/question_probe.json", &["compendium"]),
+    ("tests/wasm/", &["compendium"]),
 ];
 
 /// What every reader of a vector is tested against again, in each language,
@@ -56,7 +59,11 @@ const WIRES: [&str; 2] = ["crates/prima/", "wit/"];
 /// a file, a folder where it ends in `/`, or, where it ends in `*`, whatever
 /// begins so.
 const SUITES: [(&str, bool, &[&str]); 27] = [
-    ("prism-kernel", true, &["web/prism/kernel/"]),
+    (
+        "prism-kernel",
+        true,
+        &["web/prism/kernel/", "web/prism/shared/"],
+    ),
     (
         "prism-rings",
         false,
@@ -65,10 +72,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
+            "web/prism/shared/",
             "scripts/rings.sh",
         ],
     ),
-    ("prism-app", false, &["web/prism/app/"]),
+    ("prism-app", false, &["web/prism/app/", "web/prism/shared/"]),
     // The native client, of a workspace apart. Its host is built of Prima and
     // reads the vectors; the rest is what its own table is written from, and
     // what its workspace is held to the home's in.
@@ -416,6 +424,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/ci/image-boots.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
@@ -439,6 +448,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/emissary/",
             "enterprise/",
             "scripts/lib/run-names.sh",
+            // The image the daemon runs from, which is made there too.
+            "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/browser/",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
@@ -479,6 +491,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/containerd-image-store.sh",
+            // Which release is the last one, and its schema.
+            "scripts/ci/last-schema.sh",
+            "scripts/ci/proved-against.sh",
+            "scripts/ci/published-checksums.sh",
+            "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/",
@@ -1068,7 +1085,11 @@ mod tests {
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
                 "scripts/release/enterprise.Dockerfile",
-                "compose hosting tooling update",
+                "compose homes hosting tooling update",
+            ),
+            (
+                "scripts/release/hosting-image.sh",
+                "compose homes hosting tooling update",
             ),
             (
                 "scripts/release/scaffold.sh",
@@ -1111,7 +1132,7 @@ mod tests {
                 "consent hosting seed stack",
             ),
             (
-                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "seed/entries/local/r/openai/2.1.0/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "account consent"),
@@ -1162,6 +1183,10 @@ mod tests {
                 "compose tooling update",
             ),
             ("scripts/ci/retry.sh", "compose link stack tooling"),
+            ("scripts/ci/last-schema.sh", "tooling update"),
+            ("scripts/ci/proved-against.sh", "tooling update"),
+            ("scripts/ci/published-checksums.sh", "tooling update"),
+            ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
                 "backends builder compose hosting keeper link locus runner update",

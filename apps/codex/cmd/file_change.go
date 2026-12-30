@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 )
 
 // A restore changes files of CYFR's folder that a person may save into at any
@@ -78,15 +80,10 @@ func (r *restorer) note(change *fileChange, err error) error {
 	return err
 }
 
-// undoChanges undoes the changes the restore has made, the last first, and so the
-// bar in .env last of all: while anything else could not be put back, or .env is
-// another by now, the bar stays. It answers the files that somebody changed since.
+// undoChanges undoes the changes the restore has made, the last first, and answers
+// the files that somebody changed since.
 func (r *restorer) undoChanges() (theirs []string, err error) {
 	for _, change := range slices.Backward(r.changes) {
-		env := change.before.name == ".env"
-		if env && err != nil {
-			break
-		}
 		undone, failed := change.undo()
 		if change.before.plain {
 			failed = r.snap.rootsQuiet(failed)
@@ -94,9 +91,7 @@ func (r *restorer) undoChanges() (theirs []string, err error) {
 		switch {
 		case failed != nil:
 			err = errors.Join(err, failed)
-		case !undone && env:
-			err = change.before.another()
-		case !undone:
+		case !undone && !slices.Contains(theirs, change.before.says()):
 			theirs = append(theirs, change.before.says())
 		}
 	}
@@ -104,4 +99,51 @@ func (r *restorer) undoChanges() (theirs []string, err error) {
 		r.head = head
 	}
 	return theirs, err
+}
+
+// theirs are the files of CYFR's folder that are not as the restore last looked or
+// left them: somebody saved them since.
+func (r *restorer) theirs() []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(r.held)) {
+		held := r.held[name]
+		if now, err := held.read(); err != nil || !held.is(now) {
+			names = append(names, held.says())
+		}
+	}
+	return names
+}
+
+// butTheirs excepts those from what is said of the folder's files.
+func (r *restorer) butTheirs() string {
+	theirs := r.theirs()
+	if len(theirs) == 0 {
+		return ""
+	}
+	return ", but for " + strings.Join(theirs, " and ") + ", which somebody changed since and which is left so"
+}
+
+// lastLook refuses, before the first part of CYFR is replaced, where the project is
+// no longer this folder's, or this computer has another CYFR by now beside a folder
+// that held none, or somebody saved a file of the folder since, one the snapshot
+// has not among them: the parts would come under another configuration than the one
+// that was checked with them.
+func (r *restorer) lastLook() error {
+	ctx, cancel := r.detached(composeRunTimeout)
+	defer cancel()
+	if err := r.engine.CheckOwner(ctx); err != nil {
+		return engineFailure(err)
+	}
+	if r.headless || r.barredBy != "" {
+		if err := refuseBesideAnother(ctx, r.snap); err != nil {
+			return err
+		}
+	}
+	if err := refuseBeside(r.snap); err != nil {
+		return err
+	}
+	if theirs := r.theirs(); len(theirs) > 0 {
+		return fmt.Errorf("somebody saved %s while the restore worked", strings.Join(theirs, " and "))
+	}
+	return nil
 }

@@ -4,10 +4,9 @@
 //! A server that is connected with no credential. What it is asked goes by no
 //! teller, and is held to all that a request with one is held to.
 
-use opus::Unattached;
 use opus::ops::{RunHandlers, RunStart};
-use opus::testkit::Outside;
 use prima::Reason;
+use sanctum::Unattached;
 
 use super::*;
 

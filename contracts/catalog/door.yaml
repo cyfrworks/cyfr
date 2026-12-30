@@ -58,6 +58,7 @@ operations:
             maxItems: 100
             items: { $ref: "#/$defs/Invitation" }
           more: { type: boolean }
+    comes_to: { people: done, rules: done, invitations: done }
     words:
       title: People
 
@@ -89,6 +90,7 @@ operations:
           account: { $ref: "#/$defs/Account" }
           # The person it was, if it had come in.
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { denied: done }
     words:
       title: Remove from this CYFR
       sentence: They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.
@@ -123,6 +125,7 @@ operations:
           account: { $ref: "#/$defs/Account" }
           # The person it is, if it had come in before.
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { allowed: done }
     words:
       title: Let into this CYFR
       sentence: They can sign in here and have an athanor of their own.
@@ -154,6 +157,7 @@ operations:
         properties:
           account: { $ref: "#/$defs/Account" }
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { promoted: done }
     words:
       title: Make an administrator
       sentence: They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.
@@ -185,6 +189,7 @@ operations:
         properties:
           account: { $ref: "#/$defs/Account" }
           person: { $ref: "#/$defs/PersonId" }
+    comes_to: { demoted: done }
     words:
       title: Remove as administrator
       labels: { account: Account }
@@ -201,13 +206,18 @@ $defs:
   Member:
     type: object
     additionalProperties: false
-    required: [person, account, administrator, state, bytes]
+    required: [person, account, admitted, administrator, state, bytes]
     properties:
       person: { $ref: "#/$defs/PersonId" }
       account: { $ref: "#/$defs/Account" }
+      # Whether this CYFR lets them in, whatever became of what they kept: who
+      # is let in again has nothing here until they sign in.
+      admitted: { type: boolean }
       administrator: { type: boolean }
-      # Of their athanor.
-      state: { type: string, enum: [live, archived, purging] }
+      # Of their athanor. Erased says that it is gone, and that this CYFR has
+      # nothing of what they kept. The disk of their programs goes as soon as
+      # Locus answers, which may be later.
+      state: { type: string, enum: [live, archived, purging, erased] }
       bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Rule:
     type: object

@@ -39,8 +39,21 @@ pub struct Operation {
     pub resource: Option<(String, String)>,
     pub args: Object,
     pub answers: Vec<(String, Type)>,
+    /// What each of them says came of the call, for one that is recorded.
+    pub comes_to: Vec<(String, ComesTo)>,
     pub words: Words,
     pub cases: Vec<Case>,
+    /// The reasons of its own that its caller can do something about.
+    pub refuses: Vec<String>,
+}
+
+/// What an answer says came of its call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComesTo {
+    /// `done`, `begun`, `asked` or `nothing`.
+    Word(String),
+    /// Done, unless this boolean of the answer is true: it failed then.
+    DoneUnless(String),
 }
 
 /// A call written by hand, for what a type's own reader holds a value to and
@@ -113,6 +126,47 @@ pub struct Object {
     pub fields: Vec<Field>,
     pub rust: Option<String>,
     pub sealed: bool,
+    pub message_content: Option<MessageContent>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct MessageContent {
+    pub words: String,
+    pub attachments: String,
+    pub blank_ranges: Vec<[u32; 2]>,
+}
+
+impl MessageContent {
+    pub fn has_words(&self, text: &str) -> bool {
+        text.chars().any(|ch| {
+            let point = u32::from(ch);
+            !self
+                .blank_ranges
+                .iter()
+                .any(|&[first, last]| (first..=last).contains(&point))
+        })
+    }
+
+    pub fn holds(&self, args: &Value) -> bool {
+        args[&self.words]
+            .as_str()
+            .is_some_and(|text| self.has_words(text))
+            || args[&self.attachments]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+    }
+
+    pub fn words_pattern(&self) -> String {
+        let mut class = String::from("[^");
+        for &[first, last] in &self.blank_ranges {
+            class.push_str(&format!(r"\u{{{first:x}}}"));
+            if first != last {
+                class.push_str(&format!(r"-\u{{{last:x}}}"));
+            }
+        }
+        class.push(']');
+        class
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -257,6 +311,11 @@ impl Operation {
 
     fn read(name: &str, value: &Value) -> Self {
         let words = &value["words"];
+        let mut args = Object::read(&value["args"]);
+        args.message_content = value.get("message_content").map(|rule| {
+            serde_json::from_value(rule.clone())
+                .expect("the catalog holds message_content to its schema")
+        });
         Self {
             name: name.to_owned(),
             summary: text(value, "summary"),
@@ -277,9 +336,16 @@ impl Operation {
             resource: value
                 .get("resource")
                 .map(|resource| (text(resource, "arg"), text(resource, "kind"))),
-            args: Object::read(&value["args"]),
+            args,
             answers: members(&value["answers"])
                 .map(|(name, value)| (name.clone(), Type::read(value)))
+                .collect(),
+            comes_to: members(&value["comes_to"])
+                .map(|(name, value)| {
+                    let word = |word: &str| ComesTo::Word(word.to_owned());
+                    let unless = || ComesTo::DoneUnless(text(value, "done_unless"));
+                    (name.clone(), value.as_str().map_or_else(unless, word))
+                })
                 .collect(),
             words: Words {
                 title: text(words, "title"),
@@ -289,6 +355,7 @@ impl Operation {
                     .collect(),
             },
             cases: cases(value),
+            refuses: texts(&value["refuses"]),
         }
     }
 }
@@ -328,6 +395,7 @@ impl Object {
                 .collect(),
             rust: value["x-rust"].as_str().map(str::to_owned),
             sealed: flag(value, "x-sealed", false),
+            message_content: None,
         }
     }
 

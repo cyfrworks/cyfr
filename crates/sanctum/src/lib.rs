@@ -35,10 +35,16 @@ mod follow;
 mod gate;
 mod grants;
 mod handlers;
+mod instead;
 mod link;
 mod live;
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an answer is made once and written out, and never kept in number"
+)]
 #[path = "gen.rs"]
 pub mod ops;
+pub mod outward;
 mod people;
 mod ports;
 mod projection;
@@ -55,6 +61,8 @@ mod shares;
 mod source;
 mod standings;
 mod tables;
+mod taken;
+mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
@@ -66,7 +74,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
+use prima::{PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -76,30 +84,32 @@ pub use consumers::{
     TURN_ENDED, TurnEnded,
 };
 pub use custody::{
-    Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme, Masked,
-    PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
+    ANSWER_TOO_LARGE, Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme,
+    Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
-    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, SEAT_CHANGED, SHARED_THREAD_PURGING,
-    STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
+    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,
+    SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use follow::{Bringing, Followed, Following, Unfollowed};
 pub use gate::{
-    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, Grant,
+    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, GoOn, Grant,
     IDEMPOTENCY_RETENTION_MS, Outcome, PersonCaller, RawCall, RawSubject, Repeat, RunClaim,
     Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
+pub use outward::{OutwardHttp, Unattached, Unheard};
 pub use people::{
-    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
+    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken,
+    SignInAnswer, is_paused,
 };
 pub use ports::{
-    ACCOUNT_UNKNOWN, BegunBy, Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
-    Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
+    ExecutionFences, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -107,10 +117,10 @@ pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
-pub use shares::{SHARE_USED_UP, SharedUse, Shares};
+pub use shares::SHARE_USED_UP;
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
-pub use vault::{Vault, VaultEntry};
+pub use vault::{VAULT, Vault, VaultEntry};
 pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
@@ -124,6 +134,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         SHARED_THREAD_PURGING,
         STANDING_CHANGED,
         SEAT_CHANGED,
+        PERSON_RESUMED,
         AUTHORITY_REDUCED,
     ])
     .consuming(&[
@@ -143,6 +154,7 @@ struct Core {
     fences: Arc<dyn ExecutionFences>,
     entries: Arc<dyn EntryFacts>,
     tools: Arc<dyn ToolProxy>,
+    definitions: Arc<dyn Definitions>,
     directory: Arc<dyn DirectoryTransport>,
     freshness: Freshness,
     /// The readings of accounts that are under way.
@@ -152,6 +164,10 @@ struct Core {
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How often anyone did anything this minute.
+    counts: rates::Counts,
+    /// What of this hour's calls is counted and not written down.
+    tallies: tally::Tallies,
     /// How many calls and subscriptions of nobody were refused.
     nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
@@ -162,7 +178,7 @@ struct Core {
     /// The devices that are connected, what of an unlock waits, and what
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
-    unlocking: devices::Unlocking,
+    unlocking: Arc<devices::Unlocking>,
     installation: devices::Installation,
     /// What this opening knows of the link: its control channels, the
     /// sockets peers hold and who is joining.
@@ -218,7 +234,6 @@ impl Foundation {
     /// How much each person may store.
     pub fn quota(&self) -> Arc<dyn arca::Quota> {
         Arc::new(people::StorageQuota {
-            store: self.store.clone(),
             cap: self.cap.clone(),
         })
     }
@@ -264,6 +279,7 @@ impl Sanctum {
             fences: ports.fences,
             entries: ports.entries,
             tools: ports.tools,
+            definitions: ports.definitions,
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
@@ -271,11 +287,13 @@ impl Sanctum {
             chats: ports.chats,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            counts: rates::Counts::default(),
+            tallies: tally::Tallies::default(),
             nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
             connections: Arc::default(),
-            unlocking: devices::Unlocking::default(),
+            unlocking: Arc::default(),
             installation: devices::Installation::default(),
             link: Arc::default(),
             witnessing: witness::Witnessing::by(ports.witness),
@@ -331,9 +349,9 @@ impl Sanctum {
     /// platform posts what is written, or refuses it past what one posts in
     /// a minute: before anything of it is read or kept, whichever it names
     /// and whether there is one.
-    pub async fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
+    pub fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
         let tried = rates::Tried::from(client, rates::Kind::Delivery);
-        self.core.count(vec![tried]).await
+        self.core.count(&[tried])
     }
 
     pub fn flow(&self) -> Flow {
@@ -362,10 +380,6 @@ impl Sanctum {
 
     pub fn shared_threads(&self) -> SharedThreads {
         SharedThreads::new(self.core.clone())
-    }
-
-    pub fn shares(&self) -> Shares {
-        Shares::new(self.core.clone())
     }
 
     pub fn standings(&self) -> Standings {
@@ -407,6 +421,34 @@ impl Sanctum {
     ) -> Result<SeatCheck<'x>, Refusal> {
         let basis = self.core.continuing(tx, person, claim, standing)?;
         self.core.seat(tx, &basis, thread)
+    }
+
+    /// Whether work of `person`'s, started by `standing` if it was by one, may
+    /// begin or go on as `tx` has both. What asked for it has the place `record`
+    /// among the home's (`arca::Delivered::seq`): what an account was closed
+    /// after is over for good.
+    pub fn may_go_on(
+        &self,
+        tx: &WriteTx<'_>,
+        person: PersonId,
+        standing: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        let core = &self.core;
+        core.judge
+            .may_go_on(&core.rows(tx), person, standing, record)
+    }
+
+    /// `person`'s own athanor, for whoever ends the work `claim` or asks
+    /// whether it may go on, while it is open: also where what started it acts
+    /// no more, and while their account cannot be read.
+    pub fn looks_after<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        person: PersonId,
+        claim: Execution,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        self.core.looks_after(tx, person, claim)
     }
 
     /// What is cancelled once an attempt or a step of `person`'s that

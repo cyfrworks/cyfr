@@ -50,6 +50,8 @@ type fakeStack struct {
 	composeErr           error
 	checkErr             error
 	status               access.Status
+	locusWall            string
+	locusWallErr         error
 	cancelErr, forgetErr error
 	holdErr, releaseErr  error
 	startReceipt         access.Receipt
@@ -481,6 +483,19 @@ func (e *fakeEngine) Runs(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return slices.ContainsFunc(e.s.status.Containers, access.Container.Running), nil
+}
+
+// LocusWall returns the scripted wall result when set, queries the scripted
+// Locus container through the fake docker when status includes one, and
+// otherwise defaults to WallGiven for unrelated fake-engine tests.
+func (e *fakeEngine) LocusWall(ctx context.Context) (string, error) {
+	if e.s.locusWall != "" || e.s.locusWallErr != nil {
+		return e.s.locusWall, e.s.locusWallErr
+	}
+	if slices.ContainsFunc(e.s.status.Containers, func(c access.Container) bool { return c.Service == readerService }) {
+		return access.QueryLocusWall(ctx, e.s.status.Containers, e.Docker())
+	}
+	return access.WallGiven, nil
 }
 
 // StartImages answers the images of the services h selects, read as

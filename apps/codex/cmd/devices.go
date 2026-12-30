@@ -122,6 +122,28 @@ const (
 	devicesUpdateGives = "This machine can run each person's programs in a small computer of their own. `cyfr update` turns that on here, and says first what it removes."
 )
 
+// warnLocusWall asks the running Locus keeper which wall it uses for each
+// person's programs after a confirmed start and warns whenever programs run in
+// Linux namespaces on the shared kernel rather than per-person VMs, or when
+// the keeper cannot be asked.
+func warnLocusWall(ctx context.Context, e stackEngine, out io.Writer) {
+	wall, err := e.LocusWall(ctx)
+	if err != nil {
+		fmt.Fprintln(out, "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+		return
+	}
+	switch wall {
+	case access.WallGiven:
+		return
+	case access.WallNoRoom:
+		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (not enough work-pool memory for a VM); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+	case access.WallLacking:
+		fmt.Fprintln(out, "Warning: Locus is running each person's programs in Linux namespaces on the shared kernel rather than per-person VMs (KVM, /dev/net/tun, guest files, or guard support is unavailable); a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+	default:
+		fmt.Fprintln(out, "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel; a namespace sandbox cannot defend against Linux kernel exploits. Reagents always run in the runner's own namespace.")
+	}
+}
+
 // devicesGone is what an update or a restore, command, says as it takes
 // the devices away from a .env that passed both, the machine no longer
 // having them.

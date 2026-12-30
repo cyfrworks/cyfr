@@ -240,7 +240,7 @@ func TestCheckStackReadsTheSourcesProvenance(t *testing.T) {
 
 // ComposeArgs never runs a stale configuration: its file is reused while
 // every input reads as it did, and made afresh, under the same name, once
-// the compose file, a file it includes, or .env has changed.
+// the compose file, a file it includes, .env or a restore's record has changed.
 func TestComposeArgsFollowsItsInputs(t *testing.T) {
 	h := newHome(t)
 	writeFile(t, filepath.Join(h.dir, "docker-compose.override.yml"), []byte("include:\n  - extra.yml\n"))
@@ -280,6 +280,23 @@ func TestComposeArgsFollowsItsInputs(t *testing.T) {
 		if after == before {
 			t.Errorf("%s changed and the materialized file is the same", change.name)
 		}
+	}
+	// And once a restore's record, which the compose file gives cyfrd, came or went.
+	record := filepath.Join(h.dir, RestoreRecord)
+	for what, change := range map[string]func(){
+		"came": func() { writeFile(t, record, []byte("CYFR_RESTORE_INCOMPLETE=/p/b\n")) },
+		"went": func() { os.Remove(record) },
+	} {
+		if what == "went" {
+			writeFile(t, record, []byte("CYFR_RESTORE_INCOMPLETE=/p/c\n"))
+		}
+		read()
+		calls := configs()
+		change()
+		if read(); configs() != calls+configReads {
+			t.Errorf("the restore's record %s and ComposeArgs did not run the configuration it now gives", what)
+		}
+		os.Remove(record)
 	}
 }
 

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { token, destination } from "./home.mjs";
+import { token, destination, confirmed } from "./home.mjs";
 
 const PROBE = {
   caps: {
@@ -40,7 +40,9 @@ export async function install({ alice, hosts }, ...probes) {
     res.writeHead(200, { "docker-content-digest": part.digest, "content-type": part.mediaType, "content-length": part.bytes.length });
     res.end(part.bytes);
   });
-  await alice.call("registry.set", { registries: [{ address: registry, credential }], namespaces: [{ namespace: "proof", registry, signer }] });
+  await confirmed(alice, "registry.add", { address: registry, entry: credential });
+  const { registries: { revision: seen, registries } } = await alice.call("registry.inspect", {});
+  await alice.call("registry.set", { seen, registries, namespaces: [{ namespace: "proof", registry, signer }] });
   for (const probe of probes) {
     const name = probe.replaceAll("_", "-");
     const version = "1.0.0";
@@ -98,6 +100,10 @@ export async function start({ alice, sync, cards }, args) {
     /** The first thing the run said that `finds` answers something for. */
     said(finds) {
       return events.until(({ said }) => (said === undefined ? undefined : finds(said) || undefined));
+    },
+    /** How the home says the run stands now. */
+    async stands() {
+      return (await alice.call("run.get", { run })).run.run.state;
     },
     async output() {
       const state = await events.until(({ state }) => ["completed", "failed", "stopped", "lapsed", "uncertain"].includes(state?.state) ? state.state : undefined);

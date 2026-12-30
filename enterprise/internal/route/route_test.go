@@ -39,13 +39,15 @@ type raw struct {
 	// entered and left are the connections it has been given a place for.
 	entered, left atomic.Int64
 	err           error
+	// full is why it takes no WebSocket.
+	full error
 	// over is closed once the home is gone.
 	over chan struct{}
 	// seen is what its router counted that came for no home.
 	seen *Seen
 }
 
-func (r *raw) Enter(ctx context.Context, name string) (homes.Visit, error) {
+func (r *raw) Enter(ctx context.Context, name string, _ netip.Addr) (homes.Visit, error) {
 	if r.err != nil {
 		return homes.Visit{Home: "abcdefghijklmnop"}, r.err
 	}
@@ -57,15 +59,16 @@ func (r *raw) Enter(ctx context.Context, name string) (homes.Visit, error) {
 		return homes.Visit{}, err
 	}
 	r.entered.Add(1)
-	return homes.Visit{Home: "abcdefghijklmnop", Conn: conn, Over: r.over, Leave: func() { r.left.Add(1) }}, nil
+	return homes.Visit{Home: "abcdefghijklmnop", Conn: conn, Over: r.over, Upgrade: func() error { return r.full }, Leave: func() { r.left.Add(1) }}, nil
 }
 
 // lingers is long enough here for what a home says last.
 const lingers = 100 * time.Millisecond
 
 // serves is a router before a home that has each connection answered so. It
-// answers what the router wrote down, once all is over.
-func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, address string, wrote func() string) {
+// answers what the router wrote down, once all is over. One client may have as
+// many connections as one may anywhere, or ofAClient.
+func serves(t *testing.T, answer func(net.Conn, *bufio.Reader), ofAClient ...int) (home *raw, address string, wrote func() string) {
 	t.Helper()
 	home = &raw{T: t, socket: filepath.Join(t.TempDir(), "http.sock"), over: make(chan struct{}), seen: new(Seen)}
 	listener, err := net.Listen("unix", home.socket)
@@ -89,7 +92,8 @@ func serves(t *testing.T, answer func(net.Conn, *bufio.Reader)) (home *raw, addr
 	server := httptest.NewUnstartedServer(nil)
 	written := slog.New(slog.NewJSONHandler(&log, nil))
 	server.Config = NewServer(home, written, nil, home.seen)
-	server.Config.Handler = newRouter(home, written, lingers, home.seen)
+	server.Config.Handler = newRouter(home, written, lingers, 10*time.Second, home.seen)
+	server.Listener = bounds(server.Listener, mostConnections, append(ofAClient, mostOfAClient)[0], false)
 	server.Start()
 	t.Cleanup(server.Close)
 	return home, server.Listener.Addr().String(), func() string {
@@ -177,7 +181,7 @@ func TestTheClientIsWhoTheProxySaysItIs(t *testing.T) {
 		{"the proxy is on a network", "[::ffff:10.0.0.2]:9", nil, "10.0.0.2"},
 	} {
 		got := client(&http.Request{RemoteAddr: one.remote, Header: http.Header{"X-Forwarded-For": one.named}})
-		if _, err := netip.ParseAddr(got); got != one.client || err != nil {
+		if got != netip.MustParseAddr(one.client) {
 			t.Errorf("%s: %s", one.why, got)
 		}
 	}

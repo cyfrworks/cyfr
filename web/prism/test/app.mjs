@@ -167,14 +167,17 @@ await proof(async (keep) => {
   await press("Threads", ".rail button");
   await page.waitFor(APP, "today's thread", isHeading, "Today");
   home.say({ message: { id: "a1", at: Date.now(), author: { aqua: ME }, body: `## Plan\n\nI read **all** of [the docs](${home.accounts}/probe/docs):\n\n- one\n- two\n\n\`\`\`\nconst a = 1;\n\`\`\`` } });
-  home.say({ card: { card_kind: "task", title: "Move the blog" } });
+  home.say({ card: { card_kind: "question", title: "Move the blog where?", asks: "one", choices: ["Netlify", "Fly"] } });
   await page.waitFor(APP, "the message and the card", () => document.querySelectorAll(".said > li").length === 2);
   assert.deepEqual(await page.call(APP, () => [...document.querySelector(".said > li").children].map(({ tagName }) => tagName)), ["H4", "P", "UL", "DIV", "BUTTON"]);
-  await page.waitFor(APP, "the card that was put", () => document.querySelector(".said li.card").textContent.includes("Move the blog"));
+  await page.waitFor(APP, "what the card that was put asks", () => document.querySelector(".said li.card h3")?.textContent === "Move the blog where?" && document.querySelectorAll(".said li.card .tc-choice").length === 2);
+  await page.call(APP, () => document.querySelectorAll(".said li.card .tc-choice input")[1].click());
+  await press("Answer", ".said li.card button");
+  await page.waitFor(APP, "the card as it was answered", () => document.querySelector(".said li.card .tc-answer")?.textContent.startsWith("Answered Fly") && document.querySelector(".said li.card .tc-said").textContent === "Told your Aqua.");
   await page.call(APP, say, "What is the weather?");
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the answer", () => document.querySelectorAll(".said > li").length === 4);
-  step("a message is drawn as its Markdown, a card its Aqua put is named, and a turn is answered");
+  step("a message is drawn as its Markdown, a card its Aqua put is read and answered where it stands, and a turn is answered");
 
   // ── what the kernel does for it ────────────────────────────
   await press("the docs", "button.link");
@@ -478,7 +481,8 @@ await proof(async (keep) => {
     });
   };
   // From one to the next and back before any is loaded: nothing is made for what nobody waits for. Studio's own context goes with it, and comes back with its scenes.
-  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl") !== null);
+  // Its surface is there before anything draws on it, and has the board's size only once something does.
+  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl")?.width > 300);
   await page.call(APP, () => {
     globalThis.contexts = [];
     globalThis.studio = document.querySelector("canvas.cv-gl");
@@ -492,9 +496,9 @@ await proof(async (keep) => {
     const press = (name) => [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
     for (const name of ["Voxel", "Citadel", "Studio"]) press(name);
   });
-  await page.waitFor(APP, "Studio's 3D again", () => contexts.some(({ className }) => className === "cv-gl"));
-  await sleep(300);
-  assert.deepEqual(await page.call(APP, () => [contexts.map(({ className }) => className), studio.getContext("webgl2").isContextLost()]), [["cv-gl"], true], "no context for a world nobody waited for");
+  await page.waitFor(APP, "Studio's new 3D context and the loss of its old one", () =>
+    contexts.some(({ className }) => className === "cv-gl") && studio.getContext("webgl2").isContextLost());
+  assert.deepEqual(await page.call(APP, () => contexts.map(({ className }) => className)), ["cv-gl"], "no context for a world nobody waited for");
   // Where there is no WebGL, a press of the pointer on a view leads on to the way back from it.
   await page.call(APP, () => {
     const { getContext } = HTMLCanvasElement.prototype;

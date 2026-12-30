@@ -28,6 +28,8 @@ mod device;
 mod doors;
 #[path = "emissary/http.rs"]
 mod http;
+#[path = "emissary/strangers.rs"]
+mod strangers;
 #[path = "emissary/support.rs"]
 mod support;
 #[path = "emissary/sync.rs"]

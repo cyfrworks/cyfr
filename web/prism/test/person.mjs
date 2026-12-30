@@ -44,18 +44,20 @@ async function watched(ms) {
 
 /** In the kernel: fills the secret form and submits it. */
 export function fill(kind, name, secret, hosts) {
+  const of = document.querySelector("dialog.form select");
+  of.value = kind;
+  of.dispatchEvent(new Event("change"));
   const [named, typed, to] = document.querySelectorAll("dialog.form input");
-  document.querySelector("dialog.form select").value = kind;
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
+  if (to) to.value = hosts;
   document.querySelector("dialog.form form").requestSubmit();
 }
 
 /** In the application: says `text` in the thread. */
 export function say(text) {
-  document.querySelector("textarea").value = text;
-  document.querySelector("button.send").click();
+  document.querySelector(".composer textarea").value = text;
+  document.querySelector(".composer button.send").click();
 }
 
 /** What is done in `page` at the home whose kernel document's address matches `kernel`. */
@@ -85,7 +87,7 @@ export function person(page, kernel) {
 
   /** Stores a credential through the application's button, the kernel's form and a signature. */
   async function store(kind, name, secret, hosts) {
-    await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+    await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
     await page.call(kernel, fill, kind, name, secret, hosts);

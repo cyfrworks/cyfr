@@ -51,7 +51,7 @@ func TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole(t *testing.T) {
 	if before["CUSTOM"] != want {
 		t.Fatalf("Compose reads the valid multiline fixture as %q, want %q", before["CUSTOM"], want)
 	}
-	barred, err := withBarrier([]byte(original), "/tmp/snapshot", "cyfr-0123456789ab")
+	barred, err := withBarrier([]byte(original), "/tmp/snapshot")
 	if err != nil {
 		t.Fatalf("withBarrier refused a .env compose reads: %v", err)
 	}

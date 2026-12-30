@@ -146,7 +146,11 @@ case "$1" in
     # An image named in image.absent is not on this machine.
     if [ -f "$d/image.absent" ] && grep -qxF -- "${@: -1}" "$d/image.absent"; then exit 1; fi ;;
   logs) answer container-logs ;;
-  exec) answer schema ;;
+  exec)
+    case " $* " in
+      *" cyfr-locus wall "*) answer wall ;;
+      *) answer schema ;;
+    esac ;;
   pull)
     if [ -f "$d/pull.fail" ] && [[ "$2" == *"$(cat "$d/pull.fail")"* ]]; then exit 1; fi
     answer pull ;;
@@ -844,11 +848,16 @@ if [ "$1" = compose ]; then
     stop) answer "stop-${1:-all}" ;;
     config)
       [ "$file" = docker-compose.yml ] && [ -f "$d/config-project.out" ] && answer config-project
-      # compose gives cyfrd the restore's bar, so it reaches the answer as .env
-      # sets it.
+      # compose gives cyfrd the restore's bar, so it reaches the answer as the
+      # restore's record says it, or .env where the compose file asks that.
+      bar=/dev/null
+      case "$(< "$file")" in
+        *"path: .cyfr/restore.env"*) bar=.cyfr/restore.env ;;
+        *'CYFR_RESTORE_INCOMPLETE=${CYFR_RESTORE_INCOMPLETE:-}'*) bar=.env ;;
+      esac
       # The engine's editor writes the bar bare, or single-quoted when it
       # needs quoting.
-      v="$(sed -n -e "s/^CYFR_RESTORE_INCOMPLETE='\(.*\)'\$/\1/p" -e "t" -e "s/^CYFR_RESTORE_INCOMPLETE=\([^'].*\)\$/\1/p" .env 2>/dev/null | tail -n 1)"
+      v="$(sed -n -e "s/^CYFR_RESTORE_INCOMPLETE='\(.*\)'\$/\1/p" -e "t" -e "s/^CYFR_RESTORE_INCOMPLETE=\([^'].*\)\$/\1/p" "$bar" 2>/dev/null | tail -n 1)"
       if [ -n "$v" ] && [ ! -f "$d/config.nobar" ]; then
         digest "$file"
         printf 'config %s\n' "$sum" >> "$d/state"
@@ -1020,12 +1029,12 @@ func (r *restoreScenario) stackWrites() []string {
 	return writes
 }
 
-// barred fails unless .env bars the snapshot's restore and 'cyfr up'
+// barred fails unless the snapshot's restore bars CYFR and 'cyfr up'
 // refuses before any docker call.
 func (r *restoreScenario) barred() {
 	r.t.Helper()
 	if snapshot, ok := restoreBarred(filepath.Join(r.project, ".env")); !ok || snapshot != r.dir {
-		r.t.Errorf(".env bars %q (%v), want the restore of %s barred", snapshot, ok, r.dir)
+		r.t.Errorf("the bar is of %q (%v), want the restore of %s barred", snapshot, ok, r.dir)
 	}
 	calls := len(r.log())
 	err := upCmd.RunE(upCmd, nil)

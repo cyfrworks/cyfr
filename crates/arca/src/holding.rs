@@ -19,6 +19,7 @@ use crate::points::Point;
 use crate::reserve::Marks;
 use crate::schema::number;
 use crate::sql;
+use crate::storage::StorageAllowance;
 use crate::store::{Lane, ReserveState, WallTime};
 
 /// What `storage_reserve` calls the disk the home's folder is on.
@@ -67,17 +68,18 @@ fn object(row: &rusqlite::Row<'_>) -> rusqlite::Result<Object> {
 }
 
 impl Engine {
-    /// Fails if the home takes on nothing more and `lane` is where it would.
+    /// Fails if the home takes on nothing more and `lane` is where it would:
+    /// what is left is for what takes authority away.
     pub(crate) fn takes(&self, lane: Lane) -> Result<(), StoreError> {
         let depleted = self.reserve.state() == ReserveState::Depleted;
-        if depleted && lane == Lane::Normal {
+        if depleted && lane != Lane::Control {
             Err(StoreError::Depleted)
         } else {
             Ok(())
         }
     }
 
-    /// Charges `payer` for `bytes`, unless that is past `limit` with all they
+    /// Charges `payer` for `bytes`, unless that is past their ceiling with all they
     /// store and all they were charged for besides. What was staged for them
     /// and nobody has any more, and so nobody can publish, is not theirs to
     /// pay for while it waits to be collected. Where the disk has no room for
@@ -87,28 +89,21 @@ impl Engine {
         &self,
         payer: AthanorId,
         bytes: u64,
-        limit: Option<u64>,
-    ) -> Result<Option<Charge>, StoreError> {
-        self.transact(Point::Charge, Lane::Normal, |_| {
-            let room = limit.map_or(Ok(u64::MAX), |limit| {
-                let had = self.had();
-                let stored = self.own("blobs", |db| {
-                    let sum = "SELECT coalesce(sum(size), 0) FROM blobs \
-                               WHERE charged_to = ?1 AND state IN ('staged', 'live') \
-                               AND (state = 'live' \
-                               OR instr(?2, char(10) || held_by || char(10)) > 0)";
-                    db.row(sum, params![payer.to_string(), had], |row| unsigned(row, 0))
-                });
-                Ok(limit.saturating_sub(stored?.unwrap_or(0)))
-            })?;
+        allowance: &StorageAllowance,
+    ) -> Result<Charge, StoreError> {
+        self.transact(Point::Charge, Lane::Normal, |tx| {
+            let room = match allowance.limit(tx)? {
+                Some(limit) => limit.saturating_sub(self.stored_bytes(payer, &self.had())?),
+                None => u64::MAX,
+            };
             let free = self.reserve.free().unwrap_or(0);
             let free = free.saturating_sub(self.reserve.marks.mark);
             match self.depot.charge(payer, bytes, room, free) {
                 Ok(charge) => {
                     self.hold()?;
-                    Ok(Some(charge))
+                    Ok(charge)
                 }
-                Err(Unmet::Quota) => Ok(None),
+                Err(Unmet::Quota) => Err(StoreError::StorageQuota),
                 Err(Unmet::Disk) => Err(StoreError::Depleted),
             }
         })
@@ -307,7 +302,7 @@ impl Engine {
 
     /// Every staging somebody has, each on a line of its own, and a line
     /// before the first.
-    fn had(&self) -> String {
+    pub(crate) fn had(&self) -> String {
         let had = self.depot.stagings().into_iter();
         let had = had.map(|staging| staging + "\n");
         ["\n".to_owned()].into_iter().chain(had).collect()
@@ -507,6 +502,8 @@ impl Referring {
 
 #[cfg(all(test, feature = "testkit"))]
 mod tests {
+    use prima::limits::CapacityCeiling;
+
     use super::*;
     use crate::testkit::{self, MARK, bench, clock};
 
@@ -523,12 +520,19 @@ mod tests {
             let held = "SELECT held_bytes FROM storage_reserve";
             engine.db.row(held, [], |row| unsigned(row, 0)).unwrap()
         };
-        let charge = |bytes| engine.charge(payer, bytes, None);
-        let first = charge(60).unwrap().unwrap();
+        let allowance =
+            |ceiling: CapacityCeiling| StorageAllowance::new(engine.opening, payer, ceiling.into());
+        let unlimited = allowance(CapacityCeiling::Unlimited);
+        let charge = |bytes| engine.charge(payer, bytes, &unlimited);
+        let first = charge(60).unwrap();
         assert_eq!(held(), Some(60));
         // One that is refused holds nothing, for either reason.
         assert_eq!(charge(41).err(), Some(StoreError::Depleted));
-        assert!(engine.charge(payer, 1, Some(60)).unwrap().is_none());
+        let limited = allowance(CapacityCeiling::At(60));
+        assert_eq!(
+            engine.charge(payer, 1, &limited).err(),
+            Some(StoreError::StorageQuota)
+        );
         assert_eq!(held(), Some(60));
         let second = charge(40).unwrap();
         assert_eq!(held(), Some(100));
@@ -561,6 +565,7 @@ mod tests {
                 digest: "kept",
                 holder: "by",
             }],
+            row_bytes: &[],
             search: &[],
             statements: &[],
             emits: &[],

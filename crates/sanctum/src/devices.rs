@@ -12,7 +12,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use arca::{Head, Lane, WallTime, WriteTx};
+use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
@@ -32,7 +32,7 @@ use prima::{
 };
 
 use crate::cards::{Also, Arguments};
-use crate::gate::{Going, PersonCaller};
+use crate::gate::{Ends, Going, PersonCaller};
 use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
@@ -191,6 +191,11 @@ impl Connection {
         &self.going.revoked
     }
 
+    /// When it is over, by the time of the home whose rows `clock` has.
+    pub fn ends(&self, clock: &Store) -> Ends {
+        Ends::of(&self.going, clock)
+    }
+
     /// Where the device reached the home: what it signs is signed there.
     pub(crate) fn home(&self) -> &Home {
         &self.home
@@ -326,16 +331,27 @@ impl Unlocking {
         is_good.then_some(ticketed)
     }
 
-    /// Forgets every step of the device `kid` that `is` of.
-    fn forget(&self, kid: Digest, is: impl Fn(Option<&Id>) -> bool) {
-        let mut steps = lock(&self.0);
-        steps
-            .challenges
-            .retain(|(of, challenge)| *of != kid || !is(challenge.session()));
-        steps.tickets.retain(|it| {
-            let session = Id::parse(&it.session.to_string());
-            it.connection.kid != kid || !is(session.as_ref())
+    /// Ends every step of the device `kid`, or that of the one session `of`,
+    /// by the commit of `tx`, and says whether there is any.
+    fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest, of: Option<Id>) -> bool {
+        let is = move |session: Option<&Id>| of.is_none() || session == of.as_ref();
+        let challenged = {
+            let is = is.clone();
+            move |(by, challenge): &(Digest, Challenge)| *by == kid && is(challenge.session())
+        };
+        let ticketed = move |it: &Ticketed| {
+            it.connection.kid == kid && is(Id::parse(&it.session.to_string()).as_ref())
+        };
+        let steps = lock(&self.0);
+        let any = steps.challenges.iter().any(&challenged) || steps.tickets.iter().any(&ticketed);
+        drop(steps);
+        let unlocking = self.clone();
+        tx.after_commit(move || {
+            let mut steps = lock(&unlocking.0);
+            steps.challenges.retain(|it| !challenged(it));
+            steps.tickets.retain(|it| !ticketed(it));
         });
+        any
     }
 }
 
@@ -356,7 +372,7 @@ fn end(core: &Arc<Core>, tx: &WriteTx<'_>, mut device: DeviceRow) -> Result<(), 
     rows.set_device(&device)?;
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
     core.connections.end(tx, kid);
-    core.unlocking.forget(kid, |_| true);
+    core.unlocking.end(tx, kid, None);
     rows.signal(DEVICES);
     // The installation it said hello through is listed no more: nothing
     // makes it a way back for a device its person let go.
@@ -575,11 +591,7 @@ pub(crate) fn confirming(
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
     let name = Some(found.name).filter(|name| is_name(name));
-    let named = name.map(|value| Also {
-        name: "name",
-        label: "Name",
-        value,
-    });
+    let named = name.map(|name| Also::says("name", "Name", name));
     Ok(named.into_iter().collect())
 }
 
@@ -645,7 +657,11 @@ pub(crate) fn locks<O: Operation>(
     proof
         .verify(Some(&held), tx.now().0, &Curves)
         .map_err(|_| UNPROVEN)?;
-    core.unlocking.forget(device.kid, |it| it == Some(&session));
+    // No row says what waits to be unlocked, and it is taken away all the
+    // same.
+    if core.unlocking.end(tx, device.kid, Some(session.clone())) {
+        core.rows_mut(tx).reduces()?;
+    }
     let Ok(id) = SessionId::parse(session.as_str()) else {
         return Ok(());
     };
@@ -902,7 +918,7 @@ impl Devices {
         };
         let tries = [Some(Kind::Device), brought].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
-        core.count(tries.collect()).await?;
+        core.count(&Vec::from_iter(tries))?;
         let reading = reading(core, &asking.account, &asking.home).await?;
         let now = core.store.now().0;
         let (request, home) = (&asking.request, &asking.home);
@@ -1074,7 +1090,7 @@ impl Devices {
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);
         }
-        self.core.count(vec![tried]).await?;
+        self.core.count(&[tried])?;
         let core = self.core.clone();
         let (account, bound) = {
             let home = home.clone();
@@ -1178,7 +1194,7 @@ impl Devices {
         let home = Home::parse(origin).ok_or(NOT_UNLOCKED)?;
         let posted = ticket_known_by(ticket).ok_or(NOT_UNLOCKED)?;
         let tried = Tried::from(self.client, Kind::Ticket);
-        self.core.count(vec![tried]).await?;
+        self.core.count(&[tried])?;
         let Drawn { said, hash } = draw()?;
         let core = self.core.clone();
         let opened = self.core.store.write(Lane::Normal, move |tx| {
@@ -1265,7 +1281,7 @@ impl Devices {
         let (core, person) = (self.core.clone(), caller.person());
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
-                core.unlocking.forget(device.kid, |_| true);
+                core.unlocking.end(tx, device.kid, None);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }
             Ok(())

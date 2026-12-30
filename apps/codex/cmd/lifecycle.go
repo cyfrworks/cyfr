@@ -392,13 +392,17 @@ func plural(names []string, one, many string) string {
 	return many
 }
 
-// refuseUndeclaredRestore refuses a start while .env bars a restore that
-// has not been declared.
+// refuseUndeclaredRestore refuses a start while a restore that has not been
+// declared bars it.
 func refuseUndeclaredRestore() error {
-	if snapshot, barred := restoreBarred(".env"); barred {
-		return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in .env), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, snapshot))
+	snapshot, in := standingBar(".env")
+	switch {
+	case in == "":
+		return nil
+	case snapshot == "":
+		return errUnreadBar
 	}
-	return nil
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in %s), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, in, snapshot))
 }
 
 func init() {
@@ -1180,10 +1184,14 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	default:
 	}
 	if startErr != nil {
+		if local := (startedLocally{}); errors.As(startErr, &local) {
+			warnLocusWall(context.WithoutCancel(ctx), e, out)
+		}
 		sayUnusedSetup(out, words, startErr)
 		return startErr
 	}
 	fmt.Fprintln(out, "CYFR is running.")
+	warnLocusWall(context.WithoutCancel(ctx), e, out)
 	// The link, where it is on, read under the lock from the stack this
 	// started: one that is not ready in its time is said, never a failed
 	// start, and an interrupt ends the wait at once, the stack left as started.
@@ -1358,16 +1366,4 @@ func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine,
 		return nil, nil, false, err
 	}
 	return e, unlock, ran, nil
-}
-
-// restoreBarred reports whether the dotenv file at path sets
-// restoreBarrier non-empty, as compose gives it to cyfrd (its last
-// assignment), and the snapshot it names.
-func restoreBarred(path string) (string, bool) {
-	values, err := access.ReadEnvValues(path)
-	if err != nil {
-		return "", false
-	}
-	snapshot := values[restoreBarrier]
-	return snapshot, snapshot != ""
 }

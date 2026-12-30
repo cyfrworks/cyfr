@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{AthanorGrant, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, WriteTx};
-use compendium::{Compendium, Need, Runnable};
+use compendium::{Compendium, Moved, Need, Runnable};
 use prima::digest::Digest;
 use prima::json::{Value, object};
 use prima::locus::envelope::Retry;
@@ -44,13 +44,15 @@ use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, asking};
 
 use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
-use crate::locus::host::{Answer, Call};
+use crate::locus::host::{Answer, Call, Presenter};
 use crate::locus::{LocusClient, read_attempt_id};
 use crate::places::{BUSY, CALL_WAITS, Place, Use};
 use crate::runs::{
-    EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
+    Answered, EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere,
+    undecided,
 };
 use crate::tables::OpusTables;
+use crate::triggers::described;
 use crate::{Opus, rows};
 
 use shown::{Guard, Looked, Unasked};
@@ -169,12 +171,26 @@ struct Live<'t, 'x> {
 }
 
 impl Live<'_, '_> {
-    /// What the run runs, as its athanor holds that version: a version is
-    /// never changed, so it is what the run was admitted with.
+    /// What the run was admitted with.
     fn runnable(&self, of: &Of) -> Result<Runnable, Refusal> {
-        of.compendium
-            .entries()
-            .runnable(&self.rows, &self.run.entry)
+        self.run.runnable(&of.compendium.entries(), &self.rows)
+    }
+
+    /// Which case its function `returned`, as the version that ran declares
+    /// what it returns. None of one that declares no `result`, nor where that
+    /// version is there no more: its run ends all the same.
+    fn case_of(&self, of: &Of, returned: &Value) -> Result<Option<Answered>, Refusal> {
+        match self.runnable(of) {
+            Ok(_) => {}
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        }
+        let entries = of.compendium.entries();
+        let functions = entries.inspect(&self.rows, &self.run.entry)?.functions;
+        let function = functions.as_ref();
+        let function = function.and_then(|all| described(all, &self.run.function));
+        let returns = function.and_then(|function| function.get("result"));
+        Ok(returns.and_then(|returns| Answered::of(returned, returns)))
     }
 }
 
@@ -317,6 +333,9 @@ struct Guarded {
     facts: Vec<Fact>,
     /// What of `kind` and `facts` its guest wrote in another spelling.
     written: Vec<String>,
+    /// The default its person changed that has it go where it goes, of a
+    /// credential's.
+    moved: Option<Moved>,
     /// The revision of what it would do away with or write over, where an
     /// answer is of that alone. With something else there by then it is
     /// another question, under the same number of its run.
@@ -377,6 +396,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         facts,
         written,
         stands,
+        moved: _,
     } = guarded;
     let shown = || shown::text(&kind, &facts, &written);
     by.looked.holds(by.holder, shown)?;
@@ -445,6 +465,7 @@ fn decide(
     if let Standing::Allowed(pin) = standing {
         return Ok((None, pin));
     }
+    let moved = guarded.moved.clone();
     let credential = matches!(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
@@ -454,7 +475,14 @@ fn decide(
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
-            answered(unconnected(&why.message))
+            answered(match moved {
+                Some(Moved { default, host, .. }) => unconnected(&format!(
+                    "{} It goes to {host} because you changed {default}: keep a credential for \
+                     that host, or go back to what the reagent ships with.",
+                    why.message
+                )),
+                None => unconnected(&why.message),
+            })
         }
         // Nor of what another shares, which was used as often as its owner
         // allows in a day.
@@ -511,6 +539,14 @@ impl Opus {
         self.sanctum.store().write(Lane::Normal, f).await
     }
 
+    /// What the home has of the attempt of `run` that is open, or that ended of
+    /// late, as anybody reads it.
+    async fn row_of(&self, run: RunId) -> Result<Option<rows::Live>, Refusal> {
+        let store = self.sanctum.store();
+        let row = store.read(move |tx| Ok(rows::live(&tx.home::<OpusTables>(), run)?));
+        row.await
+    }
+
     /// A place at the teller for something of `run`'s: one of those of the
     /// person it answers to.
     async fn place_of(&self, run: RunId, of: Use) -> Result<Place, Refusal> {
@@ -519,9 +555,7 @@ impl Opus {
             Reason::new("attempt_over"),
             "What asked for this has ended.",
         );
-        let store = self.sanctum.store();
-        let whose = store.read(move |tx| Ok::<_, Refusal>(rows::whose(&tx.home(), run)?));
-        let whose = whose.await?.ok_or(NOBODYS)?;
+        let whose = self.row_of(run).await?.ok_or(NOBODYS)?.person;
         self.place(whose, of, CALL_WAITS).await
     }
 
@@ -558,12 +592,23 @@ impl Opus {
     /// meanwhile keeps it as it was sent, which says that nobody knows:
     /// whoever was to be told is gone.
     async fn came(&self, of: &Of, post: UncertainPost, known: rows::Known) {
+        drop(self.written_down(of, post, known).await);
+    }
+
+    /// The same, for what may only be answered once it is written down: it
+    /// is answered as this says where it was not.
+    async fn written_down(
+        &self,
+        of: &Of,
+        post: UncertainPost,
+        known: rows::Known,
+    ) -> Result<(), Answer> {
         let at = of.clone();
         let told = self.step(move |tx| {
             let live = at.live(tx, false)?;
             Ok(rows::posted(&live.rows, at.run, &post, known)?)
         });
-        drop(told.await);
+        told.await
     }
 
     /// Answers one verified call of a runner, within what the keeper waits
@@ -585,32 +630,46 @@ impl Opus {
         })
     }
 
-    async fn decided(&self, call: Call) -> Answer {
+    /// What a call of `fields` is of, where it comes from the Locus that has
+    /// its athanor's runs and names each part of one attempt.
+    fn of(&self, locus: &Arc<LocusClient>, fields: &CallFields) -> Option<Of> {
         let home = self.sanctum.store().home();
-        let attempt = &call.fields.attempt;
-        let named = read_attempt_id(home, &attempt.attempt);
-        let scope = prima::locus::instance::decode(&attempt.athanor_id).ok();
-        let scope = scope
-            .and_then(|(of, local)| (of == home).then(|| ScopeId::parse(local).ok()).flatten());
-        let (Some((run, fence)), Some(scope)) = (named, scope) else {
-            return Answer::refused(LOST);
-        };
+        let attempt = &fields.attempt;
+        let (run, fence) = read_attempt_id(home, &attempt.attempt)?;
+        let (of, local) = prima::locus::instance::decode(&attempt.athanor_id).ok()?;
+        let scope = ScopeId::parse(local).ok().filter(|_| of == home)?;
         // One Locus speaks for no run of an athanor's that is with another.
-        let is_its = |scope: &ScopeId| matches!(scope, ScopeId::Athanor(of) if self.loci.has_runs(&call.locus, *of));
-        let (true, Some(generation)) = (is_its(&scope), Generation::new(fence)) else {
-            return Answer::refused(LOST);
-        };
-        if attempt.fence != fence || attempt.execution_id != crate::locus::execution_id(home, run) {
-            return Answer::refused(LOST);
-        }
-        let of = Of {
+        let is_its = matches!(&scope, ScopeId::Athanor(of) if self.loci.has_runs(locus, *of));
+        let is_one =
+            attempt.fence == fence && attempt.execution_id == crate::locus::execution_id(home, run);
+        (is_its && is_one).then_some(Of {
             sanctum: self.sanctum.clone(),
             compendium: self.compendium.clone(),
-            call: Arc::new(call.fields.clone()),
-            locus: call.locus.clone(),
+            call: Arc::new(fields.clone()),
+            locus: locus.clone(),
             scope,
             run,
-            fence: generation,
+            fence: Generation::new(fence)?,
+        })
+    }
+
+    /// The attempt a call of `fields` is of, while its row says that it is
+    /// open, and none once that says that it ended. Where the home has no such
+    /// attempt, or cannot say, it is what the call is answered.
+    pub(crate) async fn presenter(
+        &self,
+        locus: &Arc<LocusClient>,
+        fields: &CallFields,
+    ) -> Result<Option<Presenter>, &'static str> {
+        let of = self.of(locus, fields).ok_or(LOST)?;
+        let row = self.row_of(of.run).await.map_err(|_| "unavailable")?;
+        let its = row.filter(|row| row.generation == of.fence).ok_or(LOST)?;
+        Ok((!its.ended).then_some((of.run, of.fence)))
+    }
+
+    async fn decided(&self, call: Call) -> Answer {
+        let Some(of) = self.of(&call.locus, &call.fields) else {
+            return Answer::refused(LOST);
         };
         match call.callback {
             Callback::Attach
@@ -645,13 +704,12 @@ fn unread() -> Answer {
 /// its manifest does not declare or its worker service would not send: by
 /// the kind of it alone. It is one of what its tree may say in all, and
 /// nothing is said of it once that is spent.
-fn denied(live: &Live<'_, '_>, kind: &str) -> Result<(), StoreError> {
+fn denied(live: &Live<'_, '_>, kind: &str) -> Result<(), Refusal> {
     let (root, run) = (live.run.root, live.run.id);
     let spent = core::budget::Kind::Emits;
     if rows::spend(&live.rows, root, spent, &run.to_string(), 1)? {
         let said = object([("denied", Value::from(kind))]);
-        rows::tell(&live.rows, run, &rows::Told::Said(said))?;
-        live.home.signal(RUN_EVENTS);
+        events::write(live, vec![said])?;
     }
     Ok(())
 }

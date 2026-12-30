@@ -26,6 +26,8 @@ mod looped;
 mod packs;
 #[path = "programs/placed.rs"]
 mod placed;
+#[path = "programs/refused_hosts.rs"]
+mod refused_hosts;
 #[path = "programs/resumed.rs"]
 mod resumed;
 #[path = "programs/server.rs"]
@@ -50,10 +52,9 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
-    ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramRefusals,
+    ProgramSession, ProgramUpdate, program::Written,
 };
-use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::locus::worker::Root;
@@ -63,8 +64,8 @@ use prima::{
     StandingId, TurnId, b64,
 };
 use sanctum::testing::{
-    AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Parts, alice, athanor_kept,
-    athanor_of, bob, people, person,
+    AllowGate, Directory, FakeCustody, Inline, LiveGate, NoQuota, Outside, Parts, alice,
+    athanor_kept, athanor_of, bob, people, person,
 };
 use sanctum::{
     Caller, Event, Execution, ExecutionFences, Foundation, RawCall, RawSubject, Sanctum, Source,
@@ -301,7 +302,13 @@ impl Home {
         let (sanctum, lease) = gate(parts);
         let sanctum = Arc::new(sanctum);
         let builds = Arc::new(FakeBuilds::default());
-        let compendium = Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         let locus = LocusClient::new(backends.home(), own);
         let locus = Arc::new(locus);
@@ -312,6 +319,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let me = people().seated[0];
         Self {

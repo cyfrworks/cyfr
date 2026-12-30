@@ -8,12 +8,12 @@ export interface RunGetArgs {
   from?: number;
   run: RunId;
 }
-export type RunGetAnswer = { run: { next?: number; output?: string; run: Run; uncertain: Array<Uncertain> } };
+export type RunGetAnswer = { run: { changes?: Record<string, unknown>; input?: string; next?: number; output?: string; run: Run; uncertain: Array<Uncertain> } };
 
 /** Your runs, the last one started first. */
 export interface RunListArgs {
   before?: RunId;
-  entry?: Entry;
+  named?: string;
   open?: boolean;
 }
 export type RunListAnswer = { runs: { next?: RunId; runs: Array<Run> } };
@@ -30,12 +30,14 @@ export type RunStartAnswer = { started: { run: RunId } };
 export interface RunStopArgs {
   run: RunId;
 }
-export type RunStopAnswer = { ended: { run: RunId; state: State } } | { stopped: { run: RunId } };
+export type RunStopAnswer = { ended: { answered?: Answered; run: RunId; state: State } } | { stopped: { run: RunId } };
 
 /** What a run says and does while it runs. */
 export interface RunEventsSubject {
   run: RunId;
 }
+
+export type Answered = "ok" | "err";
 
 export type CallRefusal = "call_unknown_function" | "call_missing_argument" | "call_invalid_arguments" | "call_unsupported_type" | "call_arguments_too_large";
 
@@ -46,11 +48,13 @@ export type Entry = string;
 export type Function = string;
 
 export interface Run {
+  answered?: Answered;
   call_refusal?: CallRefusal;
   card?: CardId;
   ended_at?: Time;
   entry: Entry;
   function: Function;
+  input?: string;
   origin: "interactive" | "programmatic" | "schedule" | "webhook" | "feed";
   parent?: RunId;
   reason?: string;
@@ -58,6 +62,7 @@ export interface Run {
   standing?: StandingId;
   started_at: Time;
   state: State;
+  thread?: ThreadId;
 }
 
 export type RunEvent = { said: Record<string, unknown> } | { state: Stands };
@@ -67,11 +72,14 @@ export type RunId = string;
 export type StandingId = string;
 
 export interface Stands {
+  answered?: Answered;
   card?: CardId;
   state: State;
 }
 
 export type State = "admitted" | "running" | "parked" | "completed" | "failed" | "stopped" | "lapsed" | "uncertain";
+
+export type ThreadId = string;
 
 export type Time = number;
 
@@ -106,7 +114,7 @@ export const operations = {
     "words": {
       "labels": {
         "before": "Before",
-        "entry": "Reagent",
+        "named": "Reagent",
         "open": "Still going"
       },
       "title": "Your runs"

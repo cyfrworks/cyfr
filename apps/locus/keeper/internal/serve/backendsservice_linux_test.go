@@ -116,7 +116,7 @@ func backendsOn(t *testing.T, ck *clientKeeper, clock backends.Clock) (*backends
 		t.Fatal(err)
 	}
 	svc := backends.New(ctx, backends.Options{Keys: homekeys.New(k, ""), Boot: boot, Reads: reads, Keeper: k, Clock: clock,
-		Count: count.New(int64(locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
+		Count: count.New(int64(*locusroles.Backends.Memory.Answering)), Unread: *locusroles.Backends.Memory.Unread,
 		Log: backendsLog{t}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -9,19 +9,14 @@
 // request it signs names the passkey's kid. The recovery code is always
 // offered, its page carrying the request (`recover.js`): a passkey this
 // browser holds may be on no account, which the CYFR alone finds. A sign-in
-// also offers, from the start, two ways more. A person with no account goes
-// to the page that makes one, which carries the request too (`new.js`). One
-// whose account is on the CYFR app or a box and on no passkey of this
-// browser makes a passkey here (`offer`): the person names the account, and
-// the new passkey goes back to the CYFR, which shows its code for a device
-// of the account to add it.
+// also leads a person with no account, from the start, to the page that makes
+// one, which carries the request too (`new.js`).
 
 import {fromB64url} from "../base64url.js"
 import {b64, refuse} from "../encoding.js"
-import {keyOf, userId} from "../identity.js"
-import {here, readName} from "./common.js"
-import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, say, tell} from "../view.js"
+import {here} from "./common.js"
+import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
+import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -117,21 +112,6 @@ export async function sign(request, env, made = null) {
   return `${request.return}#${fragment(answer(request, {...assertion, identifier}, chosen.kid))}`
 }
 
-/**
- * A passkey made in this browser for the account that holds the name
- * `typed`, offered to the CYFR that sent the sign-in `request`: resolves to
- * the URL of its `return` with the new passkey in the fragment. Throws as
- * `readName` does, and `name_unknown` for a name no account holds.
- */
-export async function offer(request, typed, env) {
-  const name = readName(typed)
-  const place = await here(env)
-  const identifier = (await place.registry.handle(name)).answer?.identifier
-  if (!identifier) refuse("name_unknown")
-  const {credentialId, pub} = await env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: env.random(32)})
-  return `${request.return}#${fragment(newPasskey(request, identifier, await keyOf({pub, credentialId})))}`
-}
-
 export async function run(doc, env) {
   let request
   try {
@@ -146,18 +126,7 @@ export async function run(doc, env) {
   }
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "new-link").setAttribute("href", `new#request=${env.location.hash.slice(1)}`)
-  // What went wrong before is not said again by coming back to it.
-  const turn = (section, errorId) => {
-    say(doc, errorId, "")
-    only(doc, section)
-  }
-  $(doc, "offer-start").addEventListener("click", () => turn("offer", "offer-error"))
-  $(doc, "offer-back").addEventListener("click", () => turn("ask", "ask-error"))
-  const make = $(doc, "offer-make")
-  make.addEventListener("click", () =>
-    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value, env)))
-  )
-  for (const way of ["new-way", "offer-way"]) $(doc, way).hidden = request.purpose !== "sign_in"
+  $(doc, "new-way").hidden = request.purpose !== "sign_in"
   only(doc, "ask")
   const button = $(doc, "use-passkey")
   button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))

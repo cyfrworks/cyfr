@@ -52,6 +52,7 @@ type stackEngine interface {
 	Status(ctx context.Context) (access.Status, error)
 	Runs(ctx context.Context) (bool, error)
 	Containers(ctx context.Context) ([]access.Container, error)
+	LocusWall(ctx context.Context) (string, error)
 	StartImages(ctx context.Context, h access.Head) ([]access.StartImage, error)
 	Preview(ctx context.Context, t access.Target, joinID string) (access.Preview, error)
 	Switch(ctx context.Context, r access.SwitchRequest) (access.Receipt, error)

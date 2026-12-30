@@ -12,7 +12,6 @@ use std::time::Duration;
 use compendium::BuildRunner;
 use opus::ops::{ProgramCreate, ProgramHandlers, ProgramSession};
 use opus::ports::{LocusPlaces, NoPlace, Placed, Room};
-use opus::testkit::Outside;
 use opus::testkit::locus::backends::Heard;
 use opus::testkit::locus::builds::Reply;
 use opus::testkit::locus::homes::Homes;
@@ -101,7 +100,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         tasks: Arc::new(Going),
         catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
         entries: Arc::new(compendium::ports::Facts),
-        fences: Arc::new(RunFences),
+        fences: Arc::new(RunFences::default()),
         ..Parts::default()
     };
     let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
@@ -111,7 +110,13 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
     let at = Loci::new(sanctum.clone(), own, Some(nodes));
     let builds = Arc::new(compendium::testkit::FakeBuilds::default());
     let quota = Arc::new(NoQuota);
-    let compendium = Compendium::new(sanctum.clone(), builds, quota.clone(), Vec::new());
+    let compendium = Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        quota.clone(),
+        Vec::new(),
+    );
     let compendium = Arc::new(compendium);
     let shipped = Shipped::all(&seed()).unwrap();
     for of in [people().seated[0], people().seated[1]] {
@@ -125,6 +130,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         EgressPolicy::default(),
         Arc::new(Outside::default()),
         quota,
+        Arc::new(opus::testkit::NobodyWaits),
     ));
     opus.start();
     let home = Home {

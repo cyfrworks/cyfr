@@ -256,13 +256,7 @@ func TestARestoreIntoAnEmptyFolderHasAProjectOfItsOwn(t *testing.T) {
 			switch cut {
 			case "after its bar":
 				barred = "cyfr-aaaaaaaaaaaa"
-				text, err := withBarrier(nil, snap, barred)
-				if err == nil {
-					err = os.WriteFile(filepath.Join(dir, ".env"), text, 0o600)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				cutOff(t, dir, snap, barred)
 			case "before the compose file":
 				docker.before = func(string) {
 					// The first call that finds the bar in place is the kill.
@@ -412,22 +406,21 @@ func TestARestoreBesideAnotherCYFRWritesNothing(t *testing.T) {
 	}
 }
 
-func restoresBesideAnother(t *testing.T, cut bool) {
-	dir, original, snap, docker := emptyFolder(t)
-	if cut {
-		text, err := withBarrier(nil, snap, "cyfr-aaaaaaaaaaaa")
-		if err == nil {
-			err = os.WriteFile(filepath.Join(dir, ".env"), text, 0o600)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	mine := treeAt(t, dir)
+// anotherNetworks are the networks of another CYFR's stack, as Docker shows them.
+func anotherNetworks() []string {
 	network := func(name, subnet string) string {
 		return fmt.Sprintf(`{"Labels":{%q:"cyfr-original","com.docker.compose.network":%q},"IPAM":{"Config":[{"Subnet":%q}]}}`, projectLabel, name, subnet)
 	}
-	quietDocker(t, network("default", "172.16.241.128/25"), network("locus", "172.16.241.0/25"))
+	return []string{network("default", "172.16.241.128/25"), network("locus", "172.16.241.0/25")}
+}
+
+func restoresBesideAnother(t *testing.T, cut bool) {
+	dir, original, snap, docker := emptyFolder(t)
+	if cut {
+		cutOff(t, dir, snap, "cyfr-aaaaaaaaaaaa")
+	}
+	mine := treeAt(t, dir)
+	quietDocker(t, anotherNetworks()...)
 	before := treeAt(t, original)
 	out, err := runCommand(t, t.Context(), "restore", snap, "--no-start")
 	if err == nil || !strings.Contains(err.Error(), "this computer already has a CYFR, stopped, which Docker names cyfr-original") || !strings.Contains(err.Error(), "nothing was changed") {
@@ -476,6 +469,65 @@ func TestTheFirstRunNamesItsProject(t *testing.T) {
 		if kept := before == "its record"; kept && name != "cyfr-kept" || !kept && !regexp.MustCompile(`^cyfr-[0-9a-f]{12}$`).MatchString(name) || !sameFolder(docker.marks[name], s.project) {
 			t.Errorf("with %s before, the first run names its project %q, and the marks are %v", before, name, docker.marks)
 		}
+	}
+}
+
+// cutOff leaves the empty folder dir as a restore of snap does that is killed right
+// after its bar, the project named project taken for it.
+func cutOff(t *testing.T, dir, snap, project string) {
+	t.Helper()
+	recorded(t, dir, project)
+	for _, name := range []string{access.RestoreRecord, ".env"} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), barredText(t, nil, snap), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Whose the stack is, and whether this computer has another CYFR, a restore asks
+// once more right before it replaces what CYFR holds: one that became another's
+// meanwhile is left alone, and the folder is as it was.
+func TestARestoreAsksWhoseTheStackIsLast(t *testing.T) {
+	for _, late := range []string{"a copy has the project", "another CYFR was set up"} {
+		t.Run(late, func(t *testing.T) {
+			dir, original, snap, docker := emptyFolder(t)
+			quietDocker(t)
+			other, own := t.TempDir(), ""
+			docker.before = func(string) {
+				// The first call once every file of the folder is in place.
+				if !exists(filepath.Join(dir, composeName)) {
+					return
+				}
+				docker.before = nil
+				own = envAssignments(filepath.Join(dir, ".env"))[access.ProjectVar]
+				if late == "another CYFR was set up" {
+					quietDocker(t, anotherNetworks()...)
+					return
+				}
+				if err := os.WriteFile(filepath.Join(other, ".env"), []byte(access.ProjectVar+"="+own+"\n"), 0o600); err != nil {
+					t.Error(err)
+				}
+				docker.marks[own] = other
+			}
+			before := treeAt(t, original)
+			out, err := runCommand(t, t.Context(), "restore", snap, "--no-start")
+			want := "is of the CYFR in " + other
+			if late == "another CYFR was set up" {
+				want = "this computer already has a CYFR"
+			}
+			if err == nil || own == "" || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), "is as it was. This folder holds no CYFR, as before") {
+				t.Fatalf("cyfr restore answered %v (of the project %q)\n%s", err, own, out)
+			}
+			if after := treeAt(t, dir); len(after) != 0 {
+				t.Errorf("the refused restore left %v", slices.Sorted(maps.Keys(after)))
+			}
+			if _, barred := restoreBarred(filepath.Join(dir, ".env")); barred {
+				t.Error("the refused restore left its bar")
+			}
+			if late != "another CYFR was set up" && docker.marks[own] != other || !maps.Equal(treeAt(t, original), before) {
+				t.Errorf("the marks are %v", docker.marks)
+			}
+		})
 	}
 }
 

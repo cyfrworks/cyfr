@@ -9,128 +9,50 @@ use prima::json;
 
 use super::*;
 use crate::handlers::audience_of;
-use crate::ops::ShareCreateArgs;
+use crate::ops::{ShareAudienceArgs, ShareCreateArgs};
 use crate::people::{Belief, Curves};
 use crate::rows::{
-    AthanorRow, EntryRow, PersonRow, SeatRow, ShareRow, SharedThreadRow, Subject, ThreadKind,
-    ThreadState,
+    AthanorRow, EntryRow, PersonRow, SeatRow, ShareRow, SharedThreadRow, ThreadKind, ThreadState,
 };
-use crate::shares::Sharing;
+use crate::shares::{self, NOT_SHARED, Sharing};
 use crate::tables::RowsMut;
 
-/// A share a test made: whose it is, what it is of where the test said, and
-/// whom it is with.
-pub(super) struct Lent {
-    owner: PersonId,
-    subject: Option<Subject>,
-    with: BTreeSet<PersonId>,
-}
-
-impl Rights {
-    /// Has `owner` share `share` with each of `with`: `Shares::enter` lets
-    /// them into the owner's athanor by it, and nobody else.
-    pub fn share(&self, share: ShareId, owner: PersonId, with: impl IntoIterator<Item = PersonId>) {
-        self.lend(share, owner, None, with);
-    }
-
-    /// The same, of what `subject` names: it ends when that does, as
-    /// `Shares::revoke_of` and `Vault::revoke` have it.
-    pub fn share_of(
-        &self,
-        share: ShareId,
-        owner: PersonId,
-        subject: &str,
-        with: impl IntoIterator<Item = PersonId>,
-    ) {
-        let subject = Subject::parse(subject).expect("a test shares a thing that has a name");
-        self.lend(share, owner, Some(subject), with);
-    }
-
-    fn lend(
-        &self,
-        share: ShareId,
-        owner: PersonId,
-        subject: Option<Subject>,
-        with: impl IntoIterator<Item = PersonId>,
-    ) {
-        let lent = Lent {
-            owner,
-            subject,
-            with: with.into_iter().collect(),
-        };
-        lock(&self.0).shares.insert(share, lent);
-    }
-
-    /// `share` is revoked.
-    pub fn end_share(&self, share: ShareId) {
-        lock(&self.0).shares.remove(&share);
-    }
-}
-
-impl Allow {
-    /// The owner of `share`, if a test has it be with `person`.
-    fn lent(&self, person: PersonId, share: ShareId) -> Result<Found, Refusal> {
-        let taken = lock(&self.rights.0);
-        let held = taken.shares.get(&share).filter(|lent| {
-            lent.with.contains(&person)
-                && !taken.denied.contains(&lent.owner)
-                && !taken.denied.contains(&person)
-        });
-        let owner = held.ok_or(NOT_SEATED)?.owner;
-        Ok(Found {
-            person: owner,
-            athanor: athanor_of(owner),
-            via: None,
-            standing: REV,
-        })
-    }
-}
-
+/// A test's lines are answered by its script, which is offered nothing:
+/// nobody shares anything there.
 impl Sharing for Allow {
     fn shared(
         &self,
         _rows: &Rows<'_, '_>,
         _belief: Belief,
-        person: PersonId,
-        share: ShareId,
+        _person: PersonId,
+        _share: ShareId,
     ) -> Result<Found, Refusal> {
-        self.lent(person, share)
+        Err(NOT_SHARED)
     }
 
-    /// A test's shares have no caps.
     fn count(
         &self,
         _rows: &RowsMut<'_, '_>,
-        share: ShareId,
-        person: PersonId,
+        _share: ShareId,
+        _person: PersonId,
         _day: u64,
     ) -> Result<(), Refusal> {
-        self.lent(person, share).map(drop)
+        Err(NOT_SHARED)
     }
 
     fn end_of(
         &self,
         _rows: &RowsMut<'_, '_>,
-        athanor: AthanorId,
-        subject: &Subject,
+        _athanor: AthanorId,
+        _entry: EntryId,
     ) -> Result<(), Refusal> {
-        let ends = |lent: &Lent| {
-            let of = lent.subject.as_ref();
-            athanor_of(lent.owner) == athanor && of.is_some_and(|of| subject.holds(of))
-        };
-        lock(&self.rights.0).shares.retain(|_, lent| !ends(lent));
         Ok(())
     }
 
-    fn end_all(&self, _rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
-        let mut taken = lock(&self.rights.0);
-        taken
-            .shares
-            .retain(|_, lent| athanor_of(lent.owner) != athanor);
+    fn end_all(&self, _rows: &RowsMut<'_, '_>, _athanor: AthanorId) -> Result<(), Refusal> {
         Ok(())
     }
 
-    /// A test's lines are answered by its script, which is offered nothing.
     fn offered(
         &self,
         _rows: &Rows<'_, '_>,
@@ -166,7 +88,7 @@ impl Sharing for Refuse {
         &self,
         _rows: &RowsMut<'_, '_>,
         _athanor: AthanorId,
-        _subject: &Subject,
+        _entry: EntryId,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
@@ -209,16 +131,42 @@ pub async fn resident(sanctum: &Sanctum, person: PersonId) {
 /// All of `person`'s waits from here on, as once their account could not be
 /// read for too long.
 pub async fn pauses(sanctum: &Sanctum, person: PersonId) {
+    paused(sanctum, person, crate::rows::Paused::All).await;
+}
+
+/// The same, of somebody nobody else reaches but by a chat or a webhook: what
+/// comes by those waits, and they themselves go on.
+pub async fn pauses_from_outside(sanctum: &Sanctum, person: PersonId) {
+    paused(sanctum, person, crate::rows::Paused::Reached).await;
+}
+
+async fn paused(sanctum: &Sanctum, person: PersonId, how: crate::rows::Paused) {
     let core = sanctum.core.clone();
     let paused = sanctum.core.store.write(Lane::Control, move |tx| {
         let rows = core.rows_mut(tx);
         if let Some(mut row) = rows.person(person)? {
-            row.paused = crate::rows::Paused::All;
+            row.paused = how;
             rows.set_person(&row)?;
         }
         Ok::<_, Refusal>(())
     });
     paused.await.expect("the person's row is written");
+}
+
+/// `person`'s account is read again and believed, and what waited goes on.
+pub async fn resumes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let resumed = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        match rows.person(person)? {
+            Some(mut row) => {
+                row.read_at = tx.now().0;
+                crate::people::resume(&rows, row)
+            }
+            None => Ok(()),
+        }
+    });
+    resumed.await.expect("the person's row is written");
 }
 
 /// The home last read `person`'s account `ago_ms` before now.
@@ -248,6 +196,7 @@ async fn admitted(sanctum: &Sanctum, person: PersonId, account: String, log: Str
             log,
             read_at: now,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         })?;
         rows.add_athanor(&AthanorRow {
             id: athanor_of(person),
@@ -270,21 +219,33 @@ pub async fn lend(sanctum: &Sanctum, owner: PersonId, asked: ShareCreateArgs) ->
     let made = sanctum.core.store.write(Lane::Normal, move |tx| {
         let rows = core.rows_mut(tx);
         let athanor = rows.athanor_of(owner)?.expect("the owner is of the home");
-        let subject = Subject::parse(&asked.subject).expect("a thing has a name");
         let caps = asked.caps.as_ref();
         rows.add_share(&ShareRow {
             id: share,
             athanor: athanor.id,
-            subject,
+            entry: asked.subject,
             audience: audience_of(&asked.audience),
             cap_each: caps.and_then(|caps| caps.each_person),
             cap_all: caps.and_then(|caps| caps.everyone),
             live: true,
             made_at: tx.now().0,
+            revision: 1,
         })?;
         Ok::<_, Refusal>(share)
     });
     made.await.expect("the share's row is written")
+}
+
+/// Has a home's own rows share what `asked` names with whom it says from here
+/// on, without anyone's signature.
+pub async fn lends_to(sanctum: &Sanctum, asked: ShareAudienceArgs) {
+    let core = sanctum.core.clone();
+    let changed = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let rows = core.rows_mut(tx);
+        let row = rows.share(asked.share)?.expect("the share is there");
+        shares::share_with(&rows, row, audience_of(&asked.audience))
+    });
+    changed.await.expect("the share's row is written");
 }
 
 /// Seats `person` in `thread` of a home's own rows, which they open where

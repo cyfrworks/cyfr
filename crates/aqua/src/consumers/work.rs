@@ -48,7 +48,7 @@ impl Consumer for Work {
             let Actor::Turn { id, person } = by else {
                 return Ok(Reaction::Done);
             };
-            let Ok(ordered) = turns.turn(id) else {
+            let Some(ordered) = turns.find(id)? else {
                 return Ok(Reaction::Done);
             };
             // It is said as what began that turn was: to somebody who is
@@ -71,6 +71,7 @@ impl Consumer for Work {
                 surface,
                 key: &key,
                 read: &ordered.state.read_scopes,
+                asked: Some(ordered.record),
             };
             let came = if built {
                 "is built"

@@ -267,15 +267,15 @@ answers || fail 'the restored home does not answer'
 [ "$(docker exec "$(project_of)-locus-1" sh -c "cat $kept/smoke/file; ls $kept")" = "kept
 smoke" ] || fail 'the folders programs keep are not the ones of the snapshot'
 [ "$(keys_of)" = "$keys" ] || fail 'the restored home has other keys'
-! grep -q CYFR_RESTORE_INCOMPLETE "$home/.env" || fail 'the bar stands after the restore'
+[ ! -e "$home/.cyfr/restore.env" ] || fail 'the bar stands after the restore'
 ok 'cyfr restore puts it back over a home that went on, declares it and opens it'
 
 # What stands in the way of one start stands in the way of every one.
-cp -p "$home/.env" "$work/env"
-echo "CYFR_RESTORE_INCOMPLETE=$snapshot" >>"$home/.env"
+echo "CYFR_RESTORE_INCOMPLETE=$snapshot" >"$home/.cyfr/restore.env"
 ! cyfr up >"$work/said" 2>&1 || fail 'a barred home starts'
 says 'has not been declared'
-cp -p "$work/env" "$home/.env"
+rm "$home/.cyfr/restore.env"
+cp -p "$home/.env" "$work/env"
 echo 'CYFR_CRYPTO_KEYRING={}' >>"$home/.env"
 for refused in up backup restore; do
   with=()

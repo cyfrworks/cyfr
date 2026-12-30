@@ -301,56 +301,114 @@ fn a_storage_call_whose_guest_is_answered_an_error_is_an_error_event() {
 }
 
 #[test]
-fn storage_hands_on_cyfrs_refusal_and_answers_its_own_failures_asking_each_call_once() {
-    // CYFR's guest error crosses as its kind, message and remediation (as
-    // JSON text); a store that cannot answer and an attempt that is not
-    // current are storage_error; a lost answer is uncertain, since a write
-    // may be at the path. storage is never asked again.
+fn a_storage_call_that_came_to_nothing_is_the_error_the_shape_of_its_answer_says() {
+    // Each class CYFR refuses a storage call with, as guest_error.json has
+    // it answered, and the two words of an attempt that is over: the guest
+    // meets the case the vector names, and storage is never asked again.
+    let vectors = support::fixture("guest_error.json");
+    let cases = vectors["cases"].as_array().expect("the cases");
+    let mut replies = Vec::new();
+    let mut expected = Vec::new();
+    for case in cases {
+        let answer = &case["answer"];
+        let message = answer["message"].as_str().unwrap_or_default();
+        let (reply, told) = match answer["error"].as_str() {
+            None => (Reply::Dropped, uncertain("storage")),
+            Some("failed") => (
+                Reply::Error("failed", json!({"message": message})),
+                failed(words::STORAGE_KIND, message),
+            ),
+            Some("guest_error") => (
+                Reply::Error(
+                    "guest_error",
+                    json!({"type": answer["type"], "message": message}),
+                ),
+                refused(answer["type"].as_str().expect("a type"), message),
+            ),
+            Some("unavailable") => (
+                Reply::Error("unavailable", json!({})),
+                refused(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE),
+            ),
+            other => panic!("no reply for {other:?}"),
+        };
+        assert!(
+            told["err"][case["error"].as_str().expect("an error")] != Value::Null,
+            "{case}"
+        );
+        replies.push(reply);
+        expected.push(told);
+    }
+    for over in ["lost", "ended"] {
+        replies.push(Reply::Error(over, json!({})));
+        expected.push(refused(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT));
+    }
+    // CYFR's guest error crosses with its remediation, as JSON text.
+    replies.push(Reply::Error(
+        "guest_error",
+        json!({"type": "storage_path_denied", "message": "No.",
+               "remediation": {"grant": "notes/"}}),
+    ));
+    expected.push(
+        json!({"err": {"refused": {"kind": "storage_path_denied", "message": "No.",
+                                   "remediation": r#"{"grant":"notes/"}"#}}}),
+    );
+    let calls = replies.len();
     let mut service = Service::start();
     let write = json!({"write": ["notes/a.txt", "aGk="]});
-    let job = probe("in-turn", json!({"ops": vec![write; 5]}));
-    service.assign(
-        &job,
-        in_order(
-            "storage",
-            vec![
-                Reply::Error(
-                    "guest_error",
-                    json!({"type": "storage_path_denied", "message": "No.",
-                           "remediation": {"grant": "notes/"}}),
-                ),
-                Reply::Error(
-                    "guest_error",
-                    json!({"type": "storage_unavailable",
-                           "message": "Storage usage could not be read — nothing was written."}),
-                ),
-                Reply::Error("unavailable", json!({})),
-                Reply::Error("lost", json!({})),
-                Reply::Dropped,
-            ],
-        ),
-    );
+    let job = probe("in-turn", json!({"ops": vec![write; calls]}));
+    service.assign(&job, in_order("storage", replies));
     let (output, events) = closed(&service, &job);
+    assert_eq!(output["results"], json!(expected), "{output}");
     assert_eq!(
-        output["results"],
-        json!([
-            {"err": {"refused": {"kind": "storage_path_denied", "message": "No.",
-                                 "remediation": r#"{"grant":"notes/"}"#}}},
-            refused(
-                "storage_unavailable",
-                "Storage usage could not be read — nothing was written."
-            ),
-            failed(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE),
-            failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT),
-            uncertain("storage"),
-        ]),
-        "{output}"
+        service.calls_of("storage").len(),
+        calls,
+        "{:?}",
+        service.ops()
     );
-    assert_eq!(service.calls_of("storage").len(), 5, "{:?}", service.ops());
     assert_eq!(
         storage_events(&events, &job),
-        pairs(&[("write", "error"); 5])
+        pairs(&vec![("write", "error"); calls])
     );
+}
+
+#[test]
+fn a_storage_call_that_ends_while_the_person_is_waited_for_is_refused_and_not_made_again() {
+    // Asked about, and not made again: nothing of it was done, whether CYFR
+    // could not read the question any more, the attempt is over, or the
+    // wait's own answer is no decision or never came.
+    let ends: [Vec<Reply>; 4] = [
+        vec![Reply::Ok(json!({"answer": {"none": "unavailable"}}))],
+        vec![Reply::Error("ended", json!({}))],
+        vec![Reply::Ok(json!({"answer": "maybe"}))],
+        vec![Reply::Dropped, Reply::Dropped],
+    ];
+    let mut service = Service::start();
+    let append = json!({"append": ["notes/a.txt", "aGk="]});
+    let job = probe("in-turn", json!({"ops": vec![append; ends.len()]}));
+    let mut waits = ends
+        .into_iter()
+        .flat_map(|end| std::iter::once(Reply::Ok(json!({"pending": true}))).chain(end))
+        .collect::<Vec<_>>()
+        .into_iter();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "storage" => Reply::Error("asked", json!({"ask_no": call.args["ask_no"]})),
+            "question_wait" => waits.next().unwrap_or(Reply::Silent),
+            _ => standard(call, job),
+        }),
+    );
+    let unavailable = refused(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE);
+    assert_eq!(
+        results(&service, &job),
+        [
+            unavailable.clone(),
+            refused(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT),
+            unavailable.clone(),
+            unavailable,
+        ]
+    );
+    assert_eq!(service.calls_of("storage").len(), 4, "{:?}", service.ops());
 }
 
 #[test]
@@ -395,7 +453,7 @@ fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked(
 fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     let mut service = Service::start();
     let job = probe("in-turn", json!({"ops": [{"list": "notes/"}]}));
@@ -533,7 +591,7 @@ fn a_get_whose_key_nobody_vouched_for_is_asked_of_nobody() {
     service.assign(&job, Box::new(standard));
     assert_eq!(
         results(&service, &job),
-        [failed(
+        [refused(
             words::CREDENTIALS_KIND,
             words::CREDENTIALS_UNAVAILABLE
         )]
@@ -603,6 +661,8 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
         github,
         github,
         github,
+        github,
+        github,
         {"token": ""},
         {"token": "p".repeat(257)},
     ]);
@@ -620,6 +680,8 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
                 ),
                 Reply::Dropped,
                 Reply::Error("unavailable", json!({})),
+                Reply::Error("ended", json!({})),
+                Reply::Error("failed", json!({"message": "Its provider did not answer."})),
             ],
         ),
     );
@@ -631,7 +693,10 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
                                        "message": "Consent first.",
                                        "remediation": r#"{"consent":"github"}"#}}}),
             uncertain("oauth_token"),
-            failed(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            // Nothing was begun, and what was begun came to nothing.
+            refused(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            refused(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            failed(words::CREDENTIALS_KIND, "Its provider did not answer."),
             refused(words::INVALID_KIND, words::PROVIDER_NAME),
             refused(words::INVALID_KIND, words::PROVIDER_NAME),
         ]
@@ -639,7 +704,7 @@ fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_i
     // Each call takes a number of its own, those refused unasked too.
     assert_eq!(
         args_of(&service, "oauth_token"),
-        (1..=4)
+        (1..=6)
             .map(|ask_no| json!({"ask_no": ask_no, "provider": "github"}))
             .collect::<Vec<_>>()
     );

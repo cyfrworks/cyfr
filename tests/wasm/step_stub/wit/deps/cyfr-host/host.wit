@@ -152,7 +152,9 @@ interface events {
     /// event's number on the stream, and not whether masking held part of
     /// it back. An event is never sent twice: a lost answer is
     /// `uncertain`, and the event is then on the stream once or not at
-    /// all.
+    /// all. A run and all it starts may say 4,096 events, and one past
+    /// them is refused. They may say 16 MiB in all, and one past that
+    /// ends every run of them.
     emit: async func(event: json) -> result<_, error>;
 }
 
@@ -212,9 +214,9 @@ interface invoke {
         /// The need whose edge the child runs through, when the manifest
         /// names one.
         need: option<string>,
-        /// One of the person's vault entries, by name, whose credential the
-        /// child's run uses; none for none. No credential travels in
-        /// `args`.
+        /// Leave it out: a child that names a credential is refused. Its run
+        /// uses what its own manifest declares, as the person answers. No
+        /// credential travels in `args`.
         connection: option<string>,
     }
 

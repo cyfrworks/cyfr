@@ -192,8 +192,14 @@ func (e *Engine) Reserve(ctx context.Context) error { return e.redactor().err(e.
 
 // CheckOwner refuses the folder where its project is another's, or may be
 // (look), changing nothing: for a command that reads the stack, or writes into
-// the folder, before it takes the lock.
-func (e *Engine) CheckOwner(ctx context.Context) error { return e.redactor().err(e.look(ctx)) }
+// the folder, before it takes the lock, and once more for one that has taken the
+// project and is about to replace what it holds.
+func (e *Engine) CheckOwner(ctx context.Context) error {
+	if e.taken {
+		return e.redactor().err(e.stillOwn(ctx))
+	}
+	return e.redactor().err(e.look(ctx))
+}
 
 // Volumes are the names of the volumes Docker holds of the folder's project, its
 // mark among them.

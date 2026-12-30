@@ -14,7 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::b64;
 use crate::digest::Digest;
 use crate::jcs;
-use crate::json::{self, Members, Value, object};
+use crate::json::{self, MAX_VALUES, Members, Value, object};
 use crate::locus::envelope::{self, Answer, Retry};
 use crate::locus::pool::Held;
 use crate::mac::{self, Field, InvalidField, Key, is_value};
@@ -164,7 +164,12 @@ pub fn seal_attempt_keys(
     keys: &AttemptKeys,
     iv: &[u8; IV_BYTES],
 ) -> Result<String, InvalidField> {
-    let plain = Zeroizing::new([*keys.call.expose_secret(), *keys.seal.expose_secret()].concat());
+    // Both are borrowed: an array of them would be a copy on this stack.
+    let both = [
+        keys.call.expose_secret().as_slice(),
+        keys.seal.expose_secret(),
+    ];
+    let plain = Zeroizing::new(both.concat());
     let sealed = seal::seal(dispatch_seal, ATTEMPT_KEYS, &attempt.fields(), &plain, iv)?;
     let named = json::write(&attempt.to_json());
     Ok(format!("{}.{sealed}", b64::encode_url(named.as_bytes())))
@@ -177,7 +182,7 @@ pub fn open_attempt_keys(
 ) -> Result<(Attempt, AttemptKeys), Unsealable> {
     let (named, sealed) = sealed.split_once('.').ok_or(Unsealable)?;
     let attempt = b64::decode_url_carried(named)
-        .and_then(|json| json::read_carried(&json).ok())
+        .and_then(|json| json::read_carried(&json, MAX_VALUES).ok())
         .and_then(|value| Attempt::from_json(&value))
         .ok_or(Unsealable)?;
     let plain = seal::open(dispatch_seal, ATTEMPT_KEYS, &attempt.fields(), sealed)?;
@@ -287,7 +292,8 @@ pub enum Dispatched {
 pub enum Refused {
     /// By the name of the rule: what is asked is malformed or not there.
     Named(String),
-    /// Its keeper starts no runner at all, and says why.
+    /// Its keeper starts no runner at all, or it has no place for the start
+    /// itself, and it says why.
     Keeper(KeeperRefusal),
     /// Its keeper found no room for the runner, and says what holds the
     /// memory.
@@ -334,7 +340,8 @@ pub fn read_reported(status: u16, body: &[u8]) -> Reported {
     }
 }
 
-/// Why a worker service starts no runner, for whoever runs the machine.
+/// Why a worker service starts no runner, its keeper's word or its own for want
+/// of a place, for whoever runs the machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeeperRefusal {
     pub reason: String,
@@ -544,7 +551,8 @@ impl Assignment {
     /// read one so, and what it says authorizes nothing there.
     pub fn read(token: &Token) -> Result<Self, TokenRefusal> {
         let (payload, _) = split(token)?;
-        let value = json::read_carried(&payload).map_err(|_| TokenRefusal::Malformed)?;
+        let value =
+            json::read_carried(&payload, MAX_VALUES).map_err(|_| TokenRefusal::Malformed)?;
         Self::from_json(&Zeroizing::new(value))
     }
 
@@ -928,9 +936,7 @@ mod tests {
 
         for case in vectors.cases("open_attempt_keys") {
             let opened = open_attempt_keys(&dispatch_seal, text(&case["sealed"]));
-            // A name nested past every other reader's depth: the carried one
-            // takes it.
-            if case.get("error").is_some() || case.get("go").is_some() {
+            if case.get("error").is_some() {
                 assert_eq!(opened.err(), Some(Unsealable), "{}", case["why"]);
                 continue;
             }
@@ -1019,6 +1025,12 @@ mod tests {
                     Dispatched::Refused(Refused::Keeper(KeeperRefusal {
                         reason: "memory_unavailable".into(),
                         message: "writable-cgroups=true is missing".into(),
+                    })),
+                    Dispatched::Refused(Refused::Keeper(KeeperRefusal {
+                        reason: "no_room".into(),
+                        message: "this Locus holds as many starts of the home as it may, \
+                                  and ran nothing of this one"
+                            .into(),
                     })),
                     // No reason, one of no code's shape, and one beside a
                     // member more.

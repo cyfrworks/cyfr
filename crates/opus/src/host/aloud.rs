@@ -153,7 +153,7 @@ impl Opus {
         // What needs no card is held to the same: it is said to others.
         let holder = rows::attempt(&rows, id, fence)?.holds_credential;
         looked.holds(holder, || words(&aloud.words))?;
-        let runnable = self.compendium.entries().runnable(&rows, &run.entry)?;
+        let runnable = run.runnable(&self.compendium.entries(), &rows)?;
         let seat = sanctum.seat_execution(tx, person, claim, standing, aloud.thread)?;
         let shared = tx.shared(&seat);
         let said = Said {
@@ -191,6 +191,7 @@ impl Opus {
             facts: aloud.words.clone(),
             written: Vec::new(),
             stands: None,
+            moved: None,
         };
         let by = Asker {
             sanctum,

@@ -222,14 +222,14 @@ func (r *restorer) saySetAside() {
 
 // startsAgain is what a person does after a restore that put nothing back.
 func (r *restorer) startsAgain() string {
-	if r.barredBy != "" {
-		return "CYFR stays barred from starting until 'cyfr restore " + r.barredBy + "' has put its snapshot back"
-	}
-	if r.headless {
-		return "This folder holds no CYFR, as before"
-	}
 	if r.aside != "" {
 		return "CYFR does not start on its damaged database: run 'cyfr restore " + r.snap.dir + "' again to put the snapshot back"
+	}
+	if r.headless && neverBooted() {
+		return "This folder holds no CYFR, as before"
+	}
+	if r.headless {
+		return "This folder holds no CYFR that starts, as before"
 	}
 	return "Start the stack again with 'cyfr up'"
 }

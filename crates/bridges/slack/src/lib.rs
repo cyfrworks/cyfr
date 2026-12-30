@@ -152,36 +152,33 @@ impl ChatBridge for Slack {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons and its link. Once one of them has gone,
-    /// whatever stops the rest is said to have left it uncertain: the whole
-    /// is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons and its link.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
+            let mut messages = Vec::new();
             let is_card = !out.buttons.is_empty() || out.link.is_some();
             let texts = if is_card {
                 pieces(&out.body, wire::MAX_BLOCK_CHARS, |_| 1)
             } else {
                 pieces(&out.body, wire::MAX_MESSAGE_CHARS, wire::escaped_len)
             };
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let with = (is_card && nth + 1 == texts.len()).then_some(&out);
                 let message = wire::message(&out.chat, text, with);
                 let bot = (SAYS, Credential::Bot);
                 let sent = self.call(cx, bot, Some(&message)).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
-                    Err(why) => return Err(why),
-                };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(messages, None)
         })
     }
 }

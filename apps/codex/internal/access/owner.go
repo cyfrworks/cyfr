@@ -102,6 +102,20 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 	return nil
 }
 
+// stillOwn asks again, of a project this engine has taken, whether the folder says
+// it and it is no other's.
+func (e *Engine) stillOwn(ctx context.Context) (err error) {
+	defer func() { err = nothingDone(err) }()
+	n, err := e.naming(ctx)
+	if err == nil && n.name != e.project {
+		err = fmt.Errorf("%s names %s for Docker by now, and this command began with %s", e.dir, n.name, e.project)
+	}
+	if err == nil {
+		_, err = e.ownerOf(ctx, n)
+	}
+	return err
+}
+
 // naming is what the folder says of its project (namingOf), and the name it is
 // to take where it says none.
 func (e *Engine) naming(ctx context.Context) (naming, error) {

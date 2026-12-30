@@ -11,8 +11,8 @@ use aqua_core::{
 };
 use opus::ops::RunStartArgs;
 use opus::{
-    BrainAsks, BrainBlock, BrainFailure, BrainOption, BrainQuestion, BrainReply, BrainSaid,
-    BrainStop, BrainTool, BrainToolKind, RunEnd,
+    BrainAsks, BrainBlock, BrainFailure, BrainNo, BrainOption, BrainProgram, BrainQuestion,
+    BrainReply, BrainSaid, BrainStop, BrainTool, BrainToolKind, RunEnd,
 };
 use prima::json::{self, Document, Value};
 use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_description};
@@ -430,10 +430,32 @@ const BRAIN_OVER: Refusal = Refusal::new(
     Reason::new("program_brain_ended"),
     "The program ended before it answered.",
 );
+const SAID_TOO_MUCH: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("program_said_too_much"),
+    "The program said more than one answer holds.",
+);
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_said_nothing"),
     "The program gave no answer.",
+);
+/// The program may have what it was asked, and nobody heard. Its post stays
+/// named, for the program to answer still.
+const PERHAPS_TOLD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("program_uncertain"),
+    "It is not known whether the program was asked this.",
+);
+const SIGNED_OUT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("program_signed_out"),
+    "Sign the program in first.",
+);
+const NOT_READY: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("program_not_ready"),
+    "Install or update the program first.",
 );
 
 /// A turn can use a one-time rejection or decline a prompt that permits it.
@@ -478,14 +500,25 @@ pub(crate) const NOT_KNOWN_TOLD: Refusal = Refusal::new(
     "It is not known whether the program was asked this. Ask again if you like.",
 );
 
+/// Why a program that did not take what the turn asks gave no answer to it.
+pub(crate) fn not_taken(how: &BrainNo) -> Refusal {
+    match how {
+        BrainNo::NotDone {
+            program: Some(BrainProgram::Missing | BrainProgram::Blocked | BrainProgram::Outdated(_)),
+            ..
+        } => NOT_READY,
+        BrainNo::NotDone {
+            signed_out: true, ..
+        } => SIGNED_OUT,
+        BrainNo::Uncertain => PERHAPS_TOLD,
+        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Skipped => BRAIN_FAILED,
+    }
+}
+
 /// How a failure of a program reads to the turn's person.
 pub(crate) fn failed(kind: BrainFailure) -> Refusal {
     let (class, reason, message) = match kind {
-        BrainFailure::Authentication => (
-            Class::SetupRequired,
-            "program_signed_out",
-            "Sign the program in first.",
-        ),
+        BrainFailure::Authentication => return SIGNED_OUT,
         BrainFailure::RateLimited | BrainFailure::UsageLimited => (
             Class::RateLimited,
             "program_rate_limited",
@@ -507,6 +540,10 @@ pub(crate) fn failed(kind: BrainFailure) -> Refusal {
     };
     Refusal::new(class, Reason::new(reason), message)
 }
+
+/// The most bytes of what a program says before it calls something or rests:
+/// as much as a model's answer may have, which is one run's output.
+const MAX_SAID_BYTES: usize = 1024 * 1024;
 
 /// What a program has said so far of the answer it is giving to one turn.
 ///
@@ -550,9 +587,11 @@ impl Hearing {
         let own = |post: &String| self.posts.contains(post);
         match said {
             BrainSaid::Said { text, .. } => {
-                if !self.said.is_empty() {
-                    self.said.push_str("\n\n");
+                let apart = if self.said.is_empty() { "" } else { "\n\n" };
+                if self.said.len() + apart.len() + text.len() > MAX_SAID_BYTES {
+                    return done(BrainEnd::Failed(SAID_TOO_MUCH));
                 }
+                self.said.push_str(apart);
                 self.said.push_str(&text);
                 None
             }
@@ -601,9 +640,8 @@ impl Hearing {
                     done(BrainEnd::Said(said))
                 }
             }
-            BrainSaid::Rests { .. } | BrainSaid::NotTaken { .. } => {
-                done(BrainEnd::Failed(BRAIN_FAILED))
-            }
+            BrainSaid::NotTaken { why, .. } => done(BrainEnd::Failed(not_taken(&why.how))),
+            BrainSaid::Rests { .. } => done(BrainEnd::Failed(BRAIN_FAILED)),
             BrainSaid::Failed { kind, .. } => done(BrainEnd::Failed(failed(kind))),
             BrainSaid::Over(_) => done(BrainEnd::Failed(BRAIN_OVER)),
             // What it writes is whole in what it says, and the rest is its
@@ -982,6 +1020,73 @@ mod tests {
         assert_eq!(since, unheard);
         // One whose turn has told it all of that is told none of it again.
         assert!(before(&telling(&asked, None), Past::Unheard).is_empty());
+    }
+
+    /// However a program divides what it says, it says no more in one answer
+    /// than an answer holds. What it said before it called something is no
+    /// part of what it says after.
+    #[test]
+    fn a_program_that_never_stops_saying_something_has_failed() {
+        let says = |text: &str| BrainSaid::Said {
+            message: "m".to_owned(),
+            text: text.to_owned(),
+        };
+        let calls = || {
+            BrainSaid::Calls(opus::BrainCall {
+                call: "c".to_owned(),
+                tool: "files".to_owned(),
+                arguments: prima::json::Members::new(),
+            })
+        };
+        for piece in ["x".repeat(1_000), "x".to_owned()] {
+            let mut hearing = Hearing::of(Vec::new(), None);
+            for _ in 0..2 {
+                assert!(hearing.hears(says(&"x".repeat(MAX_SAID_BYTES))).is_none());
+                assert!(hearing.hears(calls()).is_some());
+            }
+            let mut said = (1..=MAX_SAID_BYTES).map(|_| hearing.hears(says(&piece)));
+            let ended = said.find_map(|said| said).unwrap();
+            let failed = BrainEnd::Failed(SAID_TOO_MUCH);
+            assert_eq!(ended, [TurnEvent::BrainDone(failed)]);
+        }
+    }
+
+    /// What stands between two parts of an answer is as much of it as they
+    /// are.
+    #[test]
+    fn an_answer_in_parts_is_held_to_the_byte() {
+        let says = |bytes: usize| BrainSaid::Said {
+            message: "m".to_owned(),
+            text: "x".repeat(bytes),
+        };
+        let calls = BrainSaid::Calls(opus::BrainCall {
+            call: "c".to_owned(),
+            tool: "files".to_owned(),
+            arguments: prima::json::Members::new(),
+        });
+        let rests = BrainSaid::Rests {
+            answered: vec!["p".to_owned()],
+            stop: BrainStop::EndTurn,
+            from: None,
+        };
+        let half = MAX_SAID_BYTES / 2;
+        for ends in [calls, rests] {
+            let mut hearing = Hearing::of(vec!["p".to_owned()], None);
+            assert!(hearing.hears(says(half)).is_none());
+            assert!(hearing.hears(says(half - 2)).is_none());
+            let ended = hearing.hears(ends).unwrap();
+            let (TurnEvent::BrainDelta(Delta(said)) | TurnEvent::BrainDone(BrainEnd::Said(said))) =
+                &ended[0]
+            else {
+                panic!("{ended:?}")
+            };
+            assert_eq!(said.len(), MAX_SAID_BYTES);
+        }
+        let mut hearing = Hearing::of(Vec::new(), None);
+        assert!(hearing.hears(says(half)).is_none());
+        let ended = hearing.hears(says(half - 1)).unwrap();
+        let failed = BrainEnd::Failed(SAID_TOO_MUCH);
+        assert_eq!(ended, [TurnEvent::BrainDone(failed)]);
     }
 
     /// A program that goes on with its session answers first what an

@@ -346,15 +346,8 @@ func refuseFolder(snap *snapshotFiles) error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%s cannot be restored: %s; nothing was changed", snap.dir, fmt.Sprintf(format, args...))
 	}
-	if access.HasComposeFile(".") {
-		if _, _, err := composeSet(); err != nil {
-			return refuse("%v", err)
-		}
-	}
-	for _, name := range ownerFiles {
-		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !(name == caddyfile && snap.laidStill()) {
-			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
-		}
+	if err := refuseBeside(snap); err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -391,6 +384,23 @@ func refuseFolder(snap *snapshotFiles) error {
 	return nil
 }
 
+// refuseBeside refuses where CYFR's folder holds a file that would go on
+// configuring what is put back and that snap has not: one of ownerFiles, or another
+// compose file than the ones compose is to read.
+func refuseBeside(snap *snapshotFiles) error {
+	if access.HasComposeFile(".") {
+		if _, _, err := composeSet(); err != nil {
+			return fmt.Errorf("%s cannot be restored: %v; nothing was changed", snap.dir, err)
+		}
+	}
+	for _, name := range ownerFiles {
+		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !(name == caddyfile && snap.laidStill()) {
+			return fmt.Errorf("%s cannot be restored yet: CYFR's folder holds %s and the snapshot has none, so what is put back would run with it. Nothing was changed. Give it another name or move it out of the folder, then run 'cyfr restore %s' again", snap.dir, name, snap.dir)
+		}
+	}
+	return nil
+}
+
 // composeSet is the compose files of CYFR's folder: docker-compose.yml, which is
 // the one that a snapshot holds and a restore puts back, and the override compose
 // reads after it, "" for none. It is refused where compose would read another
@@ -407,7 +417,8 @@ func composeSet() (main, override string, err error) {
 }
 
 // holdFolder reads the files of CYFR's folder that the restore changes, which it
-// does only while they are so, and refuses what refuseFolder does once more, since the
+// does only while they are so, and that those the snapshot has not are not there,
+// and refuses what refuseFolder does once more, since the
 // folder may have changed until the stop was through.
 func (r *restorer) holdFolder() error {
 	r.barredBy, _ = restoreBarred(".env")
@@ -419,7 +430,13 @@ func (r *restorer) holdFolder() error {
 		return err
 	}
 	r.files, r.held = files, map[string]folderFile{}
-	for _, f := range append(slices.Clone(files), folderFile{name: ".env", linked: true}) {
+	all := append(slices.Clone(files), folderFile{name: ".env", linked: true})
+	for _, name := range ownerFiles {
+		if !r.snap.parts[name] {
+			all = append(all, folderFile{name: name, linked: true})
+		}
+	}
+	for _, f := range all {
 		if r.held[f.name], err = f.read(); err != nil {
 			return fmt.Errorf("%s does not read (%v)", f.name, err)
 		}

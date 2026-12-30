@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Shares: one owner's leave for others to use one thing of theirs, and the
-//! only way anything in one person's athanor is used by another.
+//! Shares: one owner's leave for others to send a credential of theirs with
+//! their own requests, and the only way anything in one person's athanor is
+//! used by another.
 
-use std::sync::Arc;
-
-use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
+use arca::{Head, WriteTx};
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, PersonId, Reason, Refusal, ShareId, SharedThreadId};
+use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, ShareId, SharedThreadId};
 
 use crate::Core;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
 use crate::people::Belief;
-use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, Subject, ThreadState};
+use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, ThreadState};
 use crate::tables::{Rows, RowsMut};
 
 /// Rises when a share is made, is shared with others than before, or ends.
@@ -38,7 +37,7 @@ const USED_UP: Refusal = Refusal::new(
 const NOTHING: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("share_subject_not_found"),
-    "You have nothing of that name to share.",
+    "You have no such credential to share.",
 );
 const ATTACHES_NOWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -58,7 +57,7 @@ const DISCLOSABLE: Refusal = Refusal::new(
 const UNBOUNDED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_unbounded"),
-    "Name the methods and the paths this may be sent to before you share it.",
+    "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.",
 );
 const NOBODY_ELSE: Refusal = Refusal::new(
     Class::NotFound,
@@ -73,115 +72,24 @@ pub(crate) const fn day(now: u64) -> u64 {
     now / DAY_MS
 }
 
-/// A share that `person` may use in this transaction: the owner's athanor,
-/// taken from the share's own row and from nothing a caller said.
-#[must_use]
-pub struct SharedUse<'x> {
-    share: ShareId,
-    owner: PersonId,
-    user: PersonId,
-    grant: AthanorGrant<'x>,
-}
-
-impl<'x> SharedUse<'x> {
-    pub fn share(&self) -> ShareId {
-        self.share
-    }
-
-    /// Whose it is, and on whose rights what it opens runs.
-    pub fn owner(&self) -> PersonId {
-        self.owner
-    }
-
-    /// Who uses it, for the record of the use.
-    pub fn user(&self) -> PersonId {
-        self.user
-    }
-
-    /// The owner's athanor, entered as a share of it.
-    pub fn grant(&self) -> &AthanorGrant<'x> {
-        &self.grant
-    }
-}
-
-pub struct Shares {
-    core: Arc<Core>,
-}
-
-impl Shares {
-    pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
-    }
-
-    /// The share, if `person` is of its audience in `tx` and its owner
-    /// still stands: the row, who it is shared with now and the owner's
-    /// standing are all read here. One that is revoked, one of another
-    /// audience and one that never was are refused alike.
-    pub fn enter<'x>(
-        &self,
-        tx: &impl Tx<'x>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<SharedUse<'x>, Refusal> {
-        let core = &self.core;
-        let belief = Belief::of(core, tx);
-        let owner = core.judge.shared(&core.rows(tx), belief, person, share)?;
-        let grant = AthanorGrant::mint(&core.cap, tx, owner.athanor, Access::Share, owner.standing);
-        Ok(SharedUse {
-            share,
-            owner: owner.person,
-            user: person,
-            grant,
-        })
-    }
-
-    /// Counts one use against the share's caps for the day, in the
-    /// transaction that commits to the use. One past a cap is refused.
-    pub fn count<'x>(&self, tx: &WriteTx<'x>, used: &SharedUse<'x>) -> Result<(), Refusal> {
-        let core = &self.core;
-        let day = day(tx.now().0);
-        core.judge
-            .count(&core.rows_mut(tx), used.share, used.user, day)
-    }
-
-    /// Ends every share of whatever `subject` names in the owner's athanor, in
-    /// the commit that removes it. The reference of an entry names each of its
-    /// versions, and one of a version that version alone. Whoever entered by a
-    /// share ends none.
-    pub fn revoke_of<'x>(
-        &self,
-        tx: &WriteTx<'x>,
-        owner: &AthanorGrant<'x>,
-        subject: &str,
-    ) -> Result<(), Refusal> {
-        let subject = Subject::parse(subject).ok_or(NOTHING)?;
-        if owner.access() != Access::Own {
-            return Err(NOTHING);
-        }
-        let core = &self.core;
-        core.judge
-            .end_of(&core.rows_mut(tx), owner.athanor(), &subject)
-    }
-}
-
 /// Ends every share `athanor` made, with the standing answers that name them,
 /// in the commit that has its person act no more.
 pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> Result<(), Refusal> {
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
 
-/// Whether `person` may use `share` in this transaction still: that very one,
-/// whatever else they could use in its place.
+/// The revision `share` is at, if `person` may use it in this transaction
+/// still: that very one, whatever else they could use in its place.
 pub(crate) fn stands(
     core: &Core,
     tx: &WriteTx<'_>,
     person: PersonId,
     share: ShareId,
-) -> Result<bool, Refusal> {
-    let belief = Belief::of(core, tx);
-    match core.judge.shared(&core.rows(tx), belief, person, share) {
-        Ok(_) => Ok(true),
-        Err(why) if why.class == Class::NotFound => Ok(false),
+) -> Result<Option<u64>, Refusal> {
+    let (rows, belief) = (core.rows(tx), Belief::of(core, tx));
+    match core.judge.shared(&rows, belief, person, share) {
+        Ok(_) => Ok(rows.share(share)?.map(|row| row.revision)),
+        Err(why) if why.class == Class::NotFound => Ok(None),
         // Trouble of the home's own says nothing of it.
         Err(why) => Err(why),
     }
@@ -189,8 +97,9 @@ pub(crate) fn stands(
 
 /// What is decided of shares.
 pub(crate) trait Sharing: Send + Sync {
-    /// The owner of `share`, as found now, if `person` is of its audience
-    /// as `rows` have it and its owner still stands (`Shares::enter`).
+    /// The owner of `share`, as found now, if `person` may use it as `rows`
+    /// have it. One that is revoked, one of another audience and one that
+    /// never was are refused alike.
     fn shared(
         &self,
         rows: &Rows<'_, '_>,
@@ -199,8 +108,8 @@ pub(crate) trait Sharing: Send + Sync {
         share: ShareId,
     ) -> Result<Found, Refusal>;
 
-    /// Counts one use of `share` by `person` on `day`, if its caps leave
-    /// room for one (`Shares::count`).
+    /// Counts one use of `share` by `person` on `day`, in the transaction that
+    /// commits to it. One past a cap is refused.
     fn count(
         &self,
         rows: &RowsMut<'_, '_>,
@@ -209,13 +118,12 @@ pub(crate) trait Sharing: Send + Sync {
         day: u64,
     ) -> Result<(), Refusal>;
 
-    /// Ends every share `athanor` made of what `subject` names
-    /// (`Shares::revoke_of`).
+    /// Ends every share `athanor` made of its credential `entry`.
     fn end_of(
         &self,
         rows: &RowsMut<'_, '_>,
         athanor: AthanorId,
-        subject: &Subject,
+        entry: EntryId,
     ) -> Result<(), Refusal>;
 
     /// Ends every share `athanor` made (`revoke_all`).
@@ -274,9 +182,9 @@ impl Sharing for Live {
         &self,
         rows: &RowsMut<'_, '_>,
         athanor: AthanorId,
-        subject: &Subject,
+        entry: EntryId,
     ) -> Result<(), Refusal> {
-        end_where(rows, athanor, |share| subject.holds(&share.subject))
+        end_where(rows, athanor, |share| share.entry == entry)
     }
 
     fn end_all(&self, rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
@@ -329,8 +237,8 @@ fn has(
 }
 
 /// The owner of `share`, as found now, if `person` may use it: it is live,
-/// they are of its audience and not its owner, a credential it is of may
-/// still be lent, and its owner stands and their account is believed.
+/// they are of its audience and not its owner, the credential may still be
+/// lent, and its owner stands and their account is believed.
 fn opened(
     rows: &Rows<'_, '_>,
     belief: Belief,
@@ -343,11 +251,9 @@ fn opened(
     if !share.live || person == owner || !has(rows, owner, share.audience, person)? {
         return Ok(None);
     }
-    if let Subject::Entry(entry) = share.subject {
-        let lent = |row: &EntryRow| row.live() && may_be_shared(row).is_ok();
-        if !rows.entry(entry)?.as_ref().is_some_and(lent) {
-            return Ok(None);
-        }
+    let lent = |row: &EntryRow| row.live() && may_be_shared(row).is_ok();
+    if !rows.entry(share.entry)?.as_ref().is_some_and(lent) {
+        return Ok(None);
     }
     if !rows.person(owner)?.is_some_and(|row| belief.holds(&row)) {
         return Ok(None);
@@ -380,9 +286,7 @@ pub(crate) fn offered(
 ) -> Result<Vec<(ShareRow, EntryRow)>, Refusal> {
     let mut offered = Vec::new();
     for (share, _) in offered_to(rows, belief, person)? {
-        if let Subject::Entry(entry) = share.subject
-            && let Some(entry) = rows.entry(entry)?
-        {
+        if let Some(entry) = rows.entry(share.entry)? {
             offered.push((share, entry));
         }
     }
@@ -391,12 +295,13 @@ pub(crate) fn offered(
 
 /// Whether a credential may be lent to others: one that a run sends with
 /// its requests, that no code is ever shown, that is nobody's account, and
-/// that is bound to methods and paths.
+/// that is bound to methods and to paths below the root.
 fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     match entry.kind {
-        CredentialKind::ApiKey | CredentialKind::Bundle => {}
+        CredentialKind::ApiKey => {}
         CredentialKind::Oauth => return Err(AN_ACCOUNT),
-        CredentialKind::OauthClient
+        CredentialKind::Bundle
+        | CredentialKind::OauthClient
         | CredentialKind::Registry
         | CredentialKind::Chat
         | CredentialKind::Signing => return Err(ATTACHES_NOWHERE),
@@ -404,35 +309,23 @@ fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     let to = &entry.destination;
     if entry.disclosable {
         Err(DISCLOSABLE)
-    } else if to.methods.is_empty() || to.paths.is_empty() {
+    } else if to.methods.is_empty() || to.has_every_path() {
         Err(UNBOUNDED)
     } else {
         Ok(())
     }
 }
 
-/// What `named` is of the grant's own athanor, if it may be shared.
-pub(crate) fn subject<'x>(
-    core: &Core,
-    tx: &WriteTx<'x>,
-    owner: &AthanorGrant<'x>,
-    named: &str,
-) -> Result<Subject, Refusal> {
-    let subject = Subject::parse(named).ok_or(NOTHING)?;
-    match &subject {
-        Subject::Entry(entry) => {
-            let entry = core
-                .rows(tx)
-                .entry(*entry)?
-                .filter(|row| row.live() && row.athanor == owner.athanor());
-            may_be_shared(&entry.ok_or(NOTHING)?)?;
-        }
-        Subject::Reagent(entry) => {
-            let held = core.entries.manifest(&tx.read_athanor(owner), entry)?;
-            held.ok_or(NOTHING)?;
-        }
-    }
-    Ok(subject)
+/// `owner`'s credential `entry`, if they may share it. One that is not theirs
+/// is refused as one that is not there.
+pub(crate) fn may_share(
+    rows: &Rows<'_, '_>,
+    owner: AthanorId,
+    entry: EntryId,
+) -> Result<EntryRow, Refusal> {
+    let theirs = |row: &EntryRow| row.live() && row.athanor == owner;
+    let row = rows.entry(entry)?.filter(theirs).ok_or(NOTHING)?;
+    may_be_shared(&row).map(|()| row)
 }
 
 /// Whether `owner` may share with `audience`: someone else the home lets
@@ -496,34 +389,45 @@ pub(crate) fn unseated(
     live.into_iter().try_for_each(|share| end(rows, share))
 }
 
-/// Ends what is shared of a credential that was stored again as `now`, if
-/// others could do more with it than they were given: it goes anywhere it
-/// did not go as it `was`, or it may be lent no more.
+/// Whether others may go on with what they were given of a credential that is
+/// stored again as `now`. They may not where they could do more with it than
+/// that: it goes anywhere it did not go as it `was`, or may be lent no more.
+fn stays_shared(was: &EntryRow, now: &EntryRow) -> bool {
+    may_be_shared(now).is_ok() && now.destination.is_within(&was.destination)
+}
+
+/// Whether anything is shared of a credential that `replaced` would end.
+pub(crate) fn end_with(
+    rows: &Rows<'_, '_>,
+    was: &EntryRow,
+    now: &EntryRow,
+) -> Result<bool, Refusal> {
+    let of = |share: &ShareRow| share.live && share.entry == now.id;
+    Ok(!stays_shared(was, now) && rows.shares_of(now.athanor)?.iter().any(of))
+}
+
+/// Ends what is shared of a credential that was stored again as `now`, unless
+/// it stays shared as it `was`.
 pub(crate) fn replaced(
     rows: &RowsMut<'_, '_>,
     was: &EntryRow,
     now: &EntryRow,
 ) -> Result<(), Refusal> {
-    if may_be_shared(now).is_ok() && now.destination.is_within(&was.destination) {
+    if stays_shared(was, now) {
         return Ok(());
     }
-    end_where(rows, now.athanor, |share| {
-        share.subject == Subject::Entry(now.id)
-    })
+    end_where(rows, now.athanor, |share| share.entry == now.id)
 }
 
 #[cfg(test)]
 mod tests {
     use arca::Lane;
-    use prima::EntryId;
     use prima::digest::Digest;
 
     use super::*;
     use crate::rows::AnswerRow;
     use crate::testing::{self, LiveGate, Parts, athanor_of};
     use crate::{Sanctum, VaultEntry};
-
-    const REAGENT: &str = "r:local.weather:1.0.0";
 
     fn person(number: u8) -> PersonId {
         PersonId::mint(1, [number; 10])
@@ -533,40 +437,42 @@ mod tests {
         ShareId::mint(1, [number; 10])
     }
 
-    fn entry() -> EntryId {
-        EntryId::mint(1, [1; 10])
+    /// The first person's credential that share `number` is of.
+    fn entry(number: u8) -> EntryId {
+        EntryId::mint(1, [number; 10])
     }
 
-    /// A share of the first person's, of `subject` with `audience`.
-    fn made(number: u8, subject: Subject, audience: Audience) -> ShareRow {
+    /// A share of the first person's, with everyone.
+    fn made(number: u8) -> ShareRow {
         ShareRow {
             id: share(number),
             athanor: athanor_of(person(1)),
-            subject,
-            audience,
+            entry: entry(number),
+            audience: Audience::Everyone,
             cap_each: None,
             cap_all: None,
             live: true,
             made_at: 1,
+            revision: 1,
         }
     }
 
-    /// The answer `person` gave that names both `share` and the credential.
+    /// The answer `person` gave that names both share `of` and its credential.
     fn answers(
         rows: &RowsMut<'_, '_>,
         number: u8,
         person: PersonId,
-        share: ShareId,
+        of: u8,
     ) -> Result<(), Refusal> {
         rows.put_answer(&AnswerRow {
             id: format!("ans_{number}"),
             athanor: athanor_of(person),
             caller: Some(Digest::of(&[number])),
-            line: format!("credential:{share}"),
+            line: format!("credential:{}", share(of)),
             kind: "credential".to_owned(),
             allow: true,
-            entry: Some(entry()),
-            share: Some(share),
+            entry: Some(entry(of)),
+            share: Some(share(of)),
             thread: None,
             audience_rev: None,
             bound: None,
@@ -578,18 +484,18 @@ mod tests {
         Ok(())
     }
 
-    /// Three people. The first shares a credential and a reagent with
-    /// everyone, by shares 1 and 2, and the second and the third each have an
-    /// answer that names either.
+    /// Three people. The first shares two credentials with everyone, by
+    /// shares 1 and 2, and the second and the third each have an answer that
+    /// names either.
     async fn home() -> Sanctum {
         let sanctum = LiveGate.sanctum(Parts::default());
         for number in 1..=3 {
             testing::resident(&sanctum, person(number)).await;
         }
-        let kept = VaultEntry {
-            entry: entry(),
+        let kept = |number| VaultEntry {
+            entry: entry(number),
             revision: 1,
-            name: "OpenAI".to_owned(),
+            name: format!("Key {number}"),
             destination: serde_json::from_str(
                 r#"{"hosts":["api.example.com"],"scheme":"https","port":443,
                 "methods":["POST"],"paths":["/v1"]}"#,
@@ -600,16 +506,18 @@ mod tests {
             entered: 1,
             expires_at: None,
         };
-        testing::store(&sanctum, person(1), CredentialKind::ApiKey, kept).await;
+        for number in 1..=2 {
+            let kind = CredentialKind::ApiKey;
+            testing::store(&sanctum, person(1), kind, kept(number)).await;
+        }
         let core = sanctum.core.clone();
         let written = sanctum.core.store.write(Lane::Normal, move |tx| {
             let rows = core.rows_mut(tx);
-            let everyone = Audience::Everyone;
-            rows.add_share(&made(1, Subject::Entry(entry()), everyone))?;
-            let reagent = Subject::parse(REAGENT).unwrap();
-            rows.add_share(&made(2, reagent, everyone))?;
-            for (number, person_, share_) in [(1, 2, 1), (2, 3, 1), (3, 2, 2), (4, 3, 2)] {
-                answers(&rows, number, person(person_), share(share_))?;
+            for number in 1..=2 {
+                rows.add_share(&made(number))?;
+            }
+            for (number, who, of) in [(1, 2, 1), (2, 3, 1), (3, 2, 2), (4, 3, 2)] {
+                answers(&rows, number, person(who), of)?;
             }
             Ok::<_, Refusal>(())
         });
@@ -648,9 +556,8 @@ mod tests {
         let nothing = after(&sanctum, |_, _| Ok(())).await;
         assert_eq!(nothing, ([true; 2], [true; 4]));
         let ended = after(&sanctum, |core, tx| {
-            let subject = Subject::parse(REAGENT).unwrap();
             let rows = core.rows_mut(tx);
-            core.judge.end_of(&rows, athanor_of(person(1)), &subject)
+            core.judge.end_of(&rows, athanor_of(person(1)), entry(2))
         });
         let left = [true, true, false, false];
         assert_eq!(ended.await, ([true, false], left));
@@ -677,9 +584,10 @@ mod tests {
         let sanctum = home().await;
         let ended = after(&sanctum, |core, tx| {
             let rows = core.rows_mut(tx);
-            core.judge.revoke(&rows, athanor_of(person(1)), entry())
+            core.judge.revoke(&rows, athanor_of(person(1)), entry(1))
         });
-        assert_eq!(ended.await, ([false, true], [false; 4]));
+        let left = [false, false, true, true];
+        assert_eq!(ended.await, ([false, true], left));
     }
 
     /// Whoever it is not with any more enters by it no more. It goes on for
@@ -701,16 +609,19 @@ mod tests {
         assert_eq!(changed.await, ([true; 2], [true; 4]));
     }
 
-    /// The credentials someone may use are those `enter` lets them into, each
-    /// with its share, and never the owner's own or anything but a
-    /// credential.
+    /// The credentials someone may use are those of the shares they are of the
+    /// audience of, each with its share, and never the owner's own.
     #[tokio::test]
     async fn a_credential_is_offered_to_whoever_may_use_it() {
         let sanctum = home().await;
         let core = sanctum.core.clone();
         let read = sanctum.core.store.write(Lane::Normal, move |tx| {
             let rows = core.rows_mut(tx);
-            let kept = rows.entry(entry())?.unwrap();
+            rows.set_share(&ShareRow {
+                live: false,
+                ..made(2)
+            })?;
+            let kept = rows.entry(entry(1))?.unwrap();
             let row = rows.share(share(1))?.unwrap();
             let one = vec![(row.clone(), kept.clone())];
             let who = |tx: &WriteTx<'_>| [1, 2, 3].map(|n| offered(&core, tx, person(n)));

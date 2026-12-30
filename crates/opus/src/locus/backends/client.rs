@@ -51,8 +51,7 @@ pub enum Undone {
     /// The service said so, by name: or would have, of a message that is not
     /// one it reads, which is not sent.
     Refused(Refused),
-    /// No answer of the service's came. It may have been done, and may still
-    /// be.
+    /// The service did not establish whether it was done. It may have been.
     Lost,
 }
 
@@ -60,7 +59,16 @@ pub type Asked<T> = Result<T, Undone>;
 
 impl From<Code> for Undone {
     fn from(code: Code) -> Self {
-        Self::Refused(code.into())
+        Refused::from(code).into()
+    }
+}
+
+impl From<Refused> for Undone {
+    fn from(answer: Refused) -> Self {
+        match answer.code {
+            Code::Uncertain => Self::Lost,
+            _ => Self::Refused(answer),
+        }
     }
 }
 
@@ -442,7 +450,7 @@ fn heard<A: Answer>(status: u16, body: &[u8]) -> Asked<A> {
     }
     let refused = Refused::read(body).ok();
     let refused = refused.filter(|refused| refused.code.status() == status);
-    Err(refused.map_or(Undone::Lost, Undone::Refused))
+    Err(refused.map_or(Undone::Lost, Undone::from))
 }
 
 #[cfg(test)]
@@ -452,9 +460,9 @@ mod tests {
     #[test]
     fn an_answer_is_done_refused_by_name_or_nobodys() {
         let closed = |status, body: &str| heard::<Closed>(status, body.as_bytes());
-        let done = r#"{"status":"closed","version":12}"#;
+        let done = r#"{"status":"closed","version":13}"#;
         assert_eq!(closed(200, done), Ok(Closed));
-        let refused = r#"{"error":"unavailable","version":12}"#;
+        let refused = r#"{"error":"unavailable","version":13}"#;
         assert_eq!(closed(503, refused), Err(Code::Unavailable.into()));
         for (status, body) in [
             // The right word, of somebody else.
@@ -462,7 +470,7 @@ mod tests {
             (200, refused),
             (503, done),
             (503, r#"{"error":"unavailable","version":9}"#),
-            (503, r#"{"error":"out_of_order","version":12}"#),
+            (503, r#"{"error":"out_of_order","version":13}"#),
             (503, "<html>unavailable</html>"),
             (200, r#"{"status":"closed","version":9}"#),
             (200, r#"{"status":"closed"}"#),

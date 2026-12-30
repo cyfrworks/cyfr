@@ -8,21 +8,22 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
+use arca::{AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::teller::Held;
-use prima::{AthanorId, Class, EntryId, Reason, Refusal};
+use prima::{AthanorId, Class, EntryId, Reason, Refusal, SessionId};
 
 use crate::Core;
+use crate::deck;
 use crate::grants;
 use crate::live::Live;
-use crate::rows::{AskedGrant, EntryRow, EntryState, Kept, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState, Kept};
 use crate::shares::Sharing;
 use crate::tables::{Rows, RowsMut};
 
 /// Rises when a credential is stored, is changed or ends.
-pub(crate) const VAULT: Head = Head::new("sanctum.vault.changed");
+pub const VAULT: Head = Head::new("sanctum.vault.changed");
 
 /// A credential of someone else's and one that never was, said alike.
 pub(crate) const NO_ENTRY: Refusal = Refusal::new(
@@ -78,7 +79,7 @@ pub(crate) fn free(
     name: &str,
 ) -> Result<(), Refusal> {
     let holds = |row: &EntryRow| match row.state {
-        EntryState::Live | EntryState::Suspended => row.id != entry && row.name == name,
+        EntryState::Live | EntryState::Suspended => row.id != entry && row.is_called(name),
         EntryState::Revoked | EntryState::Authorizing => false,
     };
     let taken = rows.entries(athanor)?.iter().any(holds);
@@ -97,7 +98,7 @@ pub(crate) fn make_room(
 ) -> Result<(), Refusal> {
     let over = |row: &EntryRow| {
         let late = row.grant.as_ref().is_none_or(|it| now >= it.expires_at);
-        row.state == EntryState::Authorizing && row.id != entry && (row.name == name || late)
+        row.state == EntryState::Authorizing && row.id != entry && (row.is_called(name) || late)
     };
     let all = rows.entries(athanor)?.into_iter();
     all.filter(over)
@@ -160,16 +161,13 @@ impl Vault {
 
     /// The entry, if `owner`'s athanor has it. One that ended is there no
     /// more, and one whose person is still at its provider's page is not
-    /// there yet. Whoever entered by a share finds none.
+    /// there yet.
     pub fn entry<'x>(
         &self,
         tx: &impl Tx<'x>,
         owner: &AthanorGrant<'x>,
         entry: EntryId,
     ) -> Result<Option<VaultEntry>, Refusal> {
-        if owner.access() != Access::Own {
-            return Ok(None);
-        }
         let core = &self.core;
         core.judge.entry(&core.rows(tx), owner.athanor(), entry)
     }
@@ -180,15 +178,13 @@ impl Vault {
         tx: &impl Tx<'x>,
         owner: &AthanorGrant<'x>,
     ) -> Result<Vec<VaultEntry>, Refusal> {
-        if owner.access() != Access::Own {
-            return Ok(Vec::new());
-        }
         let core = &self.core;
         core.judge.entries(&core.rows(tx), owner.athanor())
     }
 
     /// Ends the entry for good, with its shares, every standing answer that
-    /// names it and all that was sealed of it: nothing the home keeps opens
+    /// names it, every card that waits for leave to use it, a borrower's too,
+    /// and all that was sealed of it: nothing the home keeps opens
     /// it again. One that ended already stays so.
     pub fn revoke<'x>(
         &self,
@@ -196,9 +192,6 @@ impl Vault {
         owner: &AthanorGrant<'x>,
         entry: EntryId,
     ) -> Result<(), Refusal> {
-        if owner.access() != Access::Own {
-            return Err(NO_ENTRY);
-        }
         let core = &self.core;
         core.judge
             .revoke(&core.rows_mut(tx), owner.athanor(), entry)
@@ -226,13 +219,15 @@ pub(crate) trait Keeping: Send + Sync {
         entry: EntryId,
     ) -> Result<(), Refusal>;
 
-    /// The account of `athanor` that waits at `now` for what hashes to
-    /// `brought`, and what its person asked for (`Vault::connect`).
-    /// Whatever waits for nobody, or for somebody else, is refused alike.
+    /// The account of `athanor` that waits at `now` for `session` to bring
+    /// what hashes to `brought`, and what its person asked for
+    /// (`Vault::connect`). Whatever waits for nobody, for somebody else or
+    /// for another session is refused alike.
     fn waiting(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
+        session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal>;
@@ -294,8 +289,9 @@ impl Keeping for Live {
         // Whoever was shown it stays written, and is masked no more: what
         // they still write is refused (`Kept::disclosed`).
         rows.drop_envelopes(entry)?;
-        self.end_of(rows, athanor, &Subject::Entry(entry))?;
+        self.end_of(rows, athanor, entry)?;
         rows.drop_answers_by_entry(entry)?;
+        deck::withdraw_of(rows, entry)?;
         rows.signal(VAULT);
         Ok(())
     }
@@ -304,9 +300,10 @@ impl Keeping for Live {
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
+        session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
-        grants::waiting(rows, athanor, brought, now)
+        grants::waiting(rows, athanor, session, brought, now)
     }
 }
