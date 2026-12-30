@@ -52,7 +52,7 @@ try {
 
   const nobodys = await context.browser().newContext();
   const refused = await refusedPasskey(await nobodys.newPage(), passkeys(), home);
-  assert.deepEqual([refused.atOnce, refused.offered, refused.carries, refused.recover], [true, true, true, "enter"]);
+  assert.deepEqual([refused.atOnce, refused.stays, refused.carries, refused.recover], [true, true, true, "enter"]);
   const unsigned = await confirmHere(await nobodys.newPage(), passkeys(), home, session, "channel.create", { label: "never signed" });
   assert.deepEqual([unsigned.confirmed, await chats()], [false, ["signed in this tab"]]);
   await nobodys.close();
