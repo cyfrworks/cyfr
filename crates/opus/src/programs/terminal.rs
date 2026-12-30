@@ -16,7 +16,7 @@ use prima::{Class, Reason, Refusal, RunId, Seq, b64};
 use sanctum::{Admitted, Event, Grant, Items, Repeat, Source};
 
 use super::held::Live;
-use super::output::Told;
+use super::output::{Told, ended_by};
 use super::rows::{self, Program, Session};
 use super::sessions::{Does, Enter, Wants, entering, over, settle};
 use super::{NO_SESSION, Programs};
@@ -209,10 +209,7 @@ impl Opus {
     pub(super) async fn given(&self, live: &Live, given: Answer<Given>) -> Result<(), Refusal> {
         match given {
             Ok(Given::Running) => Ok(()),
-            Ok(Given::Ended(by)) => {
-                let ended = by.map_or(Over::exited(None), |_| Over::MEMORY);
-                Err(over(Some(&ended)))
-            }
+            Ok(Given::Ended(by)) => Err(over(Some(&ended_by(by, None)))),
             Err(undone) => Err(self.meets(live, undone).await),
         }
     }

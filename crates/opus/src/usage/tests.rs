@@ -11,7 +11,7 @@ use arca::{OutboxRecord, PurgeCap, Store};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use prima::{HomeId, Revision, SharedThreadId};
-use sanctum::testing::{AllowGate, Inline, NoQuota, Parts, athanor_of, people};
+use sanctum::testing::{AllowGate, Inline, NoQuota, Outside, Parts, athanor_of, people};
 
 use super::*;
 use crate::core::usage::Counter;
@@ -52,7 +52,13 @@ async fn opened() -> Opened {
     let parts = parts.with_domains(&DOMAINS[1..]);
     let sanctum = Arc::new(AllowGate::default().sanctum(parts));
     let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-    let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+    let compendium = Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        quota,
+        Vec::new(),
+    );
     let opus = Scripted::default().opus(sanctum, Arc::new(compendium));
     has_them(opus.sanctum.store()).await;
     Opened {

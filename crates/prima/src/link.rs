@@ -28,6 +28,10 @@ pub const CONTROL_PATH: &str = "/link/control";
 pub const SECRET_HEADER: &str = "x-cyfr-link-secret";
 /// Names the peer of every other request the link service passes on.
 pub const PEER_HEADER: &str = "x-cyfr-link-peer";
+/// Says with the answer that opens the control channel how many connections
+/// the tunnel's listener takes of the link service at once, that channel's
+/// among them.
+pub const CONNECTIONS_HEADER: &str = "x-cyfr-link-connections";
 
 /// What an installation's request to be let in begins with.
 const REQUEST: &str = "cyfr-join/1/";
@@ -355,6 +359,7 @@ mod tests {
         assert_eq!(PROTOCOL, text(&control["protocol"]));
         assert_eq!(SECRET_HEADER, text(&control["secret_header"]));
         assert_eq!(PEER_HEADER, text(&control["peer_header"]));
+        assert_eq!(CONNECTIONS_HEADER, text(&control["connections_header"]));
     }
 
     /// The document a message is written as, whatever the order of its

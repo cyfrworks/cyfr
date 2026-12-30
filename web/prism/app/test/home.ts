@@ -7,6 +7,7 @@
 
 import type { Follower, Kernel, PickedFile, Saved } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
 
 type Json = Record<string, any>;
 
@@ -24,12 +25,15 @@ export class FakeKernel {
   comes: Json = { state: "done" };
   picked: PickedFile[] = [];
   readonly picks: { accept: string[]; many: boolean }[] = [];
+  /** What calls the last pick off. */
+  picking: AbortSignal | undefined;
   draft(text: string): boolean {
     this.hosted.push(["draft", text]);
     return true;
   }
-  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
+  async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
     this.picks.push(arg);
+    this.picking = called;
     return this.picked;
   }
 
@@ -44,6 +48,8 @@ export class FakeKernel {
 
   async call(op: string, args: Json): Promise<unknown> {
     this.calls.push([op, args]);
+    const why = checkedCall(op, args);
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];
     const said = await (typeof answer === "function" ? answer(args) : answer);
     if (said === undefined) throw refusal("not_offered_here", `There is no ${op} here.`, "not_found");
@@ -57,7 +63,8 @@ export class FakeKernel {
   }
 
   follow(stream: string, subject: Json, on: Follower<any>): () => void {
-    const key = subject.thread ?? subject.run ?? stream;
+    // A thread is followed for what is said in it, and for its cards changing: the second by the stream's name before the thread.
+    const key = stream === "cards.changes" ? `${stream} ${subject.thread}` : (subject.thread ?? subject.run ?? stream);
     this.reading.set(key, on);
     return () => void (this.reading.get(key) === on && this.reading.delete(key));
   }
@@ -77,7 +84,9 @@ export class FakeKernel {
     this.heard.get(stream)?.item(item, "0");
   }
 
-  async asset(): Promise<never> {
+  async asset(thread: string, blob: string): Promise<never> {
+    const why = checkedCall("canvas.asset", { thread, blob });
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     throw refusal("not_found", "There is no such asset here.", "not_found");
   }
 

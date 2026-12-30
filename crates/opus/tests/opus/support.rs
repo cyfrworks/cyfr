@@ -28,8 +28,8 @@ use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
-    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
-    athanor_of, bob, person,
+    Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Outside, Parts, alice,
+    athanor_kept, athanor_of, bob, person,
 };
 use sanctum::{
     Caller, Custody, Foundation, Handlers, Outcome, RawCall, RawSubject, Sanctum, Subscribe,
@@ -355,7 +355,13 @@ impl Home {
         let papers = Papers::new(sanctum.store());
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(NoQuota);
-        let compendium = Arc::new(Compendium::new(sanctum.clone(), builds, quota, Vec::new()));
+        let compendium = Arc::new(Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        ));
         let (browser, me, athanor) = if live {
             let (browser, me, athanor) = signed_in(&sanctum).await;
             (Some(browser), me, athanor)

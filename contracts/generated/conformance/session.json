@@ -15,26 +15,80 @@
       },
       "calls": [
         {
-          "args": {},
+          "args": {
+            "session": "ses_01a09fee-045b-770b-b745-a62792bb8798"
+          },
           "expect": "accepted",
           "why": "well formed"
         },
         {
-          "args": {},
+          "args": {
+            "session": "ses_01a09fee-045b-770b-b745-a62792bb8798"
+          },
           "expect": "accepted",
           "why": "every argument at its most"
         },
         {
           "args": {
+            "session": "ses_01a09fee-045b-770b-b745-a62792bb8798",
             "x_unknown": 1
           },
           "expect": "refused",
           "why": "with a member it does not have"
         },
         {
-          "args": [],
+          "args": [
+            "ses_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "session left out"
+        },
+        {
+          "args": {
+            "session": null
+          },
+          "expect": "refused",
+          "why": "session null"
+        },
+        {
+          "args": {
+            "session": ""
+          },
+          "expect": "refused",
+          "why": "session empty"
+        },
+        {
+          "args": {
+            "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "session one character past its most"
+        },
+        {
+          "args": {
+            "session": "ses_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "session its example drawn out past its most"
+        },
+        {
+          "args": {
+            "session": "x"
+          },
+          "expect": "refused",
+          "why": "session of another kind"
+        },
+        {
+          "args": {
+            "session": 1
+          },
+          "expect": "refused",
+          "why": "session a number"
         }
       ]
     },

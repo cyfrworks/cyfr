@@ -207,6 +207,7 @@ impl ChatBridge for Tells {
         &'a self,
         _: &'a BridgeCx,
         _: Outbound,
+        _taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async { Err(BridgeError::Malformed) })
     }
@@ -319,6 +320,7 @@ impl ChatBridge for Flaps {
         &'a self,
         _: &'a BridgeCx,
         _: Outbound,
+        _taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async { Err(BridgeError::Malformed) })
     }
