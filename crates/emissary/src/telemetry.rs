@@ -57,7 +57,7 @@ impl Counts {
         let requests = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let said = Said {
             open: *home.open.borrow(),
-            holders: home.sockets.holders(),
+            holders: home.holders.with_a_socket(),
             refused_of_nobody: home.sanctum.refused_of_nobody(),
             requests: requests.clone(),
         };

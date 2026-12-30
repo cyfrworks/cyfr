@@ -261,7 +261,7 @@ async fn every_operation(
         PairingRemove: json!({ "device": "a" }),
         PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
         PairingWaiting: json!({}),
-        SessionEnd: json!({}),
+        SessionEnd: json!({ "session": SessionId::mint(1, [1; 10]) }),
         SessionList: json!({}),
         SessionLock: json!({ "proof": {} }),
         SessionUnlock: json!({}),

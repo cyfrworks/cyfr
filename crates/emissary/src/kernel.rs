@@ -22,15 +22,16 @@ use prima::op::Lane;
 use prima::task::{Canceller, Token};
 use prima::{Class, Operation as _, Reason, Refusal, Seq, Stage, StreamName};
 use sanctum::ops::SessionEnd;
-use sanctum::{Caller, Event, RawSubject, Session, Subscription, Tracked};
+use sanctum::{Caller, Ends, Event, RawSubject, Subscription, Tracked};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, watch};
-use tokio::time::{sleep, timeout};
+use tokio::time::{sleep, timeout, timeout_at};
 
 use crate::Home;
 use crate::asking::{Asking, Holder};
 use crate::outbox::{Outbox, Saying};
-use crate::places::Stranger;
+use crate::places::{Held, Stranger};
+use crate::right::{self, REVOKED_WITHIN};
 use crate::socket::{self, Broken, Closing, Incoming, Reader};
 use crate::sync::{self, Call, ENDED, GAP, Hello, REVOKED, Ready, Ret, Said, Sub};
 
@@ -40,10 +41,6 @@ pub(crate) const HELLO_WITHIN: Duration = Duration::from_secs(10);
 /// and how often it may leave that unanswered.
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(5);
 pub(crate) const MAX_UNANSWERED: u32 = 3;
-/// How long the other side may take to take one thing that is said.
-const WRITE_WITHIN: Duration = Duration::from_secs(20);
-/// How much longer it may, once the right that was read by has ended.
-pub(crate) const REVOKED_WITHIN: Duration = Duration::from_secs(1);
 
 /// The most of each at once (`emissary.md` §4.11): the streams and the calls
 /// of a socket, the sockets of a session, a chat or a device, and the calls
@@ -106,6 +103,9 @@ pub(crate) struct Socket {
     /// Held by a call of the socket's that ends its own session, until it
     /// is answered.
     leaves: Arc<Semaphore>,
+    /// Held by a call that may take authority away and found the others at
+    /// work: the next of its kind waits for it, and is not refused.
+    takes_away: Arc<Semaphore>,
     /// How many pings there has been no word since.
     unanswered: AtomicU32,
 }
@@ -139,6 +139,10 @@ pub(crate) async fn carry<S>(
 ) where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
+    // A stranger's until it is known whose it is, and one of their own from
+    // then on. It is given back once the connection is gone, and not before:
+    // it is dropped after both halves of that.
+    let mut place: Held = Box::new(stranger);
     let (read, mut write) = tokio::io::split(stream);
     let mut reader = Reader::new(BufReader::new(Cursor::new(early).chain(read)));
     let (over, gone) = Token::new();
@@ -150,14 +154,13 @@ pub(crate) async fn carry<S>(
         streams: Mutex::default(),
         calls: Arc::new(Semaphore::new(MAX_CALLS)),
         leaves: Arc::new(Semaphore::new(1)),
+        takes_away: Arc::new(Semaphore::new(1)),
         unanswered: AtomicU32::new(0),
     });
-    // One that never says whose it is has its place until it is gone.
-    let mut stranger = Some(stranger);
     // Whichever ends first, the last thing said is written, and nothing after
     // it.
     let hears = async {
-        let why = socket.hears(&mut reader, asking, &mut stranger).await;
+        let why = socket.hears(&mut reader, asking, &mut place).await;
         socket.out.close(None, why);
     };
     // A kernel that finds its socket closed comes back and reads its streams
@@ -200,39 +203,34 @@ impl Socket {
     async fn says<W: AsyncWrite + Unpin>(&self, to: &mut W) {
         loop {
             let next = timeout(PING_EVERY, self.out.next()).await;
-            let last = matches!(next, Ok(Saying::Close(_)));
+            let last = matches!(next, Ok((Saying::Close(_), _)));
+            let (saying, by) = next.map_or((None, None), |(saying, by)| (Some(saying), by));
             let written = async {
-                match next {
-                    Ok(Saying::Text(text)) => socket::say(to, &text).await,
-                    Ok(Saying::Pong(ping)) => socket::pong(to, &ping).await,
-                    Ok(Saying::Close(why)) => socket::close(to, why).await,
-                    Err(_) if self.unanswered.fetch_add(1, Ordering::Relaxed) < MAX_UNANSWERED => {
+                match saying {
+                    Some(Saying::Text(text)) => socket::say(to, &text).await,
+                    Some(Saying::Pong(ping)) => socket::pong(to, &ping).await,
+                    Some(Saying::Close(why)) => socket::close(to, why).await,
+                    None if self.unanswered.fetch_add(1, Ordering::Relaxed) < MAX_UNANSWERED => {
                         socket::say(to, sync::PING).await
                     }
-                    Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
+                    None => Err(std::io::ErrorKind::TimedOut.into()),
                 }
             };
-            let let_go = async {
-                self.out.is_revoked().await;
-                sleep(REVOKED_WITHIN).await;
-            };
-            let written = tokio::select! {
-                written = timeout(WRITE_WITHIN, written) => matches!(written, Ok(Ok(()))),
-                () = let_go => false,
-            };
-            if !written || last {
+            let by = by.as_ref().map(|by| (self.home.sanctum.store(), by));
+            let took = right::takes(written, by, self.out.last()).await;
+            if took.is_err() || last {
                 return;
             }
         }
     }
 
     /// Reads the socket to its end, and answers why there is no more of it.
-    /// Once it is counted among its holder's own, it is no `stranger`'s.
+    /// Once it is known whose it is, its `place` is one of theirs.
     async fn hears<R>(
         self: &Arc<Self>,
         reader: &mut Reader<R>,
         asking: Asking,
-        stranger: &mut Option<Stranger>,
+        place: &mut Held,
     ) -> Closing
     where
         R: AsyncRead + Unpin,
@@ -266,16 +264,20 @@ impl Socket {
             // The kernel asks again.
             Err(_) => return Closing::Overrun,
         };
-        let Some(_place) = self.home.sockets.one(holder) else {
+        let Some(own) = self.home.holders.socket(&holder) else {
             return Closing::Overrun;
         };
-        drop(stranger.take());
+        *place = own;
         let app = self.home.site.shell.as_ref().map(|shell| shell.app_hash());
         let activation = self.home.sanctum.store().activation();
         let app = app.unwrap_or_default();
         let ready = Ready::of(activation, &self.home.release, caller.session(), app);
         self.out.say(Lane::System, ready.write());
-        let ends = self.clone().ends(caller.session().cloned(), let_go);
+        let ends = match caller.session() {
+            Some(session) => session.ends(self.home.sanctum.store()).or(&let_go),
+            None => Ends::by(let_go),
+        };
+        let ends = self.clone().ends(ends);
         self.home.tasks.effect("sync.session", Box::pin(ends));
 
         loop {
@@ -285,7 +287,7 @@ impl Socket {
             };
             self.unanswered.store(0, Ordering::Relaxed);
             let heard = match said {
-                Incoming::Text(text) => self.heard(&caller, &text),
+                Incoming::Text(text) => self.heard(&caller, &text).await,
                 Incoming::Ping(ping) => {
                     self.out.pong(ping);
                     Ok(())
@@ -315,32 +317,34 @@ impl Socket {
         Ok(Holder::of(&caller).map(|holder| (holder, caller, let_go)))
     }
 
-    /// Tells whoever has the socket once their session is over, or their
-    /// right without one, and closes it.
-    async fn ends(self: Arc<Self>, session: Option<Session>, let_go: Token) {
+    /// Tells whoever has the socket once `right`, which they have it by, is
+    /// over, and closes it.
+    async fn ends(self: Arc<Self>, right: Ends) {
         let store = self.home.sanctum.store();
-        let over = session
-            .as_ref()
-            .map_or_else(|| let_go.clone(), |it| let_go.or(it.revoked()));
-        let expires = reached(store, session.map(|it| it.expires_at()));
-        let reason = tokio::select! {
+        tokio::select! {
             () = self.gone.cancelled() => return,
-            () = over.cancelled() => sync::SESSION_ENDED,
-            () = expires => sync::SESSION_EXPIRED,
+            () = right::over(store, &right) => {}
+        }
+        let expired = right.expires_at().is_some_and(|at| store.now() >= at);
+        let reason = match expired {
+            true => sync::SESSION_EXPIRED,
+            false => sync::SESSION_ENDED,
         };
         // Whoever ended their session by a call of this socket is answered
-        // first, as they are over HTTP, if they take it.
-        let answered = timeout(REVOKED_WITHIN, self.leaves.acquire()).await;
+        // first, as they are over HTTP. What they are told after it is within
+        // the same moment.
+        let until = self.out.last().leaves(REVOKED_WITHIN);
+        let answered = timeout_at(until, self.leaves.acquire()).await;
         self.out.revoke(sync::revoke(reason));
         drop(answered);
     }
 
     /// One frame of the kernel's.
-    fn heard(self: &Arc<Self>, caller: &Caller, text: &str) -> Result<(), Closing> {
+    async fn heard(self: &Arc<Self>, caller: &Caller, text: &str) -> Result<(), Closing> {
         match Said::read(text) {
             // It says hello once.
             None | Some(Said::Hello(_)) => return Err(Closing::Protocol),
-            Some(Said::Call(call)) => self.calls(caller, call),
+            Some(Said::Call(call)) => self.calls(caller, call).await,
             Some(Said::Sub(sub)) => return self.reads(caller, sub),
             Some(Said::Unsub(unsub)) => self.reads_no_more(unsub.id),
             // One whose stream is over crossed its end on the way.
@@ -354,7 +358,10 @@ impl Socket {
         Ok(())
     }
 
-    fn calls(self: &Arc<Self>, caller: &Caller, call: Call) {
+    /// Makes a call, which is answered once the Gate has. The next frame is
+    /// read meanwhile. One that may take authority away is not refused where
+    /// the socket waits for too many already: it waits for the one before it.
+    async fn calls(self: &Arc<Self>, caller: &Caller, call: Call) {
         let id = call.id;
         let answers = |outcome| self.out.say(Lane::System, Ret::of(id, outcome).write());
         let Some((name, raw)) = call.into_raw() else {
@@ -363,8 +370,12 @@ impl Socket {
         if !self.home.is_called_by_a_socket(&name) {
             return answers(Err(NOT_OFFERED.into()));
         }
-        let Ok(one) = self.calls.clone().try_acquire_owned() else {
-            return answers(Err(BUSY.into()));
+        let one = match self.calls.clone().try_acquire_owned() {
+            Ok(one) => Some(one),
+            Err(_) if self.home.may_take_away(&name) => {
+                self.takes_away.clone().acquire_owned().await.ok()
+            }
+            Err(_) => return answers(Err(BUSY.into())),
         };
         let (socket, caller) = (self.clone(), caller.clone());
         let work = async move {
@@ -467,16 +478,16 @@ impl Socket {
         }
         streams.remove(&id);
         if reason == REVOKED {
-            // Nothing read by a right goes out once the right has ended.
-            self.out.revoke_items(id);
+            // None of it would be written any more.
+            self.out.drop_items(id);
         }
         self.out.say(lane, sync::end(id, reason));
     }
 
     /// Says each item of `opened` as it comes, against the credit its reader
-    /// gave, and answers why there are no more and the place of the last
-    /// its reader has, which had `after` before. One of the first lane
-    /// needs no credit.
+    /// gave and once there is room for it, and answers why there are no more
+    /// and the place of the last its reader has, which had `after` before. One
+    /// of the first lane needs neither.
     async fn items(
         &self,
         id: u64,
@@ -486,40 +497,51 @@ impl Socket {
         after: Option<Seq>,
     ) -> (&'static str, Option<Seq>) {
         let (lane, ends) = (opened.decl.lane, opened.ends.clone());
-        let store = self.home.sanctum.store();
-        let mut expired = pin!(reached(store, ends.at));
+        let mut ended = pin!(right::over(self.home.sanctum.store(), &ends));
         let mut last = after;
         loop {
-            // Room first, and only then an item: none waits here unsaid.
+            // Its reader's word first, and only then an item.
             if lane != Lane::System {
                 tokio::select! {
                     biased;
                     () = over.cancelled() => return (REVOKED, last),
-                    () = ends.revoked.cancelled() => return (REVOKED, last),
-                    () = &mut expired => return (REVOKED, last),
+                    () = &mut ended => return (REVOKED, last),
                     () = credits.take() => {}
                 }
             }
             let item = tokio::select! {
                 biased;
                 () = over.cancelled() => return (REVOKED, last),
-                () = ends.revoked.cancelled() => return (REVOKED, last),
-                () = &mut expired => return (REVOKED, last),
+                () = &mut ended => return (REVOKED, last),
                 item = opened.items.next() => item,
             };
             let Some(Event { seq, data }) = item else {
-                let expired = ends.at.is_some_and(|at| store.now() >= at);
-                let ended = ends.revoked.is_cancelled() || expired;
-                return (if ended { REVOKED } else { ENDED }, last);
+                return (if ends.have_come() { REVOKED } else { ENDED }, last);
             };
-            last = Some(seq);
-            // Held while it is said, so that it is not said of a stream its
-            // reader has just let go.
-            let streams = self.streams();
-            if !over.is_cancelled() {
-                self.out.item(lane, id, sync::ev(id, seq, &data));
+            let mut waits = Some(sync::ev(id, seq, &data));
+            while let Some(text) = waits.take() {
+                let mut room = pin!(self.out.room());
+                room.as_mut().enable();
+                {
+                    // Held while it is said, so that it is not said of a
+                    // stream its reader has just let go.
+                    let _streams = self.streams();
+                    if over.is_cancelled() {
+                        return (REVOKED, last);
+                    }
+                    waits = self.out.item(lane, id, &ends, text).err();
+                }
+                if waits.is_none() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    () = over.cancelled() => return (REVOKED, last),
+                    () = &mut ended => return (REVOKED, last),
+                    () = room => {}
+                }
             }
-            drop(streams);
+            last = Some(seq);
         }
     }
 }

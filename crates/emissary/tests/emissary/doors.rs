@@ -134,7 +134,14 @@ async fn whoever_signs_out_keeps_the_sessions_cookie_no_more() {
     let house = House::new();
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
-    let ended = house.calls(&cookie, "session.end", &json!({})).await;
+    // One of the same person's that is not this page's leaves it its cookie.
+    let other = house.signs_in(&alice()).await;
+    let ends_other = house.ends(&other).await;
+    let ended = house.calls(&cookie, "session.end", &ends_other).await;
+    assert_eq!((ended.status, ended.header("set-cookie")), (200, None));
+    assert!(house.is_in(&cookie).await && !house.is_in(&other).await);
+    let ends = house.ends(&cookie).await;
+    let ended = house.calls(&cookie, "session.end", &ends).await;
     assert_eq!((ended.status, ended.json()), (200, json!({ "ended": {} })));
     assert_eq!(
         ended.header("set-cookie"),
@@ -168,7 +175,11 @@ async fn whoever_signs_out_keeps_the_sessions_cookie_no_more() {
     let kept = opened.header("set-cookie").unwrap().to_owned();
     assert!(kept.starts_with("__Host-cyfr_session=") && kept.ends_with("; Secure"));
     let cookie = kept.split(';').next().unwrap();
-    let ended = Ask::post("/api/v2/call/session.end", &json!({})).header("cookie", cookie);
+    let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
+    let people = house.sanctum.people();
+    let here = people.session(&token, secure, Ingress::HomeSocket).await;
+    let ends = json!({ "session": here.unwrap().session().unwrap().id() });
+    let ended = Ask::post("/api/v2/call/session.end", &ends).header("cookie", cookie);
     assert_eq!(
         hosted(ended).await.header("set-cookie"),
         Some("__Host-cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/; Secure")

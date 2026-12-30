@@ -150,7 +150,17 @@ impl Door {
         }
     }
 
+    /// `args`, about the caller's own session where they end one: each home
+    /// has another.
+    async fn own(&self, name: &str, args: &Value) -> Value {
+        match name == "session.end" && args["session"].is_string() && self.token.is_none() {
+            true => self.house.ends(&self.cookie).await,
+            false => args.clone(),
+        }
+    }
+
     async fn by_http(&mut self, name: &str, args: &Value, key: &str) -> Came {
+        let args = &self.own(name, args).await;
         let ask = Ask::post(&format!("/api/v2/call/{name}"), args);
         let ask = ask.header("idempotency-key", key);
         let ask = match &self.token {
@@ -169,6 +179,7 @@ impl Door {
 
     async fn by_socket(&mut self, name: &str, args: &Value, key: &str) -> Came {
         self.calls += 1;
+        let args = &self.own(name, args).await;
         let call = json!({
             "t": "call", "id": self.calls, "op": name, "args": args, "idem": key,
         });

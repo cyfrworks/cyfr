@@ -1039,7 +1039,7 @@ test("signing out is asked at the home's own door, and only a session is offered
   const button = (label: string) => kernel.own.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
   button("Sign out").click();
   await settle();
-  assert.deepEqual(kernel.posts, [["/api/v2/call/session.end", "{}", {}]]);
+  assert.deepEqual(kernel.posts, [["/api/v2/call/session.end", JSON.stringify({ session: SESSION }), {}]]);
   // The home says that the session is over, and the page goes by that alone.
   assert.equal(kernel.own.hidden, false);
   kernel.home.say({ t: "revoke", reason: "ended" });

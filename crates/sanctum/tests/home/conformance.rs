@@ -431,9 +431,11 @@ fn args(name: &str, of: &Things) -> Value {
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
-        | "session.unlock" | "settings.get" | "share.list" | "shared_thread.list"
-        | "system.answers" | "vault.intake" | "vault.list" => json!({}),
+        // Whoever ends one says which it is (`asker`).
+        "session.end" => json!({}),
+        "athanor.get" | "channel.list" | "pairing.waiting" | "session.list" | "session.unlock"
+        | "settings.get" | "share.list" | "shared_thread.list" | "system.answers"
+        | "vault.intake" | "vault.list" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
@@ -850,7 +852,11 @@ impl Home {
     async fn asker(&self, me: &Caller, name: &str, things: &Things) -> (Caller, Value) {
         let args = args(name, things);
         match name {
-            "session.end" => (self.signs_in(&alice()).await.unwrap().0, args),
+            "session.end" => {
+                let hers = self.signs_in(&alice()).await.unwrap().0;
+                let args = json!({ "session": hers.session().unwrap().id() });
+                (hers, args)
+            }
             "session.lock" | "session.unlock" => {
                 testing::unhurried(&self.sanctum).await;
                 let hers = self.adds_device(alice(), "alice-recovery");

@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use prima::{Ingress, Refusal};
 use sanctum::Client;
 
-use crate::kernel::{BUSY, MAX_CALLS};
+use crate::asking::Holder;
+use crate::kernel::{BUSY, MAX_CALLS, MAX_SOCKETS};
 
 /// Places that are taken one at a time, each by somebody.
 pub struct Places<W> {
@@ -59,11 +60,6 @@ impl<W: Ord + Clone> Places<W> {
 }
 
 impl<W> Places<W> {
-    /// How many there are that hold a place.
-    pub(crate) fn holders(&self) -> usize {
-        self.taken().len()
-    }
-
     fn taken(&self) -> MutexGuard<'_, BTreeMap<W, usize>> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -116,18 +112,50 @@ impl Shares {
     }
 }
 
-/// The most calls one session or token waits for over HTTP, at a listener that
-/// takes `of_a_peer` connections of one peer: an eighth of them and no more
-/// than a socket waits for. Of few it is up to half.
-pub(crate) const fn calls_of_one(of_a_peer: usize) -> usize {
-    match of_a_peer {
-        0..=3 => 1,
-        4..=7 => of_a_peer / 2,
-        8..=32 => 4,
-        _ if of_a_peer / 8 < MAX_CALLS => of_a_peer / 8,
-        _ => MAX_CALLS,
+/// What somebody whom the home knows holds at once: their session's, their
+/// chat's or their device's sockets, and the calls it waits for over HTTP.
+/// Each has its own bound, and together they are at most half of what a
+/// listener takes of one peer, so that one of them leaves room for others.
+pub(crate) struct Holders {
+    all: Arc<Places<Holder>>,
+    sockets: Arc<Places<Holder>>,
+    calls: Arc<Places<Holder>>,
+}
+
+impl Holders {
+    pub(crate) fn of(of_a_peer: usize) -> Self {
+        let places = |of_one| Places::new(of_one, usize::MAX);
+        Self {
+            all: places((of_a_peer / 2).max(1)),
+            sockets: places(MAX_SOCKETS),
+            calls: places(MAX_CALLS),
+        }
+    }
+
+    /// A place for one more socket of `holder`'s, or none.
+    pub(crate) fn socket(&self, holder: &Holder) -> Option<Held> {
+        self.one(&self.sockets, holder)
+    }
+
+    /// The same for a call.
+    pub(crate) fn call(&self, holder: &Holder) -> Option<Held> {
+        self.one(&self.calls, holder)
+    }
+
+    fn one(&self, of: &Arc<Places<Holder>>, holder: &Holder) -> Option<Held> {
+        let places = (self.all.one(holder.clone())?, of.one(holder.clone())?);
+        Some(Box::new(places))
+    }
+
+    /// How many there are that hold a socket.
+    pub(crate) fn with_a_socket(&self) -> usize {
+        self.sockets.taken().len()
     }
 }
+
+/// Whichever place something has. It is kept for as long as its connection is
+/// open, and is of no other use.
+pub(crate) type Held = Box<dyn Send + Sync>;
 
 /// The place of one that has proven nothing, by the network it is in.
 pub(crate) type Stranger = Place<String>;
@@ -227,17 +255,6 @@ mod tests {
             let (all, one, let_go) = shares(peer);
             assert!(0 < one && one < all && all + let_go < peer, "{peer}");
         }
-        for (peer, calls) in [
-            (1, 1),
-            (4, 2),
-            (8, 4),
-            (32, 4),
-            (256, 32),
-            (512, 64),
-            (65_536, 64),
-        ] {
-            assert_eq!(calls_of_one(peer), calls, "{peer}");
-        }
         // There is nothing to share out of less, and somebody gets in.
         for peer in 1..4 {
             assert_eq!(shares(peer), (1, 1, 0));
@@ -260,5 +277,34 @@ mod tests {
         let room = strangers.lets_go(Ingress::Proxy);
         assert!(room.is_some() && strangers.lets_go(Ingress::Proxy).is_none());
         assert!(strangers.lets_go(Ingress::Tunnel).is_some());
+    }
+
+    #[test]
+    fn a_holder_has_its_sockets_and_its_calls_and_half_of_what_there_is_for_both() {
+        let holder = |of: &str| Holder::Device(of.to_owned());
+        let most = |of_a_peer, sockets_first: bool| {
+            let (holders, own) = (Holders::of(of_a_peer), holder("own"));
+            let mut held = Vec::new();
+            let mut count = |sockets: bool| {
+                let before = held.len();
+                while let Some(one) = match sockets {
+                    true => holders.socket(&own),
+                    false => holders.call(&own),
+                } {
+                    held.push(one);
+                }
+                held.len() - before
+            };
+            let (first, second) = (count(sockets_first), count(!sockets_first));
+            // Another has its own.
+            assert!(holders.socket(&holder("other")).is_some());
+            (first, second)
+        };
+        assert_eq!(most(512, true), (8, 64));
+        assert_eq!(most(512, false), (64, 8));
+        assert_eq!(most(64, true), (8, 24));
+        assert_eq!(most(8, true), (4, 0));
+        assert_eq!(most(8, false), (4, 0));
+        assert_eq!(most(1, true), (1, 0));
     }
 }

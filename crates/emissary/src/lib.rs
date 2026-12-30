@@ -20,6 +20,7 @@ mod kernel;
 mod link;
 mod outbox;
 mod places;
+mod right;
 pub mod routes;
 mod serve;
 mod shell;
@@ -39,14 +40,13 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
 use prima::chat::ChatBridge;
-use prima::op::Door;
+use prima::op::{Door, Reduces};
 use prima::task::{Canceller, Tasks, Token};
 use prima::{AcceptedIngress, OpName};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
-use asking::Holder;
 pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
 pub use site::{Dials, Site};
@@ -88,10 +88,8 @@ struct Home {
     closing: (Canceller, Token),
     /// How many connections and sockets are open, and chats carried.
     open: watch::Sender<usize>,
-    /// The sockets each session has, each chat and each device, and the calls
-    /// they wait for over HTTP.
-    sockets: Arc<Places<Holder>>,
-    calls: Arc<Places<Holder>>,
+    /// What each session holds, each chat and each device.
+    holders: places::Holders,
     /// Who holds something of the home's and has proven nothing.
     strangers: places::Strangers,
     /// How much was asked, and how long it took.
@@ -115,6 +113,14 @@ impl Home {
     fn is_called_by_a_socket(&self, name: &OpName) -> bool {
         let declared = self.sanctum.gate().catalog().operation(name);
         declared.is_none_or(|decl| decl.door != Door::Http)
+    }
+
+    /// Whether a call of `name` takes authority away, or does where what it is
+    /// asked says so. None of those is refused for want of a place: whoever
+    /// holds all there are of a session would keep it so.
+    fn may_take_away(&self, name: &OpName) -> bool {
+        let declared = self.sanctum.gate().catalog().operation(name);
+        declared.is_some_and(|decl| decl.reduces_authority != Reduces::No)
     }
 
     fn closing(&self) -> Token {
@@ -150,8 +156,7 @@ impl Emissary {
             tasks,
             closing: Token::new(),
             open: watch::Sender::new(0),
-            sockets: Places::new(kernel::MAX_SOCKETS, usize::MAX),
-            calls: Places::new(places::calls_of_one(of_a_peer), usize::MAX),
+            holders: places::Holders::of(of_a_peer),
             strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
         });

@@ -853,6 +853,11 @@ impl House {
         self.asks(Ingress::Tunnel, request.through(peer)).await
     }
 
+    /// What ends the session `cookie` is of.
+    pub async fn ends(&self, cookie: &str) -> Value {
+        json!({ "session": self.caller(cookie).await.session().unwrap().id() })
+    }
+
     /// Whoever `cookie` is of, as the Gate finds them.
     pub async fn caller(&self, cookie: &str) -> Caller {
         let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());

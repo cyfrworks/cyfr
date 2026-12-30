@@ -4,23 +4,30 @@
 //! What one socket still has to say, in three lanes: what is in a lower one
 //! goes out before anything in a higher one, however long that has waited.
 //!
-//! A stream's items are only ever put here against credit its reader gave.
-//! The first lane is given none and needs none. A reader that leaves too much
-//! lying, of the first lane or of all three, is let go: it comes back and
-//! reads its streams on from where it was.
+//! A stream's items are only ever put here against credit its reader gave,
+//! and only where there is room for them. What nobody gave credit for, as an
+//! answer or that a stream is over, finds room or closes the socket: whoever
+//! leaves so much lying is let go, comes back and reads its streams on from
+//! where it was.
+//!
+//! An item keeps the right it was read by for as long as it is here, whether
+//! or not its stream still goes on. Once that is over it is written no more.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use prima::op::Lane;
+use sanctum::Ends;
 use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
 
+use crate::right::{Last, REVOKED_WITHIN, WRITE_WITHIN};
 use crate::socket::{Closing, MAX_SYNC_FRAME_BYTES};
 
 /// The most that waits in the first lane before the socket is closed.
 pub(crate) const MAX_SYSTEM_PENDING: usize = 32;
-/// The most bytes that wait in all three lanes before the socket is closed:
-/// what the first lane holds when it is full of the largest frames.
+/// The most bytes that wait in all three lanes: what the first holds when it
+/// is full of the largest frames.
 const MAX_WAITING_BYTES: usize = MAX_SYSTEM_PENDING * (MAX_SYNC_FRAME_BYTES + size_of::<Queued>());
 
 /// One thing to be written.
@@ -35,10 +42,21 @@ pub(crate) enum Saying {
 struct Queued {
     /// The stream it is an item of.
     of: Option<u64>,
+    /// When the right it was read by is over. None for what is the socket's
+    /// own to say, or was read by the right its reader has the socket by.
+    by: Option<Ends>,
     saying: Saying,
 }
 
 impl Queued {
+    const fn own(saying: Saying) -> Self {
+        Self {
+            of: None,
+            by: None,
+            saying,
+        }
+    }
+
     /// What it takes of the home while it waits: the least of them is not
     /// for nothing.
     fn bytes(&self) -> usize {
@@ -58,10 +76,6 @@ struct State {
     bytes: usize,
     /// Nothing is added once this is set.
     closing: Option<Closing>,
-    /// The stream whose item was taken last to be written, if it is one's.
-    writing: Option<u64>,
-    /// The right by which what was taken last was read has ended.
-    is_revoked: bool,
 }
 
 #[derive(Default)]
@@ -71,8 +85,8 @@ pub(crate) struct Outbox {
     filled: Notify,
     /// Something was written, or never will be.
     written: Notify,
-    /// What is being written is so no longer by any right.
-    revoked: Notify,
+    /// When the socket is over, whatever it still has to say.
+    last: Last,
 }
 
 const fn index(lane: Lane) -> usize {
@@ -89,8 +103,7 @@ impl State {
             self.lanes = Default::default();
             self.bytes = 0;
             if let Some(text) = last {
-                let (of, saying) = (None, Saying::Text(text));
-                self.put(Lane::System, Queued { of, saying });
+                self.put(Lane::System, Queued::own(Saying::Text(text)));
             }
             self.closing = Some(why);
         }
@@ -112,13 +125,15 @@ impl State {
         self.put(lane, queued);
     }
 
-    fn next(&mut self) -> Option<Saying> {
-        let next = self.lanes.iter_mut().find_map(VecDeque::pop_front);
-        self.bytes -= next.as_ref().map_or(0, Queued::bytes);
-        self.writing = next.as_ref().and_then(|queued| queued.of);
-        self.is_revoked = false;
-        next.map(|queued| queued.saying)
-            .or(self.closing.map(Saying::Close))
+    /// What is written next, which its reader may still have, and until when.
+    fn next(&mut self) -> Option<(Saying, Option<Ends>)> {
+        while let Some(next) = self.lanes.iter_mut().find_map(VecDeque::pop_front) {
+            self.bytes -= next.bytes();
+            if !next.by.as_ref().is_some_and(Ends::have_come) {
+                return Some((next.saying, next.by));
+            }
+        }
+        self.closing.map(|why| (Saying::Close(why), None))
     }
 
     fn drop_items(&mut self, of: u64) {
@@ -136,26 +151,56 @@ impl Outbox {
 
     fn change(&self, change: impl FnOnce(&mut State)) {
         change(&mut self.state());
+        self.changed();
+    }
+
+    fn changed(&self) {
         self.filled.notify_one();
         self.written.notify_waiters();
     }
 
     /// Says `text`, which is no stream's.
     pub(crate) fn say(&self, lane: Lane, text: String) {
-        let (of, saying) = (None, Saying::Text(text));
-        self.change(|state| state.add(lane, Queued { of, saying }));
+        self.change(|state| state.add(lane, Queued::own(Saying::Text(text))));
     }
 
     /// Sends a client's ping back.
     pub(crate) fn pong(&self, ping: Vec<u8>) {
-        let (of, saying) = (None, Saying::Pong(ping));
-        self.change(|state| state.add(Lane::System, Queued { of, saying }));
+        self.change(|state| state.add(Lane::System, Queued::own(Saying::Pong(ping))));
     }
 
-    /// Says an item of the stream `of`.
-    pub(crate) fn item(&self, lane: Lane, of: u64, text: String) {
-        let (of, saying) = (Some(of), Saying::Text(text));
-        self.change(|state| state.add(lane, Queued { of, saying }));
+    /// Says an item of the stream `of`, which was read by the right that ends
+    /// with `by`, or answers it where it has to wait for room. One of the
+    /// first lane waits for none.
+    pub(crate) fn item(&self, lane: Lane, of: u64, by: &Ends, text: String) -> Result<(), String> {
+        let (of, by) = (Some(of), Some(by.clone()));
+        let queued = Queued {
+            of,
+            by,
+            saying: Saying::Text(text),
+        };
+        let mut state = self.state();
+        let waits = lane != Lane::System
+            && state.closing.is_none()
+            && state.bytes + queued.bytes() > MAX_WAITING_BYTES;
+        if let (true, Saying::Text(text)) = (waits, queued.saying.clone()) {
+            return Err(text);
+        }
+        state.add(lane, queued);
+        drop(state);
+        self.changed();
+        Ok(())
+    }
+
+    /// Ready once something was written or taken back since this was asked,
+    /// or never will be: there may be room.
+    pub(crate) fn room(&self) -> Notified<'_> {
+        self.written.notified()
+    }
+
+    /// Until when any of it may still be written.
+    pub(crate) fn last(&self) -> &Last {
+        &self.last
     }
 
     /// Takes back every item of the stream `of` that was not written.
@@ -163,46 +208,25 @@ impl Outbox {
         self.change(|state| state.drop_items(of));
     }
 
-    /// Takes back every item of the stream `of`, whose right has ended. One
-    /// that is being written may not be read much longer.
-    pub(crate) fn revoke_items(&self, of: u64) {
-        self.change(|state| {
-            state.drop_items(of);
-            state.is_revoked |= state.writing == Some(of);
-        });
-        self.revoked.notify_one();
-    }
-
-    /// The same of all there is: the right its reader has the socket by has
-    /// ended. They are told `last`, and it closes.
+    /// The right its reader has the socket by is over: they are told `last`,
+    /// and it closes. They have one moment for all of it, from when this was
+    /// first known.
     pub(crate) fn revoke(&self, last: String) {
-        self.change(|state| {
-            state.is_revoked = true;
-            state.close(Some(last), Closing::Done);
-        });
-        self.revoked.notify_one();
-    }
-
-    /// Ready once what was taken last is written by a right that has ended.
-    pub(crate) async fn is_revoked(&self) {
-        loop {
-            // One that is revoked meanwhile is ready at once.
-            let revoked = self.revoked.notified();
-            if self.state().is_revoked {
-                return;
-            }
-            revoked.await;
-        }
+        self.last.leaves(REVOKED_WITHIN);
+        self.close(Some(last), Closing::Done);
     }
 
     /// Says `last` and closes the socket. Nothing that waited is written, and
     /// nothing is added. Only the first closing counts.
     pub(crate) fn close(&self, last: Option<String>, why: Closing) {
+        self.last.leaves(WRITE_WITHIN);
         self.change(|state| state.close(last, why));
     }
 
-    /// What is written next. It answers `Close` last, again and again.
-    pub(crate) async fn next(&self) -> Saying {
+    /// What is written next, and when the right it was read by is over, where
+    /// that is another than the socket's own. It answers `Close` last, again
+    /// and again.
+    pub(crate) async fn next(&self) -> (Saying, Option<Ends>) {
         loop {
             // One that is filled meanwhile is ready at once.
             let filled = self.filled.notified();
@@ -249,10 +273,20 @@ mod tests {
         Saying::Text(text.to_owned())
     }
 
+    /// What would be written next, if there is anything.
+    fn next(outbox: &Outbox) -> Option<Saying> {
+        ready(outbox.next()).map(|(saying, _)| saying)
+    }
+
+    fn item(outbox: &Outbox, lane: Lane, of: u64, said: &str) {
+        let by = Ends::default();
+        outbox.item(lane, of, &by, said.to_owned()).unwrap();
+    }
+
     /// Everything that would be written now, in its order.
     fn all(outbox: &Outbox) -> Vec<Saying> {
         let mut all = Vec::new();
-        while let Some(next) = ready(outbox.next()) {
+        while let Some(next) = next(outbox) {
             let over = matches!(next, Saying::Close(_));
             all.push(next);
             if over {
@@ -285,7 +319,7 @@ mod tests {
                 let (outbox, mut waiting) = (Outbox::default(), Vec::new());
                 for (at, lane) in order.iter().enumerate() {
                     if at == taken_after
-                        && let Some(saying) = ready(outbox.next())
+                        && let Some(saying) = next(&outbox)
                     {
                         let least = *waiting.iter().min().unwrap();
                         assert_eq!(saying, text(&format!("{least:?}")));
@@ -330,9 +364,9 @@ mod tests {
     fn a_stream_that_is_over_says_so_and_nothing_it_had_left() {
         let outbox = Outbox::default();
         for (of, said) in [(1, "a"), (2, "b"), (1, "c")] {
-            outbox.item(Lane::Interactive, of, said.to_owned());
+            item(&outbox, Lane::Interactive, of, said);
         }
-        outbox.item(Lane::Bulk, 3, "d".to_owned());
+        item(&outbox, Lane::Bulk, 3, "d");
         outbox.drop_items(1);
         outbox.say(Lane::Interactive, "1 is over".to_owned());
         assert_eq!(all(&outbox), ["b", "1 is over", "d"].map(text));
@@ -342,7 +376,7 @@ mod tests {
     fn once_it_closes_it_says_one_last_thing() {
         let outbox = Outbox::default();
         outbox.say(Lane::System, "a".to_owned());
-        outbox.item(Lane::Bulk, 1, "b".to_owned());
+        item(&outbox, Lane::Bulk, 1, "b");
         outbox.close(Some("over".to_owned()), Closing::Done);
         // Whatever else comes is too late, another ending too.
         outbox.say(Lane::System, "c".to_owned());
@@ -353,24 +387,27 @@ mod tests {
         assert_eq!(all(&outbox), last[1..]);
     }
 
+    /// The right an item was read by ends it wherever it stands, whatever
+    /// became of its stream, and nothing that was read by another.
     #[test]
-    fn what_is_being_written_is_revoked_with_its_own_stream_or_with_all() {
+    fn what_was_read_by_a_right_that_is_over_is_not_written() {
         let outbox = Outbox::default();
-        for of in [1, 2] {
-            outbox.item(Lane::Interactive, of, of.to_string());
+        let (over, revoked) = prima::task::Token::new();
+        let seat = Ends::by(revoked);
+        for said in ["a", "b"] {
+            let said = said.to_owned();
+            outbox.item(Lane::Interactive, 1, &seat, said).unwrap();
         }
-        assert_eq!(ready(outbox.next()), Some(text("1")));
-        outbox.revoke_items(2);
-        assert_eq!(ready(outbox.is_revoked()), None);
-        outbox.revoke_items(1);
-        assert_eq!(ready(outbox.is_revoked()), Some(()));
-        // What is written after it is another's, and nobody's.
+        item(&outbox, Lane::Interactive, 2, "c");
+        let (saying, by) = ready(outbox.next()).unwrap();
+        assert_eq!(saying, text("a"));
+        assert!(!by.as_ref().unwrap().have_come());
+        over.cancel();
+        // It is what is being written that is let go of.
+        assert!(by.unwrap().have_come());
         outbox.say(Lane::Interactive, "1 is over".to_owned());
-        assert_eq!(ready(outbox.next()), Some(text("1 is over")));
-        assert_eq!(ready(outbox.is_revoked()), None);
-        outbox.revoke("over".to_owned());
-        assert_eq!(ready(outbox.is_revoked()), Some(()));
-        assert_eq!(all(&outbox), [text("over"), Saying::Close(Closing::Done)]);
+        assert_eq!(all(&outbox), ["c", "1 is over"].map(text));
+        assert_eq!(outbox.state().bytes, 0);
     }
 
     #[test]
@@ -381,7 +418,7 @@ mod tests {
         assert_eq!(ready(outbox.settled()), Some(()));
         outbox.say(Lane::System, "an answer".to_owned());
         assert_eq!(ready(outbox.settled()), None);
-        assert_eq!(ready(outbox.next()), Some(text("an answer")));
+        assert_eq!(next(&outbox), Some(text("an answer")));
         assert_eq!(ready(outbox.settled()), Some(()));
         // What waits when it closes is never written: nobody waits for it.
         outbox.say(Lane::System, "another".to_owned());
@@ -395,9 +432,9 @@ mod tests {
         for n in 0..MAX_SYSTEM_PENDING {
             outbox.say(Lane::System, n.to_string());
         }
-        assert_eq!(ready(outbox.next()), Some(text("0")));
+        assert_eq!(next(&outbox), Some(text("0")));
         outbox.say(Lane::System, "one more".to_owned());
-        assert_eq!(ready(outbox.next()), Some(text("1")));
+        assert_eq!(next(&outbox), Some(text("1")));
         outbox.say(Lane::System, "and another".to_owned());
         outbox.say(Lane::System, "and one too many".to_owned());
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
@@ -418,26 +455,37 @@ mod tests {
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
     }
 
+    /// Whoever gave room for an item is sent it once there is some. What
+    /// nobody gave room for closes the socket.
     #[test]
-    fn what_was_taken_or_taken_back_leaves_its_room() {
+    fn an_item_waits_for_room_and_an_answer_does_not() {
         let outbox = Outbox::default();
+        let by = Ends::default();
         let largest = || "x".repeat(MAX_SYNC_FRAME_BYTES);
-        let fills = |of: u64| {
-            for _ in 1..MAX_SYSTEM_PENDING {
-                outbox.item(Lane::Bulk, of, largest());
-            }
-        };
-        fills(1);
-        assert_eq!(ready(outbox.next()), Some(text(&largest())));
-        outbox.item(Lane::Interactive, 2, largest());
+        for _ in 0..MAX_SYSTEM_PENDING {
+            outbox.item(Lane::Bulk, 1, &by, largest()).unwrap();
+        }
+        let waits = outbox.item(Lane::Interactive, 2, &by, "waits".to_owned());
+        assert_eq!(waits, Err("waits".to_owned()));
+        let mut room = pin!(outbox.room());
+        room.as_mut().enable();
+        assert_eq!(ready(room.as_mut()), None);
+        assert_eq!(next(&outbox), Some(text(&largest())));
+        assert_eq!(ready(room), Some(()));
+        outbox
+            .item(Lane::Interactive, 2, &by, waits.unwrap_err())
+            .unwrap();
+        assert_eq!(next(&outbox), Some(text("waits")));
         outbox.drop_items(1);
-        assert_eq!(ready(outbox.next()), Some(text(&largest())));
         assert_eq!(outbox.state().bytes, 0);
-        // As many as the first lane may hold are not too many.
-        fills(3);
-        outbox.say(Lane::Interactive, largest());
+
+        for _ in 0..MAX_SYSTEM_PENDING {
+            outbox.item(Lane::Bulk, 1, &by, largest()).unwrap();
+        }
         assert!(outbox.state().closing.is_none());
-        outbox.say(Lane::Bulk, "x".to_owned());
+        outbox.say(Lane::Interactive, "1 is over".to_owned());
         assert_eq!(all(&outbox), [Saying::Close(Closing::Overrun)]);
+        // Nothing waits for a socket that closes.
+        assert_eq!(outbox.item(Lane::Bulk, 1, &by, largest()), Ok(()));
     }
 }

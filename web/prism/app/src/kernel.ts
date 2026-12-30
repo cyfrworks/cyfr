@@ -72,8 +72,8 @@ export interface Told {
   home?: Bridged["home"];
 }
 
-/** What a stream may still be sent before the application grants more. */
-export const CREDIT = 64;
+/** What a stream may still be sent before the application grants more: no more than its home holds of the largest there are (`emissary.md` §4.11). */
+export const CREDIT = 32;
 
 type Unnumbered<Message> = Message extends { id: number } ? Omit<Message, "id"> : never;
 type Request = Unnumbered<Extract<ToHost, { t: "op" | "asset" | "host" }>>;

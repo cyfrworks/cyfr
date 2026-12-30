@@ -1320,7 +1320,7 @@ async fn whoever_waits_for_their_account_still_takes_away_what_is_theirs() {
         &me,
         SessionEnd,
         SessionHandlers::end,
-        raw(json!({}))
+        raw(json!({ "session": me.session().unwrap().id() }))
     ));
     // Both are gone for good, whenever the account is read again.
     home.directory.reachable(true);
@@ -1348,7 +1348,7 @@ async fn whoever_is_here_by_a_chat_alone_is_followed_and_waits_as_anyone() {
         &me,
         SessionEnd,
         SessionHandlers::end,
-        raw(json!({}))
+        raw(json!({ "session": me.session().unwrap().id() }))
     ));
     home.directory.asked();
     testing::follow_all(&home.sanctum).await;

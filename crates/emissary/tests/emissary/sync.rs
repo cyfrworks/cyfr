@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use prima::Ingress;
-use sanctum::testing::{SESSION_MS, deny};
+use sanctum::testing::{FakeCustody, SESSION_MS, deny};
 use serde_json::{Value, json};
 
 use crate::support::{BUILT, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, of_asset, piece};
@@ -337,50 +337,32 @@ async fn a_socket_reads_so_many_streams_and_a_session_has_so_many_sockets() {
     tokio::time::timeout(WITHIN, let_in).await.unwrap();
 }
 
-/// Whatever is said to a kernel waits for it to be read, and a kernel that
-/// reads nothing has only so much of the home. It comes back as any other
-/// whose socket was closed, and reads on from where it was.
+/// A kernel over a poor line gave room for all of it: it is sent every item,
+/// however slowly it takes them, and the home holds no more than its bound.
 #[tokio::test(start_paused = true)]
-async fn a_kernel_that_takes_too_little_of_a_stream_is_let_go_and_reads_on() {
+async fn a_kernel_that_reads_slowly_is_sent_all_it_gave_room_for() {
     let house = House::new();
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
     kernel.says(&reads(1, 1_024)).await;
+    // More than waits for anybody.
     let long = "x".repeat(60_000);
-    house.thread.aqua_says(&long);
-    assert_eq!(kernel.hears().await["seq"], 1);
-    // It gave room for all of these, and there is more of them than waits
-    // for anyone.
     for _ in 0..200 {
         house.thread.aqua_says(&long);
     }
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let mut last = 1;
-    let closed = loop {
-        match kernel.next().await {
-            Heard::Said(ev) if ev["t"] == "ev" => {
-                last += 1;
-                assert_eq!(ev["seq"], last);
-            }
-            Heard::Said(said) => panic!("{said}"),
-            Heard::Closed(code) => break code,
-        }
-    };
-    assert_eq!(closed, Some(1013));
-    assert!(
-        last < 10,
-        "{last} of them were written before it was let go"
-    );
-
-    let mut kernel = Kernel::ready(&house, &cookie).await;
-    let mut sub = reads(1, 1);
-    sub["cursor"] = json!(last);
-    kernel.says(&sub).await;
-    for seq in last + 1..=201 {
+    for seq in 1..=200 {
         assert_eq!(kernel.hears().await["seq"], seq);
-        let credit = json!({ "t": "credit", "id": 1, "n": 1 });
-        kernel.says(&credit).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
+    // One that takes nothing at all is let go of.
+    for _ in 0..200 {
+        house.thread.aqua_says(&long);
+    }
+    let open = house.emissary.open_connections();
+    tokio::time::sleep(Duration::from_secs(19)).await;
+    assert_eq!(*open.borrow(), 1);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(*open.borrow(), 0);
 }
 
 /// A stream that does not open is said to be over whatever room there is for
@@ -464,35 +446,49 @@ async fn a_session_that_ends_is_said_so_at_once_and_nothing_after() {
     }
 }
 
-/// What a kernel was slow to take is not there for it later: once the seat or
-/// the session it was read by is over, the home lets go of what it is writing,
-/// and with it of the socket. Its connection holds 64 KiB, and no more is
-/// ever there to be read.
+/// A kernel that reads nothing any more of a stream it was sent more of than
+/// its connection holds, 64 KiB: the home is writing one of its items, and has
+/// others that wait.
+async fn stops_reading(house: &House, cookie: &str) -> Kernel {
+    let mut kernel = Kernel::ready(house, cookie).await;
+    kernel.says(&reads(1, 64)).await;
+    for _ in 0..8 {
+        house.thread.aqua_says(&"x".repeat(60_000));
+    }
+    assert_eq!(kernel.hears().await["seq"], 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    kernel
+}
+
+/// What a kernel was slow to take is not there for it later. An item was read
+/// by a seat, and is theirs for as long as that is, whether or not they still
+/// read its stream and whether or not there is more of it. Once the seat is
+/// over they have one second for what is on its way, and the socket goes with
+/// what they did not take.
 #[tokio::test(start_paused = true)]
-async fn a_right_that_ends_takes_back_what_nobody_has_taken() {
-    type Ends = for<'h> fn(&'h House, &'h str) -> prima::task::BoxFuture<'h, ()>;
-    let seat: Ends = |house, _| Box::pin(async { house.thread.revokes() });
-    let person: Ends = |house, cookie| {
-        Box::pin(async move { deny(&house.sanctum, house.person(cookie).await).await })
-    };
-    for ends in [seat, person] {
+async fn an_item_is_let_go_of_a_second_after_the_seat_it_was_read_by() {
+    for what in ["it is read", "it is let go", "there is no more"] {
         let house = House::new();
         let cookie = house.alice().await;
-        let mut kernel = Kernel::ready(&house, &cookie).await;
-        kernel.says(&reads(1, 64)).await;
-        for _ in 0..8 {
-            house.thread.aqua_says(&"x".repeat(60_000));
+        let mut kernel = stops_reading(&house, &cookie).await;
+        match what {
+            "it is let go" => kernel.says(&json!({ "t": "unsub", "id": 1 })).await,
+            "there is no more" => {
+                house.thread.forgets(100);
+                house.thread.aqua_says("wakes whoever reads");
+            }
+            _ => {}
         }
-        assert_eq!(kernel.hears().await["seq"], 1);
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let open = house.emissary.open_connections();
-        assert_eq!(*open.borrow(), 1);
-        ends(&house, &cookie).await;
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        // Its socket is over before it reads another word.
-        assert_eq!(*open.borrow(), 0);
+        assert_eq!(*open.borrow(), 1, "{what}");
+        house.thread.revokes();
+        tokio::time::sleep(Duration::from_millis(990)).await;
+        assert_eq!(*open.borrow(), 1, "{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(*open.borrow(), 0, "{what}");
         let left = kernel.ends_within(Duration::from_secs(1)).await;
-        assert!(left <= 64 * 1024, "{left}");
+        assert!(left <= 64 * 1024, "{what}: {left}");
     }
     // One that reads what it is sent has its socket still.
     let house = House::new();
@@ -507,6 +503,107 @@ async fn a_right_that_ends_takes_back_what_nobody_has_taken() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     let gone = kernel.calls(2, "message.gone", json!({})).await;
     assert_eq!(gone["refusal"]["class"], "not_found");
+}
+
+/// The same of all a socket has, once its session or the right of its chat is
+/// over: the second is for what is on its way, for the answer to a sign-out
+/// that ended it, for being told and for the closing, all together.
+#[tokio::test]
+async fn a_socket_is_gone_a_second_after_what_it_is_had_by() {
+    for how in ["let in no more", "signed out here", "signed out elsewhere"] {
+        let house = House::new();
+        let cookie = house.alice().await;
+        let mut kernel = stops_reading(&house, &cookie).await;
+        let mut open = house.emissary.open_connections();
+        let ends = house.ends(&cookie).await;
+        let began = Instant::now();
+        match how {
+            "let in no more" => deny(&house.sanctum, house.person(&cookie).await).await,
+            "signed out here" => {
+                let call = json!({
+                    "t": "call", "id": 9, "op": "session.end", "args": ends, "idem": "k",
+                });
+                kernel.says(&call).await;
+            }
+            _ => {
+                let other = house.signs_in(&sanctum::testing::alice()).await;
+                let ended = house.calls(&other, "session.end", &ends).await;
+                assert_eq!(ended.status, 200, "{ended:?}");
+            }
+        }
+        let gone = open.wait_for(|open| *open == 0);
+        let gone = tokio::time::timeout(Duration::from_secs(10), gone).await;
+        assert!(gone.is_ok(), "{how}");
+        let took = began.elapsed().as_millis();
+        assert!((900..3_000).contains(&took), "{how}: {took} ms");
+    }
+}
+
+/// A place is its connection's, and is given back with it: whoever closes one
+/// end while the home still writes to the other has it still.
+#[tokio::test(start_paused = true)]
+async fn a_socket_has_its_place_until_its_connection_is_gone() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let mut kernel = stops_reading(&house, &cookie).await;
+    let holders = async || {
+        let counts = crate::support::Ask::get("/api/health/metrics");
+        house.asks(Ingress::Loopback, counts).await.json()["holders"].clone()
+    };
+    // It says that it closes, and reads nothing of what is on its way.
+    kernel.writes(0x88, &1000_u16.to_be_bytes()).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(
+        (holders().await, *house.emissary.open_connections().borrow()),
+        (json!(1), 1)
+    );
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    assert_eq!(
+        (holders().await, *house.emissary.open_connections().borrow()),
+        (json!(0), 0)
+    );
+}
+
+/// Of a home that takes few connections of one peer one session has no more
+/// than half, sockets and calls together. Another finds the rest, and what
+/// ends that session is let through.
+#[tokio::test]
+async fn a_session_leaves_room_for_another_of_a_home_that_takes_few() {
+    let house = House::taking(8, FakeCustody::default(), Vec::new());
+    let crowds = house.alice().await;
+    let other = house.signs_in(&sanctum::testing::alice()).await;
+    let stops = json!({ "thread": THREAD });
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(Kernel::ready(&house, &crowds).await);
+    }
+    assert_eq!(
+        house.calls(&crowds, "thread.stop", &stops).await.status,
+        200
+    );
+    held.push(Kernel::ready(&house, &crowds).await);
+    let refused = house.calls(&crowds, "thread.stop", &stops).await;
+    assert_eq!(
+        (refused.status, refused.why().1.as_str()),
+        (429, "too_many_at_once")
+    );
+    let ask = Kernel::asks().header("origin", ORIGIN);
+    let mut one_more = Kernel::opens(&house, Ingress::Loopback, ask.header("cookie", &crowds))
+        .await
+        .unwrap();
+    one_more.says(&json!({ "t": "hello", "v": 1 })).await;
+    assert_eq!(one_more.next().await, Heard::Closed(Some(1013)));
+
+    let mut mine = Kernel::ready(&house, &other).await;
+    let stopped = mine.calls(1, "thread.stop", stops.clone()).await;
+    assert_eq!(stopped["ok"], json!({ "idle": {} }));
+    let ends = house.ends(&crowds).await;
+    let ended = house.calls(&crowds, "session.end", &ends).await;
+    assert_eq!(ended.status, 200, "{ended:?}");
+    for mut kernel in held {
+        let told = json!({ "t": "revoke", "reason": "ended" });
+        assert_eq!(kernel.hears().await, told);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -592,6 +689,7 @@ async fn a_home_that_closes_takes_nothing_new_and_lets_its_kernels_come_back() {
 async fn a_kernel_that_takes_nothing_as_it_signs_out_keeps_nothing_of_the_home_going() {
     let house = House::new();
     let cookie = house.alice().await;
+    let ends = house.ends(&cookie).await;
     let at_rest = house.working();
     let mut kernel = Kernel::ready(&house, &cookie).await;
     // More is said to it than its connection holds, and it reads none.
@@ -602,7 +700,7 @@ async fn a_kernel_that_takes_nothing_as_it_signs_out_keeps_nothing_of_the_home_g
     tokio::time::sleep(Duration::from_secs(1)).await;
     // It ends its session by a call it never hears the answer to: the
     // home's writer waits for it to take what was said before.
-    let ends = json!({ "t": "call", "id": 9, "op": "session.end", "args": {}, "idem": "k" });
+    let ends = json!({ "t": "call", "id": 9, "op": "session.end", "args": ends, "idem": "k" });
     kernel.says(&ends).await;
     // The home gives its socket up, and nothing that waited for it to take
     // something goes on waiting.
