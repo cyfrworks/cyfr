@@ -44,7 +44,9 @@ operations:
 
   # Without a version, the active one is described. With `file`, one file of
   # the source its person writes; with `log`, what a build said; and with
-  # `functions`, what a reagent does. An answer is within one frame of the
+  # `functions`, what a reagent does. With `webhook`, whether a webhook may
+  # start that function of it, by the rule `webhook.create` holds it to: a
+  # person is told before they sign. An answer is within one frame of the
   # kernel's socket, so what may be longer comes in pieces.
   entry.inspect:
     summary: One reagent, tincture or scroll, its versions, its source and its last build.
@@ -72,6 +74,7 @@ operations:
         # The last file of the source's page before.
         after: { $ref: "#/$defs/Path" }
         functions: { type: boolean }
+        webhook: { type: string, minLength: 1, maxLength: 200 }
     answers:
       entry:
         type: object
@@ -111,6 +114,22 @@ operations:
           version: { $ref: "#/$defs/Version" }
           # `functions` of the document.
           document: { x-document: { maxBytes: 229376 } }
+      webhook:
+        type: object
+        additionalProperties: false
+        required: [is, fills, others]
+        properties:
+          # `unused` where no version of the entry is, and `unknown` where it
+          # has no function of that name to call.
+          is: { type: string, enum: [unused, unknown, takes_none, takes] }
+          # The argument it is given the delivery in, which the webhook's own
+          # input leaves out.
+          fills: { type: string, maxLength: 200 }
+          # Some of those a webhook may start.
+          others:
+            type: array
+            maxItems: 8
+            items: { type: string, maxLength: 200 }
       log:
         type: object
         additionalProperties: false
@@ -128,6 +147,7 @@ operations:
         from: From
         after: After
         functions: Functions
+        webhook: Webhook
 
   # Asks a registry, with the credential its person keeps for it. Nothing is
   # stored unless everything that came is what it says it is. A turn has its

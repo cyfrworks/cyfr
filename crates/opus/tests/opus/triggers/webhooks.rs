@@ -3,6 +3,8 @@
 
 //! A webhook as whoever sends to it meets one.
 
+use compendium::ops::entry::EntryInspectWebhookIs;
+use compendium::ops::{EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer};
 use opus::WEBHOOK_RECEIVED;
 use prima::EntryId;
 use prima::teller::Job;
@@ -28,6 +30,71 @@ pub fn noting() -> Value {
 /// One that starts a function which takes a delivery.
 fn pushing(function: &str, input: Value) -> Value {
     webhook(json!({ "reagent": { "entry": "r:local.hook", "function": function, "input": input } }))
+}
+
+/// What `entry.inspect` says of a webhook that is to start `function` of
+/// `entry`: whether it may, and which may.
+async fn told(home: &Home, entry: &str, function: &str) -> (EntryInspectWebhookIs, Vec<String>) {
+    let args = to_raw_value(&json!({ "entry": entry, "webhook": function })).unwrap();
+    let (me, gate) = (me(home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+    let EntryInspectAnswer::Webhook { fills, is, others } = answer.unwrap() else {
+        panic!("of a webhook")
+    };
+    assert_eq!(fills, "webhook");
+    (is, others)
+}
+
+/// Its person is told before they sign what the home would say after.
+#[tokio::test]
+async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
+    use EntryInspectWebhookIs::{Takes, TakesNone, Unknown, Unused};
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    hook::held(&home, hook::LEAST).await;
+    let named = |entry: &str, function: &str| {
+        let mut args = pushing(function, json!({}));
+        args["starts"]["reagent"]["entry"] = json!(entry);
+        args
+    };
+    let agree = async |entry: &str, all: [(&str, EntryInspectWebhookIs, Option<&str>); 5]| {
+        for (function, is, refused) in all {
+            let function = format!("local:hook/api#{function}");
+            let (told, others) = told(&home, entry, &function).await;
+            assert_eq!(told, is, "{entry} {function}");
+            let others: Vec<_> = others.iter().map(String::as_str).collect();
+            let all: &[&str] = if is == Unused {
+                &[]
+            } else {
+                &["local:hook/api#push"]
+            };
+            assert_eq!(others, all);
+            let made = creates(&home, None, named(entry, &function)).await;
+            let why = made
+                .err()
+                .map(|why| why.refusal().reason.as_str().to_owned());
+            assert_eq!(why.as_deref(), refused, "{entry} {function}");
+        }
+    };
+    for entry in ["r:local.hook", "r:local.hook:1.0.0"] {
+        let all = [
+            ("push", Takes, None),
+            ("pushes", TakesNone, Some("function_takes_no_delivery")),
+            ("holds", Unknown, Some("function_unknown")),
+            ("pull", Unknown, Some("function_unknown")),
+            ("", Unknown, Some("function_unknown")),
+        ];
+        agree(entry, all).await;
+    }
+    let off = to_raw_value(&json!({ "entry": "r:local.hook" })).unwrap();
+    let (me, gate) = (me(&home), home.sanctum.gate());
+    let off = gate.admit(&me, RawCall::new(off.into()));
+    let off = EntryHandlers::deactivate(&*home.compendium, off.await.unwrap()).await;
+    assert!(matches!(off, Ok(EntryDeactivateAnswer::Deactivated { .. })));
+    for entry in ["r:local.hook", "r:local.hook:1.0.0"] {
+        let all = ["push", "pushes", "holds", "pull", ""];
+        agree(entry, all.map(|it| (it, Unused, Some("entry_not_active")))).await;
+    }
 }
 
 /// What GitHub sends beside a body, and what it never should.
@@ -307,6 +374,10 @@ async fn a_webhook_that_could_take_no_delivery_is_not_made() {
         ),
         (
             pushing("local:hook/api#pull", json!({})),
+            "function_unknown",
+        ),
+        (
+            pushing("local:hook/api#holds", json!({})),
             "function_unknown",
         ),
         (

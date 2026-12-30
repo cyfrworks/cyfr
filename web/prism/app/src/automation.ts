@@ -20,22 +20,17 @@ function time(typed = ""): number {
   return at;
 }
 
-/** One function of a reagent, as far as a webhook asks of it (`wit/host.wit`). */
-interface Called {
-  name: string;
-  params?: { name: string; type?: { record?: { name?: string } } }[];
-}
-const takesDelivery = ({ params = [] }: Called) => params.some(({ name, type }) => name === "webhook" && type?.record?.name === "webhook-request");
-/** Fails, and says what to choose instead, where `called` of `entry` takes no delivery: nobody is asked to sign for a webhook that cannot be made. */
-async function hears(kernel: Ground["kernel"], entry: string, called: string): Promise<void> {
-  const answer = await kernel.call("entry.inspect", { entry, functions: true });
-  const all = "functions" in answer ? (answer.functions.document.functions as Called[]) : [];
-  const found = all.find(({ name }) => name === called);
-  if (found && takesDelivery(found)) return;
-  const others = all.filter(takesDelivery).map(({ name }) => name);
-  const wrong = found ? `${called} takes no webhook's delivery.` : called ? `${entry} has no function called ${called}.` : "Which function it starts is missing.";
-  const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called webhook, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
-  throw new Missing(`${wrong} ${instead}`);
+/** Fails, and says what to change, where the home would make no webhook that starts `called` of `entry` with `input`: nobody is asked to sign for one. */
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<void> {
+  if (!called) throw new Missing("Which function it starts is missing.");
+  const answer = await kernel.call("entry.inspect", { entry, webhook: called });
+  if (!("webhook" in answer)) return;
+  const { is, fills, others } = answer.webhook;
+  const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
+  if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
+  if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
+  if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
+  if (Object.hasOwn(input ?? {}, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
 }
 
 export function automation(ground: Ground): View {
@@ -134,7 +129,7 @@ export function automation(ground: Ground): View {
     "webhook.create",
     [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
-      if (rest.entry) await hears(kernel, rest.entry, rest.function ?? "");
+      if (rest.entry) await hears(kernel, rest);
       return { title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) };
     },
     () => webhooks.again(),

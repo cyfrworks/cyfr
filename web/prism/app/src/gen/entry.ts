@@ -31,8 +31,9 @@ export interface EntryInspectArgs {
   from?: number;
   functions?: boolean;
   log?: BuildId;
+  webhook?: string;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { log: { build: BuildId; next?: Next; text: string } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; others: Array<string> } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
@@ -184,7 +185,8 @@ export const operations = {
         "file": "File",
         "from": "From",
         "functions": "Functions",
-        "log": "Build"
+        "log": "Build",
+        "webhook": "Webhook"
       },
       "title": "Entry"
     }

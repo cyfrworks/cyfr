@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A reagent that takes a webhook's delivery, `r:local.hook:1.0.0`: a
-//! component that exports what its WIT says, and does nothing.
+//! component that exports what its WIT says, and does nothing. One of its
+//! functions answers what is no JSON.
 
 use std::path::Path;
 
@@ -19,8 +20,10 @@ const WIT: &str = "package local:hook;
 
 interface api {
     use cyfr:host/types@1.0.0.{webhook-request};
+    resource held;
     push: func(webhook: webhook-request, branch: string) -> string;
     pushes: func(webhook: string) -> string;
+    holds: func(webhook: webhook-request) -> held;
 }
 
 world hook {

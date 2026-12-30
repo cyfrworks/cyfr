@@ -9,13 +9,13 @@ use arca::ScopedRead;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, b64};
+use prima::{Class, EntryRef, Reason, Refusal, b64};
 use sanctum::{Admitted, Repeat};
 
 use crate::activation::Follows;
 use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
-use crate::entries;
+use crate::entries::{self, Entries};
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
@@ -28,6 +28,7 @@ use crate::ops::{
 use crate::registry::Published;
 use crate::rows::{self, CORRUPT, NOT_FOUND};
 use crate::sources::{self, SourceWritten, Sources};
+use crate::started::{DELIVERY_ARGUMENT, Start, takes_delivery};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -56,6 +57,8 @@ const PIECE_BYTES: usize = 32 * 1024;
 /// The most files of a source and versions of an entry one answer lists.
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
+/// The most functions a webhook may start that one answer names.
+const OTHERS: usize = 8;
 
 /// Where the piece of `bytes` that begins at `from` ends, and where the next
 /// one begins. None begins past the end or within a character of a text.
@@ -194,6 +197,30 @@ fn described(
     Ok((answer, source))
 }
 
+/// Whether a webhook may start `function` of `entry`, and what may be started
+/// so.
+fn webhook(
+    core: &Arc<Core>,
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+    function: &str,
+) -> Result<EntryInspectAnswer, Refusal> {
+    let entries = Entries::new(core.clone());
+    let is = match entries.start(rows, entry, function)? {
+        Start::Unused => entry::EntryInspectWebhookIs::Unused,
+        Start::Unknown => entry::EntryInspectWebhookIs::Unknown,
+        Start::Function(_, function) if takes_delivery(&function) => {
+            entry::EntryInspectWebhookIs::Takes
+        }
+        Start::Function(..) => entry::EntryInspectWebhookIs::TakesNone,
+    };
+    Ok(EntryInspectAnswer::Webhook {
+        fills: DELIVERY_ARGUMENT.to_owned(),
+        is,
+        others: entries.receiving(rows, entry, OTHERS)?,
+    })
+}
+
 async fn inspect(
     core: Arc<Core>,
     call: Admitted<EntryInspect>,
@@ -217,6 +244,10 @@ async fn inspect(
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
+        }
+        if let Some(function) = &call.args().webhook {
+            let answer = webhook(&of, &rows, asked, function)?;
+            return Ok(Read::Entry(Box::new(answer), None));
         }
         let (answer, source) = described(&of, &rows, asked)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))

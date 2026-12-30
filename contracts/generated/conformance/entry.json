@@ -566,6 +566,29 @@
               }
             }
           }
+        },
+        "webhook": {
+          "least": {
+            "webhook": {
+              "fills": "",
+              "is": "unused",
+              "others": []
+            }
+          },
+          "most": {
+            "webhook": {
+              "fills": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "is": "takes",
+              "others": {
+                "$repeat": [
+                  [
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  8
+                ]
+              }
+            }
+          }
         }
       },
       "calls": [
@@ -593,7 +616,8 @@
             },
             "from": 1048576,
             "functions": true,
-            "log": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            "log": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -623,7 +647,8 @@
             },
             1048576,
             true,
-            "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -913,6 +938,53 @@
           },
           "expect": "refused",
           "why": "log a number"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0"
+          },
+          "expect": "accepted",
+          "why": "webhook left out"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": null
+          },
+          "expect": "refused",
+          "why": "webhook null"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": ""
+          },
+          "expect": "refused",
+          "why": "webhook empty"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "webhook one character past its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "webhook at its most"
+        },
+        {
+          "args": {
+            "entry": "t:local.weather-lookup:0.5.0",
+            "webhook": 1
+          },
+          "expect": "refused",
+          "why": "webhook a number"
         }
       ]
     },
