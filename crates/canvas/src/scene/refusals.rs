@@ -54,6 +54,10 @@ pub(crate) const WITHOUT: Refusal = no(
     "property_unknown",
     "A node of this kind has nothing of that name to be without.",
 );
+pub(crate) const PART: Refusal = no(
+    "part_unreadable",
+    "A part goes by its place in the model's file, written without a sign or a zero before it: parts.3.",
+);
 pub(crate) const NO_RECTANGLE: Refusal = no(
     "node_has_no_rectangle",
     "A thing in a scene has a pose, and a connector goes where its ends are: neither takes a rectangle.",

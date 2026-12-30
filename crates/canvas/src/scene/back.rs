@@ -1064,7 +1064,7 @@ impl Blame<'_> {
     fn of(&self, wrong: &Wrong, tries: &mut usize) -> Vec<usize> {
         match wrong {
             Wrong::Node(id, in_scene) => self.holds_not(id, *in_scene, tries),
-            Wrong::Part(id, what) => self.writes(id, what),
+            Wrong::Part(id, what) => self.shows_not(id, what),
             Wrong::Ring(ring) => self.closes(ring),
             Wrong::Named(wrong) => self.names_not(wrong),
         }
@@ -1081,6 +1081,16 @@ impl Blame<'_> {
     fn writes(&self, id: &NodeId, what: &str) -> Vec<usize> {
         let writes = self.said.writes_from(0, id, what).iter();
         self.back(writes.map(|(nth, _)| *nth))
+    }
+
+    /// The file the model `id` shows has no `what`. What says it stays, where
+    /// that went back, and the file does otherwise.
+    fn shows_not(&self, id: &NodeId, what: &str) -> Vec<usize> {
+        let says = self.writes(id, what);
+        if says.is_empty() {
+            return self.writes(id, "asset");
+        }
+        says
     }
 
     fn restores(&self, id: &NodeId) -> Vec<usize> {

@@ -73,16 +73,11 @@ pub(crate) fn geometry(node: &Node) -> Option<Digest> {
 /// What a person is shown of a control before they use it, and what it asks.
 /// Its value now is no part of it.
 pub(crate) fn face(doc: &Doc, node: &Node) -> Option<Digest> {
-    let shown: &[&str] = match node.kind {
-        OutlinedKind::Button => &["label", "tone"],
-        OutlinedKind::Toggle => &["label", "tells"],
-        OutlinedKind::Slider => &[
-            "label", "least", "most", "step", "decimals", "unit", "tells",
-        ],
-        OutlinedKind::Form => &["title", "fields", "send"],
-        _ => return None,
-    };
-    let mut face = members(node.props(), shown);
+    let made_of = kinds::made_of(node.kind);
+    if made_of.is_empty() {
+        return None;
+    }
+    let mut face = members(node.props(), made_of);
     face.insert("node".to_owned(), node.id.as_str().into());
     face.insert("made".to_owned(), node.made.into());
     face.insert("kind".to_owned(), kinds::word(node.kind).into());

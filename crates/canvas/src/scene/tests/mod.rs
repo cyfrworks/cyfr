@@ -248,8 +248,14 @@ impl Board {
         nodes.collect()
     }
 
-    /// Lets the batches bring in a model of these parts from `path`.
+    /// Lets the batches bring in a model of these parts from `path`, which has
+    /// one movement.
     pub(super) fn has_model(&mut self, path: &str, parts: &[(u64, Option<&str>)]) {
+        self.has_moving(path, parts, &["walk"]);
+    }
+
+    /// The same for a model of the movements `plays`.
+    pub(super) fn has_moving(&mut self, path: &str, parts: &[(u64, Option<&str>)], plays: &[&str]) {
         let corner = |at| Vector {
             x: at,
             y: at,
@@ -264,7 +270,7 @@ impl Board {
             morphs: 0,
             nodes: parts.len() as u64,
             parts: parts.len() as u64,
-            plays: 1,
+            plays: plays.len() as u64,
             surfaces: true,
             drawn: 24,
             vertices: 24,
@@ -288,7 +294,7 @@ impl Board {
         let asset = asset.inspected(Model {
             facts: model,
             parts: parts.collect(),
-            plays: vec!["walk".to_owned()],
+            plays: plays.iter().map(|it| (*it).to_owned()).collect(),
         });
         self.files.insert(path.to_owned(), asset);
     }

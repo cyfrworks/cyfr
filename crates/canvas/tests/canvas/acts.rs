@@ -192,6 +192,44 @@ async fn a_slider_writes_its_value_and_tells_where_it_says_so() {
     );
 }
 
+/// Whoever wrote anything last of what a control is made of drew it: how far
+/// it goes, by how much and in what is as much of it as what it is called.
+#[tokio::test]
+async fn whoever_shaped_a_control_last_is_told_to_have_drawn_it() {
+    let home = Home::new().await;
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    home.apply(&turn, batch(home.own, 0, json!([slider("s", true)])))
+        .await
+        .is("applied");
+    let set = |is: Json| json!([{ "set": { "node": "s", "to": { "slider": is } } }]);
+    for (nth, shapes) in [
+        json!({ "least": -4 }),
+        json!({ "most": 20 }),
+        json!({ "step": 2 }),
+        json!({ "decimals": 1 }),
+        json!({ "unit": "mm" }),
+        json!({ "tells": true }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base = home.revision(&home.alice, home.own).await;
+        let label = set(json!({ "label": format!("How far, {nth}") }));
+        home.apply(&turn, batch(home.own, base, label))
+            .await
+            .is("applied");
+        for is_hand in [false, true] {
+            if is_hand {
+                home.draws(&home.alice, home.own, set(shapes.clone())).await;
+            }
+            let moved = act(&home, &home.alice, home.own, "s", json!({ "moved": 4 })).await;
+            let at = moved.is("acted")["revision"].as_u64().unwrap();
+            let told = takes(&home, at).await.unwrap();
+            assert_eq!(told.drawn_by_hand, is_hand, "{shapes}");
+        }
+    }
+}
+
 /// A slider that moves a parameter is told in its unit and by its digits,
 /// and so from whatever those were written from.
 #[tokio::test]

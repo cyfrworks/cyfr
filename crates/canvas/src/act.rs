@@ -204,14 +204,11 @@ fn uses(
     Ok(Some((Drawn::by_hand(*done, hand), act)))
 }
 
-/// Who wrote what a control shows, the last of it.
+/// Who wrote what the control `node` is made of, the last of it.
 fn drawn_by(node: &Node) -> By {
-    let shown = ["fields", "label", "moves", "send", "title", "tone"];
+    let made_of = kinds::made_of(node.kind);
     let marks = node.bag.held().marks.iter();
-    let marks = marks.filter(|(what, _)| {
-        let name = what.split('.').next().unwrap_or_default();
-        shown.contains(&name)
-    });
+    let marks = marks.filter(|(what, _)| made_of.contains(&kinds::list_of(what)));
     let last = marks.map(|(_, mark)| mark).max_by_key(|mark| mark.at);
     last.map_or(node.by, |mark| mark.by)
 }
