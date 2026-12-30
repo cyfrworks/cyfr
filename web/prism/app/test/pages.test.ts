@@ -12,7 +12,7 @@ import { automation } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
-import { el } from "../src/dom.ts";
+import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
@@ -159,6 +159,24 @@ test("what is remembered is read a page at a time, found by what it is about, an
   assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
 });
 
+test("what asks for a second press waits for it however long that takes, and no longer than its person stays with it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  page();
+  let done = 0;
+  const made = sure("Remove", () => void done++) as unknown as Page;
+  made.click();
+  t.mock.timers.tick(3_600_000);
+  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+
+  made.click();
+  made.dispatch("blur");
+  assert.equal(made.textContent, "Remove");
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
+});
+
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
   const { ground: on } = await ground();
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));
@@ -261,6 +279,24 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
   long.button("Its folder").click();
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+test("the file that keeps how a person's Prism looks says what it is, and is changed in Settings and not deleted", async () => {
+  const file = (name: string) => ({ file: { name, size: 47, revision: 1, written_at: 1 } });
+  const { ground: on, gone } = await ground({ "file.list": { files: { files: [file("notes.md"), file("prism-appearance.json")] } } });
+  const made = await shown(files(on));
+  const [notes, look] = made.classed("row") as [Page, Page];
+  assert.ok(notes.button("Delete this"));
+  assert.throws(() => look.button("Delete this"));
+  assert.match(look.textContent, /Your theme and thread view/);
+  look.button("Change in Settings").click();
+  assert.deepEqual(gone, [{ page: "settings", section: "appearance" }]);
+
+  // Its own page says what becomes of it, by the names Settings has for them, and no other file's does.
+  const its = await shown(files(on, "data/prism-appearance.json"));
+  const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
+  assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
+  assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
 });
 
 test("a card its Aqua changed is drawn as it is now once the home says the thread's cards changed, and a thread that is closed reads none", async () => {

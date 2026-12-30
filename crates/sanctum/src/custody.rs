@@ -935,8 +935,9 @@ pub(crate) trait Kept: Send + Sync {
     /// none.
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
 
-    /// The tokens the account `of` has now.
-    fn account(&self, of: EntryId) -> BoxFuture<'_, Result<Held, Refusal>>;
+    /// The tokens the account `of` has now, for whoever has leave to use its
+    /// `revision`. One that is another account since is refused.
+    fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>>;
 }
 
 /// An attempt at an account's grant, as it was begun.
@@ -1119,7 +1120,9 @@ pub enum GrantStep {
         address: SocketAddr,
     },
     Refresh {
-        /// The same.
+        /// The revision that whoever asks has leave to use.
+        revision: u64,
+        /// As for a code.
         address: SocketAddr,
     },
 }
@@ -1343,9 +1346,9 @@ impl Custody {
                 let tokens = self.courier.code(generation, attempt, code, address);
                 (tokens.await?, binding)
             }
-            GrantStep::Refresh { address } => {
+            GrantStep::Refresh { revision, address } => {
                 let client = kept.client(entry).await?;
-                let account = kept.account(entry).await?;
+                let account = kept.account(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);

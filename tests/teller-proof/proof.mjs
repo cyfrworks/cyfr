@@ -3,39 +3,87 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { inventory, written } from "../../crates/teller/tests/custody-proof/scan.mjs";
+import { Refused } from "../lib/home.mjs";
 import { clean, files } from "./closed.mjs";
 import { proof, work, server, teller, pass, token, destination, settle, until } from "./home.mjs";
-import { install, start, sizes, fetchSize } from "./registry.mjs";
+import { install, start, sizes, fetchSize, reads } from "./registry.mjs";
 
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" });
 const inspect = (name) => JSON.parse(docker("inspect", name))[0];
 const uid = (name) => docker("exec", name, "cat", "/proc/1/status").match(/^Uid:\s+(.*)$/m)[1].split(/\s+/).map(Number);
 const first = pass === "first";
 const path = work + "/canaries";
-if (first) writeFileSync(path, JSON.stringify({ attach: token() + "+/=", show: token() + "%&" }), { mode: 0o600 });
+// A row of the home's that is no secret, and is looked for where the home
+// keeps its rows: the name the first credential is stored under.
+const row = work + "/planted";
+if (first) {
+  writeFileSync(path, JSON.stringify({ attach: token() + "+/=", show: token() + "%&" }), { mode: 0o600 });
+  writeFileSync(row, "row-" + randomBytes(16).toString("hex"));
+}
 const keys = JSON.parse(readFileSync(path));
+const planted = readFileSync(row, "utf8");
 const wanted = inventory(keys);
+// How long a run goes on once its read of a secret was answered, for the home
+// to be looked through meanwhile: several times what that takes.
+const READ_STAYS_OPEN_MS = 15000;
 
 // Only the disposable cell's own daemon. The scanner receives synthetic
-// needles on stdin. The absolute description path is a positive control.
-function checkMemory() {
+// needles on stdin. The absolute description path is a positive control, and
+// so is each of `open`: bytes that are no secret and that the home holds for
+// as long as the step it is looked through at is open.
+function checkMemory(when, open = {}) {
   const target = inspect(server);
   const control = work + "/cell/home.json";
   assert.ok(target.Args.includes(control) && target.Args.some((arg) => arg.endsWith("/bin/cyfrd")));
   const scan = process.cwd() + "/crates/teller/tests/custody-proof/scan.mjs";
+  const controls = { control: Buffer.from(control), ...open };
   docker("pause", target.Id);
   try {
     const result = JSON.parse(execFileSync("docker", ["run", "--rm", "-i", "--network", "none",
       "--pid", "container:" + target.Id, "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE",
       "--read-only", "-v", scan + ":/scan.mjs:ro", "node:22-slim", "node", "/scan.mjs", "1"],
-      { input: written({ ...wanted, control: Buffer.from(control) }) }));
+      { input: written({ ...wanted, ...controls }) }));
     assert.ok(result.whole && result.read > 0 && result.read + result.guarded === result.mapped);
-    assert.deepEqual(result.found, ["control"]);
-    console.log("ok  searched all readable mappings", result.read, "bytes");
+    assert.deepEqual(result.found, Object.keys(controls).sort());
+    console.log("ok  searched all readable mappings", result.read, "bytes", when);
   } finally {
     docker("unpause", target.Id);
+  }
+}
+
+// Stores a credential, and looks through the home while its `vault.put` is
+// open. The teller is stopped meanwhile, for far less long than the home waits
+// for it: the home has asked it to open what was sealed and has no answer. The
+// same call is made twice under one key. The home does one of them and says of
+// the other that it is still being done, which is how the first is known to
+// be open.
+async function storesHeld(alice, entry) {
+  const call = alice.call.bind(alice);
+  alice.call = async (op, args, said = {}) => {
+    if (op !== "vault.put" || !said.confirmation) return call(op, args, said);
+    let open;
+    docker("pause", teller);
+    try {
+      const asked = [0, 1].map((at) => call(op, args, said).then((answer) => ({ at, answer }), (why) => ({ at, why })));
+      const { at, why } = await Promise.race(asked);
+      assert.ok(why instanceof Refused, "a vault.put was answered by a teller that is stopped");
+      assert.equal(why.rejection.reason, "call_in_progress", why.message);
+      open = asked[1 - at];
+      checkMemory("with a sealed vault.put open", { "the sealed message": Buffer.from(args.sealed.ciphertext) });
+    } finally {
+      docker("unpause", teller);
+    }
+    const { answer, why } = await open;
+    if (why) throw why;
+    return answer;
+  };
+  try {
+    return await alice.stores(entry);
+  } finally {
+    delete alice.call;
   }
 }
 
@@ -65,12 +113,12 @@ await proof(async (ctx) => {
   };
   if (first) {
     await install(ctx, "probe");
-    await alice.stores({ name: "attach", provider: "measure", fields: { value: keys.attach }, destination: destination(["recipient.test"], ["GET"]) });
+    await storesHeld(alice, { name: planted, provider: "measure", fields: { value: keys.attach }, destination: destination(["recipient.test"], ["GET"]) });
     // The manifest asks for this provider's actual value. No entry
     // qualifies until the owner explicitly makes one disclosable.
     const unavailable = await start(ctx, sizes({ secret: "value" }));
     assert.match(JSON.stringify((await unavailable.output())[0].err), /setup_required/);
-    await alice.stores({ name: "measure", fields: { value: keys.show }, disclosable: true, destination: destination(["measure.test"]) });
+    await storesHeld(alice, { name: "measure", fields: { value: keys.show }, disclosable: true, destination: destination(["measure.test"]) });
   }
   let held;
   let count = 0;
@@ -86,7 +134,7 @@ await proof(async (ctx) => {
   assert.equal(count, 0);
   await settle(alice, asked, "allow_once");
   await until("the authorized request", () => held);
-  checkMemory();
+  checkMemory("with an attached request open");
   held.end("yes");
   assert.deepEqual(await request.output(), [{ ok: 3 }]);
   const attached = await start(ctx, sizes({ secret: "attached" }));
@@ -100,8 +148,25 @@ await proof(async (ctx) => {
     if (verdict === "deny") assert.match(JSON.stringify(result.err), /line_denied/);
     else assert.deepEqual(result, { ok: keys.show.length });
   }
-  for (const stream of [cards, ...watches]) clean(Buffer.from(JSON.stringify(stream.items)), wanted, stream.name);
   assert.equal(count, 1);
-  checkMemory();
-  files(work + "/cell/home", wanted);
+  checkMemory("with every run so far over");
+  // A read that stays open: the run reads the value, says once that was
+  // answered, and goes on. It began no sooner than its card was allowed, so
+  // it was not over by when the home had been looked through.
+  const reading = await start(ctx, reads(READ_STAYS_OPEN_MS));
+  const shows = await reading.pending();
+  assert.equal(shows.line, "secret");
+  const allowed = performance.now();
+  await settle(alice, shows, "allow_once");
+  await reading.said((said) => said.read);
+  checkMemory("with a disclosed read open");
+  assert.ok(performance.now() - allowed < READ_STAYS_OPEN_MS, "the read was over before the home had been looked through");
+  // What it answers in the end is the value itself, and has the mask where
+  // that would be. On its way to the mask it passes the home, so the home's
+  // memory is looked through before this and not after it.
+  const read = Buffer.from(JSON.stringify(await reading.output()));
+  assert.ok(read.includes("[REDACTED]"), "the run was shown no value");
+  clean(read, wanted, "what the run answered");
+  for (const stream of [cards, ...watches]) clean(Buffer.from(JSON.stringify(stream.items)), wanted, stream.name);
+  files(work + "/cell/home", wanted, { "home.db": "./home.db\0", "home.db-wal": "./home.db-wal\0", "planted row": planted });
 });
