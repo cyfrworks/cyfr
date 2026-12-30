@@ -193,8 +193,8 @@ func TestRedactedRefusalsRenderTheSameSentence(t *testing.T) {
 	if edited.Payload["then"] != "started" {
 		t.Errorf("a fixed value was redacted: %+v", edited)
 	}
-	boot := r.refusal(refuse("access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PORT", "value": secret}))
-	if boot.Payload["key"] != "CYFR_PROXY_PORT" || boot.Payload["value"] != "<redacted>" || strings.Contains(boot.Sentence(), secret) {
+	boot := r.refusal(refuse("access_setting_invalid", map[string]string{"key": "CYFR_PROXY_PUBLISH", "value": secret}))
+	if boot.Payload["key"] != "CYFR_PROXY_PUBLISH" || boot.Payload["value"] != "<redacted>" || strings.Contains(boot.Sentence(), secret) {
 		t.Errorf("the boot refusal redacted to %+v", boot)
 	}
 }

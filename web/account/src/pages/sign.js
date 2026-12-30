@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/sign#<request>: a CYFR's request (plan §6) signed with the
+// /account/sign#<request>: a CYFR's request signed with the
 // passkey the person picks, and the answer sent to the request's
 // `return`. The page names no account (the browser's passkey picker does)
 // and sends nothing to its own server for a sign-in or a confirmation; a
@@ -9,18 +9,19 @@
 // request it signs names the passkey's kid. The recovery code is always
 // offered, its page carrying the request (`recover.js`): a passkey this
 // browser holds may be on no account, which the CYFR alone finds. A sign-in
-// also offers, from the start, a passkey made here (`offer`), for a person
+// also offers, from the start, two ways more. A person with no account goes
+// to the page that makes one, which carries the request too (`new.js`). One
 // whose account is on the CYFR app or a box and on no passkey of this
-// browser: the person names the account, and the new passkey goes back to
-// the CYFR, which shows its code for a device of the account to add it.
+// browser makes a passkey here (`offer`): the person names the account, and
+// the new passkey goes back to the CYFR, which shows its code for a device
+// of the account to add it.
 
 import {fromB64url} from "../base64url.js"
 import {b64, refuse} from "../encoding.js"
 import {keyOf, userId} from "../identity.js"
-import {isHandle} from "../registry.js"
-import {here} from "./common.js"
+import {here, readName} from "./common.js"
 import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
+import {$, attempt, cyfrAt, factRow, only, say, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -53,12 +54,12 @@ export function showAsked(doc, id, request, change) {
   $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
 }
 
-/**
- * `request` while its time at `now` has not passed, nor that of the
- * registry request it holds: throws `expired`, carrying the request.
- */
+/** Whether the time of `request`, or of the registry request it holds, has passed at `now`. */
+export const isLate = (request, now) => now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)
+
+/** `request` while its time at `now` has not passed: throws `expired`, carrying the request. */
 function current(request, now) {
-  if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", {request})
+  if (isLate(request, now)) refuse("expired", {request})
   return request
 }
 
@@ -117,13 +118,13 @@ export async function sign(request, env, made = null) {
 }
 
 /**
- * A passkey made in this browser for the account `name` holds, offered to
- * the CYFR that sent the sign-in `request`: resolves to the URL of its
- * `return` with the new passkey in the fragment. Throws `name_invalid` for
- * no name's spelling and `name_unknown` for a name no account holds.
+ * A passkey made in this browser for the account that holds the name
+ * `typed`, offered to the CYFR that sent the sign-in `request`: resolves to
+ * the URL of its `return` with the new passkey in the fragment. Throws as
+ * `readName` does, and `name_unknown` for a name no account holds.
  */
-export async function offer(request, name, env) {
-  if (!isHandle(name)) refuse("name_invalid")
+export async function offer(request, typed, env) {
+  const name = readName(typed)
   const place = await here(env)
   const identifier = (await place.registry.handle(name)).answer?.identifier
   if (!identifier) refuse("name_unknown")
@@ -144,13 +145,19 @@ export async function run(doc, env) {
     return
   }
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
-  $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
-  $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))
+  $(doc, "new-link").setAttribute("href", `new#request=${env.location.hash.slice(1)}`)
+  // What went wrong before is not said again by coming back to it.
+  const turn = (section, errorId) => {
+    say(doc, errorId, "")
+    only(doc, section)
+  }
+  $(doc, "offer-start").addEventListener("click", () => turn("offer", "offer-error"))
+  $(doc, "offer-back").addEventListener("click", () => turn("ask", "ask-error"))
   const make = $(doc, "offer-make")
   make.addEventListener("click", () =>
-    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env)))
+    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value, env)))
   )
-  $(doc, "offer-way").hidden = request.purpose !== "sign_in"
+  for (const way of ["new-way", "offer-way"]) $(doc, way).hidden = request.purpose !== "sign_in"
   only(doc, "ask")
   const button = $(doc, "use-passkey")
   button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))

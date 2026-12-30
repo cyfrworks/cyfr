@@ -13,6 +13,7 @@ use sanctum::ops::VaultAuthorize;
 use sanctum::testing::{answers_kept, enters_anew, renews};
 use sanctum::{Addresses, CameBack};
 
+use super::accounts::goes_and_is_back;
 use super::*;
 
 /// This CYFR's client at the provider, and an account there.
@@ -552,13 +553,15 @@ async fn a_home_that_holds_a_grant_of_no_session_is_read_and_forgets_it() {
     home.sent(&me, other.clone()).await;
     let listed = answer(home.vault_list(&me, json!({})).await);
     let folder = restore::closed(home).await;
-    // As it was before its last migration.
-    by_hand(
-        &folder.0,
+    // As it was before the migration that clears them.
+    let clears = |it: &arca::Migration| it.sql.contains("SET grant_hash = NULL");
+    let before = sanctum::DOMAIN.migrations.iter().position(clears).unwrap();
+    let forgets = format!(
         "UPDATE sanctum_vault_entries SET grant_asked = json_remove(grant_asked, '$.session')
              WHERE grant_asked IS NOT NULL;
-         DELETE FROM migrations WHERE domain = 'sanctum' AND number = 5;",
+         DELETE FROM migrations WHERE domain = 'sanctum_' AND number > {before};"
     );
+    by_hand(&folder.0, &forgets);
 
     let home = home_of(Some(folder));
     let me = home.alice().await;
@@ -1004,6 +1007,116 @@ async fn an_account_whose_client_ended_says_so() {
         (Class::SetupRequired, "oauth_client_required")
     );
     assert_eq!(home.grants().len(), 2);
+}
+
+impl Home {
+    /// Bob, whom the home let in, with an account of the client Alice stored
+    /// whose token ends at `expires_at`.
+    async fn connects_bob(&self, expires_at: Option<u64>) -> Caller {
+        let me = self.alice().await;
+        self.stores(&me, a_client(1)).await;
+        testing::let_in(&self.sanctum, &bob()).await;
+        let him = self.signs_in(&bob()).await.unwrap().0;
+        let state = self.bob_sent(&him, an_account(ACCOUNT, 1)).await;
+        self.tells(tokens("tokens 1", expires_at, None));
+        self.back(&him, &state).await.unwrap();
+        him
+    }
+
+    /// The same as `sent`, of Bob.
+    async fn bob_sent(&self, him: &Caller, args: Value) -> String {
+        let begun = answer(self.asks_for(him, &bob(), args).await);
+        said(begun["authorizing"]["url"].as_str().unwrap(), "state").to_owned()
+    }
+}
+
+/// The client of an administrator whose account is closed serves nobody,
+/// whether or not they are signed in anywhere, and serves them again once the
+/// account is open.
+#[tokio::test]
+async fn a_closed_administrators_client_serves_nobody() {
+    for is_signed_in in [true, false] {
+        let home = home();
+        let ends = home.now() + 30_000;
+        let mut him = home.connects_bob(Some(ends)).await;
+        if !is_signed_in {
+            home.clock.advance_ms(14 * 24 * 60 * MINUTE_MS);
+            him = home.signs_in(&bob()).await.unwrap().0;
+        }
+        let [one, two] = [home.attaches(&him, 1).await, home.attaches(&him, 2).await];
+
+        home.directory.close(&alice().identifier);
+        testing::follow_all(&home.sanctum).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        let refused = vault.renewed(one, &pins).await.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), "oauth_client_required");
+        let asks = || an_account(ACCOUNT, 2);
+        let card = asked(home.authorize(&him, raw(asks())).await);
+        answer(home.signs(&him, &bob(), card).await);
+        let asks = home.authorize(&him, with(card, asks())).await;
+        assert_eq!(why(asks).1, "oauth_client_required");
+        assert_eq!(home.grants().len(), 2);
+
+        home.directory
+            .serve(&alice().identifier, alice().log.clone());
+        testing::follow_all(&home.sanctum).await;
+        home.tells(tokens("tokens 2", None, None));
+        assert!(vault.renewed(two, &pins).await.is_ok());
+    }
+}
+
+/// The provider's host is found only once the home heard that Alice's account
+/// is closed.
+struct Closes<'a>(&'a Home);
+
+impl Addresses for Closes<'_> {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        Box::pin(async {
+            self.0.directory.close(&alice().identifier);
+            testing::follow_all(&self.0.sanctum).await;
+            Ok(address())
+        })
+    }
+}
+
+/// A renewal that began before its client's administrator was closed is not
+/// asked for once they are.
+#[tokio::test]
+async fn an_account_is_not_renewed_as_a_client_that_closed_meanwhile() {
+    let home = home();
+    let him = home.connects_bob(Some(home.now() + 30_000)).await;
+    let allowed = home.attaches(&him, 1).await;
+    let renewed = home.sanctum.vault().renewed(allowed, &Closes(&home)).await;
+    let refused = renewed.map(drop).unwrap_err();
+    assert_eq!(refused.reason.as_str(), "oauth_client_required");
+    assert_eq!(home.grants().len(), 2);
+}
+
+/// Whoever goes while they are at a provider's page brings nothing back once
+/// they are here again. An account they had already is as it was.
+#[tokio::test]
+async fn a_grant_that_waits_is_over_once_its_person_was_gone() {
+    for closes in [true, false] {
+        let home = home();
+        let him = home.connects_bob(None).await;
+        let before = home.whole(&him, ACCOUNT).await;
+        let mut beside = an_account(SECOND, 1);
+        beside["name"] = json!("Beside");
+        let waiting = [
+            home.bob_sent(&him, an_account(ACCOUNT, 2)).await,
+            home.bob_sent(&him, beside.clone()).await,
+        ];
+
+        let admin = home.alice().await;
+        let back = goes_and_is_back(&home, &admin, &bob(), closes).await;
+        for state in &waiting {
+            assert_eq!(home.back(&back, state).await, Err(no_grant()), "{closes}");
+        }
+        assert_eq!(home.whole(&back, ACCOUNT).await, before);
+        let state = home.bob_sent(&back, beside).await;
+        home.tells(tokens("tokens 2", None, None));
+        assert_eq!(home.back(&back, &state).await.unwrap().revision, 1);
+    }
 }
 
 /// A gate of a test's has nobody at a provider's page, and one that refuses
