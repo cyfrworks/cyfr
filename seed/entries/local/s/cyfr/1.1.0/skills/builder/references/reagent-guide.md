@@ -320,7 +320,7 @@ A JSON text is read strictly. A member that is there twice is refused, and so ar
 | `needs` | To use a credential | [The credentials it uses](#needs) |
 | `asks` | To ask first | The [actions it asks about](#cyfrhostask--asking-before-an-action): a list of at most 16 names, each of lowercase letters, digits and underscores, beginning with a letter |
 | `dependencies` | To run another reagent | `{"static": ["r:local.http:2.0.4"]}`: each reagent it runs, at its version |
-| `defaults` | | Values a person may change, by name. What they changed stays through every later version |
+| `defaults` | To leave something to its person | [Values a person may change](#defaults), by name |
 | `examples` | | Sample calls, by a function's canonical name: each has `name`, `args` and, if you like, `description` |
 
 ```json
@@ -395,6 +395,27 @@ Each need is a credential, by a name of your own: a lowercase letter, then up to
 Without `attach`, the reagent reads the value itself with [`secrets.get`](#cyfrhostsecrets--get-and-token). That works only with a credential its person lets code see. A run that has read one starts no other run and calls no tool.
 
 **Which credential is used.** The person's own, or one that somebody shares with them, whose destination covers the request. One whose provider is the need's comes first, then the one marked to be used first, then their own before a shared one. The card says which it is, and which others would fit. When none fits, the call fails as `setup_required`: say in your result that a key is missing.
+
+### `defaults`
+
+Each has a name and the value it ships with: `{"base_url": "https://api.example.com/v1", "days": 3}`. A person changes one on the entry's page in **Entries**, to another value of the same kind: a text stays a text, and a number a number. What they changed stays through every later version, and every run has it. If you take a default away or change its kind, a run of that version is refused for whoever changed it, until they undo that.
+
+A run reads them from the environment variable `CYFR_DEFAULTS`: one JSON object with every default, those that were changed in place of yours.
+
+```rust
+let defaults = std::env::var("CYFR_DEFAULTS").map_err(|_| "no defaults")?;
+```
+
+The environment holds nothing else. Never ask for a secret this way: a default is shown to its person and kept as it was written. Name a [need](#needs) instead.
+
+**An address.** Where a person may have your reagent ask another server, write the default's name in braces for the host, in `caps.egress.domains` and in a need's `hosts`:
+
+```json
+"caps": {"egress": {"domains": ["{base_url}"]}},
+"defaults": {"base_url": "https://api.example.com/v1"}
+```
+
+The run then reaches the host of that address, and no other in its place. Such a default starts with `https://` and names one host, with a path if it needs one. It has no port, no question mark and no `/` at its end. A key goes to a changed host only where its person allowed that key for it.
 
 ## Questions at a guarded call
 
@@ -874,14 +895,14 @@ Shapes nest at most 8 deep. A function that returns a `result` answers `{"ok": â
 | `r:local.http` 2.0.4 | Reads the web: a page as Markdown, a raw request, a page's links and what it says of itself |
 | `r:local.files` 1.0.3 | Works with files: text, lines, edits, searching and a tree |
 | `r:local.github-actions` 1.1.0 | Says how the checks of a pull request, a branch, a commit or a run on GitHub stand |
-| `r:local.openai` 2.0.3 | OpenAI's models |
-| `r:local.openrouter` 2.0.4 | OpenRouter's models |
+| `r:local.openai` 2.1.0 | OpenAI's models |
+| `r:local.openrouter` 2.1.0 | OpenRouter's models |
 
 A new release brings newer versions. They become active by themselves only where you left the reagent as it shipped. Where you chose a version, changed a default or made a fork, yours stays, and **Entries** offers the newer one.
 
 ## The model reagents: `model:chat`
 
-A crew member that thinks with a model asks it through a reagent. `r:local.openai` and `r:local.openrouter` both export one interface for it, `model:chat/chat@1.0.0`. It is theirs and not CYFR's: its WIT is [`chat.wit`](https://github.com/cyfrworks/cyfr/blob/main/seed/entries/local/r/openai/2.0.3/src/wit/chat.wit). A reagent of yours that exports the same interface can be a crew member's model too.
+A crew member that thinks with a model asks it through a reagent. `r:local.openai` and `r:local.openrouter` both export one interface for it, `model:chat/chat@1.0.0`. It is theirs and not CYFR's: its WIT is [`chat.wit`](https://github.com/cyfrworks/cyfr/blob/main/seed/entries/local/r/openai/2.1.0/src/wit/chat.wit). A reagent of yours that exports the same interface can be a crew member's model too.
 
 ```wit
 chat: async func(request: request) -> result<response, declined>;

@@ -277,7 +277,7 @@ async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_c
         assert_eq!(followed.await.unwrap().len(), stored);
         for (named, stands, beside) in [
             ("r:local.http", "2.0.4", None),
-            ("r:local.openai", "2.0.3", None),
+            ("r:local.openai", "2.1.0", None),
             ("r:local.github-actions", "1.0.0", Some("1.1.0")),
             ("r:local.files", "1.0.2", Some("1.0.3")),
         ] {

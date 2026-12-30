@@ -699,7 +699,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 
     let [mine, _] = both;
     let blobs = store.blobs(Arc::new(NoQuota));
-    let root = shipped.join("entries/local/s/cyfr/1.0.0");
+    let root = shipped.join("entries/local/s/cyfr/1.1.0");
     let (mut folders, mut kept) = (vec![root.join("skills")], 0);
     while let Some(within) = folders.pop() {
         for item in std::fs::read_dir(within).unwrap() {

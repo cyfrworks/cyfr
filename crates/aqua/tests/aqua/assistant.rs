@@ -165,7 +165,7 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
         ("aqua", 0, true)
     );
 
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let model = json!({ "model": { "reagent": "r:local.openrouter:2.1.0", "model": "m-1" } });
     let ada = json!({
         "name": "ada", "seen": 0, "text": "You are Ada. You count.", "tools": ["note.add"],
         "brain": model,
@@ -208,7 +208,7 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
     home.send(&caller, "k1", said).await.unwrap();
     home.carry().await;
     let asked = &home.runs.started()[0];
-    assert_eq!(asked.entry.to_string(), "r:local.openrouter:2.0.4");
+    assert_eq!(asked.entry.to_string(), "r:local.openrouter:2.1.0");
     let told = prima::json::write(&asked.input);
     assert!(
         told.contains("You count twice.") && told.contains(r#""model":"m-1""#),

@@ -469,7 +469,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
       fact("With", "OpenAI key"),
-      fact("Asked by", "r:local.openai:2.0.3"),
+      fact("Asked by", "r:local.openai:2.1.0"),
     ]);
     mine.card = asked.card;
     say({ turn: { id: mine.id, state: "waiting" } }, of);

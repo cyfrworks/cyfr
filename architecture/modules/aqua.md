@@ -254,7 +254,7 @@ pub fn step(state: &TurnState, event: TurnEvent) -> (TurnState, Vec<Decision>);
 
 | Decision | Performed by | Answers |
 |---|---|---|
-| `CallBrain` | A model reagent (`opus::Runs::start` of `r:local.openai:2.0.3`, `r:local.openrouter:2.0.4`, or any reagent exporting the chat function in `model_chat.json`), or a message over Opus's brain wire to the member's program session | `BrainDelta`, `BrainToolCall`, `BrainDone` |
+| `CallBrain` | A model reagent (`opus::Runs::start` of `r:local.openai:2.1.0`, `r:local.openrouter:2.1.0`, or any reagent exporting the chat function in `model_chat.json`), or a message over Opus's brain wire to the member's program session | `BrainDelta`, `BrainToolCall`, `BrainDone` |
 | `CallTool` | `Gate::admit` on the `turn` plane, then the owning module's handler via `cyfrd`'s dispatch roster (including `canvas.read` and `canvas.apply` against Canvas, and Memory recall against `crates/aqua-memory`, preserving zero Cargo dependency between `aqua` and `aqua-memory`) | `ToolResult`, or `CardRaised` followed by `CardSettled` |
 | `PostMessage` | `Messages::post`, inside the same transaction as the step | None |
 | `SayAloud`, `PlaceCard` in a shared thread | `Aloud`, in one `SharedTx` with the clearance of §4.7 | Committed, or `WriteHeld` |

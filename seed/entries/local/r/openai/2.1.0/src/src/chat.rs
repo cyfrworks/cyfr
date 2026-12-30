@@ -237,9 +237,10 @@ fn object(text: &str, at: &str) -> Result<Value, String> {
 /// with its usage and stop, or with `declined`.
 pub async fn chat<H: Host>(host: &H, request: Request) -> Result<Response, Declined> {
     let chat = check(request)?;
+    let base = base_url(host)?;
     let mut deltas = Deltas::new(host);
     let mut assembly = provider::Assembly::default();
-    let outcome = stream::read(host, provider::chat_request(&chat), &mut deltas, &mut assembly).await;
+    let outcome = stream::read(host, provider::chat_request(&base, &chat), &mut deltas, &mut assembly).await;
     let answer = match outcome {
         Outcome::Completed => provider::finish(assembly, &chat.model),
         Outcome::Refused { status, body, broke } => Err(refusal(status, &body, broke)),
@@ -274,7 +275,7 @@ pub async fn describe<H: Host>(host: &H, model: Option<String>) -> Result<Descri
 
 /// The models the bound key reaches, sorted by id.
 pub async fn models<H: Host>(host: &H) -> Result<Vec<Model>, Declined> {
-    let listing = get_json(host, provider::models_url()).await?;
+    let listing = get_json(host, provider::models_url(&base_url(host)?)).await?;
     let mut models = provider::models(&listing);
     models.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(models)
@@ -283,6 +284,17 @@ pub async fn models<H: Host>(host: &H) -> Result<Vec<Model>, Declined> {
 // ---------------------------------------------------------------------------
 // Requests and declines
 // ---------------------------------------------------------------------------
+
+/// Where the provider is asked: the default `base_url`, as the person has
+/// it. The manifest names its host as the one host requests and the key go
+/// to.
+pub fn base_url<H: Host>(host: &H) -> Result<String, Declined> {
+    let defaults = host.defaults().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let base = defaults.as_ref().and_then(|it| it.get("base_url")).and_then(Value::as_str);
+    base.map(str::to_string).ok_or_else(|| {
+        declined(DeclineKind::InvalidRequest, "the reagent was given no base_url to ask at".to_string())
+    })
+}
 
 /// A request to the provider, named on the connection: CYFR attaches the
 /// key, and the request carries none.
@@ -477,12 +489,13 @@ pub fn status_kind(status: u16) -> DeclineKind {
     }
 }
 
-/// CYFR's error on the provider's request, as the reagent's answer: no key
-/// bound to the connection is `secret-denied`, anything else the request
-/// met is `provider-error`, each with CYFR's sentence.
+/// CYFR's error on the provider's request, as the reagent's answer: a
+/// person with no key that fits it, or an account to connect again, is
+/// `secret-denied`, anything else the request met is `provider-error`, each
+/// with CYFR's sentence.
 pub fn host_declined(error: Error) -> Declined {
     match error {
-        Error::Refused(refusal) if refusal.kind == "connection_not_granted" => {
+        Error::Refused(refusal) if refusal.kind == "setup_required" => {
             declined(DeclineKind::SecretDenied, refusal.message)
         }
         Error::Refused(refusal) | Error::Failed(refusal) => {
@@ -542,7 +555,7 @@ mod tests {
 
     use super::*;
     use crate::form;
-    use crate::testing::{credential_header, refusal as cyfr_refusal, run, Fake, Script};
+    use crate::testing::{answered, credential_header, listing, refusal as cyfr_refusal, run, Fake, Script};
 
     fn request(document: Value) -> Request {
         form::request(&document, "request").unwrap()
@@ -766,13 +779,13 @@ mod tests {
 
     #[test]
     fn cyfr_s_error_on_the_request_is_the_reagent_s_answer() {
-        let unbound = cyfr_refusal("connection_not_granted", "Connect a key for api_key first.");
+        let unbound = cyfr_refusal("setup_required", "No credential here fits this request.");
         let fake = Fake::new();
         fake.refuse_send(Error::Refused(unbound));
         let declined = run(&fake, models(&fake)).unwrap_err();
         assert_eq!(
             (declined.kind, declined.message.as_str()),
-            (DeclineKind::SecretDenied, "Connect a key for api_key first.")
+            (DeclineKind::SecretDenied, "No credential here fits this request.")
         );
 
         let fake = Fake::new();
@@ -788,6 +801,31 @@ mod tests {
         assert_eq!((declined.kind, declined.message.as_str()), (DeclineKind::ProviderError, "The provider closed the connection."));
 
         assert_eq!(host_declined(Error::Uncertain("http.send".into())).kind, DeclineKind::ProviderError);
+    }
+
+    #[test]
+    fn every_request_goes_to_where_the_default_says() {
+        let asks = |defaults: Option<&str>| {
+            let fake = Fake::new();
+            *fake.defaults.borrow_mut() = Some(defaults.map(str::to_string));
+            fake.reply(200, Script::whole(listing(&["m"])));
+            fake.reply(200, Script::whole(answered()));
+            let listed = run(&fake, models(&fake)).map(drop);
+            let said = run(&fake, chat(&fake, request(json!({"model": "m", "messages": [user("x")]})))).map(drop);
+            let sent: Vec<String> = fake.sent.borrow().iter().map(|it| it.url.clone()).collect();
+            (listed, said, sent)
+        };
+        let (listed, said, sent) = asks(Some(r#"{"base_url":"https://gw.example/llm"}"#));
+        assert!(listed.is_ok() && said.is_ok());
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|url| url.starts_with("https://gw.example/llm/")), "{sent:?}");
+        // Without one nothing is asked anywhere.
+        for none in [None, Some("{}"), Some("no"), Some(r#"{"base_url":3}"#)] {
+            let (listed, said, sent) = asks(none);
+            assert_eq!(listed.unwrap_err().kind, DeclineKind::InvalidRequest, "{none:?}");
+            assert_eq!(said.unwrap_err().kind, DeclineKind::InvalidRequest, "{none:?}");
+            assert!(sent.is_empty(), "{none:?}");
+        }
     }
 
     #[test]

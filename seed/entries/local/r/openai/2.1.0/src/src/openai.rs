@@ -18,7 +18,6 @@ use crate::ids;
 use crate::stream::{self, Assemble, Deltas, Frame};
 
 pub const NAME: &str = "openai";
-const BASE_URL: &str = "https://api.openai.com";
 const RESPONSES_PATH: &str = "/v1/responses";
 const MODELS_PATH: &str = "/v1/models";
 
@@ -127,8 +126,8 @@ fn is_date(text: &str) -> bool {
         })
 }
 
-pub fn models_url() -> String {
-    format!("{BASE_URL}{MODELS_PATH}")
+pub fn models_url(base: &str) -> String {
+    format!("{base}{MODELS_PATH}")
 }
 
 /// The Models API's listing as the interface's models: each by its id.
@@ -155,10 +154,10 @@ pub fn models(listing: &Value) -> Vec<Model> {
 // ---------------------------------------------------------------------------
 
 /// The streamed Responses API request a chat becomes.
-pub fn chat_request(chat: &Chat) -> HttpRequest {
+pub fn chat_request(base: &str, chat: &Chat) -> HttpRequest {
     let mut body = build_body(chat);
     body["stream"] = json!(true);
-    chat::request(Method::Post, format!("{BASE_URL}{RESPONSES_PATH}"), body.to_string().into_bytes())
+    chat::request(Method::Post, format!("{base}{RESPONSES_PATH}"), body.to_string().into_bytes())
 }
 
 /// The Responses API body for a chat: one flat `input` list of messages,
@@ -665,8 +664,8 @@ mod tests {
         assert_eq!(tools[0]["parameters"]["type"], "object");
         assert_eq!(tools[1]["type"], "web_search");
 
-        let sent = chat_request(&chat);
-        assert_eq!(sent.url, "https://api.openai.com/v1/responses");
+        let sent = chat_request("https://gw.example/openai", &chat);
+        assert_eq!(sent.url, "https://gw.example/openai/v1/responses");
         let sent: Value = serde_json::from_slice(&sent.body).unwrap();
         assert_eq!(sent["stream"], true);
     }

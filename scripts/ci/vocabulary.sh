@@ -359,7 +359,7 @@ def found(where, text, markdown=True):
                 print(f"::error::{where} says {name}: {line.strip()}")
                 bad = True
     return bad
-files = ["README.md", "seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md"]
+files = ["README.md", "seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md"]
 files += subprocess.run(["git", "ls-files", "apps/codex/internal/desktop/assets"],
                         capture_output=True, text=True, check=True).stdout.split()
 bad = False
