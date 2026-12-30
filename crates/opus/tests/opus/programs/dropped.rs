@@ -13,10 +13,8 @@ use std::time::Duration;
 use arca::Lane;
 use opus::PROGRAMS_CHANGED;
 use opus::testkit::programs::brain::FakeBrain;
-use opus::testkit::programs::browser::FakeBrowser;
 
 use super::brain::{going_on, hears, saying, starting, thinker};
-use super::browser::web;
 use super::*;
 
 /// What `work` comes to, unless it waits more than `waits` times: it is let
@@ -84,8 +82,7 @@ impl Home {
         let home = Self::open().await;
         home.backends.plays("the-shell", || echoes);
         FakeBrain::plays(&home.backends, brain::COMMAND);
-        FakeBrowser::plays(&home.backends, browser::COMMAND);
-        for program in [shell(), thinker(), web(), server::server()] {
+        for program in [shell(), thinker(), server::server()] {
             home.creates(&program).await.unwrap();
         }
         home
@@ -154,43 +151,16 @@ async fn a_brain_a_stopped_turn_asked_for_is_not_open() {
     home.comes_to(0).await;
 }
 
-/// There is one browser at a time, so one that nobody has would keep its
-/// person from any.
-#[tokio::test]
-async fn a_browser_a_stopped_turn_asked_for_is_not_open() {
-    let home = Home::with_each().await;
-    let _speaks = home.speaks();
-    let by = home.step(1, 1);
-    let mut waits = 0;
-    let _browser = loop {
-        if let Some(opened) = stops(home.browses(&by), waits).await {
-            break opened.unwrap();
-        }
-        home.comes_to(0).await;
-        waits += 1;
-    };
-    assert!(waits >= 4, "{waits}");
-    home.comes_to(1).await;
-}
-
-/// Nobody has written down yet that the last one was let go of, and the next
-/// opens all the same.
+/// Nobody has written down yet that they were let go of, and the next opens
+/// all the same.
 #[tokio::test]
 async fn what_was_let_go_of_counts_for_nothing() {
     let home = Home::with_each().await;
-    let by = home.step(1, 1);
-    let mut left = 0;
-    for waits in 0.. {
-        if stops(home.browses(&by), waits).await.is_some() || !home.backends.running().is_empty() {
-            break;
-        }
-        left += home.sessions_open().await;
-        // Nobody uses this one's process: it is let go of as well.
-        let (_, hears) = home.browses(&by).await.unwrap();
-        drop(hears);
-        home.backends.starts_again();
+    for n in 1..=16 {
+        drop(home.thinks(&home.turn(n, 1), starting()).await.unwrap());
     }
-    assert!(left > 0, "one of them was written down");
+    assert_eq!(home.sessions_open().await, 16, "as many as it may have");
+    home.thinks(&home.turn(17, 1), starting()).await.unwrap();
 }
 
 #[tokio::test]
@@ -221,7 +191,6 @@ async fn a_server_of_tools_nobody_waits_for_holds_up_no_other_program() {
     let _speaks = home.speaks();
     home.connects().await.unwrap();
     home.uses(json!({})).await.unwrap();
-    let by = home.step(9, 1);
     let soon = Duration::from_secs(5);
     for waits in 0.. {
         // The home has to greet the service anew, whoever comes first.
@@ -232,9 +201,8 @@ async fn a_server_of_tools_nobody_waits_for_holds_up_no_other_program() {
         let others = async {
             let terminal = home.opens("shell").await.unwrap();
             let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
-            let browser = home.browses(&by).await.unwrap();
             home.closes("shell", terminal).await.unwrap();
-            drop((brain, browser));
+            drop(brain);
         };
         let opened = tokio::time::timeout(soon, others).await;
         assert!(

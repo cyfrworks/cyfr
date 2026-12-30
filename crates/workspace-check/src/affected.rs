@@ -562,7 +562,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "contracts/vectors/brain_wire.json",
-            "contracts/vectors/browser_frames.json",
             "contracts/vectors/locus_backends.json",
             "contracts/vectors/locus_pool.json",
             "contracts/vectors/locus_roles.json",

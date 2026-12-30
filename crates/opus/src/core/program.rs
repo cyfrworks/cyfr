@@ -187,15 +187,15 @@ impl Definition {
     }
 
     /// It as the backends service runs it.
-    pub(crate) fn wire(&self, way: Way) -> message::Program {
-        let is_brain = way == Way::Brain;
+    pub(crate) fn wire(&self, way: Option<Way>) -> message::Program {
+        let is_brain = way == Some(Way::Brain);
         let driver = Driver::of(&self.command).filter(|_| is_brain);
         let folder = match &self.folder {
             Folder::Scratch(_) => message::Folder::Scratch,
             Folder::Kept(kept) => message::Folder::Kept {
                 max_bytes: Some(kept.megabytes << 20),
                 // What a person works with side by side is on one computer.
-                // Their browser and their servers of tools are each alone.
+                // Their servers of tools are each alone.
                 shared: is_brain,
             },
         };
@@ -269,7 +269,7 @@ impl Definition {
 
     /// Of all of it and of how it is used: another is another program to
     /// whoever gave it a credential.
-    pub(crate) fn digest(&self, way: Way) -> Result<Digest, serde_json::Error> {
+    pub(crate) fn digest(&self, way: Option<Way>) -> Result<Digest, serde_json::Error> {
         let written = serde_json::to_vec(&(way, self))?;
         Ok(Digest::of(&written))
     }
@@ -546,7 +546,7 @@ mod tests {
             folder: serde_json::from_value(json!({"scratch": {}})).unwrap(),
             ..said("cyfr-codex codex", json!([]))
         };
-        let run = scratch.wire(Way::Brain);
+        let run = scratch.wire(Some(Way::Brain));
         assert_eq!((run.folder, run.packs), (message::Folder::Scratch, false));
     }
 
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(sealed["TZ"], teller::Variable::Text("UTC".to_owned()));
         assert_eq!(sealed.len(), 3);
         // Any other is another, also by how it is used.
-        let of = |it: &Definition, way| it.digest(way).unwrap();
+        let of = |it: &Definition, way| it.digest(Some(way)).unwrap();
         assert_eq!(of(&program, Way::Mcp), of(&program.clone(), Way::Mcp));
         assert_ne!(of(&program, Way::Mcp), of(&program, Way::Brain));
         assert_ne!(

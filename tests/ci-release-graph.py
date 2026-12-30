@@ -269,8 +269,6 @@ IS_PUSHED = {
     "env": {"SCANNED": LOADED, "PUSHED": PUSHED, "DIGEST": "${{ steps.build.outputs.digest }}", "ARCH": "${{ matrix.arch }}"},
     "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'}
 BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "LOADED": LOADED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'}
-BROWSER = {"if": IS_LOCUS + " && matrix.arch == 'arm64'", "env": {"LOADED": LOADED},
-           "run": 'python3 tests/locus-backends-image/browser.py --first-start "$LOADED"'}
 
 
 def artifact_up(name, path):
@@ -352,7 +350,7 @@ JOBS = {
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        SCAN, IS_PUSHED, BOOTS, BROWSER, HAND_ON,
+        SCAN, IS_PUSHED, BOOTS, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
@@ -2591,7 +2589,6 @@ MUTANTS = [
     ("an APT_REFRESH step after the build", move_step("images", KEY, None)),
     ("an exit before the APT_REFRESH key", replace_in_step("images", KEY, "apt_key=", "exit 0\napt_key=")),
     ("the APT_REFRESH key overwritten after it", replace_in_step("images", KEY, '"$GITHUB_OUTPUT"', '"$GITHUB_OUTPUT"\necho "key=2026-01-01" >> "$GITHUB_OUTPUT"')),
-    ("the browser unproved on arm64", remove_step("images", "browser.py")),
     # The hosting machine's image.
     ("the hosting machine's image beside the home's", needs_dropped("hosting", "images")),
     ("the hosting machine's image on the home's of another release",
@@ -2690,7 +2687,7 @@ CI_BUILD_MUTANTS = [
     ("the older home's image made with a plain docker build", built_otherwise(
         "suites.yml", "update-old-home", run="docker build -t cyfr:old .")),
     ("the arm64 Locus image made with docker buildx build", built_otherwise(
-        "locus-arm64.yml", "pinned-programs", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
+        "locus-arm64.yml", "image", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
     ("another action that builds an image", lambda workflows, actions: actions.update(
         planted={"runs": {"using": "composite", "steps": [{"uses": "docker/build-push-action@v7"}]}})),
     ("the action's key the UTC date", action_key(lambda s: s.update(run=s["run"].replace("$(scripts/apt-key.sh)", "$(date -u +%F)")))),
