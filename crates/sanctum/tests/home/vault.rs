@@ -514,12 +514,31 @@ async fn a_default_is_compared_as_what_it_will_be() {
     });
     answer(home.update(&me, narrower).await);
     assert!(first(KEY).await && first(BOT).await);
+    // Nor from one that no request could go with instead: by its method, or by
+    // where it is narrowed to.
+    for (revision, method, paths) in [(2, "GET", json!([])), (3, "POST", json!(["/v1", "/v2"]))] {
+        let mut args = a_key("One", "api_key", KEY, revision);
+        args["destination"]["methods"] = json!([method]);
+        args["destination"]["paths"] = paths;
+        home.stores(&me, args).await;
+        let mut args = a_key("Both", "api_key", BOT, 2 * revision - 1);
+        args["destination"]["paths"] = json!(["/v1", "/v3"]);
+        home.stores(&me, args).await;
+        let change = json!({ "entry": KEY, "default": true });
+        answer(home.update(&me, change).await);
+        let mut to = to_paths(&["/v3"]);
+        to["methods"] = json!(["POST"]);
+        home.seals();
+        let change = json!({ "entry": BOT, "default": true, "destination": to });
+        answer(home.update(&me, change).await);
+        assert!(first(KEY).await && first(BOT).await, "{method}");
+    }
 
     let named = |mut args: Value| {
         args["provider"] = json!("one.example");
         args
     };
-    home.stores(&me, named(a_key("One", "api_key", KEY, 2)))
+    home.stores(&me, named(a_key("One", "api_key", KEY, 4)))
         .await;
     let mut bundle = named(a_key("Pair", "bundle", third, 1));
     bundle["disclosable"] = json!(true);
@@ -533,7 +552,7 @@ async fn a_default_is_compared_as_what_it_will_be() {
     }
     assert!(first(KEY).await, "no request is given a bundle");
     // Of a key that code may see too, either could be shown.
-    let mut seen = named(a_key("One", "api_key", KEY, 3));
+    let mut seen = named(a_key("One", "api_key", KEY, 5));
     seen["disclosable"] = json!(true);
     home.stores(&me, seen).await;
     answer(

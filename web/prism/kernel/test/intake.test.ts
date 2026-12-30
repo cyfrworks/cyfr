@@ -442,9 +442,16 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   submit();
   await settle();
   assert.equal(said(), "Give each secret of the bundle a name of its own.");
+  // A name its teller would not take is said here, and what was typed stays.
+  field("Secret").value = "kept";
+  for (const [name, why] of [["  ", "Give each secret of the bundle a name."], ["a\tb", "The name of a secret has a character that cannot be seen. Type it again."]] as const) {
+    field("Name of this secret").value = name;
+    submit();
+    await settle();
+    assert.deepEqual([said(), field("Secret").value, field("Secret", 1).value], [why, "kept", SECRET]);
+  }
   // One added too many is taken away again, with what was typed in it, and the rest stays.
   const extra = field("Secret", 1);
-  field("Secret").value = "kept";
   button("Take away").click();
   assert.deepEqual([extra.value, labels(), field("Secret").value, button("Take away")], ["", ["Name", "Kind", "Name of this secret", "Secret", "Provider (optional)"], "kept", undefined]);
   choose("oauth_client");

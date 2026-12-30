@@ -769,6 +769,47 @@ async fn an_account_is_connected_through_the_client_its_person_was_shown() {
     assert_eq!(why(changed.await), refused);
 }
 
+/// What is signed is for the one client that was shown. Another that says the
+/// same addresses and is another administrator's is not it, though it is the
+/// one used first by then.
+#[tokio::test]
+async fn an_account_is_connected_through_no_other_client_of_the_same_addresses() {
+    let home = home();
+    let me = home.alice().await;
+    let other = door::bob_administers(&home, &me).await;
+    home.stores(&me, a_client(1)).await;
+    let by = async || {
+        let asks = home.authorize(&me, raw(an_account(ACCOUNT, 1))).await;
+        let card = asked(asks);
+        let shown = home.card(&me, card).await;
+        let mut facts = shown.facts.into_iter();
+        let by = facts.find(|it| it.label == "Who set those two addresses");
+        (card, by.unwrap().value)
+    };
+    let (card, whose) = by().await;
+    assert_eq!(whose, "You");
+    answer(home.signs(&me, &alice(), card).await);
+
+    let mut theirs = a_client(1);
+    theirs["entry"] = json!(BOT);
+    theirs["client"]["id"] = json!("another client");
+    let stored = asked(home.put(&other, raw(theirs.clone())).await);
+    answer(home.signs(&other, &bob(), stored).await);
+    home.seals();
+    answer(home.put(&other, with(stored, theirs)).await);
+    let first = json!({ "entry": BOT, "default": true });
+    answer(home.update(&other, first).await);
+
+    home.tells(Answer::Begun {
+        attempt: Envelope("an attempt".to_owned()),
+        challenge: CHALLENGE.to_owned(),
+    });
+    let changed = home.authorize(&me, with(card, an_account(ACCOUNT, 1)));
+    let refused = at(Class::Stale, "oauth_client_changed", Stage::Handler);
+    assert_eq!(why(changed.await), refused);
+    assert_eq!(by().await.1, "An administrator of this CYFR");
+}
+
 /// A client that changed while a person was at the page opens no attempt
 /// that was made as it was before: they are told, and nothing is asked.
 #[tokio::test]
