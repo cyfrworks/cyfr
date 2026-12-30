@@ -472,7 +472,16 @@ async fn a_tincture_made_from_a_built_one_can_be_built() {
         let files = source.unwrap().files.into_iter();
         files.map(|file| file.path).collect::<Vec<_>>()
     };
-    let rebuilds = async |named: &str, at: u64, manifest: String| {
+    // Its own manifest at another version, as the copy has it.
+    let rebuilds = async |named: &str, at: u64, has_tool: bool| {
+        let asks = serde_json::json!({ "entry": named, "file": "cyfr-manifest.json" });
+        let asks = serde_json::from_value(asks).unwrap();
+        let call = home.admit::<EntryInspect>(asks).await;
+        let read = EntryHandlers::inspect(&*home.compendium, call).await;
+        let read = serde_json::to_value(read.unwrap()).unwrap();
+        let manifest = read["file"]["content"]["text"].as_str().unwrap();
+        assert_eq!(manifest.contains(r#""build""#), has_tool, "{manifest}");
+        let manifest = manifest.replace("0.1.0", "0.2.0");
         let files = [("cyfr-manifest.json", manifest.as_str())];
         home.write(named, at, &files).await.unwrap();
         compile(&home, named, &[]).await.unwrap();
@@ -485,7 +494,7 @@ async fn a_tincture_made_from_a_built_one_can_be_built() {
     let at = forks("t:local.mine").await;
     let whole = ["cyfr-manifest.json", "package.json", "src/main.ts"];
     assert_eq!(holds("t:local.mine").await, whole);
-    rebuilds("t:local.mine", at, manifest("mine", "0.2.0", tool)).await;
+    rebuilds("t:local.mine", at, true).await;
 
     // What it was built from is there no more.
     let files = [("src/main.ts", "let b: string;")];
@@ -493,7 +502,7 @@ async fn a_tincture_made_from_a_built_one_can_be_built() {
     let at = forks("t:local.pages").await;
     let pages = ["cyfr-manifest.json", "dist/index.html", "package.json"];
     assert_eq!(holds("t:local.pages").await, pages);
-    rebuilds("t:local.pages", at, manifest("pages", "0.2.0", "")).await;
+    rebuilds("t:local.pages", at, false).await;
 }
 
 #[tokio::test]

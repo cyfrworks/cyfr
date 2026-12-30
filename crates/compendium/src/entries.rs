@@ -384,7 +384,9 @@ impl Entries {
             Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
             None => None,
         };
-        let (asks, fork) = (fork.about()?, Arc::new(fork));
+        let built = source.map(|source| source.digest);
+        let asks = fork.about(built, tree.is_some())?;
+        let fork = Arc::new(fork);
         let cards = core.sanctum.cards();
         let asked = cards.asks(&op, {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
@@ -693,11 +695,21 @@ impl Fork {
     }
 
     /// What a turn's person is asked before it is stored: an answer for good
-    /// is for the entry that is made.
-    fn about(&self) -> Result<About, Refusal> {
+    /// is for the entry that is made. `built` is the source it was built from,
+    /// where that is what is copied, and `has_source` whether anything is.
+    fn about(&self, built: Option<Digest>, has_source: bool) -> Result<About, Refusal> {
         let made = &self.version.manifest;
-        let said = (&self.from, self.manifest, made.digest, self.version.digest);
-        let facts = vec![Fact::written("Made from", &self.from)];
+        let bytes = self.version.digest;
+        let said = (&self.from, self.manifest, made.digest, bytes, built);
+        let mut facts = vec![Fact::written("Made from", &self.from)];
+        if made.entry.kind == EntryKind::Tincture {
+            let copies = match (has_source, built) {
+                (false, _) => "Its pages. They are too large to be changed here",
+                (true, Some(_)) => "The source it was built from",
+                (true, None) => "Its pages, which nothing builds",
+            };
+            facts.push(Fact::said("Copies", copies));
+        }
         about(&made.entry, None, said, facts)
     }
 }
