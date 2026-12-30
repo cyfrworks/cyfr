@@ -101,6 +101,8 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
 3. CYFR asks you to sign for it with your passkey. You come back to the same tab.
 
+When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server and program that goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
+
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
 For another provider's models, use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: add one to your crew with it in **Settings → Your Aqua**.

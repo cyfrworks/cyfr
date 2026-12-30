@@ -8,7 +8,8 @@ import { textOf } from "./blobs.ts";
 import { button, el } from "./dom.ts";
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { type Form, type Ground, type Page, type There, bytes, part, row, several } from "./parts.ts";
+import { type Form, type Ground, type Page, type There, bytes, part, row } from "./parts.ts";
+import { byWords } from "../../shared/src/lists.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Written, raised, starter } from "./starters.ts";
 import { there, whole } from "./there.ts";
@@ -166,7 +167,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   const compile = page.form(
     "build.compile",
     isReagent ? [{ name: "libraries", optional: true, like: "r:local.http:2.0.4" }] : [],
-    ({ libraries }) => ({ entry: own, ...(libraries ? { libraries: several(libraries) } : {}) }),
+    ({ libraries }) => ({ entry: own, ...(libraries ? { libraries: byWords.read(libraries) } : {}) }),
     again,
     undefined,
     undefined,

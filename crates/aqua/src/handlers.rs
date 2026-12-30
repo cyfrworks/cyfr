@@ -1001,7 +1001,7 @@ mod tests {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
                 let next = of
                     .turns(tx, &rows)
-                    .card_settled(card, true, prima::Seq(1))?;
+                    .card_settled(card, true, Some(prima::Seq(1)))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());

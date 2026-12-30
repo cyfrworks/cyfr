@@ -175,6 +175,31 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: fixtureId("ent", 1) }]);
 });
 
+test("what a credential holds is replaced in the kernel's form, and code is kept from it on the page", async () => {
+  const listed = { entry: "ent_1", name: " OpenAI ", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
+  const account = { ...listed, entry: "ent_2", name: "Mail", kind: "oauth", disclosable: false };
+  const ended = { ...listed, entry: "ent_3", name: "Old", state: "revoked" };
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...(entry === "ent_1" ? listed : account), destination } } } : { entries: { entries: [listed, account, ended], more: false } }),
+    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
+  });
+  const made = await shown(settings(on, "credentials"));
+  const labels = made.classed("row").map((row) => row.tagged("button").map((button) => button.textContent));
+  assert.deepEqual(labels.map((of) => of.filter((label) => label !== "End this credential")), [["Change", "Replace"], ["Change", "Connect again"], ["Change"]]);
+  const reads = kernel.asked("vault.list").length;
+  kernel.comes = { state: "done" };
+  for (const label of ["Replace", "Connect again"]) made.button(label).click();
+  await settle();
+  assert.deepEqual(kernel.hosted, [["secret_form", "ent_1"], ["secret_form", "ent_2"]]);
+  assert.ok(kernel.asked("vault.list").length > reads, "what is there is read again");
+
+  made.button("Change").click();
+  await settle();
+  await fill(made, "Change  OpenAI ", { "Code may see it": false });
+  assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", disclosable: false }]);
+});
+
 test("a credential is used first only where CYFR picks one, and the page promises nothing of what code may see", async () => {
   const of = (number: number, name: string, kind: string, more: Json) => ({ entry: fixtureId("ent", number), name, kind, hosts: [], default: true, disclosable: false, revision: 1, state: "live", ...more });
   const held = [of(1, "Signs", "signing", {}), of(2, "Pair", "bundle", { disclosable: true, provider: "one.example" }), of(3, "Loose", "bundle", { disclosable: true })];
@@ -192,6 +217,24 @@ test("a credential is used first only where CYFR picks one, and the page promise
     await settle();
     assert.equal(made.tagged("input").filter((input) => input.getAttribute("type") === "checkbox").length, ticks, held[nth]?.name);
   }
+});
+
+test("a credential that is only renamed is asked for nothing else, whatever its paths hold, and one path is taken away by itself", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["a.example"], default: false, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["a.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/a", "/a,", "/v1,b"] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
+  });
+  const made = await shown(settings(on, "credentials"));
+  const changes = async (filled: Record<string, string>) => {
+    made.button("Change").click();
+    await settle();
+    await fill(made, "Change OpenAI", filled);
+    return kernel.asked("vault.update").at(-1);
+  };
+  assert.deepEqual(await changes({ Name: "Work" }), { entry: "ent_1", name: "Work" });
+  assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: "ent_1", destination: { ...destination, paths: ["/a,", "/v1,b"] } });
 });
 
 test("what waits for a signature says so, and what is refused says why", async () => {
@@ -1599,8 +1642,8 @@ test("what a page calls a thing by is a person's word for it, or says what the w
   assert.match(paths?.tagged("small")[0]?.textContent ?? "", /\/v1\/chat, and not \/v10/);
   assert.match(form(credentials, "Change OpenAI").textContent, /api\.example\.com stays allowed for as long as that is here/);
   // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
-  for (const none of ["", " , "]) {
-    await fill(credentials, "Change OpenAI", { "Paths, of those it may now": none });
+  for (const none of ["", " \n "]) {
+    await fill(credentials, "Change OpenAI", { "Paths, of those it may now, one on each line": none });
     assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change OpenAI").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
   }
 

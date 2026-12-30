@@ -59,7 +59,11 @@ const WIRES: [&str; 2] = ["crates/prima/", "wit/"];
 /// a file, a folder where it ends in `/`, or, where it ends in `*`, whatever
 /// begins so.
 const SUITES: [(&str, bool, &[&str]); 27] = [
-    ("prism-kernel", true, &["web/prism/kernel/"]),
+    (
+        "prism-kernel",
+        true,
+        &["web/prism/kernel/", "web/prism/shared/"],
+    ),
     (
         "prism-rings",
         false,
@@ -68,10 +72,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
+            "web/prism/shared/",
             "scripts/rings.sh",
         ],
     ),
-    ("prism-app", false, &["web/prism/app/"]),
+    ("prism-app", false, &["web/prism/app/", "web/prism/shared/"]),
     // The native client, of a workspace apart. Its host is built of Prima and
     // reads the vectors; the rest is what its own table is written from, and
     // what its workspace is held to the home's in.

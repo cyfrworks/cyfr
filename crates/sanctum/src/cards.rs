@@ -335,6 +335,9 @@ pub struct Attaches {
 /// A credential as it is handed to the teller, which alone opens it.
 pub(crate) struct Attachable {
     pub(crate) generation: Generation,
+    /// How the credential stood as leave to use it was given (`deck::bound`):
+    /// it is handed over as that and as no other.
+    pub(crate) bound: Digest,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
 }
@@ -444,6 +447,8 @@ pub struct Confirmed<'x> {
     /// and each detail under the name of the argument it is of.
     pub(crate) resource: Option<String>,
     pub(crate) details: BTreeMap<String, Detail>,
+    /// How the thing it is for stood then (`deck::Stands`).
+    pub(crate) stood: Option<Digest>,
     pub(crate) used_in: PhantomData<fn(&'x ()) -> &'x ()>,
 }
 
@@ -602,6 +607,13 @@ pub struct Also {
     pub name: &'static str,
     pub label: &'static str,
     pub value: Detail,
+}
+
+impl Also {
+    pub(crate) fn says(name: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        let value = Detail::Text(value.into());
+        Self { name, label, value }
+    }
 }
 
 /// What the owner of the thing a change defines says of that change.
@@ -932,9 +944,9 @@ impl Cards {
         call: &Admitted<O>,
         entry: EntryId,
     ) -> Result<Allowed, Refusal> {
-        let athanor = registry_asker(tx, call, Some(entry))?;
+        let (athanor, leave) = registry_asker(tx, call, Some(entry))?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        judge.registry(&self.core, &rows, athanor, entry)
+        judge.registry(&self.core, &rows, athanor, (entry, leave))
     }
 
     /// The same of one request that carries no credential, to a registry that
@@ -1208,14 +1220,14 @@ pub(crate) trait Asking: Send + Sync {
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
 
-    /// What a person's own pull or push of a release allows
-    /// (`Cards::registry`).
+    /// What a person's own pull or push of a release allows, and a turn's with
+    /// the revision of the entry it has leave to use (`Cards::registry`).
     fn registry(
         &self,
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        entry: (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal>;
 
     /// Whether a person keeps a credential for a registry
@@ -1315,25 +1327,31 @@ pub(crate) trait Asking: Send + Sync {
 }
 
 /// The athanor of whoever `call` may ask a registry for, with `credential` or
-/// with none, if the right it was admitted by still stands in `tx`.
+/// with none, if the right it was admitted by still stands in `tx`, and the
+/// revision of that credential a turn's person let it use.
 fn registry_asker<'x, O: Operation>(
     tx: &impl Tx<'x>,
     call: &Admitted<O>,
     credential: Option<EntryId>,
-) -> Result<AthanorId, Refusal> {
+) -> Result<(AthanorId, Option<u64>), Refusal> {
     const NOT_ITS_PERSON: Refusal = Refusal::new(
         Class::Forbidden,
         Reason::new("registry_not_its_person"),
         "Only its person can do this.",
     );
     let owner = call.enter(tx)?;
+    let leave = call.goes_with();
+    let with = leave.map(|it| it.map(|(entry, _)| entry));
     let theirs = match call.actor() {
         Actor::Person(_) => call.execution().is_none(),
-        Actor::Turn { .. } => call.goes_with(credential),
+        Actor::Turn { .. } => with == Some(credential),
         Actor::Standing { .. } | Actor::Run { .. } | Actor::Home => false,
     };
     (theirs && owner.access() == Access::Own)
-        .then_some(owner.athanor())
+        .then_some((
+            owner.athanor(),
+            leave.flatten().map(|(_, revision)| revision),
+        ))
         .ok_or(NOT_ITS_PERSON)
 }
 
@@ -1360,9 +1378,9 @@ impl Asking for Live {
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
+        (entry, leave): (EntryId, Option<u64>),
     ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
+        deck::registry(core, rows, athanor, entry, leave)
     }
 
     fn is_for_registry(

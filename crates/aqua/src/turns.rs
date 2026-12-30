@@ -892,20 +892,21 @@ impl Turns<'_, '_, '_> {
     /// ask, goes on as soon as its thread is free. A card of a turn that
     /// ended otherwise says nothing to anyone.
     ///
-    /// Their yes is a new asking, with the place `record` it has among the
-    /// home's: one from before their account was closed takes up nothing,
+    /// Their yes is a new asking, with the place it has among the home's
+    /// records, where they `said_yes`: one from before their account was closed takes up nothing,
     /// however late it is heard. Their no is none, nor is a card that was
-    /// withdrawn or ran out: the turn is told, and is as old as it was.
+    /// withdrawn or ran out, though what it asked is asked again (`asks_again`):
+    /// the turn is told, and is as old as it was.
     pub(crate) fn card_settled(
         &self,
         card: CardId,
-        allowed: bool,
-        record: Seq,
+        asks_again: bool,
+        said_yes: Option<Seq>,
     ) -> Result<Option<Begun>, Refusal> {
         let id = card.to_string();
         let asked: Option<StepRow> = self.rows.one(STEP_OF_CARD, [("card", Value::Text(&id))])?;
         let Some((turn, Some(call))) = asked.map(|step| (step.turn, step.call)) else {
-            self.settled_early(card, allowed)?;
+            self.settled_early(card, asks_again)?;
             return Ok(None);
         };
         let mut turn = self.turn(turn)?;
@@ -922,12 +923,10 @@ impl Turns<'_, '_, '_> {
                 return self.never(turn.id);
             }
             turn.since = self.rows.now().0;
-            if allowed {
-                turn.record = record;
-            }
+            turn.record = said_yes.unwrap_or(turn.record);
             let settled = TurnEvent::CardSettled {
                 call: CallId(call),
-                outcome: settlement(allowed),
+                outcome: settlement(asks_again),
             };
             let turn = self.take(turn, None, vec![settled])?;
             return self.carried_on(&turn);
@@ -935,11 +934,9 @@ impl Turns<'_, '_, '_> {
         if turn.state.phase != Phase::Ended(EndReason::Waiting) || turn.settled.is_some() {
             return Ok(None);
         }
-        turn.settled = Some((call, allowed));
+        turn.settled = Some((call, asks_again));
         turn.since = self.rows.now().0;
-        if allowed {
-            turn.record = record;
-        }
+        turn.record = said_yes.unwrap_or(turn.record);
         self.save(&turn)?;
         self.begin(turn.thread)
     }

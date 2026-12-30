@@ -94,7 +94,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, lets, lets_in, makes, renews, revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, renames, renews,
+    revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -703,7 +704,7 @@ impl Judge for Allow {
             let asked = Content {
                 args: asked,
                 called: &Called::new(),
-                first: first.await?.first,
+                first: first.await?.said,
                 also,
             };
             signatures.hold(found.person, decl, met, asked)
@@ -842,6 +843,7 @@ fn attachable(
     };
     Attachable {
         generation: core.store.generation(),
+        bound: Digest::of(b"as it stands"),
         binding: Binding {
             home: core.store.home(),
             athanor,
@@ -1045,16 +1047,38 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
 /// Settles the card a scripted line raised for `person`: whoever asked is
 /// owed the record of it, as they are when a home's own card is answered.
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
+    let gone = false;
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, athanor_of(person), said).await;
+}
+
+/// Tells whoever asked `person` on `card` that the credential it was for is no
+/// more, in a home that keeps them.
+pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) {
+    let (allowed, gone) = (false, true);
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, athanor_kept(sanctum, person).await, said).await;
+}
+
+/// Owes whoever asked in `athanor` the record that says `said` of a card.
+async fn owes(sanctum: &Sanctum, athanor: AthanorId, said: crate::CardSettled) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let said = crate::CardSettled { card, allowed };
         let record = arca::OutboxRecord {
             kind: crate::CARD_SETTLED,
-            source_id: card.to_string(),
+            source_id: said.card.to_string(),
             source_revision: Revision(1),
             payload: serde_json::to_value(said).map_err(|_| arca::StoreError::Internal)?,
         };
-        core.rows_mut(tx).emit(athanor_of(person), record)
+        core.rows_mut(tx).emit(athanor, record)
     });
     settled.await.expect("the card's record is written");
 }
@@ -1882,6 +1906,7 @@ pub mod custody {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: Some(Box::new(Attachable {
                 generation,
+                bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
@@ -1915,6 +1940,7 @@ pub mod custody {
     ) -> Allowed {
         let shown = Attachable {
             generation,
+            bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
         };

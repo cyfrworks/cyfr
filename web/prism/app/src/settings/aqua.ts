@@ -6,7 +6,8 @@
 import { words } from "../catalog.ts";
 import { button, el } from "../dom.ts";
 import type { Member } from "../gen/crew.ts";
-import { type Ground, type Page, type There, facts, part, pill, row, several, when } from "../parts.ts";
+import { type Ground, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
+import { byWords } from "../../../shared/src/lists.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
@@ -55,7 +56,7 @@ export function aqua(ground: Ground, page: Page): void {
         const form = page.form(
           "crew.set",
           [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, { name: "retired", kind: "check", value: retired }],
-          (filled, over = revision) => ({ name, seen: over, text: filled.text, ...changed(several(filled.tools ?? "")), retired: filled.retired }),
+          (filled, over = revision) => ({ name, seen: over, text: filled.text, ...changed(byWords.read(filled.tools ?? "")), retired: filled.retired }),
           () => (changing.replaceChildren(), again()),
           `Change ${name}`,
           undefined,
@@ -68,7 +69,7 @@ export function aqua(ground: Ground, page: Page): void {
     },
     "There is no crew.",
   );
-  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }, over = 0) => ({ name, seen: over, text, ...(tools ? { tools: several(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, { name: "tools", optional: true }, { name: "reagent", label: "Thinks with a model, by", optional: true, like: "r:local.openai:2.0.3" }, { name: "model", label: "Which model", optional: true }, { name: "program", label: "Or with a program of yours", optional: true }], ({ name, text, tools, reagent, model, program }, over = 0) => ({ name, seen: over, text, ...(tools ? { tools: byWords.read(tools) } : {}), ...(program ? { brain: { program: { name: program } } } : reagent && model ? { brain: { model: { reagent, model } } } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});

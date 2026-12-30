@@ -1667,9 +1667,9 @@ pub struct Admitted<O: Operation> {
     /// Its row, until its ending is written.
     working: Option<Working>,
     footing: Arc<Footing>,
-    /// What its person let it do, for a turn's: with a credential of theirs,
-    /// if with any.
-    allowed: Arc<OnceLock<Option<EntryId>>>,
+    /// What its person let it do, for a turn's: with a credential of theirs as
+    /// it was at that revision, if with any.
+    allowed: Arc<OnceLock<Option<(EntryId, u64)>>>,
     core: Arc<Core>,
 }
 
@@ -1724,7 +1724,7 @@ impl<O: Operation> Admitted<O> {
     }
 
     /// Its person let it do what it asks, from `tx`'s commit on.
-    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<EntryId>) {
+    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<(EntryId, u64)>) {
         let allowed = self.allowed.clone();
         tx.after_commit(move || {
             // Asked twice in one call, it is one thing it was allowed.
@@ -1732,10 +1732,10 @@ impl<O: Operation> Admitted<O> {
         });
     }
 
-    /// Whether its person let this very call go out with `credential`, or
-    /// with none.
-    pub(crate) fn goes_with(&self, credential: Option<EntryId>) -> bool {
-        self.allowed.get() == Some(&credential)
+    /// What its person let this very call go out with, if they let it: a
+    /// credential as it was at that revision, or none.
+    pub(crate) fn goes_with(&self) -> Option<Option<(EntryId, u64)>> {
+        self.allowed.get().copied()
     }
 
     /// The standing the call was made by (`Caller::standing`): a chat's own,

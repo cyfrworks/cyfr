@@ -407,6 +407,9 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// What their card said of what stands there now, if anything did
+    /// (`instead`).
+    pub(crate) instead: Option<Digest>,
     /// The session that asked, which alone may bring what they come back
     /// with.
     pub(crate) session: SessionId,
@@ -590,8 +593,9 @@ pub(crate) struct CardRow {
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
-    /// How what a confirmation defines, and each credential it gives, stood as
-    /// its person was asked (`deck::Stands`). None for any other card.
+    /// How that credential stood as it was asked about (`deck::bound`). Of a
+    /// confirmation, how what it defines stood, and each credential that gives
+    /// (`deck::Stands`).
     pub(crate) stood: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.

@@ -50,7 +50,7 @@ not.
 | `default` | OpenAI Work is made the first. The next card names it, and it is the one that is sent |
 | `allow_always` | the standing answer names the reagent, the key and the host. The next run asks nobody and sends that key, and so does the one after, though OpenAI Home comes first by then |
 | `forget` | the answer is taken back (`system.forget`), and the next run asks again |
-| `revoke` | OpenAI Home is ended, and the standing answer about it goes along. The next card names OpenAI Work, which is ended while the card waits. Allowed then, nothing is sent, and no other key in its place |
+| `revoke` | OpenAI Home is ended, and the standing answer about it goes along. The next card names OpenAI Work, which is ended while the card waits. The card is withdrawn, the run asks again and is told that no credential fits, and nothing is sent, nor any other key in its place |
 
 At the end no key is in any card, list or run's output that Alice was answered,
 though the one it was sent to said it. None is in a log of the home or of its

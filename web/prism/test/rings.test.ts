@@ -81,7 +81,7 @@ function rings(store = new FakeStore()) {
     },
     clock,
   );
-  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
+  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
   const guard = new Guard(() => now);
   const forms = new Forms(confirmations, () => layer.open, guard);
@@ -92,6 +92,7 @@ function rings(store = new FakeStore()) {
       confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
+    isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
@@ -110,7 +111,7 @@ function rings(store = new FakeStore()) {
   sync.sub("system.cards", {}, {
     ev(_seq, item) {
       const card = layer.take(item);
-      if (card) void confirmations.heard(card);
+      if (card) confirmations.heard(card);
     },
     end: () => confirmations.unheard(),
   });

@@ -15,7 +15,7 @@ use sanctum::cards::{
 };
 use sanctum::ops::{DoorAllow, DoorHandlers};
 use sanctum::testing::{
-    Shown, departs, disclosed, enters_anew, lets, lets_in, makes, neighbour, renews,
+    Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
 };
 use sanctum::{Addresses, Reader, VaultEntry};
 
@@ -996,6 +996,138 @@ enum End {
     Restored,
 }
 
+/// Whoever replaces a credential is shown each tool server and program that
+/// has it, and what becomes of it: it goes on with the new one, does so where
+/// that may be sent, or stops. The one signature is for just those.
+#[tokio::test]
+async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
+    let mut wider = a_key("OpenAI", "api_key", KEY, 2);
+    wider["disclosable"] = json!(true);
+    let mut elsewhere = wider.clone();
+    elsewhere["destination"]["hosts"] = json!(["elsewhere.example"]);
+    let mut narrower = wider.clone();
+    narrower["destination"]["paths"] = json!(["/mcp"]);
+    let mut signs = a_key("OpenAI", "signing", KEY, 2);
+    signs.as_object_mut().unwrap().remove("destination");
+    let on = "Goes on with the new one";
+    let at = "Goes on only where the new one may be sent";
+    let stops = "Stops until you set it up again";
+    let (server, coder_) = (
+        "Tool server docs: Use OpenAI at api.example.com",
+        "Program coder: Show api_key of OpenAI",
+    );
+    for (put, says, stands) in [
+        // The program that has it for its environment is shown it anywhere.
+        (wider, vec![(on, vec![coder_, server])], [true, true]),
+        (
+            narrower,
+            vec![(on, vec![coder_]), (at, vec![server])],
+            [true, true],
+        ),
+        (
+            elsewhere,
+            vec![(on, vec![coder_]), (at, vec![server])],
+            [false, true],
+        ),
+        (signs, vec![(stops, vec![coder_, server])], [false, false]),
+    ] {
+        let two = Two::new().await;
+        let both = [Definition::ToolServer(docs()), Definition::Program(coder())];
+        for definition in &both {
+            assert_eq!(two.defines(definition).await, Ok(()));
+        }
+        let card = asked(two.home.put(&two.bob, raw(put.clone())).await);
+        let facts = two.home.card(&two.bob, card).await.facts;
+        for label in [on, at, stops] {
+            let said = facts.iter().find(|fact| fact.label == label);
+            let said = said.map(|fact| fact.value.clone());
+            let expected = says.iter().find(|(it, _)| *it == label);
+            let expected = expected.map(|(_, named)| named.join(", "));
+            assert_eq!(said, expected, "{label}: {put}");
+        }
+        answer(two.home.signs(&two.bob, &bob(), card).await);
+        two.home.seals();
+        answer(two.home.put(&two.bob, with(card, put.clone())).await);
+        for (definition, stands) in both.iter().zip(stands) {
+            let expected = if stands { Ok(()) } else { Err(not_confirmed()) };
+            assert_eq!(two.stands(definition).await, expected, "{put}");
+        }
+    }
+
+    // One that was given it since is on another card, and was on none before.
+    let two = Two::new().await;
+    let put = || a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(two.home.put(&two.bob, raw(put())).await);
+    answer(two.home.signs(&two.bob, &bob(), card).await);
+    let given = Definition::ToolServer(docs());
+    assert_eq!(two.defines(&given).await, Ok(()));
+    let again = asked(two.home.put(&two.bob, with(card, put())).await);
+    assert_ne!(again, card);
+    let facts = two.home.card(&two.bob, again).await.facts;
+    assert!(facts.iter().any(|fact| fact.label == on));
+    assert_eq!(two.stands(&given).await, Ok(()));
+}
+
+/// A program that uses a credential in two ways is told of each, and the
+/// commit gives it the new one for just what the card said goes on: one that
+/// is shown to code no more, and may still be sent, is for its provider alone.
+#[tokio::test]
+async fn a_program_goes_on_in_each_way_its_card_said() {
+    let two = Two::new().await;
+    let program = Program {
+        keys: vec![key(KEY, PROVIDER)],
+        ..coder()
+    };
+    let definition = Definition::Program(program.clone());
+    assert_eq!(two.defines(&definition).await, Ok(()));
+    assert_eq!(two.stands(&definition).await, Ok(()));
+    let put = || a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(two.home.put(&two.bob, raw(put())).await);
+    let facts = two.home.card(&two.bob, card).await.facts;
+    let says = |label: &str| {
+        let said = facts.iter().find(|fact| fact.label == label);
+        said.map(|fact| fact.value.as_str())
+    };
+    let sent = "Program coder: Use OpenAI at api.example.com";
+    assert_eq!(says("Goes on with the new one"), Some(sent));
+    let shown = "Program coder: Show api_key of OpenAI";
+    assert_eq!(says("Stops until you set it up again"), Some(shown));
+    answer(two.home.signs(&two.bob, &bob(), card).await);
+    two.home.seals();
+    answer(two.home.put(&two.bob, with(card, put())).await);
+    let to = (Method::Post, "https://api.example.com/llm/v1/messages");
+    let sent = two.asks(two.him(), (&program, &program.keys[0]), to).await;
+    assert_eq!(sent, Ok(Some(id(KEY))));
+    let session = two.session_of(&program).await;
+    let shown = two.shows(two.him(), &program, &session).await;
+    assert_eq!(shown, Err(not_confirmed()));
+}
+
+/// What has a credential is counted together, tool servers and programs alike,
+/// whatever comes of each.
+#[tokio::test]
+async fn a_card_names_no_more_than_64_that_have_a_credential() {
+    let two = Two::new().await;
+    let put = || a_key("OpenAI", "api_key", KEY, 2);
+    // Half of them stop, and half go on.
+    gives_to(&two.home.sanctum, id(KEY), 64).await;
+    let card = asked(two.home.put(&two.bob, raw(put())).await);
+    let facts = two.home.card(&two.bob, card).await.facts;
+    let named = |label: &str| {
+        let said = facts.iter().filter(|fact| fact.label == label);
+        said.map(|fact| fact.value.split(", ").count())
+            .sum::<usize>()
+    };
+    assert_eq!(named("Goes on with the new one"), 32);
+    assert_eq!(named("Stops until you set it up again"), 32);
+    gives_to(&two.home.sanctum, id(KEY), 65).await;
+    let mut another = put();
+    another["name"] = json!("Another call");
+    let refused = why(two.home.put(&two.bob, raw(another)).await);
+    let too_many = (Class::Conflict, "too_many_have_it".to_owned(), Stage::Fresh);
+    assert_eq!(refused, too_many);
+}
+
 /// Every way what was given ends ends it for a tool server and for a program,
 /// and what changes nothing of what was signed for ends neither.
 #[tokio::test]
@@ -1112,7 +1244,7 @@ async fn whatever_a_definition_stood_on_ends_what_it_was_given() {
                 }
             }
         }
-        let stays = matches!(end, None | Renewed | Renamed);
+        let stays = matches!(end, None | Renewed | Renamed | Replaced);
         for definition in both() {
             let expected = if stays { Ok(()) } else { Err(not_confirmed()) };
             assert_eq!(two.stands(&definition).await, expected, "{end:?}");
