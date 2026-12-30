@@ -241,7 +241,7 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 
 ### 4.9 Outside tool servers
 
-A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `opus::OutwardHttp` under Prima's address policy. An answer that goes past a bound on its bytes, values, or depth ends the wait for it at once, whether the reader or what carried the answer counted it: a use says that the server answered more than CYFR reads, and stays uncertain, since the tool may have acted. A program that answered so goes on for its other callers, and one whose line outgrows what a line may be is ended by its keeper, whose word is that it ended and not why: what waited for it is uncertain as after any other end.
+A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `opus::OutwardHttp` under Prima's address policy. An answer that goes past a bound on its bytes, values, or depth ends the wait for it at once, whether the reader or what carried the answer counted it: a use says that the server answered more than CYFR reads, and stays uncertain, since the tool may have acted. A program that answered so goes on for its other callers, and one whose line outgrows what a line may be is ended ([locus.md](locus.md)).
 
 ### 4.10 Programs
 
