@@ -341,7 +341,7 @@ impl Opus {
     }
 
     /// Does one piece of what is due, as its person's own.
-    fn tends(&self, tx: &WriteTx<'_>, of: &Of, person: PersonId) -> Result<(), Refusal> {
+    fn does_piece(&self, tx: &WriteTx<'_>, of: &Of, person: PersonId) -> Result<(), Refusal> {
         let home = tx.home::<OpusTables>();
         let run = RunId::mint(now_ms(), random()?);
         let (athanor, id) = (of.athanor.to_string(), run.to_string());
@@ -396,7 +396,8 @@ impl Opus {
             None => NOT_IN_MS,
             Some(person) => {
                 let its = of.clone();
-                let tended = store.write(Lane::Control, move |tx| opus.tends(tx, &its, person));
+                let tended =
+                    store.write(Lane::Control, move |tx| opus.does_piece(tx, &its, person));
                 match tended.await {
                     Ok(()) => return Ok(true),
                     Err(why) if why.class == Class::NotOwner => return Err(why),
