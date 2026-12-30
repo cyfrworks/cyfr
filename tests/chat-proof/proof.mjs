@@ -2,10 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { text } from "node:stream/consumers";
+import { setTimeout as pause } from "node:timers/promises";
 import { model } from "../../tests/slice-proof/model.mjs";
 import { asked } from "../../tests/slice-proof/asked.mjs";
 import { proof, refused, login, asChannel, cell, confirmed, authority, destination, settle, token, until, work } from "../teller-proof/home.mjs";
@@ -112,22 +114,48 @@ async function exercise(ctx, platform) {
 }
 
 // The README's script, run as it says, asks and prints what the Aqua answers.
-// The key its turn needs is allowed by its person, whom it told to.
-async function script({ alice, cards }, secret) {
-  const file = work + "/ask.mjs";
+// The key its turn needs is allowed by its person, whom it told to. Where they
+// deny it, and where they end the script's token meanwhile, no answer comes:
+// it says so, and ends with a code. Whoever reads it takes the first byte, and
+// the rest a while later: an answer longer than a pipe holds comes whole. The
+// pipe is a named one, since what Node gives a child of its own holds more.
+async function script({ alice, cards }) {
+  const [file, pipe] = [work + "/ask.mjs", work + "/ask.out"];
   writeFileSync(file, SCRIPT);
-  const from = cards.here;
-  const calls = asked.length;
-  const env = { CYFR: cell.home("loopback").origin, TOKEN: secret };
-  const asks = spawn(process.execPath, [file, "Hello from a script"], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
-  const [out, err, ended] = [text(asks.stdout), text(asks.stderr), once(asks, "close")];
-  const card = await cards.until((it) => it.line === "credential" && it.state === "open" ? it : undefined, { from });
-  await settle(alice, card, "allow_once");
-  const [status] = await ended;
-  assert.deepEqual([status, await out], [0, "You said: Hello from a script\n"], await err);
-  assert.equal(await err, `Waits for your answer in CYFR: ${card.title}\n`);
-  assert.equal(asked.length, calls + 1);
-  console.log("ok  the README's script asks by its token and hears the answer");
+  execFileSync("mkfifo", [pipe]);
+  const slowly = async (from) => {
+    const { bytesRead, buffer } = await from.read(Buffer.alloc(1), 0, 1, null);
+    await pause(1_000);
+    const more = await from.readFile();
+    await from.close();
+    return Buffer.concat([buffer.subarray(0, bytesRead), more]).toString();
+  };
+  const { created } = await confirmed(alice, "channel.create", { label: "Script" });
+  const asks = async (body, answers) => {
+    const from = cards.here;
+    const calls = asked.length;
+    const env = { CYFR: cell.home("loopback").origin, TOKEN: created.token };
+    // Each end opens once the other does.
+    const [reads, writes] = await Promise.all([open(pipe, "r"), open(pipe, "w")]);
+    const ran = spawn(process.execPath, [file, body], { env, stdio: ["ignore", writes.fd, "pipe"], timeout: 90_000 });
+    await writes.close();
+    const [out, err, ended] = [slowly(reads), text(ran.stderr), once(ran, "close")];
+    const card = await cards.until((it) => it.line === "credential" && it.state === "open" ? it : undefined, { from });
+    await answers(card);
+    const [status] = await ended;
+    const [told, ...rest] = (await err).split("\n").slice(0, -1);
+    assert.equal(told, `Waits for your answer in CYFR: ${card.title}`);
+    return { status, out: await out, rest, calls: asked.length - calls };
+  };
+  const long = "€".repeat(30_000);
+  const answered = await asks(long, (card) => settle(alice, card, "allow_once"));
+  assert.deepEqual(answered, { status: 0, out: `You said: ${long}\n`, rest: [], calls: 1 });
+  const denied = await asks("Do not answer a script", (card) => settle(alice, card, "deny"));
+  assert.deepEqual(denied, { status: 1, out: "", rest: ["No answer: your Aqua's turn failed."], calls: 0 });
+  const cut = await asks("Cut a script off", () => alice.call("channel.revoke", { channel: created.channel }));
+  assert.deepEqual([cut.status, cut.out, cut.rest.length, cut.calls], [1, "", 1, 0], cut.rest.join("\n"));
+  console.log(`ok  the README's script asks by its token and hears the answer, and says why where none comes (${cut.rest[0]})`);
+  return created.channel;
 }
 
 await proof(async (ctx) => {
@@ -143,7 +171,7 @@ await proof(async (ctx) => {
   hosts.set("api.openai.com", model);
   await alice.stores({ name: "OpenAI", fields: { value: token() }, destination: destination(["api.openai.com"]) });
   const bots = [];
-  await script(ctx, created.token);
+  const scripts = await script(ctx);
   for (const platform of ["telegram", "slack", "discord", "whatsapp"]) bots.push(await exercise(ctx, platform));
   await resume(alice, cards, bots, "pause");
   const admin = await login("admin");
@@ -159,7 +187,7 @@ await proof(async (ctx) => {
     // Read across the gap left by the revoked session.
     const journal = sync.sub("system.cards", {}, { cursor });
     await noCards(back, journal, 0);
-    const listed = await channels(back);
+    const listed = (await channels(back)).filter(({ channel }) => channel !== scripts);
     assert.equal(listed.length, bots.length + 1);
     for (const { reason, state } of listed) assert.deepEqual([state, reason], ["suspended", "person_denied"]);
     await resume(back, journal, bots, "readmission");
@@ -168,7 +196,7 @@ await proof(async (ctx) => {
       await refused(back.call("channel.update", { channel, paused: false }), "conflict", "channel_ended");
     }
     const revoked = await channels(back);
-    assert.equal(revoked.length, listed.length);
+    assert.equal(revoked.length, listed.length + 1);
     assert.ok(revoked.every((it) => it.state === "revoked"));
     const from = journal.here;
     await silent(bots, "revoked");

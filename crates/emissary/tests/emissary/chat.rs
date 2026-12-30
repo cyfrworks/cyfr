@@ -54,11 +54,16 @@ struct Side {
     said: mpsc::UnboundedSender<Outbound>,
     /// What it does not take, and why, before it takes anything more.
     refuses: Mutex<VecDeque<BridgeError>>,
+    /// How many parts it takes of each of the next messages, and why not the
+    /// rest. Of any other it takes the whole, in one.
+    parts: Mutex<VecDeque<(usize, Option<BridgeError>)>>,
     /// What it delivers, each with its place in the queue, to whichever
     /// bridge asks: to one, however many do.
     queue: tokio::sync::Mutex<mpsc::UnboundedReceiver<(Inbound, String)>>,
     /// How much it took.
     sent: AtomicUsize,
+    /// How many parts of what it was sent last it had by then.
+    had: AtomicUsize,
     /// Where each bridge that began was told to go on from.
     began: Mutex<Vec<Option<String>>>,
     /// What became of each message that was delivered.
@@ -67,8 +72,8 @@ struct Side {
     base: Option<&'static str>,
     /// Whether each asking for more is such a request too.
     asks: bool,
-    /// What the next message waits for instead of an answer: why it is not
-    /// taken.
+    /// What the next message waits for before it is answered: why it is not
+    /// taken. It is, where that is never said.
     holds: Mutex<Option<oneshot::Receiver<BridgeError>>>,
 }
 
@@ -102,6 +107,11 @@ impl ChatBridge for Platforms {
         Vec::new()
     }
 
+    fn reports_within(&self) -> Option<Duration> {
+        let posts = self.0.platform == Platform::WhatsApp;
+        posts.then_some(Duration::from_secs(60 * 60))
+    }
+
     fn run<'a>(
         &'a self,
         cx: &'a BridgeCx,
@@ -126,11 +136,14 @@ impl ChatBridge for Platforms {
     }
 
     /// A line for each: a chat, an id and what was written there, or an id
-    /// alone of what did not reach anyone.
+    /// alone of what did not reach anyone. One that is `lost` never will, and
+    /// one that is `there` did.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
         let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
             [chat, message, body] => Pushed::Said(wrote(chat, message, body)),
+            ["there", message] => Pushed::Arrived(message.to_owned()),
+            ["lost", message] => Pushed::Refused(message.to_owned()),
             _ => Pushed::Undelivered(line.to_owned()),
         };
         Ok(text.lines().map(read).collect())
@@ -140,6 +153,7 @@ impl ChatBridge for Platforms {
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             if let Some(base) = self.0.base {
@@ -150,14 +164,19 @@ impl ChatBridge for Platforms {
             if let Some(why) = self.0.refuses.lock().unwrap().pop_front() {
                 return Err(why);
             }
+            self.0.had.store(taken, Ordering::Relaxed);
             self.0.said.send(out).unwrap();
             let held = self.0.holds.lock().unwrap().take();
-            if let Some(why) = held {
-                return Err(why.await.unwrap());
+            if let Some(why) = held
+                && let Ok(why) = why.await
+            {
+                return Err(why);
             }
-            let sent = self.0.sent.fetch_add(1, Ordering::Relaxed) + 1;
-            let message = format!("sent-{sent}");
-            Ok(Delivered { message })
+            let parts = self.0.parts.lock().unwrap().pop_front();
+            let (parts, missing) = parts.unwrap_or((1, None));
+            let sent = self.0.sent.fetch_add(parts, Ordering::Relaxed);
+            let messages = (1..=parts).map(|part| format!("sent-{}", sent + part));
+            Delivered::of(messages.collect(), missing)
         })
     }
 }
@@ -253,7 +272,9 @@ impl Chats {
             platform,
             said: says,
             refuses: Mutex::default(),
+            parts: Mutex::default(),
             sent: AtomicUsize::new(0),
+            had: AtomicUsize::new(0),
             queue: tokio::sync::Mutex::new(queue),
             began: Mutex::default(),
             took: takes,
@@ -364,14 +385,21 @@ impl Chats {
         self.platforms.0.refuses.lock().unwrap().extend(why);
     }
 
+    /// Of the next message it takes so many parts, and the rest for `missing`
+    /// not.
+    pub fn takes_in_parts(&self, parts: usize, missing: Option<BridgeError>) {
+        let mut all = self.platforms.0.parts.lock().unwrap();
+        all.push_back((parts, missing));
+    }
+
     /// They take whatever comes again.
     pub fn takes_all(&self) {
         self.platforms.0.refuses.lock().unwrap().clear();
     }
 
     /// The next message is on its way until what this answers says why the
-    /// platform does not take it. That is closed once the home has let go of
-    /// the message.
+    /// platform does not take it, or is dropped, and it does. That is closed
+    /// once the home has let go of the message.
     pub fn holds_the_next(&self) -> oneshot::Sender<BridgeError> {
         let (fails, why) = oneshot::channel();
         *self.platforms.0.holds.lock().unwrap() = Some(why);
@@ -388,6 +416,11 @@ impl Chats {
     pub async fn hears(&mut self) -> (String, String) {
         let out = self.is_sent().await;
         (out.chat, out.body)
+    }
+
+    /// How many parts of what was sent last the platform had by then.
+    pub fn had(&self) -> usize {
+        self.platforms.0.had.load(Ordering::Relaxed)
     }
 
     pub async fn hears_nothing(&mut self) {
@@ -414,10 +447,17 @@ impl Chats {
             self.house.opus.clone(),
             vec![Box::new(self.platforms.clone())],
             Arc::new(crate::support::Spawned::default()),
-            crate::support::unreached(),
+            emissary::Site {
+                hosts: vec![
+                    (prima::Ingress::Loopback, vec!["localhost".to_owned()]),
+                    (prima::Ingress::Proxy, vec!["proxied.example".to_owned()]),
+                ],
+                ..crate::support::unreached()
+            },
             crate::support::BUILT,
         ));
         self.carries = carries(&emissary);
+        self.house.emissary = emissary;
     }
 
     /// How often a reader of the bot's queue began.
@@ -615,9 +655,11 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     let cookie = chats.cookie.clone();
     let sent = chats.house.calls(&cookie, "message.send", &args).await;
     assert_eq!(sent.status, 200);
-    thread.turn("failed");
-    let failed = "Your Aqua could not answer.".to_owned();
-    assert_eq!(chats.hears().await, ("77".to_owned(), failed));
+    // One that could not answer says why, and what its person can do.
+    thread.fails("key_refused");
+    let failed = "Your Aqua could not answer. The model’s provider did not take the key. \
+                  Replace it with one that works, then ask again.";
+    assert_eq!(chats.hears().await, ("77".to_owned(), failed.to_owned()));
     chats.hears_nothing().await;
 }
 
@@ -754,6 +796,52 @@ async fn a_bridges_request_goes_out_with_its_bots_token_and_only_while_it_is_pai
     chats.house.thread.aqua_says("Too late.");
     chats.hears_nothing().await;
     assert_eq!(chats.house.custody.asked().len(), before);
+}
+
+/// Where a platform is takes a moment to find out. A bot whose token is
+/// revoked in that moment says nothing more, though its chat is still paired.
+#[tokio::test]
+async fn a_token_that_is_revoked_while_its_platform_is_looked_up_does_not_go_out() {
+    let whole = || {
+        Ok(Answer::Head {
+            status: 200,
+            headers: Vec::new(),
+        })
+    };
+    let body = || vec![b"whole".to_vec()];
+    let mut chats = Chats::with(Some("https://149.154.167.220/"), false, |custody| {
+        custody
+            .answers_with(whole(), body())
+            .answers_with(whole(), body())
+    })
+    .await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let sends = |chats: &Chats| {
+        let asked = chats.house.custody.asked();
+        let sends = asked
+            .iter()
+            .filter(|(job, _)| matches!(job, Job::Send { .. }));
+        sends.count()
+    };
+    let (before, looked_up) = (sends(&chats), chats.house.pinned.asked().len());
+    let goes_on = chats.house.pinned.holds_the_next();
+    chats.house.thread.aqua_says("Hello.");
+    let asks = async {
+        while chats.house.pinned.asked().len() == looked_up {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    tokio::time::timeout(WITHIN, asks).await.unwrap();
+    let revokes = json!({ "entry": BOT });
+    let revoked = chats
+        .house
+        .calls(&chats.cookie, "vault.revoke", &revokes)
+        .await;
+    assert_eq!(revoked.status, 200, "{revoked:?}");
+    goes_on.cancel();
+    chats.hears_nothing().await;
+    assert_eq!(sends(&chats), before);
 }
 
 /// The teller gives a message up, and then answers whatever is asked next:

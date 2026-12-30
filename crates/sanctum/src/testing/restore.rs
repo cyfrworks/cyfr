@@ -17,7 +17,7 @@ use crate::rows::{
     AnswerRow, AskedGrant, AthanorRow, Audience, Bridged, CardEvent, CardKind, CardRow, CardState,
     Carried, ChannelRow, DeviceRow, DeviceState, DisclosureRow, Door, DoorRow, EntryRow,
     EntryState, Kept, LinkPeerRow, PendingCode, PendingGrant, PersonRow, SeatRow, SessionRow,
-    SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, Subject, ThreadKind,
+    SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow, StandingRow, ThreadKind,
     ThreadState,
 };
 use crate::tables::RowsMut;
@@ -64,6 +64,7 @@ fn new_person(at: u8, account: &str, log: String) -> PersonRow {
         log,
         read_at: 0,
         paused: crate::rows::Paused::No,
+        closed_after: None,
     }
 }
 
@@ -306,6 +307,7 @@ fn things(
                 },
                 scopes: Vec::new(),
                 redirect_uri: format!("{HOME}/back"),
+                instead: None,
                 session: SessionId::mint(1, [1; 10]),
             },
             expires_at: 1 << 50,
@@ -391,30 +393,22 @@ fn things(
         }
     }
 
-    let entry = |text: &str| EntryRef::parse(text).expect("it is a reference");
     let shared = [
-        (Subject::Entry(key.id), Audience::Person(filled.other), true),
-        (
-            Subject::Reagent(entry("r:local.weather:1.0.0")),
-            Audience::Everyone,
-            true,
-        ),
-        (
-            Subject::Reagent(entry("r:local.http:2.0.4")),
-            Audience::Thread(filled.thread),
-            false,
-        ),
+        (Audience::Person(filled.other), true),
+        (Audience::Everyone, true),
+        (Audience::Thread(filled.thread), false),
     ];
-    for (at, (subject, audience, live)) in (1..).zip(shared) {
+    for (at, (audience, live)) in (1..).zip(shared) {
         let share = ShareRow {
             id: ShareId::mint(2, [at; 10]),
             athanor: mine,
-            subject,
+            entry: key.id,
             audience,
             cap_each: Some(3),
             cap_all: None,
             live,
             made_at: 2,
+            revision: 1,
         };
         rows.add_share(&share)?;
         let used = ShareUse {

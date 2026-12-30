@@ -1051,6 +1051,11 @@ def check_host_api(path, primitives):
             assert sealed_answer == call["answer_sealed"], f"{what}: the sealed answer"
             assert open_call(skey, "answer", fields, sealed_answer) == answer, f"{what}: the sealed answer opens"
             _check_answer(call["answer"], what)
+            admitted = callback == "admit_child" and read_answer(call["answer"])[0] == "ok"
+            assert ("admits" in call) == admitted, f"{what}: what admits a child is beside its answer alone"
+        if "admits" in call:
+            sealed_admits = seal_call(skey, "admits", fields, call["admits"].encode(), bytes.fromhex(call["admits_iv_hex"]))
+            assert sealed_admits == call["admits_sealed"], f"{what}: what admits the child, sealed"
         return args
 
     with open(os.path.join(os.path.dirname(path), "locus_homes.json"), encoding="utf-8") as homes:

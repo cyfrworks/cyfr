@@ -151,6 +151,9 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_shares" => {
             let state = moved(Machine::Share, &row["state"], "revoke");
+            if row["state"] != state {
+                raised(&mut row, "revision");
+            }
             set(&mut row, "state", &state);
         }
         // An installation is its person's way back, but for one of a
@@ -842,7 +845,7 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
     by_hand(
         &folder.0,
         "INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8798', \
-         'per_else', 0, 'admitted', 1, '{}', 0, 0; \
+         'per_else', 0, 'admitted', 1, '{}', 0, 0, 0; \
          INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8798', \
          'usr_01a09fee-045b-770b-b745-a62792bb8798', 'Athanor', 'live', 1, NULL",
     );

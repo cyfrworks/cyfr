@@ -60,6 +60,7 @@ web/prism/
   kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
                system.ts (the native system document) is Not built yet.
   app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
+  shared/      What both read from: how a list is typed into a field and read again.
 ```
 
 | Package | May depend on | Never depends on |
@@ -67,8 +68,9 @@ web/prism/
 | `prism-host` | `prima` (codecs and pure rules), its own generated files, the I/O and crypto crates on its reviewed list | Any other home crate; Tauri; any windowing or WebView crate |
 | `prism-platform` *(Not built yet)* | `prism-host`'s traits; OS frameworks | `prima` directly; the application |
 | `prism` (shell) | `prism-host`, Tauri, and *(Not built yet)* `prism-platform` plus these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
-| `kernel/` | Its own files and `kernel/src/gen/` | Any npm package at runtime; `app/` |
-| `app/` | npm packages on its pinned list; `app/src/gen/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
+| `shared/` | Nothing | Anything: it is a part of the kernel, whatever else reads it |
+| `kernel/` | Its own files, `kernel/src/gen/`, and `shared/` | Any npm package at runtime; `app/` |
+| `app/` | npm packages on its pinned list; `app/src/gen/`; `shared/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
 
 `prism-host` forbids `unsafe`; `prism-platform` *(Not built yet)* confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
 
@@ -114,7 +116,8 @@ type ToHost =
   | { t: "asset"; id: number; thread: string; blob: string }
   | { t: "cancel"; id: number }                          // an `asset` or `host` request still waiting
   | { t: "draft"; draft: string }                        // what the person has not sent yet, for the host to hold (§4.12)
-  | { t: "host"; id: number; act: "secret_form" | "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "secret_form"; arg?: string }   // with a credential's ID: for what it holds instead
+  | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
@@ -146,7 +149,7 @@ type ToApp =
 | `call(op, args)` | `op` | Carried as a `/sync` `call`. Refused when the catalog marks the operation `kernel_only`, and refused for one that declares `door: http`, as `canvas.asset` does: only the broker reads it (§4.11). | The operation's answer |
 | `sub`, `follow` | `sub`, `unsub`, `credit` | Carried on the stream's declared lane against the application's credit. A `kernel_only` stream is ended `refused`. `follow` rereads after `gap`. | — |
 | `asset(thread, blob)` | `asset` | §4.11 | `{media: string; size: number; bytes: ArrayBuffer}` |
-| `form(act)` | `host` | Opens one of the host's own pages on the system surface | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
+| `form(act)`, `replace(entry)` | `host` | Opens one of the host's own pages on the system surface. For a credential that is there, the host reads what is known of it itself: the application names it and says nothing else of it | `{state: "done" \| "signing" \| "closed"}` and nothing typed |
 | `openLink(url)` | `host` | §4.10 | `{opened: {}}` or `{cancelled: {}}` |
 | `copy(text)` | `host` | §4.10 | `{copied: {}}` or `{cancelled: {}}` |
 | `download(saved)` | `host` | §4.10 | `{saved: {}}` or `{cancelled: {}}` |
@@ -412,6 +415,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 - **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
 - **The page asks for what the home uses of a kind**, and says what becomes of it ([sanctum.md](sanctum.md) §4.9): no addresses for a `bundle` or a `signing` secret, whether code may see it for an `api_key` alone, and whom an `oauth_client` serves. What the kind's document cannot hold (a space in a key) is said before anything is sent.
 - **One submission is of one moment.** Nothing on the page can be changed while its call is on its way, and only Cancel can be pressed. A `vault.put` refused before a card is raised leaves the page open with what was typed. Once there is a card, what was typed is gone, also where the host could not keep the call the card is for.
+- **Replacing.** For a credential its person has, the page opens on all that `vault.list` says of it, asks for the secret alone, and stores it under the same entry at its next revision. What the person leaves alone is sent exactly as it is stored. Paths are typed one on each line, and a comma belongs to the path. Its kind is fixed. An account is connected again (§4.8). The tool servers and programs that have it go on with the new one, and the card names each ([sanctum.md](sanctum.md) §4.9). *(Not built yet in the native host: it takes which credential is meant, and its page enters new ones alone.)*
 - **Rotation.** A message is sealed once, to the key asked for as the page is sent. [Teller](teller.md) §4.3 says how long it opens and what becomes of one that comes too late.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.
@@ -514,12 +518,13 @@ pub trait Presence: Send + Sync {
 - **Presence is the host's check, not the key store's.** The same seed answers reconnect proofs unattended, so no key-store policy can demand a person for one signature and not another. Malware running as the person on an unlocked device is outside this boundary ([SECURITY.md](../SECURITY.md) §1.3).
 - **What stands in for presence.** Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on Linux, the key's PIN or passphrase asked again. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
 
-**Signing a `FreshConfirmation`.** The card arrives on lane 0 and is presented (§4.6). A validated *sign* becomes a pending decision; presence is asked for it; the host signs the stored record (`confirmation.json`) and settles with `system.settle {card, revision, verdict: "sign", signed}`. The host then repeats the waiting call with the same `idem`, naming the card. The waiting call is kept in host memory, bound to its home, epoch, and (for an application's call) WebView generation, and ends with any of them; if its card is cancelled or expires while the generation is still live, the application receives the home's `confirmation_required` refusal.
+**Signing a `FreshConfirmation`.** The card arrives on lane 0 and is presented (§4.6). A validated *sign* becomes a pending decision; presence is asked for it; the host signs the stored record (`confirmation.json`) and settles with `system.settle {card, revision, verdict: "sign", signed}`. The host then repeats the waiting call with the same `idem`, naming the card. Answered with another card, because what was signed for stands otherwise by then, the call waits for that one as it did for the first. The waiting call is kept in host memory, bound to its home, epoch, and (for an application's call) WebView generation, and ends with any of them; if its card is cancelled or expires while the generation is still live, the application receives the home's `confirmation_required` refusal.
 
 **In a browser** the account pages sign, so the kernel's document is replaced on the way:
 
 - **What is kept.** Before leaving, the kernel writes `{op, args, idem, session_id, deadline}` under the card's ID in its own tab's session storage. `args` are exactly what was sent: for a secret, the sealed message. No plaintext, signature, or cookie is kept, and none of it is logged.
 - **On return** the kernel clears the fragment, then requires that this tab holds an entry for the card the signed fragment names, that `ready` names the same `session_id`, and that the card's deadline has not passed. It settles with `signed`, then repeats the call with its `idem` and the card.
+- **Another card for the same call.** Whatever answers a repeated call with a card has it kept under that card, to the letter, and under none before it: back from the account pages, and where the card was signed on another screen while an application's call waits. The card says that something changed since its person signed, and shows how it stands now. The call is done once, by the card that was signed last.
 - **Ownership.** Only the tab that made the call signs and settles its card. Any other tab shows the card, says where it waits, and offers *cancel*.
 - **The entry ends** when the card is settled or cancelled, at its deadline, on `revoke`, and when the session changes.
 
@@ -698,7 +703,7 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 
 - **A part is a node index inside one immutable asset.** An index is unique within a file and an asset's bytes never change, so `pick.asset`, `pick.node_index`, and `revision` together name one part of one drawing. Names may repeat or be absent and take no part in identity.
 - **A shape has a name of its own.** `NodeView.geometry` is the home's digest of what a `solid` or `voxels` is made of. The renderer copies the one from the view it drew into `pick.geometry` and computes none; a model's pick uses `pick.asset` and has no `geometry`. The home compares it with the node as it is now, so no pick depends on undo history, and where evidence is missing the home gives the lesser answer.
-- **The ray.** A press in a viewport casts a ray against a bounding-volume hierarchy built off the main thread, on the geometry as drawn at that frame, movements included.
+- **The ray.** A press in a viewport casts a ray on the page's main thread against the geometry as drawn at that frame, movements included and what is hidden left out. A skinned part is held against it in patches of triangles, which are made on that same thread when the file is made ready. Whether such a part is in the picture, and so drawn, goes by the bounds of those same patches, from where its joints are at that frame: a press never meets one that is not drawn. A host's build may give a cast of its own in place of this one, from a hierarchy built off the main thread; without it there is no such hierarchy. A press changes nothing of what is drawn.
 - **A part that was not at rest.** On a part that is skinned, morphed, or moved by `plays` when it is hit, the pick carries `world` alone of the three: no point of the file corresponds to the place, so `point` and `normal` are left out.
 - **A face.** When the mesh carries `sculta_surfaces` and its primitive `sculta_tri_surfaces` ([canvas.md](canvas.md) §4.13), the hit triangle's run gives `surface.index`, its place in the list from 1, and the entry's `k` gives `form` (`cyl` is `cylinder`). The renderer reads the tags only when the asset's facts say they are whole (`ModelFacts.surfaces`) and its own check agrees: the runs add up to the primitive's triangles and every code names an entry of the list. Broken tags are ignored as a whole, and the pick marks no face.
 - **Without a pointer.** Each model's parts and tagged faces are listed in the outline. Choosing one there fills `asset`, `node_index`, `part_name`, and `surface`, and leaves `point`, `normal`, and `world` out: a keyboard selection never invents a place that was hit.

@@ -89,7 +89,7 @@ export function run(ground: Ground, named: string): View {
         if (!shown) about.replaceChildren(button("Try again", read));
         return;
       }
-      const { run, input: calledWith, output: text, next, uncertain } = answer.run;
+      const { run, changes, input: calledWith, output: text, next, uncertain } = answer.run;
       if (start === 0) {
         output.replaceChildren();
         input.textContent = calledWith ?? "";
@@ -105,6 +105,7 @@ export function run(ground: Ground, named: string): View {
             parent !== undefined && button("What started it", () => go({ page: "automation", run: parent })),
             thread !== undefined && button("Open the thread", () => go({ page: "thread", thread })),
           ),
+          ...(changes ? [part("Changed defaults", facts(changes))] : []),
           ...(uncertain.length > 0 ? [part("May or may not have been done", ...uncertain.map(({ op, key }) => row(op, key)))] : []),
         );
         shown = true;

@@ -12,9 +12,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use arca::{Head, Lane, WallTime, WriteTx};
+use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
-use prima::confirm::Detail;
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
@@ -33,7 +32,7 @@ use prima::{
 };
 
 use crate::cards::{Also, Arguments};
-use crate::gate::{Going, PersonCaller};
+use crate::gate::{Ends, Going, PersonCaller};
 use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
@@ -190,6 +189,11 @@ impl Connection {
     /// Cancelled once the device is let in no more, or its channel closed.
     pub fn revoked(&self) -> &Token {
         &self.going.revoked
+    }
+
+    /// When it is over, by the time of the home whose rows `clock` has.
+    pub fn ends(&self, clock: &Store) -> Ends {
+        Ends::of(&self.going, clock)
     }
 
     /// Where the device reached the home: what it signs is signed there.
@@ -587,11 +591,7 @@ pub(crate) fn confirming(
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
     let name = Some(found.name).filter(|name| is_name(name));
-    let named = name.map(|value| Also {
-        name: "name",
-        label: "Name",
-        value: Detail::Text(value),
-    });
+    let named = name.map(|name| Also::says("name", "Name", name));
     Ok(named.into_iter().collect())
 }
 

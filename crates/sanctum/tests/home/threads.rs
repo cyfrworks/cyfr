@@ -4,7 +4,10 @@
 //! Shared threads in a home: who sits where, and what a seat opens.
 
 use arca::testkit::delivered;
-use arca::{OutboxRecord, RecordKind};
+use arca::{
+    BlobColumn, Domain, Migration, OutboxRecord, RecordKind, ScopedTx as _, SearchIndex, Table,
+    TableScope,
+};
 use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
 use prima::{Revision, ScopeId, SharedThreadId, StreamName};
 use sanctum::ops::settings::Caps;
@@ -1216,19 +1219,85 @@ async fn an_open_thread_always_has_somebody_in_it() {
     }
 }
 
-/// What someone who left had begun in a thread is theirs to have ended, by the
-/// record that says they left and by no other, whoever sits there by then.
-/// What has a time of its own is ended as anyone's. Neither is a way into a
-/// thread that is being erased.
+/// What somebody asks in a thread, until it is over.
+enum Asks {}
+
+impl Domain for Asks {
+    const PREFIX: &'static str = "asks_";
+    const AFTER: &'static [&'static str] = &["sanctum_"];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_asks",
+        sql: "CREATE TABLE asks_made (shared_thread_id TEXT NOT NULL, ask TEXT NOT NULL, \
+              asker TEXT NOT NULL, state TEXT NOT NULL, begun INTEGER NOT NULL, \
+              due INTEGER NOT NULL, picture TEXT, holder TEXT, \
+              PRIMARY KEY (shared_thread_id, ask)) STRICT",
+    }];
+    const TABLES: &'static [Table] = &[Table {
+        name: "asks_made",
+        scope: TableScope::Shared,
+    }];
+    const BLOBS: &'static [BlobColumn] = &[BlobColumn {
+        table: "asks_made",
+        digest: "picture",
+        holder: "holder",
+    }];
+    const SEARCH: &'static [SearchIndex] = &[];
+}
+
+arca::statements! { Asks;
+    ASK = insert asks_made (ask, asker, state, begun, due);
+    CLOSE = end asks_made by ask of (asker) from state "open" to "over"
+        since begun until due letting go of picture held by holder;
+}
+
+/// Has `person` ask `ask` in `thread`, as it was at the revision `begun`, until
+/// `due`.
+async fn asks(
+    home: &Home,
+    (thread, person): (SharedThreadId, PersonId),
+    ask: &'static str,
+    (begun, due): (i64, u64),
+) {
+    let made = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.shared(&arca::testkit::seated(tx, thread, person));
+        let person = person.to_string();
+        let row = [
+            ("ask", arca::Value::Text(ask)),
+            ("asker", arca::Value::Text(&person)),
+            ("state", arca::Value::Text("open")),
+            ("begun", arca::Value::Integer(begun)),
+            ("due", arca::Value::Integer(due.try_into().unwrap())),
+        ];
+        rows.run(ASK, row).map(drop)
+    });
+    made.await.unwrap();
+}
+
+/// What somebody began in a thread is ended as theirs, whoever sits there by
+/// then, where its own row says in that commit that it is open: once its time
+/// has come, or by the record that says they left, if it was there before they
+/// did. Nothing is ended as anyone else's, by another record, or in a thread
+/// that is not there or is being erased.
 #[tokio::test]
-async fn whoever_left_a_thread_ends_what_was_theirs_whoever_sits_there() {
-    let home = home();
+async fn what_somebody_began_is_ended_as_theirs_where_its_own_row_says_so() {
+    let home = home_of_parts(None, Directory::holding(&[&alice()]), |parts| {
+        parts.with_domains(&[DomainSpec::of::<Asks>()])
+    });
     let me = home.alice().await;
     let a = person_of(&me);
     let [(_, b), _] = two(&home).await;
     let thread = home.group(&me, &[b]).await;
     let other = home.group(&me, &[]).await;
-    let left_by = |kind: RecordKind, scope: SharedThreadId, person, seated| {
+    let nowhere = SharedThreadId::mint(1, [9; 10]);
+    let stranger = PersonId::mint(1, [9; 10]);
+    let now = home.sanctum.store().now().0;
+    asks(&home, (thread, b), "late", (1, now)).await;
+    asks(&home, (thread, b), "early", (2, now + 1)).await;
+    asks(&home, (thread, stranger), "strange", (1, now)).await;
+    asks(&home, (nowhere, b), "lost", (1, now)).await;
+
+    // Whether the record says that somebody left, and that this ends by it.
+    let left_by = |kind: RecordKind, scope: SharedThreadId, (person, seated), ask| {
         let sanctum = home.sanctum.clone();
         let left = home.sanctum.store().write(Lane::Normal, move |tx| {
             let said = SeatChanged {
@@ -1239,37 +1308,75 @@ async fn whoever_left_a_thread_ends_what_was_theirs_whoever_sits_there() {
             let record = OutboxRecord {
                 kind,
                 source_id: thread.to_string(),
-                source_revision: Revision(1),
+                source_revision: Revision(2),
                 payload: serde_json::to_value(said).unwrap(),
             };
             let record = delivered(tx, Some(ScopeId::Shared(scope)), record);
-            let left = sanctum.reactions().left(tx, &record)?;
-            Ok::<_, Refusal>(left.map(|left| left.person()))
+            let Some(left) = sanctum.reactions().left(tx, &record)? else {
+                return Ok(None);
+            };
+            assert_eq!(left.person(), person);
+            Ok::<_, Refusal>(Some(left.ending(tx, CLOSE, ask)?.is_some()))
         });
         async { left.await.unwrap() }
     };
-    let left = |person| left_by(SEAT_CHANGED, thread, person, false);
-    let in_time = |scope, person| {
+    let left = |person, ask| left_by(SEAT_CHANGED, thread, (person, false), ask);
+    // Whether it is over by its time, and ends by that where `ends`.
+    let in_time = |whose, ask, ends: bool| {
         let sanctum = home.sanctum.clone();
-        let left = home.sanctum.store().write(Lane::Normal, move |tx| {
-            let left = sanctum.shared_threads().left(tx, scope, person)?;
-            Ok::<_, Refusal>(left.map(|left| left.person()))
+        let due = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let due = sanctum.shared_threads().due(tx, CLOSE, whose, ask)?;
+            let is_due = due.is_some();
+            if let Some(due) = due.filter(|_| ends) {
+                tx.end(due)?;
+            }
+            Ok::<_, Refusal>(is_due)
         });
-        async { left.await.unwrap() }
+        async { due.await.unwrap() }
     };
-    answer(home.removes(&me, thread, b).await);
-    assert_eq!(left(b).await, Some(b), "somebody sits there");
-    unseated(&home.sanctum, a).await;
-    for person in [a, b] {
-        assert_eq!(left(person).await, Some(person));
-        assert_eq!(in_time(thread, person).await, Some(person));
+    for is_empty in [false, true] {
+        if is_empty {
+            unseated(&home.sanctum, a).await;
+        }
+        for (person, ask, ends) in [
+            (b, "late", true),
+            // It was not there yet as they left.
+            (b, "early", false),
+            (b, "none", false),
+            (a, "late", false),
+        ] {
+            assert_eq!(left(person, ask).await, Some(ends), "{ask} {is_empty}");
+        }
+        for (whose, ask, is_due) in [
+            ((thread, b), "late", true),
+            ((thread, b), "early", false),
+            // Somebody the home knows, who began nothing there.
+            ((thread, a), "late", false),
+            ((other, b), "late", false),
+            ((thread, stranger), "strange", false),
+            ((nowhere, b), "lost", false),
+        ] {
+            assert_eq!(in_time(whose, ask, false).await, is_due, "{ask}");
+        }
     }
     let another = RecordKind::new("a.test.record");
-    assert_eq!(left_by(another, thread, a, false).await, None);
-    assert_eq!(left_by(SEAT_CHANGED, thread, a, true).await, None);
-    assert_eq!(left_by(SEAT_CHANGED, other, a, false).await, None);
+    for (kind, scope, seated) in [
+        (another, thread, false),
+        (SEAT_CHANGED, thread, true),
+        (SEAT_CHANGED, other, false),
+    ] {
+        assert_eq!(left_by(kind, scope, (b, seated), "late").await, None);
+    }
+
+    // It is ended once.
+    assert!(in_time((thread, b), "late", true).await);
+    assert!(!in_time((thread, b), "late", true).await);
+    assert_eq!(left(b, "late").await, Some(false));
+    home.clock.advance_ms(1);
+    assert!(in_time((thread, b), "early", false).await);
     erasing(&home.sanctum, thread).await;
-    assert_eq!((left(a).await, in_time(thread, a).await), (None, None));
+    assert_eq!(left(b, "early").await, None);
+    assert!(!in_time((thread, b), "early", false).await);
 }
 
 /// A seat is held since the revision of the thread that gave it: whoever left

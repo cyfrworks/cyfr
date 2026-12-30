@@ -100,7 +100,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         tasks: Arc::new(Going),
         catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
         entries: Arc::new(compendium::ports::Facts),
-        fences: Arc::new(RunFences),
+        fences: Arc::new(RunFences::default()),
         ..Parts::default()
     };
     let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
@@ -130,6 +130,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         EgressPolicy::default(),
         Arc::new(Outside::default()),
         quota,
+        Arc::new(opus::testkit::NobodyWaits),
     ));
     opus.start();
     let home = Home {

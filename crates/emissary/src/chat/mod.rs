@@ -11,14 +11,17 @@
 
 mod bot;
 mod card;
+mod held;
 mod push;
 mod sends;
 mod socket;
 mod speaks;
+mod unanswered;
 mod voice;
 mod websocket;
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -84,10 +87,11 @@ type BotId = (Platform, EntryId);
 
 impl Gateway {
     pub(crate) fn new(home: Arc<Home>, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        let windows = Arc::new(Windows::new(home.sanctum.store().now().0));
         Self {
             home,
             bridges: bridges.into_iter().map(Arc::from).collect(),
-            windows: Arc::default(),
+            windows,
             rights: Arc::default(),
             bots: Mutex::default(),
             chats: Mutex::default(),
@@ -142,7 +146,14 @@ impl Gateway {
             live.iter().map(|it| it.channel).collect(),
         );
         let store = self.home.sanctum.store();
-        let _ = tables::forget_all_but(store, known, channels).await;
+        let mut ended = tables::owing(store).await.unwrap_or_default();
+        ended.retain(|id| !live.iter().any(|it| it.channel == *id));
+        if !ended.is_empty() {
+            // Whichever cannot be asked about now are kept until they can.
+            let asked = self.home.sanctum.channels().ended(ended).await;
+            ended = asked.unwrap_or_default();
+        }
+        let _ = tables::forget_all_but(store, known, channels, ended).await;
 
         let mut bots = lock(&self.bots);
         for (id, channels) in by_bot {
@@ -265,50 +276,72 @@ impl Rights {
 /// Whether a bot may write in each chat now. A platform may let it only for
 /// a while after its person wrote: what is to be said past that waits here
 /// until they do.
-#[derive(Default)]
-struct Windows(watch::Sender<HashMap<StandingId, Window>>);
+struct Windows {
+    of: watch::Sender<HashMap<StandingId, Window>>,
+    /// The last time anyone wrote, by one count for every chat. It begins with
+    /// the time of this opening: one that outlasts an earlier one, with a
+    /// message, is none of this.
+    counted: AtomicU64,
+    began: u64,
+}
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Window {
-    /// How often its person wrote, as far as anyone counted.
+    /// When its person wrote last, as it was counted.
     wrote: u64,
     is_shut: bool,
 }
 
 impl Windows {
+    fn new(began: u64) -> Self {
+        Self {
+            of: watch::Sender::default(),
+            counted: AtomicU64::new(began),
+            began,
+        }
+    }
+
+    const fn begun(&self) -> Window {
+        Window {
+            wrote: self.began,
+            is_shut: false,
+        }
+    }
+
     /// Forgets every chat but those that are `there`.
     fn keeps(&self, there: impl Fn(&StandingId) -> bool) {
-        self.0.send_if_modified(|all| {
+        self.of.send_if_modified(|all| {
             all.retain(|channel, _| there(channel));
             false
         });
     }
 
     fn of(&self, channel: StandingId) -> Window {
-        self.0.borrow().get(&channel).copied().unwrap_or_default()
+        let of = self.of.borrow().get(&channel).copied();
+        of.unwrap_or(self.begun())
     }
 
     /// The person of `channel` wrote there.
     fn opens(&self, channel: StandingId) {
-        self.0.send_modify(|all| {
-            let window = all.entry(channel).or_default();
-            window.wrote += 1;
+        self.of.send_modify(|all| {
+            let window = all.entry(channel).or_insert(self.begun());
+            window.wrote = self.counted.fetch_add(1, Ordering::Relaxed) + 1;
             window.is_shut = false;
         });
     }
 
     /// The platform took no message there that was sent when its person had
-    /// written `wrote` times. If they wrote since, that says nothing of now.
+    /// written last at `wrote`. If they wrote since, that says nothing of now.
     fn shuts(&self, channel: StandingId, wrote: u64) {
-        self.0.send_modify(|all| {
-            let window = all.entry(channel).or_default();
+        self.of.send_modify(|all| {
+            let window = all.entry(channel).or_insert(self.begun());
             window.is_shut |= window.wrote == wrote;
         });
     }
 
     /// Waits until a bot may write in `channel`.
     async fn opened(&self, channel: StandingId) {
-        let mut all = self.0.subscribe();
+        let mut all = self.of.subscribe();
         let is_open = |all: &HashMap<_, Window>| !all.get(&channel).is_some_and(|it| it.is_shut);
         // It ends with the gateway alone, which whoever waits here has.
         let _ = all.wait_for(is_open).await;

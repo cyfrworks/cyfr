@@ -98,6 +98,8 @@ case "$kind" in
     # A new volume takes its folder's owner and mode from the image.
     docker create --name "$name" --network host "${confined[@]}" --stop-timeout 40 \
       --volume "$name-home:/srv/cyfr/home" "$image" >/dev/null
+    kinds=$(docker cp "$name:/usr/share/cyfr/seed/entries/local" - | tar -t | sed -n 's|^local/\([^/]*\)/$|\1|p' | sort | tr '\n' ' ')
+    [ "$kinds" = 'r s ' ] || failed "holds other kinds of entry than a home begins with: $kinds"
     python3 -I - "$port" <<'PY' | docker cp --archive - "$name:/srv/cyfr/home" >/dev/null || failed "takes no description"
 import base64, io, json, os, sys, tarfile
 

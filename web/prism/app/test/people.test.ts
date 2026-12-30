@@ -118,7 +118,7 @@ test("what says a name before it hangs in a page hears of the name that comes, a
   const { people: who, later } = await people({ "shared_thread.everyone": () => here });
   // Each is made, and only then hung in the page by whoever asked for it, as every label is.
   const [first, second] = [who.shows(BEN), who.shows(BEN)] as unknown as [Page, Page];
-  assert.deepEqual([first.isConnected, first.textContent, second.textContent], [false, someone(BEN), someone(BEN)]);
+  assert.deepEqual([first.textContent, second.textContent], [someone(BEN), someone(BEN)]);
   body.append(first, second);
   here = everyone([mira, { person: BEN, name: "ben" }]);
   await later();

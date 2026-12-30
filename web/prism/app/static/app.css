@@ -660,6 +660,20 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
 .said > li.card { background: var(--surface-raised); border-inline-start: 2px solid var(--accent); }
+/* A card of the thread, where it was put and on the canvas alike. */
+.thread-card { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.thread-card :is(h3, p) { margin: 0; }
+.tc-head { display: grid; gap: var(--space-1); justify-items: start; }
+.tc-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 12px; }
+.tc-text { justify-self: stretch; }
+.tc-form { display: grid; gap: var(--space-2); }
+.tc-choices { display: grid; gap: var(--space-1); }
+.tc-choice { display: flex; align-items: baseline; gap: var(--space-2); }
+.tc-form textarea { width: 100%; }
+.thread-card > .acts { justify-content: end; font-size: 13px; }
+.talk > .tc-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
+.tc-goes { font-size: 13px; overflow-wrap: anywhere; }
+.tc-goes:empty { display: none; }
 .said > li[data-by]::before, .by {
   display: block;
   margin-bottom: var(--space-1);
@@ -827,6 +841,7 @@ summary::-webkit-details-marker { display: none; }
 .form-panel label { display: grid; gap: var(--space-1); color: var(--ink-secondary); font-weight: var(--weight-medium); }
 .form-panel label:has(input[type="checkbox"]) { grid-template-columns: auto 1fr; align-items: center; gap: var(--space-2); }
 .form-panel label:has(input[type="checkbox"]) input { grid-column: 1; grid-row: 1; }
+.filling { display: contents; }
 .form-panel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .form-panel legend { margin-block-end: var(--space-1); padding: 0; color: var(--ink-secondary); font-weight: var(--weight-medium); }
 .named, .named-rows { display: grid; gap: var(--space-2); justify-items: start; }
@@ -834,6 +849,9 @@ summary::-webkit-details-marker { display: none; }
 .named-rows { width: 100%; }
 .named-row { display: flex; gap: var(--space-2); width: 100%; }
 .named-row input { flex: 1; min-width: 0; }
+.filling small { font-size: 12px; font-weight: var(--weight-normal); }
+.picker { display: grid; gap: var(--space-1); }
+.picker select[size] { padding: var(--space-1); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
 .new-thread { margin-block: var(--space-2) 0; }
 .new-thread > summary { width: 100%; background: var(--surface-raised); }
@@ -860,7 +878,7 @@ summary::-webkit-details-marker { display: none; }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
 /* A page's head stands over what is brought into view. */
-.file-preview { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
+.file-preview, .editor { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
 .file-preview img { display: block; border: 1px solid var(--border-default); }
 .file-preview pre { max-height: 24rem; }
 .back-link { justify-self: start; font-size: 13px; color: var(--ink-secondary); }

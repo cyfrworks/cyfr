@@ -8,7 +8,7 @@
 import { button, el, floating } from "./dom.ts";
 import type { Thread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
-import type { Ground } from "./parts.ts";
+import { type Choice, type Ground, asRead } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
 
@@ -16,6 +16,67 @@ const DAY_MS = 86_400_000;
 /** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
 export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
+
+/** Every shared thread the person sits in, as the home has it: the list of them and whoever chooses among them read this. */
+async function shared({ kernel }: Ground, archived = false): Promise<Map<string, Shared>> {
+  const sits = new Map<string, Shared>();
+  for (let after: string | undefined, more = true; more; ) {
+    const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
+    for (const { thread, title, others, seated, ...how } of page.threads) {
+      const other = how.kind === "pair" ? others[0] : undefined;
+      if (how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
+    }
+    after = page.threads.at(-1)?.thread;
+    more = page.more && after !== undefined;
+  }
+  return sits;
+}
+
+/** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
+const begun = (id: string) => new Date(parseInt(id.slice(id.indexOf("_") + 1).replaceAll("-", "").slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+/** Adds what `more` says to each of `these` that reads as another does. */
+function told<One extends { words: string }>(these: One[], more: (one: One) => string): void {
+  for (const one of these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1)) one.words += more(one);
+}
+
+/** Who else sits in `thread`, each by what they are called. Two of one name are told apart where a person becomes words, and nowhere else. */
+export async function seated({ kernel, people }: Ground, thread: string): Promise<{ person: string; words: string }[]> {
+  const found: { person: string; words: string }[] = [];
+  for (let after: string | undefined, more = true; more; ) {
+    const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
+    for (const person of page.people) if (person !== people.me?.person) found.push({ person, words: people.name(person) });
+    after = page.people.at(-1);
+    more = page.more && after !== undefined;
+  }
+  return found;
+}
+
+/** The threads of a person's own to choose among, the newest first, and which of them is with whom of the crew. A Daily one is of its day alone, and what goes on is said in none. */
+export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
+  const found: { thread: string; words: string }[] = [];
+  for (let before: string | undefined, more = true; more; more = before !== undefined) {
+    const { threads: page } = await kernel.call("thread.list", before ? { before } : {});
+    for (const { id, kind, title, member } of page.threads) {
+      if (kind !== "daily") found.push({ thread: id, words: member ? `${title}, with ${member}` : title });
+    }
+    before = page.next;
+  }
+  told(found, ({ thread }) => `, begun ${begun(thread)}`);
+  return found.map(({ thread, words }) => [thread, words]);
+}
+
+/** The shared threads to choose among: each by its title, and two people's with whom. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
+export async function sharedChoices(ground: Ground): Promise<Choice[]> {
+  const { people } = ground;
+  const threads = [...(await shared(ground))].map(([thread, { title, with: other, others = [], seated = 1 }]) => {
+    const seat = other === undefined ? undefined : people.name(other);
+    return { thread, some: people.among(others, seated - 1), words: title === undefined ? (seat ?? unnamed(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
+  });
+  told(threads, ({ some }) => (some === undefined ? "" : `, with ${some}`));
+  told(threads, ({ thread }) => `, begun ${begun(thread)}`);
+  return threads.map(({ thread, words }) => [thread, words]);
+}
 
 export class Threads {
   readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
@@ -61,22 +122,6 @@ export class Threads {
     return thread === undefined ? undefined : this.#shared.get(thread);
   }
 
-  /** Every shared thread the person sits in, as the home has it. */
-  async #sits(archived: boolean): Promise<Map<string, Shared>> {
-    const { kernel } = this.#ground;
-    const sits = new Map<string, Shared>();
-    for (let after: string | undefined, more = true; more; ) {
-      const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
-      for (const { thread, title, others, seated, ...how } of page.threads) {
-        const other = how.kind === "pair" ? others[0] : undefined;
-        if (how.archived === archived) sits.set(thread, { kind: how.kind, others, seated, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
-      }
-      after = page.threads.at(-1)?.thread;
-      more = page.more && after !== undefined;
-    }
-    return sits;
-  }
-
   /** Reads the list from its start, or `on` from where it ended. */
   async read(on = false): Promise<void> {
     const reading = ++this.#reading;
@@ -88,7 +133,7 @@ export class Threads {
         if (reading === this.#reading) this.#trouble.textContent = why(error, "The threads you share could not be read.");
         return this.#shared;
       };
-      const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : this.#sits(this.#archived).catch(kept)]);
+      const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : shared(this.#ground, this.#archived).catch(kept)]);
       if (reading !== this.#reading) return;
       this.#shared = sits;
       this.#names();

@@ -92,20 +92,28 @@ pub struct ReadTx<'x>  { /* private: one snapshot */ }
 pub trait Tx<'x>       { /* sealed: WriteTx and ReadTx; exposes read_athanor(&AthanorGrant<'x>) */ }
 
 /// "In this transaction, this athanor may be entered." Carries the standing the transaction read.
-pub struct AthanorGrant<'x> { athanor: AthanorId, access: Access, standing: StandingRev, /* brand 'x */ }
+pub struct AthanorGrant<'x> { athanor: AthanorId, standing: StandingRev, /* brand 'x */ }
 /// "In this transaction, this person sits in this open shared thread."
 pub struct SeatCheck<'x>    { thread: SharedThreadId, person: PersonId, standing: StandingRev, /* brand 'x */ }
+
+/// "In this transaction, this one thing this person had begun in this shared thread may be ended." It is no seat.
+pub struct EndingCap<'x, D> { end: &'static End<D>, thread: SharedThreadId, person: PersonId, thing: String, /* brand 'x */ }
 
 /// "In this transaction, what is left of this one scope may be deleted." It opens nothing.
 pub struct PurgeCap<'x>     { scope: ScopeId, /* brand 'x */ }
 
 impl<'x> AthanorGrant<'x> { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
 impl<'x> SeatCheck<'x>    { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
+impl<'x, D: Domain> EndingCap<'x, D> {   // None unless `tx` finds the thing there, open and theirs
+    pub fn due(_: &SecurityCap, tx: &WriteTx<'x>, end: &'static End<D>, whose: (SharedThreadId, PersonId), thing: &str) -> Result<Option<Self>, StoreError>;
+    pub fn begun(/* the same, and the revision of the thread it must be older than */) -> Result<Option<Self>, StoreError>;
+}
 impl<'x> PurgeCap<'x>     { pub fn mint(_: &SecurityCap, tx: &WriteTx<'x>, scope: ScopeId) -> Self; }
 
 impl<'x> WriteTx<'x> {
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorTx<'_, 'x>;
     pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedTx<'_, 'x>;
+    pub fn end<D: Domain>(&self, cap: EndingCap<'x, D>) -> Result<(), StoreError>;   // that thing, as its `end` statement says, and nothing else
     pub fn home<D: Domain>(&self) -> HomeTx<'_, 'x, D>;              // domain-owned `Home` tables (cursors, bridge offsets)
     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x>;
     pub fn purge(&self, cap: &PurgeCap<'x>) -> PurgeTx<'_, 'x>;      // §4.4: deletes, and nothing else
@@ -154,6 +162,7 @@ The lifetime brand and private constructors catch witness misuse before code com
 | Using a `SeatCheck` or `AthanorGrant` from one open transaction inside a concurrent transaction | Compile error |
 | Returning a `SeatCheck` or `AthanorGrant` from its closure or caching it for a later transaction | Compile error |
 | Constructing either witness without `SecurityCap` | Compile error |
+| Reading or writing through an `EndingCap` | Compile error (it opens no transaction view; `WriteTx::end` takes it, once) |
 | Reading or executing normal writes through a `PurgeCap` | Compile error (`PurgeTx` exposes only `rows`) |
 | Minting a witness without reading seat or standing state first | Sanctum's own tests: Sanctum owns both minting paths, and each reads before minting ([sanctum.md](sanctum.md) §4.2) |
 
@@ -191,6 +200,14 @@ arca::statements! { AquaTables;
     DROP_NOTE     = delete aqua_notes where "note_id = :note";
 }
 
+arca::statements! { OpusTables;
+    // How something in a shared thread ends: whose it is, the first of them who began it, the state it leaves and
+    // the one it ends in by itself, since which revision of the thread it is there and until when, and the blob it keeps.
+    END_OFFER = end opus_file_offers by offer_id of (sender, recipient)
+        from state "offered" to "ended" since thread_rev until expires_at
+        letting go of snapshot held by holder;
+}
+
 // In crates/aqua-memory. Its own crate-private marker keeps Memory's tables and FTS index isolated from crates/aqua.
 pub(crate) enum AquaMemoryTables {}
 
@@ -217,6 +234,8 @@ arca::statements! { AquaMemoryTables;
 Valid table scopes are `Athanor`, `Shared`, `Either`, `Home`, and `Security`; enforcement details follow in §4.3.
 
 **`Shared` tables and `:seat` binding.** `Shared` holds rows that exist specifically between participants—such as Opus's `opus_file_offers` keyed by `(shared_thread_id, offer)`, reached by either party through their own seat. Because not every row in a shared thread is visible to every participant, `SharedTx` and `SharedRead` automatically bind `:seat` to the `PersonId` from their `SeatCheck`. A query such as `:seat IN (sender, recipient)` restricts access to the active caller, and no caller can rebind `:seat`.
+
+**How something ends is declared.** An `end` statement is the one way a row is ended for somebody who may not sit in its thread any more. Arca writes the lookup and the change from it, so an `EndingCap` is given only for a row the same transaction finds open: one that its beginner's time is up for (`due`), or one that either of its people had there before they left (`begun`). Ending it moves that one thing out of its open state, lets go of the blob it kept, and touches nothing else. Someone who does sit there ends their own by the same statement through `SharedTx::end`, and says as what.
 
 ### 3.3 Tables
 
@@ -343,8 +362,9 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `sanctum.athanor.follow` | Startup detects a newer shipped release for an existing live athanor | `compendium.fill` advances release-following seed entries (exiting `78` if a shipped version's bytes/WIT mutated in place) · `aqua.fill` updates an unmodified soul and rules |
 | `sanctum.athanor.purging` | Erasure of an archived athanor begins | `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` each delete all of their rows in that scope using a `PurgeCap` · `sanctum.purge` waits until all five pass the record, then deletes its own rows and the athanor last |
 | `sanctum.shared_thread.purging` | Erasure of a shared thread with no remaining members begins | `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` do the same for that shared thread, where Compendium keeps nothing · `sanctum.purge` waits until all four pass the record, then deletes its own rows and the thread last |
-| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns |
+| `sanctum.standing.changed` | A person's home standing or delegated standing is suspended, re-enabled, or revoked | `opus.standing` stops runs and sessions authorized by it · `opus.trigger` deletes the schedule, webhook, or feed of a standing revoked for good · `aqua.standing` stops affected turns · `aqua.next` begins what waited behind one |
 | `sanctum.seat.changed` | A seat in a shared thread is granted or removed | `aqua.seat` ends that person's turns in the thread · `opus.offer` closes open file offers between people who no longer share a thread |
+| `sanctum.person.resumed` | The account of a person who was paused is read again | `aqua.next` begins and takes up what waited of theirs |
 | `sanctum.card.settled` | A card is settled, expires, or is withdrawn | `opus.card` resumes or ends the waiting attempt · `aqua.card` resumes the waiting turn, or starts one for a left card |
 | `compendium.entry.activated` | Another entry version becomes active | `sanctum.entry` withdraws open cards and drops standing answers issued under another digest |
 | `compendium.entry.deactivated` | An entry is switched off and keeps its versions | `sanctum.entry` performs the same cleanup for the digest that was active · `opus.entry` suspends schedules, webhooks, and feeds running it |
@@ -356,7 +376,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 | `opus.webhook.received` | A webhook bound to a thread receives a delivery | `aqua.wake` posts the note and starts the turn |
 | `canvas.acted` | On an own thread's canvas, a person presses a button, sends a form, or moves a slider or toggle that tells (an act on a shared canvas emits no record) | `aqua.wake` takes what was done, posts it as a home note, and starts the turn |
 | `aqua.message.posted` | A message commits | `aqua.memory` captures it · `aqua.memory.publish` publishes it |
-| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
+| `aqua.turn.ended` | A turn reaches a terminal state | `sanctum.run` withdraws its open cards · `aqua.next` begins the turn its thread holds next · `aqua.memory` captures it · `aqua.memory.publish` publishes it |
 | `sanctum.authority.reduced` | A commit removes or narrows authority | `sanctum.witness` tells the home's witness how far the home has come, and passes the record once the witness has it (§4.9) |
 
 **Build-time outbox completeness.** `cyfrd` enforces the complete closed outbox graph at build time against every domain's `ConsumerSpec`: every emitted record kind must have its registered consumers, and every consumer subscription must match an emitted kind. Any unconsumed record or unemitted subscription fails the build.
@@ -374,7 +394,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Ordered retry and parking.** Consumers process records strictly in `seq` order and retry failures with backoff. After 10 consecutive failures, the consumer moves the record into its own `parked` table, advances its cursor, and raises a home notice so one poisoned record cannot silently stall the queue.
 - **Blind, seatless purges.** Because purges run after the last member has left, no caller seat exists and purge consumers must not inspect deleted data. Inside each purge transaction, Sanctum verifies the scope's state is `purging` and mints a `PurgeCap` ([sanctum.md](sanctum.md) §4.2). Through `PurgeTx::rows`, Arca deletes rows from every tenant table declared by the domain in foreign-key-safe order. The domain supplies no predicate, reads no data, and receives only `More` or `Done`. Purges run in bounded transaction batches and advance the cursor on the final batch; external artifacts (such as a user's disk in Locus) are deleted using the scope ID carried in the record.
 - **Purge barrier.** `sanctum.purge` treats a consumer as finished only when its cursor has passed the purge record and the record is not parked.
-- **Retention and pruning.** Arca prunes a record once every consumer for its kind has passed it and its age exceeds the 7-day retention window. Parked records are retained until resolved.
+- **Retention and pruning.** Arca prunes a record once every consumer for its kind has passed it and its age exceeds the 7-day retention window. Parked records are retained until resolved. An owner that deletes what a record names asks `WriteTx::is_owed` first.
 - **Cursor-based catch-up.** Consumers starting, reconnecting, or lagging simply resume from their stored cursor without a separate replay protocol.
 
 ### 4.5 Blobs

@@ -101,6 +101,8 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
 3. CYFR asks you to sign for it with your passkey. You come back to the same tab.
 
+When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server and program that goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
+
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
 For another provider's models, use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: add one to your crew with it in **Settings → Your Aqua**.
@@ -118,7 +120,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Pages**
 
-- **Entries** holds your reagents, tinctures and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
+- **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
@@ -131,7 +133,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script that holds it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
 
-What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. It needs Node 22 or later:
+What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
 
 ```js
 // ask.mjs
@@ -144,9 +146,25 @@ const { thread, seq } = (await answer.json()).sent;
 
 const sync = new WebSocket(`${CYFR.replace("http", "ws")}/sync`, { headers });
 const say = (frame) => sync.send(JSON.stringify(frame));
+let silence;
+const end = (why) => {
+  clearTimeout(silence);
+  sync.onmessage = sync.onclose = null;
+  if (why) console.error(why);
+  process.stdout.write("", () => process.exit(why ? 1 : 0));
+};
+const cut = () => end("The connection was cut.");
+// CYFR says something every 5 seconds.
+const heard = () => {
+  clearTimeout(silence);
+  silence = setTimeout(cut, 20_000);
+};
+heard();
 sync.onopen = () => say({ t: "hello", v: 1 });
+sync.onclose = cut;
 sync.onmessage = ({ data }) => {
-  const { t, data: { message, turn, state, title } = {} } = JSON.parse(data);
+  heard();
+  const { t, reason, data: { message, turn, state, title } = {} } = JSON.parse(data);
   if (t === "ping") say({ t: "pong" });
   if (t === "ready") {
     say({ t: "sub", id: 1, stream: "thread.events", args: { thread }, cursor: seq, credit: 100 });
@@ -154,7 +172,9 @@ sync.onmessage = ({ data }) => {
   }
   if (message?.author.aqua) console.log(message.body);
   if (state === "open") console.error(`Waits for your answer in CYFR: ${title}`);
-  if (["answered", "stopped", "failed"].includes(turn?.state)) sync.close();
+  if (turn?.state === "answered") end();
+  if (turn?.state === "stopped" || turn?.state === "failed") end(`No answer: your Aqua's turn ${turn.state}.`);
+  if (t === "end" || t === "revoke") end(`CYFR ended this: ${reason}.`);
 };
 ```
 
@@ -180,7 +200,7 @@ A program that Aqua thinks with also has its own tools. CYFR's cards do not cove
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
@@ -390,14 +410,14 @@ The commands, on the same machine as root:
 | `apps/prism/` | Prism's native client, in Rust. No release ships it |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
-| `seed/` | What ships with CYFR: reagents, tinctures, a scroll, and what Aqua is told |
+| `seed/` | What ships with CYFR: reagents, a scroll, and what Aqua is told. The tinctures in it are for tests |
 | `enterprise/` | The hosting daemon. Fair Source |
 | `scripts/`, `tests/` | The checks, the release, and the proofs on real containers |
 | `architecture/` | How CYFR is built, and why |
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

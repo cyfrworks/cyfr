@@ -16,7 +16,7 @@ import { People } from "../src/people.ts";
 import { type ThreadView, threadView } from "../src/thread-view.ts";
 import { OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel } from "./home.ts";
-import { type Page, page, settle } from "./page.ts";
+import { type Page, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -36,7 +36,12 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   await people.refresh();
   kernel.calls.length = 0;
   const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, posture: () => posture };
-  return { ground: made, kernel };
+  /** The window is made as wide as a desk's, or as narrow as a hand's. */
+  const resized = (to: Posture) => {
+    posture = to;
+    happens("resize");
+  };
+  return { ground: made, kernel, resized };
 }
 async function shown(view: ThreadView): Promise<Page> {
   for (let turn = 0; turn < 6; turn++) await settle();
@@ -44,7 +49,9 @@ async function shown(view: ThreadView): Promise<Page> {
 }
 const streams = (kernel: FakeKernel, how: "sub" | "unsub") => kernel.calls.filter(([op]) => op.startsWith(`${how} canvas.`)).map(([op, { thread }]) => [op.slice(how.length + 1), thread]);
 const says = async (made: Page, words: string) => {
-  (made.tagged("textarea")[0] as Page).value = words;
+  const composer = made.tagged("textarea")[0] as Page;
+  composer.value = words;
+  composer.dispatch("input");
   made.button("Send").click();
   for (let turn = 0; turn < 6; turn++) await settle();
 };
@@ -118,6 +125,71 @@ test("the canvas has the whole of the room while its messages are hidden, and th
   assert.deepEqual(news(), ["new", "New messages"]);
   toggle.click();
   assert.deepEqual([toggle.parentElement, document.activeElement, news()], [made.classed("pane-tools")[0], toggle, [null, null]]);
+});
+
+test("that a thread's cards are followed no more is said over its messages, and over the canvas while the messages are out of sight", async () => {
+  const says = "Your CYFR stopped sending this thread’s cards. Read it again.Try again";
+  for (const posture of ["desk", "hand"] as const) {
+    const { ground: on, kernel } = await ground([approve], posture);
+    const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+    const [talk, banner] = [made.classed("talk")[0], made.classed("cv-banner")[0]] as [Page, Page];
+    const said = () => [talk, banner].map((over) => over.textContent.includes(says));
+    assert.deepEqual(said(), [false, false]);
+    kernel.stops(`cards.changes ${THREAD}`, "ended");
+    assert.deepEqual(said(), [true, false], posture);
+    made.button(posture === "desk" ? "Hide messages" : "On the canvas").click();
+    assert.deepEqual(said(), [false, true], posture);
+    banner.button("Try again").click();
+    assert.deepEqual(said(), [false, false], posture);
+    kernel.stops(`cards.changes ${THREAD}`, "ended");
+    made.button(posture === "desk" ? "Show messages" : "Messages").click();
+    assert.deepEqual(said(), [true, false], posture);
+  }
+});
+
+test("a window made narrower or wider brings what is said of a thread's stopped cards to where its person sees them, whether they stopped before that or after", async () => {
+  const says = "Your CYFR stopped sending this thread’s cards. Read it again.Try again";
+  for (const stops of ["before", "after"] as const) {
+    const { ground: on, kernel, resized } = await ground([approve]);
+    const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+    const [talk, banner] = [made.classed("talk")[0], made.classed("cv-banner")[0]] as [Page, Page];
+    const said = () => [talk, banner].map((over) => over.textContent.includes(says));
+    const stop = () => kernel.stops(`cards.changes ${THREAD}`, "ended");
+    // The messages are hidden on a desk. In a hand they are what is shown, until its person turns to the canvas.
+    made.button("Hide messages").click();
+    if (stops === "before") stop();
+    assert.deepEqual(said(), [false, stops === "before"]);
+    resized("hand");
+    if (stops === "after") stop();
+    assert.deepEqual(said(), [true, false], stops);
+    resized("desk");
+    assert.deepEqual(said(), [false, true], stops);
+    // The canvas alone in a hand has the messages beside it again on a desk that shows them.
+    made.button("Show messages").click();
+    resized("hand");
+    made.button("On the canvas").click();
+    assert.deepEqual(said(), [false, true], stops);
+    resized("desk");
+    assert.deepEqual(said(), [true, false], stops);
+    talk.button("Try again").click();
+    assert.deepEqual(said(), [false, false], stops);
+  }
+});
+
+test("messages that a narrower window brings into sight are no news, and those said once a wider one hides them are", async () => {
+  const { ground: on, kernel, resized } = await ground([approve]);
+  const made = await shown(threadView(on, { known() {}, changed() {} }, THREAD));
+  const news = () => [made.button("Show messages"), made.button("Messages")].map((way) => way.getAttribute("data-news"));
+  const tells = (id: string, seq: number) => kernel.says(THREAD, { message: { id, at: seq, author: { aqua: OTHER_PERSON }, body: "Said." } }, seq);
+  made.button("Hide messages").click();
+  tells("m1", 1);
+  assert.deepEqual(news(), ["new", "new"]);
+  resized("hand");
+  assert.deepEqual(news(), [null, null]);
+  resized("desk");
+  assert.deepEqual(news(), [null, null]);
+  tells("m2", 2);
+  assert.deepEqual(news(), ["new", "new"]);
 });
 
 test("the panel is laid over the canvas or beside it as its person last chose, and the next thread that opens stands the same", async () => {

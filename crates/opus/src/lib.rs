@@ -22,6 +22,7 @@ mod feeds;
 mod files;
 mod handlers;
 mod host;
+mod kept;
 mod loci;
 mod locus;
 mod mcp;
@@ -126,6 +127,8 @@ pub struct Opus {
     unsaid: Arc<host::Unsaid>,
     /// How the tool servers outside are spoken to.
     links: Arc<toolservers::Links>,
+    /// Who may still wait for how a run ended.
+    readers: Arc<dyn ports::RunReaders>,
     /// The room each person has at the teller.
     places: Arc<places::Places>,
 }
@@ -138,6 +141,7 @@ impl Opus {
         egress: EgressPolicy,
         outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
+        readers: Arc<dyn ports::RunReaders>,
     ) -> Self {
         let blobs = sanctum.store().blobs(quota);
         let loci = loci.into();
@@ -161,6 +165,7 @@ impl Opus {
             declares: Arc::new(host::tools::Manifests),
             unsaid: Arc::default(),
             links: Arc::default(),
+            readers,
             places: Arc::default(),
         }
     }
@@ -214,7 +219,8 @@ impl Opus {
     /// after its places on nodes, ending each attempt nobody holds any more, telling the worker service to end each run that was ended
     /// here, once that end has committed, telling the runs that wait at a card
     /// what its person answered, starting each schedule and each feed at its
-    /// time for as long as its standing acts, ending the offers whose time
+    /// time for as long as its standing acts, looking after the runs
+    /// that are over, ending the offers whose time
     /// came or whose people parted, asking the tool servers in use what they
     /// offer, speaking for its people's programs to the service that runs
     /// them, and reading what the home's Locus counted.

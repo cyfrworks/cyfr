@@ -41,5 +41,5 @@ export function shares(ground: Ground, page: Page): void {
       ),
     "You haven’t shared anything yet.",
   );
-  page.actions(asks(ground, page, "Share something", "share_form", list)).add(part("Your shares", list.element), uses, part("Shared with you", offered));
+  page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", list.element), uses, part("Shared with you", offered));
 }

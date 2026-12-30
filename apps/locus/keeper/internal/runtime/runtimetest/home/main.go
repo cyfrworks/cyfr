@@ -213,7 +213,7 @@ func (h *home) asks(o order) {
 // asked has gone by then.
 func (h *home) serve(a *stream.Asked) {
 	ctx := context.Background()
-	question, _, err := a.Question(ctx, int(a.Bytes))
+	question, err := a.Question(ctx, func() {})
 	if err != nil {
 		return
 	}

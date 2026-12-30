@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use aqua::ops::crew::Brain;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer, CrewSetArgs};
 use aqua::seed::Shipped;
 use aqua::testkit::{Stands, changes_rules, keeps_file, older, stands};
@@ -383,6 +384,111 @@ async fn an_athanor_whose_crew_does_not_read_is_given_up_on_for_that() {
     assert_eq!(stands_at(&home, RULES).await.content, "The rules, v2.");
 }
 
+/// What `me` changes of their crew, as they are answered.
+async fn changes(home: &Home, args: serde_json::Value) -> aqua::ops::crew::Member {
+    let gate = home.sanctum.gate();
+    let caller = person(me());
+    let call = gate.admit::<CrewSet>(&caller, raw(&args, "s")).await;
+    let set = CrewHandlers::set(&*home.aqua, call.unwrap()).await;
+    let Ok(CrewSetAnswer::Set { member }) = set else {
+        panic!("{args}: {set:?}")
+    };
+    member
+}
+
+/// Whoever changes a sentence of their Aqua has chosen no model by it: with
+/// the sentence put back it is as it shipped, and follows the next release.
+/// To say what is so already changes nothing, before a release and after.
+#[tokio::test]
+async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_change() {
+    let home = home(Scripted::default());
+    let told = json!({ "name": SOUL });
+    let member = changes(&home, told.clone()).await;
+    assert_eq!((member.revision, member.shipped), (0, true));
+
+    brings(&home, &Release::of("v1")).await;
+    let member = changes(&home, told.clone()).await;
+    assert_eq!((member.revision, member.shipped), (1, true));
+    let text = |text: &str| json!({ "name": SOUL, "text": text });
+    let member = changes(&home, text("Mine.")).await;
+    assert_eq!((member.revision, member.shipped), (2, false));
+    let member = changes(&home, text("The soul, v1.")).await;
+    assert_eq!((member.revision, member.shipped), (3, true));
+    brings(&home, &Release::of("v2")).await;
+    let soul = stands_at(&home, SOUL).await;
+    assert_eq!(soul, as_shipped(4, "The soul, v2."));
+
+    // What they did choose is theirs, and no release takes it back.
+    let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
+    let chosen = changes(&home, json!({ "name": SOUL, "brain": model })).await;
+    assert_eq!((chosen.revision, chosen.shipped), (5, false));
+    let member = changes(&home, text("Mine.")).await;
+    assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
+    let member = changes(&home, told).await;
+    assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
+}
+
+/// Of a turn from before, its thread, its program and what that calls the
+/// session say which one it was in, and the crew it began with says which
+/// program that was. Two threads whose sessions are called alike had one each,
+/// and so had two programs in one thread.
+#[tokio::test]
+async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program() {
+    let (place, release) = (Place::new(), Release::of("v1"));
+    let (home, lease) = place.opens_with(older(), &release);
+    testing::resident(&home.sanctum, me()).await;
+    writes(&home, |rows| {
+        for (name, program) in [("ada", "second"), (SOUL, "thinker"), (SOUL, "third")] {
+            let brain = json!({ "program": { "name": program } });
+            let args = json!({ "name": name, "text": "You count.", "brain": brain });
+            let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+            Crew::set(rows, &args)?;
+        }
+        Ok(())
+    })
+    .await;
+    drop(home);
+    lease.release().await.unwrap();
+    let athanor = athanor_of(me());
+    for (n, thread, crew, member, session) in [
+        (1, 1, "[1,0,0]", "NULL", "'session-1'"),
+        (2, 2, "[1,0,0]", "NULL", "'session-1'"),
+        (3, 3, "[1,0,1]", "'ada'", "'session-1'"),
+        (4, 4, "[1,0,0]", "NULL", "NULL"),
+        (5, 1, "[2,0,0]", "NULL", "'session-1'"),
+        (6, 1, "[9,0,0]", "NULL", "'session-1'"),
+    ] {
+        by_hand(
+            &place.0,
+            &format!(
+                "INSERT OR IGNORE INTO aqua_threads (athanor_id, thread_id, kind, at)
+                    VALUES ('{athanor}', 'thr_{thread}', 'workspace', 1);
+                INSERT INTO aqua_turns (athanor_id, turn_id, thread_id, person_id, seq, asked,
+                    fence, live, shown, state, at, member, brain_session, crew_revisions)
+                    VALUES ('{athanor}', 'turn_{n}', 'thr_{thread}', '{}', 2 * {n}, {n}, 1, 0,
+                    'answered', '{{}}', 1, {member}, {session}, '{crew}')",
+                me()
+            ),
+        );
+    }
+    let (home, lease) = place.opens(&release);
+    drop(home);
+    lease.release().await.unwrap();
+    let known = "SELECT coalesce(brain_program, ''), coalesce(brain_began, '') FROM aqua_turns
+        ORDER BY turn_id";
+    assert_eq!(
+        place.says(known),
+        [
+            "thinker|thr_1/thinker/session-1",
+            "thinker|thr_2/thinker/session-1",
+            "second|thr_3/second/session-1",
+            "thinker|",
+            "third|thr_1/third/session-1",
+            "|thr_1//session-1",
+        ]
+    );
+}
+
 /// A home whose crew had files opens with none of them, and with every word
 /// of the soul, the rules and each member as it was, at every revision. What
 /// the files held is nobody's then, and is collected.
@@ -471,6 +577,58 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     assert_eq!(place.says(left), [""; 0]);
 }
 
+/// What stands as someone's brain is what their person is told and what a save
+/// is compared with, whatever the digest beside it was made of. A choice stays
+/// through a release, also of what an older one began with.
+#[tokio::test]
+async fn a_brain_that_was_chosen_stays_and_a_save_is_compared_with_what_stands() {
+    let (place, release) = (Place::new(), Release::of("v1"));
+    let (home, lease) = place.opens(&release);
+    testing::resident(&home.sanctum, me()).await;
+    assert_eq!(opens_anew(&home).await, Ok(1));
+    let sets = async |home: &Home, args: serde_json::Value| {
+        let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+        match writes(home, move |rows| Crew::set(rows, &args)).await {
+            CrewSetAnswer::Set { member } => member,
+            answer => panic!("{answer:?}"),
+        }
+    };
+    let brain = |reagent: &str| {
+        let brain = json!({ "model": { "model": "gpt-5.2", "reagent": reagent } });
+        serde_json::from_value::<Brain>(brain).unwrap()
+    };
+    let old = brain("r:local.openai:2.0.3");
+    let set = |name: &str| json!({ "name": name, "text": "Mine.", "brain": old });
+    for name in [SOUL, "ada"] {
+        assert_eq!(sets(&home, set(name)).await.brain, old, "{name}");
+    }
+    drop(home);
+    lease.release().await.unwrap();
+
+    let (home, lease) = place.opens(&Release::of("v2"));
+    assert_eq!(opens_anew(&home).await, Ok(1));
+    for name in [SOUL, "ada"] {
+        assert_eq!(sets(&home, json!({ "name": name })).await.brain, old);
+    }
+    let revision = sets(&home, set("ada")).await.revision;
+    assert_eq!(revision, 1);
+    drop(home);
+    lease.release().await.unwrap();
+
+    by_hand(
+        &place.0,
+        "UPDATE aqua_crew_revisions SET brain = NULL WHERE name = 'ada'",
+    );
+    let (home, _lease) = place.opens(&Release::of("v2"));
+    let stands = sets(&home, json!({ "name": "ada" })).await;
+    assert_eq!(
+        (stands.revision, stands.brain),
+        (1, brain("r:local.openai"))
+    );
+    let saved = sets(&home, set("ada")).await;
+    assert_eq!((saved.revision, saved.brain), (2, old));
+}
+
 /// What each revision of `name` says of its tools: the text its row has, or
 /// none where nobody said.
 fn said_of_tools(place: &Place, name: &str) -> Vec<Option<String>> {
@@ -501,7 +659,10 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
     let place = Place::new();
     let (home, lease) = place.opens(&Release::of("v1"));
     testing::resident(&home.sanctum, me()).await;
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let model = |model: &str| {
+        let model = json!({ "reagent": "r:local.openrouter", "model": model });
+        json!({ "brain": { "model": model } })
+    };
     let of_aqua = writes(&home, |rows| Crew::who(rows, None)).await.tools;
     assert!(of_aqua.len() > CORE.len());
     for (name, first, unsaid) in [
@@ -524,8 +685,10 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         for args in [
             first,
             json!({ "text": "Another." }),
-            json!({ "brain": model }),
+            model("m-1"),
+            // Neither is retired, so this changes nothing and is no revision.
             json!({ "retired": false }),
+            model("m-2"),
         ] {
             assert_eq!(sets(args).await, unsaid, "{name}");
         }
@@ -533,7 +696,7 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         for args in [
             json!({ "tools": [] }),
             json!({ "text": "A third." }),
-            json!({ "brain": model }),
+            model("m-1"),
         ] {
             assert_eq!(sets(args).await, [""; 0], "{name}");
         }
