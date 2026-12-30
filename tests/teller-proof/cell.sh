@@ -19,10 +19,10 @@ cleanup() {
     if [ -s "$WORK/redactions" ]; then
       mapfile -t -O "${#LOG_SECRETS[@]}" LOG_SECRETS <"$WORK/redactions"
     fi
-    for log in boot.log locus.log; do
-      [ -s "$CELL/$log" ] || continue
+    for log in "$CELL"/{boot,teller,locus}*.log; do
+      [ -s "$log" ] || continue
       echo "----- $log -----" >&2
-      tail -n 80 "$CELL/$log" | redact_log "$CELL" >&2 || echo "could not redact $log" >&2
+      tail -n 80 "$log" | redact_log "$CELL" >&2 || echo "could not redact $log" >&2
     done
   fi
   docker rm -f "$EDGE" >/dev/null 2>&1 || true
@@ -96,6 +96,7 @@ prove() {
   export CELL_ACCOUNTS
   CELL_ACCOUNTS="$(cell_accounts_file "$CELL")"
   for pass in first second; do
+    if [ "$suite" = teller ]; then CELL_LOG_PASS="$pass"; fi
     server_start "$CELL"
     node "tests/$suite-proof/proof.mjs" "$WORK" "$SOCKET/tls" "$pass" \
       "$(cell_container "$CELL" cyfrd)" "$(cell_container "$CELL" teller)"

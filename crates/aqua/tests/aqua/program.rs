@@ -6,8 +6,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
+use aqua::ports::Capture;
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
@@ -16,9 +18,28 @@ use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::testing::{athanor_of, person};
 use serde_json::{Value, json};
 
-use super::turns::{Home, home_with_programs, lines, me, raw, turns_of};
+use super::turns::{Home, home_with_programs, lines, me, raw, turn, turns_of};
 
 const COMMAND: &str = "cyfr-claude-code";
+const DENIED: &str =
+    "The program asked for input or permission that CYFR cannot provide during a turn.";
+
+fn permission() -> Value {
+    json!({ "t": "question", "question": "q", "kind": "permission", "text": "Private command",
+        "decline": false, "about": { "name": "Private tool", "kind": "run" }, "options": [
+            { "id": "approve", "label": "Approve", "is": "allow_once" },
+            { "id": "reject", "label": "Reject", "is": "reject_once" },
+            { "id": "block", "label": "Always reject", "is": "reject_always" },
+        ] })
+}
+
+async fn failed_reason(home: &Home, turn: prima::TurnId) -> String {
+    let captured = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor_of(me()));
+        Capture::turn(tx, &grant, turn)
+    });
+    captured.await.unwrap().unwrap().text
+}
 
 /// A home whose person's Aqua thinks with a program of theirs, which
 /// answers what it is told as `script` says, and the service it runs at.
@@ -96,6 +117,237 @@ async fn a_program_answers_a_turn_and_rests_for_the_threads_next() {
     let told = program.told();
     let names: Vec<_> = told.iter().map(|it| it["t"].as_str().unwrap()).collect();
     assert_eq!(names, ["start", "work", "post", "work", "post"]);
+}
+
+#[tokio::test]
+async fn program_permission_is_denied_once_and_the_turn_can_finish() {
+    for (offers_rejection, takes_reply, status) in [
+        (true, true, "Answered"),
+        (true, false, "Failed"),
+        (false, false, "Failed"),
+    ] {
+        let post = Mutex::new(Value::Null);
+        let (home, program, _service) = thinking(move |told| {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            Some(match told["t"].as_str()? {
+                "post" => {
+                    *post.lock().unwrap() = told["id"].clone();
+                    let mut question = permission();
+                    if !offers_rejection {
+                        question["options"].as_array_mut().unwrap().remove(1);
+                    }
+                    vec![accepted, question]
+                }
+                "reply" if takes_reply => vec![
+                    accepted,
+                    json!({ "t": "said", "message": "m1", "text": "I can continue without it." }),
+                    json!({ "t": "idle", "answered": [post.lock().unwrap().clone()], "stop": "end_turn" }),
+                ],
+                "reply" => vec![FakeBrain::refuses(&told["id"], "skipped", "The reply was refused.")],
+                _ => return None,
+            })
+        }).await;
+
+        let thread = home.say("k1", "What can you do?").await;
+        let id = turn(&home, thread).await;
+        tokio::time::timeout(Duration::from_secs(5), home.carry())
+            .await
+            .expect("the program permission must not leave the turn waiting");
+        assert_eq!(last(&home, thread).await, status);
+        if !takes_reply {
+            assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
+        }
+        let read = home.read(me(), thread).await;
+        assert!(
+            read.iter().any(|(_, text)| text
+                == "aqua: CYFR turned down the program’s request to run a command.")
+        );
+        assert!(!read.iter().any(|(_, text)| text.contains("Private")));
+        let replies = program.heard("reply");
+        if offers_rejection {
+            let [reply] = replies.as_slice() else {
+                panic!("the question was answered once")
+            };
+            assert_eq!(reply["question"], "q");
+            assert_eq!(reply["outcome"], "chosen");
+            assert_eq!(reply["choice"], "reject");
+        } else {
+            assert!(replies.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn program_permission_withdrawal_does_not_fail_the_turn() {
+    for before_reply in [true, false] {
+        let post = Mutex::new(Value::Null);
+        let (home, program, _service) = thinking(move |told| {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            let withdrawn = json!({ "t": "unasked", "question": "q" });
+            let finished = || [
+                json!({ "t": "said", "message": "m1", "text": "I can continue." }),
+                json!({ "t": "idle", "answered": [post.lock().unwrap().clone()], "stop": "end_turn" }),
+            ];
+            Some(match told["t"].as_str()? {
+                "post" => {
+                    *post.lock().unwrap() = told["id"].clone();
+                    if before_reply {
+                        let mut lines = vec![permission(), withdrawn, accepted];
+                        lines.extend(finished());
+                        lines
+                    } else {
+                        vec![accepted, permission()]
+                    }
+                }
+                "reply" => {
+                    let mut lines = vec![withdrawn, FakeBrain::refuses(&told["id"], "skipped", "The question was withdrawn.")];
+                    lines.extend(finished());
+                    lines
+                }
+                _ => return None,
+            })
+        }).await;
+        let thread = home.say("k1", "Go on.").await;
+        tokio::time::timeout(Duration::from_secs(5), home.carry())
+            .await
+            .unwrap();
+        assert_eq!(
+            home.read(me(), thread).await,
+            lines([
+                (1, "person: Go on."),
+                (3, "aqua: I can continue."),
+                (4, "Answered")
+            ])
+        );
+        assert_eq!(program.heard("reply").len(), usize::from(!before_reply));
+    }
+}
+
+#[tokio::test]
+async fn program_permission_notices_are_once_per_kind_across_a_turns_steps() {
+    let post = Mutex::new(Value::Null);
+    let (home, program, _service) = thinking(move |told| {
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let question = |id: &str, kind: &str| {
+            let mut q = permission();
+            q["question"] = json!(id);
+            q["about"]["kind"] = json!(kind);
+            q
+        };
+        Some(match told["t"].as_str()? {
+            "post" => {
+                *post.lock().unwrap() = told["id"].clone();
+                vec![accepted, question("q1", "run")]
+            }
+            "answer" => vec![accepted, question("q3", "run")],
+            "reply" => match told["question"].as_str()? {
+                "q1" => vec![accepted, question("q2", "run")],
+                "q2" => vec![
+                    accepted,
+                    json!({ "t": "ask", "ask": "k", "name": "note-list", "arguments": {} }),
+                ],
+                "q3" => vec![accepted, question("q4", "edit")],
+                "q4" => vec![
+                    accepted,
+                    json!({ "t": "said", "message": "m1", "text": "I can continue." }),
+                    json!({ "t": "idle", "answered": [post.lock().unwrap().clone()], "stop": "end_turn" }),
+                ],
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }).await;
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    let thread = home.say("k1", "Go on.").await;
+    tokio::time::timeout(Duration::from_secs(5), home.carry())
+        .await
+        .unwrap();
+    assert_eq!(program.heard("reply").len(), 4);
+    assert_eq!(program.heard("answer").len(), 1);
+    let read = home.read(me(), thread).await;
+    let notices: Vec<_> = read
+        .iter()
+        .filter_map(|(_, text)| {
+            text.starts_with("aqua: CYFR turned down")
+                .then_some(text.as_str())
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            "aqua: CYFR turned down the program’s request to run a command.",
+            "aqua: CYFR turned down the program’s request to edit a file.",
+        ]
+    );
+    assert_eq!(read.last().unwrap().1, "Answered");
+}
+
+#[tokio::test]
+async fn program_permission_denial_has_one_reason() {
+    for prompt in ["permission", "form", "uncarried"] {
+        let (home, _, _service) = thinking(move |told| {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            Some(match told["t"].as_str()? {
+                "post" if prompt == "uncarried" => vec![accepted, json!({ "t": "ending", "why": "asked" })],
+                "post" if prompt == "form" => vec![accepted, json!({
+                    "t": "question", "question": "q", "kind": "form", "decline": true,
+                    "form": { "fields": [{ "name": "color", "title": "Pick a colour", "type": "string" }] },
+                })],
+                "post" => vec![accepted, permission()],
+                "reply" => vec![
+                    accepted,
+                    json!({ "t": "idle", "answered": [], "stop": "cancelled" }),
+                ],
+                _ => return None,
+            })
+        })
+        .await;
+        let thread = home.say("k1", "Go on.").await;
+        let id = turn(&home, thread).await;
+        tokio::time::timeout(Duration::from_secs(5), home.carry())
+            .await
+            .unwrap();
+        assert_eq!(last(&home, thread).await, "Failed");
+        assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
+    }
+}
+
+#[tokio::test]
+async fn program_permission_stop_releases_each_exchange_wait() {
+    for blocked in ["start", "work", "post", "answer", "reply"] {
+        let (posted, seen) = tokio::sync::oneshot::channel();
+        let posted = Mutex::new(Some(posted));
+        let (home, _, _service) = thinking(move |told| {
+            if told["t"] == blocked {
+                posted.lock().unwrap().take().unwrap().send(()).unwrap();
+                return Some(Vec::new());
+            }
+            if told["t"] == "post" {
+                let accepted = json!({ "t": "accepted", "id": told["id"] });
+                let next = if blocked == "reply" {
+                    permission()
+                } else {
+                    json!({ "t": "ask", "ask": "k", "name": "note-list", "arguments": {} })
+                };
+                return Some(vec![accepted, next]);
+            }
+            None
+        })
+        .await;
+        home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+        let thread = home.say("k1", "Are you there?").await;
+        let carried = tokio::spawn(home.carried().unwrap());
+        tokio::time::timeout(Duration::from_secs(5), seen)
+            .await
+            .unwrap()
+            .unwrap();
+        home.stop(me(), thread).await.unwrap();
+        let done = tokio::time::timeout(Duration::from_secs(5), carried)
+            .await
+            .unwrap_or_else(|_| panic!("Stop must release the turn while waiting for {blocked}"));
+        assert_eq!(done.unwrap(), prima::task::Exit::Done);
+        assert_eq!(last(&home, thread).await, "Stopped");
+    }
 }
 
 #[tokio::test]
