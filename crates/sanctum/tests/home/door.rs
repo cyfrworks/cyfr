@@ -347,8 +347,9 @@ async fn removing_someone_ends_what_they_had_and_letting_them_in_again_gives_non
     assert_eq!(told(again), said(REMOVED));
     // An invitation is no way back either, and is still good for another.
     let (_, code) = invites(&home, &admin).await;
-    let by_code = people.join(signed(&home, &bob()).await, &Secret::new(code));
-    assert_eq!(told(by_code.await), said(REMOVED));
+    let code = Secret::new(code);
+    let by_code = people.join(signed(&home, &bob()).await, &code).await;
+    assert_eq!(told(by_code), said(REMOVED));
     assert_eq!(
         door(&home, &admin, "invitations")
             .await
