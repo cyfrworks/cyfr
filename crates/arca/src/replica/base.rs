@@ -127,6 +127,11 @@ impl Pieces {
     }
 }
 
+fn copy_wait(look: Duration, failures: u32) -> Duration {
+    let times = 1 << failures.saturating_sub(1).min(16);
+    look.saturating_mul(times).min(PUT_OFF)
+}
+
 /// It failed, and is begun again later.
 struct Undone;
 
@@ -177,8 +182,7 @@ impl Copier {
                 });
             }
             shared.signals(|signals| signals.tends = false);
-            let times = 1 << fails.saturating_sub(1).min(16);
-            wait = shared.pace.look.saturating_mul(times).min(PUT_OFF);
+            wait = copy_wait(shared.pace.look, fails);
         }
     }
 
@@ -452,4 +456,24 @@ fn is_of_the_log(record: &Record, key: &str) -> bool {
                 [run.from, run.to].map(|seq| segment_key(run.generation.get(), seq));
             (first.as_str()..=last.as_str()).contains(&key)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_retry_delays_double_until_the_limit() {
+        let look = Duration::from_secs(60);
+        let delays = [60, 60, 120, 240, 480, 960, 1_920, 3_600, 3_600];
+
+        for (failures, seconds) in (0..).zip(delays) {
+            assert_eq!(
+                copy_wait(look, failures),
+                Duration::from_secs(seconds),
+                "{failures} failures",
+            );
+        }
+        assert_eq!(copy_wait(look, u32::MAX), PUT_OFF);
+    }
 }

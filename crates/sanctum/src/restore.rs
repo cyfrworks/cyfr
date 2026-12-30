@@ -77,11 +77,7 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
             card.state = CardState::Withdrawn;
             deck::close(rows, &mut card)?;
         }
-        // What was allowed and not done is allowed no more. A card says yes
-        // for good by the answer it left, which is gone.
-        for mut card in rows.cards_allowed(athanor.id)? {
-            deck::lapse(rows, &mut card)?;
-        }
+        deck::lapse_all(rows, athanor.id)?;
         let mut groups = suspended(rows, person, &athanor)?;
         // Whoever left after the snapshot was taken is let in again, and
         // nobody but an administrator can see to that.

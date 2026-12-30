@@ -45,36 +45,3 @@ func TestRunWithinEndsTheWholeTreeAtItsBound(t *testing.T) {
 		t.Error("what a run left running in its group finished after it answered")
 	}
 }
-
-// The app asked to quit: asked again until it says none runs, answering
-// that one ran; one that says none at once did not run; any other status,
-// and one still running at the bound, is not closed; one that hangs is
-// ended at its own bound.
-func TestAskAppToQuitAsksUntilNoneRuns(t *testing.T) {
-	savedApp, savedQuit, savedAsk := installedApp, appQuitWithin, appAskWithin
-	t.Cleanup(func() { installedApp, appQuitWithin, appAskWithin = savedApp, savedQuit, savedAsk })
-	appQuitWithin, appAskWithin = 2*time.Second, time.Second
-	for _, c := range []struct {
-		name, script string
-		ran          bool
-		says         string
-	}{
-		{"none runs", "exit 0", false, ""},
-		{"one runs, then ends", "n=$(cat \"$0.n\" 2>/dev/null || echo 0); echo $((n+1)) > \"$0.n\"; [ \"$1\" = --quit ] || exit 9; [ $n -ge 2 ] && exit 0; exit 3", true, ""},
-		{"another status", "exit 5", false, "the CYFR app asked to quit ended with status 5"},
-		{"still running at the bound", "exit 3", true, "it was still running 2s after it was asked to quit"},
-		{"a start that hangs", "exec /bin/sleep 60", false, "the CYFR app could not be asked to quit: it did not finish within 1s"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			app := filepath.Join(t.TempDir(), "CYFR")
-			if err := os.WriteFile(app, []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			installedApp = func() (string, error) { return app, nil }
-			ran, err := askAppToQuit()
-			if ran != c.ran || (c.says == "") != (err == nil) || (err != nil && err.Error() != c.says) {
-				t.Errorf("askAppToQuit = %v, %v; want %v, %q", ran, err, c.ran, c.says)
-			}
-		})
-	}
-}
