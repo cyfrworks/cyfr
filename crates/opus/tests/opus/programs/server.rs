@@ -333,6 +333,37 @@ async fn a_use_whose_sending_was_not_answered_is_uncertain() {
     assert_eq!(calls.count(), 2);
 }
 
+/// A tool call with possible delivery is lost even if its reader has
+/// already seen the process end.
+#[tokio::test]
+async fn a_tool_call_with_uncertain_delivery_is_never_retried() {
+    for reader_is_first in [false, true] {
+        let (home, told) = Home::with_server().await;
+        home.uses(json!({})).await.unwrap();
+        let (process, _) = home.backends.running().remove(0);
+        home.backends.passes(Operation::Send);
+        home.backends.holds(Operation::Send);
+        let sending = async {
+            home.backends.until_heard(Operation::Send).await;
+            if reader_is_first {
+                home.backends.has(&process, vec![Does::Dies]);
+                while home.stands().await.0 != "ended" {
+                    tokio::task::yield_now().await;
+                }
+            }
+            home.backends.refuses_held(Operation::Send, Code::Uncertain);
+        };
+        let (used, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(home.uses(json!({ "once": true })), sending)
+        })
+        .await
+        .expect("the held call and the reader both finished");
+        assert_eq!(used.unwrap_err().class(), Class::Uncertain);
+        assert_eq!(told.greeted(), 1);
+        assert_eq!(told.calls().len(), 1);
+    }
+}
+
 /// The service starts again under it: nothing was done, so the use is made
 /// of a new process.
 #[tokio::test]

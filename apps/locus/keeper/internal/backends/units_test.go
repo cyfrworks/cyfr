@@ -314,7 +314,7 @@ func TestAStdinTimeoutRefusesTheSendAndDoesNotCountACrash(t *testing.T) {
 
 	sp.released()
 	sp.push(t,
-		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Code: ptr(1)}},
+		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Signal: ptr("SIGKILL")}},
 		keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID},
 	)
 	status := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
@@ -344,6 +344,45 @@ func TestAStdinTimeoutKeepsAnExitTheKeeperAlreadyReported(t *testing.T) {
 	got := r.c.Session(t, owner, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
 	if got.Status != 200 || got.Body["running"] != false || !strings.Contains(got.Raw, `"exit_code":7`) || got.Body["ended_by"] != nil {
 		t.Fatalf("the reader after the earlier exit got %s", got.Raw)
+	}
+}
+
+func TestAStdinTimeoutKeepsAnIndependentCrashReportedAfterTheFault(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line bool
+		exit protocol.Exited
+		want string
+	}{
+		{"leader exit", false, protocol.Exited{Code: ptr(7)}, "exited code=7 signal=null"},
+		{"line too long", true, protocol.Exited{Signal: ptr("SIGKILL")}, "line too long"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newOwnerRig(t, given{})
+			owner := r.theOwner()
+			r.sync(t, owner, 600_000, program("scratch", nil))
+			id := r.open(t, owner, 1, nil)
+			sp := r.spawnOf(t, id)
+			if tc.line {
+				data := []byte(strings.Repeat("x", lb.MaxLineBytes+1))
+				for offset := 0; offset < len(data); offset += frame.MaxPayload {
+					sp.push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStdout,
+						Data: data[offset:min(len(data), offset+frame.MaxPayload)]})
+				}
+			}
+			sp.push(t, keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: keeperclient.RelayStdinTimeout})
+			eventually(t, "the timed-out spawn's release", func() bool {
+				return len(r.releasedWith(t, id)) == 1
+			})
+			sp.released()
+			sp.push(t, keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: tc.exit},
+				keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID})
+
+			got := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+			if got.Status != 200 || !strings.Contains(got.Raw, `"restarts":1`) || !strings.Contains(got.Raw, tc.want) {
+				t.Fatalf("the independent crash after the relay fault was lost: %s", got.Raw)
+			}
+		})
 	}
 }
 

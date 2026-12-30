@@ -141,6 +141,7 @@ func (b *buffers) end(o *output, exit protocol.Exited, byService bool) (killed b
 	}
 	o.ended = true
 	if !byService {
+		o.endedBy = ""
 		if exit.Code != nil {
 			code := *exit.Code
 			o.exitCode = &code

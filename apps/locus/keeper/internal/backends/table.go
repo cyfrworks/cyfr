@@ -720,8 +720,12 @@ func (t *table) releaseLater(sp Spawn, grace int64, fx *later) {
 func (t *table) relayFault(s *session, stdinTimedOut bool) {
 	defer fatal("table.relayFault")
 	var fx later
+	why := causeRelay
+	if stdinTimedOut {
+		why = causeStdinTimeout
+	}
 	t.mu.Lock()
-	ended := t.endLocked(s, causeRelay, 0, &fx)
+	ended := t.endLocked(s, why, 0, &fx)
 	t.mu.Unlock()
 	if ended && stdinTimedOut {
 		t.bufs.stdinTimeout(s.out)

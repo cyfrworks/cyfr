@@ -48,6 +48,7 @@ const (
 	causeHome  // its home reset, retired, over its cap or gone
 	causeRemoval
 	causeRelay // its relay lost or not attached
+	causeStdinTimeout
 	causeRoom  // its program waited, and other work needs its place
 	causeFault // its own goroutine's recovered panic
 )
@@ -220,7 +221,7 @@ func (s *session) handle(e keeperclient.Event) {
 		}
 		s.spawn.Taken()
 	case keeperclient.EventExited:
-		t.exited(s, e.Exit)
+		t.exited(s, e)
 	case keeperclient.EventRelayFault:
 		if !e.ExitAlreadyReported {
 			t.relayFault(s, e.Code == keeperclient.RelayStdinTimeout)

@@ -91,7 +91,7 @@ func (c timedOutStdinConn) Write(data []byte) (int, error) {
 	return 0, os.ErrDeadlineExceeded
 }
 
-func TestStdinTimeoutFaultKeepsTheOrderOfTheKeeperReportAndTheCut(t *testing.T) {
+func TestStdinTimeoutFaultKeepsTheRelayOpenUntilTheLeaderEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string
 		exitBeforeCut, complete bool
@@ -124,6 +124,15 @@ func TestStdinTimeoutFaultKeepsTheOrderOfTheKeeperReportAndTheCut(t *testing.T) 
 			if e := next(t, s); e.Kind != EventRelayFault || e.Code != RelayStdinTimeout || e.ExitAlreadyReported != tc.exitBeforeCut {
 				t.Fatalf("the first event after the timeout was %v, exit already reported %v", e, e.ExitAlreadyReported)
 			}
+			_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
+			if err := frame.Write(peer, frame.StreamStdout, []byte("last")); err != nil {
+				t.Fatalf("the relay could not write its last output: %v", err)
+			}
+			if e := next(t, s); e.Kind != EventData || string(e.Data) != "last" {
+				t.Fatalf("the relay did not hand over its last output: %v", e)
+			}
+			s.Taken()
+			_ = peer.Close()
 			if e := next(t, s); e.Kind != EventExited || e.Exit.Code == nil || *e.Exit.Code != code {
 				t.Fatalf("the event after the relay fault was %v", e)
 			}

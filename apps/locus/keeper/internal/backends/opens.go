@@ -581,7 +581,7 @@ func (t *table) lineTooLong(s *session) {
 	defer fatal("table.lineTooLong")
 	t.mu.Lock()
 	sp := s.spawn
-	if s.crash == "" && s.cause == causeNone {
+	if s.crash == "" && (s.cause == causeNone || s.cause == causeStdinTimeout) {
 		s.crash = lineTooLongError
 	}
 	t.mu.Unlock()
@@ -590,13 +590,14 @@ func (t *table) lineTooLong(s *session) {
 	}
 }
 
-// exited is the process's end: its lifetime is over, and an end the
-// service did not make, of a program that did not wait, with a status other
-// than 0, a signal or a line past its bound, is a crash of its key.
-func (t *table) exited(s *session, exit protocol.Exited) {
+// exited ends the lifetime and counts independent failures of a program
+// that did not wait. A line already found too long remains a failure when
+// retirement follows an input timeout.
+func (t *table) exited(s *session, event keeperclient.Event) {
 	defer fatal("table.exited")
+	exit := event.Exit
 	t.mu.Lock()
-	byService := s.cause != causeNone
+	byService := releasedExit(s.cause, event)
 	t.mu.Unlock()
 	lastTooLong := t.bufs.end(s.out, exit, byService)
 	var fx later
@@ -611,19 +612,31 @@ func (t *table) exited(s *session, exit protocol.Exited) {
 	if s.idle != nil {
 		s.idle.Stop()
 	}
-	if s.cause != causeNone || !s.waits.IsZero() {
+	if !s.waits.IsZero() || s.cause != causeStdinTimeout && s.cause != causeNone {
 		return
 	}
 	crash := s.crash
 	if crash == "" && lastTooLong {
 		crash = lineTooLongError
 	}
-	if crash == "" && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
+	if crash == "" && !releasedExit(s.cause, event) && (exit.Code != nil && *exit.Code != 0 || exit.Signal != nil) {
 		crash = crashError(exit)
 	}
 	if crash != "" {
 		t.crashLocked(s, crash)
 	}
+}
+
+// releasedExit attributes SIGKILL after a zero-grace release to that
+// release unless there is evidence of an earlier exit or a memory kill.
+// The relay stays open during the release, so its pipes cannot cause an
+// earlier exit by closing.
+func releasedExit(why cause, event keeperclient.Event) bool {
+	if why == causeStdinTimeout {
+		exit := event.Exit
+		return !event.ExitBeforeRelease && exit.Memory == nil && exit.Signal != nil && *exit.Signal == "SIGKILL"
+	}
+	return why != causeNone
 }
 
 // crashLocked counts a crash against s's key within the window: the
