@@ -475,11 +475,16 @@ type Refuses = fn(&Asked) -> Result<Response, Refusal>;
 
 /// What an older server does, by what it says to a request it cannot read.
 fn older(first: Refuses) -> (Http<Site>, Record) {
+    older_in("session-0001", first)
+}
+
+/// The same, in a session of this name.
+fn older_in(session: &'static str, first: Refuses) -> (Http<Site>, Record) {
     site(move |asked| match asked.body["method"].as_str().unwrap() {
         "server/discover" => first(asked),
         "initialize" => {
             let result = serde_json::json!({ "capabilities": { "tools": {} } });
-            Ok(answers(asked, result)?.header("Mcp-Session-Id", "session-0001"))
+            Ok(answers(asked, result)?.header("Mcp-Session-Id", session))
         }
         "notifications/initialized" => Ok(response(202, "", "")),
         "tools/list" => answers(asked, serde_json::json!({ "tools": [{ "name": "t" }] })),
@@ -918,6 +923,31 @@ async fn a_session_that_is_over_was_asked_nothing_and_its_name_is_masked() {
     };
     let used = client.uses(&greeted, &what, soon()).await;
     assert_eq!(used.unwrap_err(), Unanswered::Forgotten);
+}
+
+/// A name's own text may run into another form of it: `abcdefg6` and then
+/// its hexadecimal, `6162636465666736`, sharing the `6`. All that either
+/// covers is one mask: no piece of the name or of its hexadecimal stands
+/// beside it.
+#[tokio::test(start_paused = true)]
+async fn a_session_name_that_runs_into_its_own_encoding_is_one_mask_with_it() {
+    let (http, _) = older_in("abcdefg6", |_| Ok(response(400, "", "")));
+    let (greeted, _) = greets(&http).await.unwrap();
+    let schema = Value::Object(Members::new());
+    let what = Use {
+        tool: "t",
+        schema: &schema,
+        arguments: &schema,
+    };
+    let numbers = AtomicU64::new(0);
+    let says = serde_json::json!({ "you are": "abcdefg6162636465666736" });
+    let (http, _) = site(move |asked| answers(asked, says.clone()));
+    let client = Client {
+        transport: &http,
+        numbers: &numbers,
+    };
+    let used = client.uses(&greeted, &what, soon()).await.unwrap();
+    assert_eq!(used.content, r#"{"you are":"[REDACTED]"}"#);
 }
 
 /// The tools the server of `client` lists.

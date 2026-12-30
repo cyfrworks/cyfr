@@ -16,7 +16,7 @@ use super::tree::{self, Held, TAKEN, Wrote};
 use super::{CORRUPT, KEEPS_CHANGING, PATH_INVALID, TRIES, athanor};
 use crate::core::files::{FilePath, FolderPath, Path};
 use crate::core::storage::Act;
-use crate::host::storage::{By, Found, Puts, Room, Tree};
+use crate::host::storage::{By, Came, Found, NotBrought, Puts, Room, Tree};
 use crate::rows;
 
 /// How many names one listing has. A run that lists a folder is told all of
@@ -170,24 +170,29 @@ impl Tree for Kept {
         act: Act,
         contents: Vec<u8>,
         room: Room,
-    ) -> BoxFuture<'a, Result<Puts, Refusal>> {
+    ) -> BoxFuture<'a, Result<Puts, NotBrought>> {
         Box::pin(async move {
             let path = file(path)?;
-            let brought = contents.len();
             let (own, there) = self.finds(by, &path, act).await?;
             let (whole, seen, had) = if act == Act::Append {
                 let whole = match tree::with(&self.blobs, there.as_ref(), &contents).await {
                     // It was written again meanwhile.
-                    Err(why) if why.class == Class::NotFound => return Err(KEEPS_CHANGING),
-                    whole => whole?,
+                    Err(why) if why.class == Class::NotFound => {
+                        return Err(KEEPS_CHANGING.into());
+                    }
+                    Err(why) => {
+                        let came = Came::Underway;
+                        return Err(NotBrought { why, came });
+                    }
+                    Ok(whole) => whole,
                 };
+                by.joins(&whole, contents.len()).await?;
                 let there = there.map(|file| (file.revision, file.content));
                 let (seen, had) = there.unwrap_or_default();
                 (whole, Some(seen), had)
             } else {
                 (contents, None, ScopeSet::new())
             };
-            by.keeps(&whole, brought).await?;
             let size = whole.len() as u64;
             let charge = match room.of(size) {
                 Some(charge) => charge,
@@ -198,7 +203,7 @@ impl Tree for Kept {
                 let mut all = had;
                 all.absorb(drew_on);
                 match tree::write(rows, &path, seen, staged, &all) {
-                    Ok(Wrote::Written(_)) => Ok(()),
+                    Ok(Wrote::Written(_) | Wrote::Had(_)) => Ok(()),
                     // What came in its way since is looked at first, as
                     // whatever else is another by now.
                     Ok(Wrote::Changed(_)) => Err(KEEPS_CHANGING),
