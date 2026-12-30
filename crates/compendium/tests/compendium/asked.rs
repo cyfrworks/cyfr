@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::AthanorRead;
 use arca::testkit::Clock;
 use compendium::Shipped;
+use compendium::ops::registry::Registry;
 use compendium::ops::{
     BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
-    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryHandlers, RegistrySet,
+    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd, RegistryHandlers, RegistrySet,
     SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
-use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::op::TurnApproval;
 use prima::teller::{CredentialKind, Job};
 use prima::{CardId, Catalog, EntryId, GateRejection, Generation, Refusal, Seq, TurnId};
@@ -49,6 +50,11 @@ impl ExecutionFences for Fences {
             Execution::Turn { .. } => self.0.holds(rows, execution),
         }
     }
+}
+
+/// Another credential of theirs for the first registry.
+fn spare() -> EntryId {
+    EntryId::mint(1, [9; 10])
 }
 
 /// Another registry its person has a credential for, and that credential.
@@ -155,6 +161,7 @@ impl Turned {
         }
         for (id, name, host, port) in [
             (credential(), "My registry", "203.0.113.7", 5_000),
+            (spare(), "My spare", "203.0.113.7", 5_000),
             (another(), "The other one", "203.0.113.8", 443),
         ] {
             let kept = VaultEntry {
@@ -200,12 +207,13 @@ impl Turned {
 
     /// Its person uses both registries, the first with `credential`.
     async fn uses(&self, credential: EntryId) {
-        let registries = json!([
-            { "address": AT, "credential": credential },
-            { "address": ELSEWHERE, "credential": another() },
-        ]);
-        self.does("registry.set", json!({ "registries": registries }))
-            .await;
+        let of = |address: &str, credential| Registry {
+            address: address.to_owned(),
+            credential: Some(credential),
+        };
+        let registries = vec![of(AT, credential), of(ELSEWHERE, another())];
+        let compendium = &self.home.compendium;
+        compendium::testkit::chooses(compendium, athanor_of(me()), registries).await;
     }
 
     /// The call of `named` that `who` makes, under a key of its own.
@@ -256,6 +264,7 @@ impl Turned {
             "entry.publish" => answer!(EntryPublish, EntryHandlers::publish),
             "entry.pull" => answer!(EntryPull, EntryHandlers::pull),
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
+            "registry.add" => answer!(RegistryAdd, RegistryHandlers::add),
             "registry.set" => answer!(RegistrySet, RegistryHandlers::set),
             "source.write" => answer!(SourceWrite, SourceHandlers::write),
             _ => panic!("{named} is called by no test"),
@@ -807,7 +816,7 @@ async fn each_version_of_a_scroll_is_asked_about_for_itself() {
 #[tokio::test]
 async fn a_card_shows_what_of_a_scroll_would_run() {
     let skill: (&str, &[u8]) = ("skills/a/SKILL.md", b"---\nname: a\n---\nRead b.");
-    let runs: [(&str, &[u8]); 7] = [
+    let runs: [(&str, &[u8]); 8] = [
         (
             ".claude-plugin/plugin.json",
             br#"{"name":"a","hooks":{},"mcpServers":{}}"#,
@@ -816,11 +825,15 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
         ("hooks/hooks.json", b"{}"),
         ("hooks/pre.sh", b"#!/bin/sh\n"),
         skill,
+        (
+            "skills/a/agents/openai.yaml",
+            b"dependencies:\n  tools:\n    - type: mcp\n      value: a\n",
+        ),
         ("skills/a/go.py", b"print()"),
         ("skills/a/broken.json", b"{"),
     ];
     let bytes: usize = runs.iter().map(|(_, bytes)| bytes.len()).sum();
-    let all = format!("7, {bytes} bytes in all");
+    let all = format!("8, {bytes} bytes in all");
     let one = format!("1, {} bytes in all", skill.1.len());
     let cases = [
         (
@@ -832,8 +845,11 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
                     "Hooks?",
                     ".claude-plugin/plugin.json, hooks/hooks.json, hooks/pre.sh",
                 ),
-                ("MCP servers", "2"),
-                ("MCP servers?", ".claude-plugin/plugin.json, .mcp.json"),
+                ("Files that may bring a server", "3"),
+                (
+                    "Files that may bring a server?",
+                    ".claude-plugin/plugin.json, .mcp.json, skills/a/agents/openai.yaml",
+                ),
                 ("Scripts", "2"),
                 ("Scripts?", "hooks/pre.sh, skills/a/go.py"),
                 ("Settings CYFR cannot read", "1"),
@@ -845,7 +861,7 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
             vec![
                 ("Files", one.as_str()),
                 ("Hooks", "None"),
-                ("MCP servers", "None"),
+                ("Files that may bring a server", "None"),
                 ("Scripts", "None"),
             ],
         ),
@@ -879,6 +895,50 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
     }
 }
 
+/// The card counts the files that may bring a server, not the servers, and says
+/// that there is none only of a pack whose settings all read.
+#[tokio::test]
+async fn a_card_says_no_more_of_a_scroll_than_was_read() {
+    let servers = "Files that may bring a server";
+    let untold = "None found, and some settings could not be read";
+    let two = "tools:\n  - {type: mcp, value: a}\n  - {type: mcp, value: b}\n";
+    let cases = [
+        ("a.yaml", "a: &b mcp\ntype: *b\n", untold),
+        ("agents/openai.yaml", "description: !custom note\n", untold),
+        ("a.json", "{", untold),
+        ("a.json", r#"{"example":{"type":"mcp"}}"#, "1"),
+        ("a.toml", "[lsp_servers.a]\n", "1"),
+        ("agents/openai.yaml", two, "1"),
+    ];
+    for (path, text, said) in cases {
+        let home = Turned::new().await;
+        home.ships_scroll("pack", "1.0.0", &[("SKILL.md", b"")])
+            .await;
+        let files: [(&str, &[u8]); 2] = [("SKILL.md", b"a"), (path, text.as_bytes())];
+        home.ships_scroll("pack", "1.1.0", &files).await;
+        let call = activates("s:local.pack:1.1.0");
+        let card = home.asked("entry.activate", &call).await;
+        let (_, _, facts) = home.shown(card).await;
+        let of = |label: &str| {
+            let fact = facts.iter().find(|(it, _)| it == label);
+            fact.map(|(_, value)| value.as_str())
+        };
+        let (others, unread) = match said {
+            "1" => ("None", None),
+            _ => (untold, Some(path)),
+        };
+        assert_eq!(of(servers), Some(said), "{text}");
+        assert_eq!(
+            (of("Hooks"), of("Scripts")),
+            (Some(others), Some(others)),
+            "{text}"
+        );
+        assert_eq!(of("Settings CYFR cannot read?"), unread, "{text}");
+        let listed = (said == "1").then_some(path);
+        assert_eq!(of(&format!("{servers}?")), listed, "{text}");
+    }
+}
+
 /// A pack that has as many of each as it can, at paths as long as they may be,
 /// is asked about all the same, and what is not shown is counted.
 #[tokio::test]
@@ -904,7 +964,7 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
         let named = facts.iter().filter(|(it, _)| it == label);
         named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
     };
-    for label in ["Hooks", "MCP servers", "Scripts"] {
+    for label in ["Hooks", "Files that may bring a server", "Scripts"] {
         assert_eq!(of(label), ["200"], "{label}");
         assert!(!of(&format!("{label}?")).is_empty(), "{label}");
     }
@@ -1342,9 +1402,9 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             "local_stays_home",
         ),
         (
-            "entry.publish",
-            json!({ "entry": "r:alice.sky:1.0.0", "registry": "https://203.0.113.9" }),
-            "registry_credential_missing",
+            "entry.pull",
+            json!({ "entry": "r:alice.weather", "registry": "https://203.0.113.9" }),
+            "registry_not_chosen",
         ),
         (
             "entry.publish",
@@ -1523,7 +1583,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "My registry"),
                 (
                     whole,
-                    "Get this: r:alice.weather at https://203.0.113.7:5000",
+                    "Get this: r:alice.weather at https://203.0.113.7:5000, with the credential My registry",
                 ),
             ],
         ),
@@ -1536,7 +1596,10 @@ async fn a_card_shows_what_would_be_done() {
                 ("Registry", ELSEWHERE),
                 ("Version?", "1.0.0"),
                 ("Credential", "The other one"),
-                (whole, "Get this: r:alice.weather at https://203.0.113.8"),
+                (
+                    whole,
+                    "Get this: r:alice.weather at https://203.0.113.8, with the credential The other one",
+                ),
             ],
         ),
         (
@@ -1702,7 +1765,18 @@ async fn a_turn_pulls_without_a_credential_once_its_person_let_it() {
 #[tokio::test]
 async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
     let home = Turned::new().await;
-    let kept = |number: u8, host: &str, methods: Vec<Method>, live| VaultEntry {
+    let there = "203.0.113.9";
+    let at = format!("https://{there}");
+    let uses = |credential| {
+        let registry = Registry {
+            address: at.clone(),
+            credential,
+        };
+        let compendium = home.home.compendium.clone();
+        async move { compendium::testkit::chooses(&compendium, athanor_of(me()), vec![registry]).await }
+    };
+    uses(None).await;
+    let kept = |number: u8, host: &str, methods: &[Method], paths: &[&str], live| VaultEntry {
         entry: EntryId::mint(1, [number; 10]),
         revision: 1,
         name: format!("Number {number}"),
@@ -1710,55 +1784,52 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
             hosts: vec![HostPattern::parse(host).unwrap()],
             scheme: Scheme::Https,
             port: 443,
-            methods,
-            paths: Vec::new(),
+            methods: methods.to_vec(),
+            paths: paths
+                .iter()
+                .map(|path| PathPrefix::parse(path).unwrap())
+                .collect(),
         },
         disclosable: false,
         live,
         entered: 1,
         expires_at: None,
     };
-    let there = "203.0.113.9";
-    let reads = vec![Method::Get, Method::Head];
+    let reads = &[Method::Get, Method::Head];
+    let registry = CredentialKind::Registry;
     let other = testing::people().seated[1];
     testing::known(&home.home.sanctum, &[&person(other)]).await;
     for (whose, kind, entry) in [
         (
             me(),
             CredentialKind::ApiKey,
-            kept(20, there, reads.clone(), true),
+            kept(20, there, reads, &[], true),
+        ),
+        (me(), registry, kept(21, "203.0.113.10", reads, &[], true)),
+        (me(), registry, kept(22, there, &reads[..1], &[], true)),
+        (me(), registry, kept(23, there, reads, &[], false)),
+        (other, registry, kept(24, there, reads, &[], true)),
+        (
+            me(),
+            registry,
+            kept(25, there, reads, &["/v1", "/v2x"], true),
         ),
         (
             me(),
-            CredentialKind::Registry,
-            kept(21, "203.0.113.10", reads.clone(), true),
+            registry,
+            kept(26, there, reads, &["/v1", "/v2/alice"], true),
         ),
-        (
-            me(),
-            CredentialKind::Registry,
-            kept(22, there, vec![Method::Get], true),
-        ),
-        (
-            me(),
-            CredentialKind::Registry,
-            kept(23, there, reads.clone(), false),
-        ),
-        (
-            other,
-            CredentialKind::Registry,
-            kept(24, there, reads.clone(), true),
-        ),
-        (me(), CredentialKind::Registry, kept(25, there, reads, true)),
+        (me(), registry, kept(27, there, reads, &["/"], true)),
+        (me(), registry, kept(28, there, reads, &[], true)),
     ] {
         store(&home.home.sanctum, whose, kind, entry).await;
     }
-    let at = format!("https://{there}");
     let with = |number: u8| {
         let credential = EntryId::mint(1, [number; 10]);
         json!({ "registries": [{ "address": at, "credential": credential }] })
     };
-    // Number 26 is nobody's.
-    for number in [20, 21, 22, 23, 24, 26] {
+    // Number 29 is nobody's.
+    for number in [20, 21, 22, 23, 24, 25, 29] {
         let refused = home.calls(&home.me, "registry.set", with(number)).await;
         let refused = refused.map(drop).unwrap_err();
         assert_eq!(
@@ -1768,42 +1839,63 @@ async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
         );
     }
     let stands = home.does("registry.set", json!({})).await;
-    assert_eq!(
-        stands["registries"]["registries"].as_array().unwrap().len(),
-        2
-    );
-    home.does("registry.set", with(25)).await;
+    let stands = &stands["registries"]["registries"];
+    assert_eq!(*stands, json!([{ "address": at }]));
+    for number in [26, 27, 28] {
+        home.does("registry.set", with(number)).await;
+    }
 
     // One that is gone by now is said to be, where it is to be used, and
     // keeps nothing else from being changed.
     let sanctum = home.home.sanctum.clone();
-    let ends = home
-        .home
-        .sanctum
-        .store()
-        .write(arca::Lane::Normal, move |tx| {
-            let owner = arca::testkit::athanor(tx, athanor_of(me()));
-            sanctum
-                .vault()
-                .revoke(tx, &owner, EntryId::mint(1, [25; 10]))
-        });
+    let store = home.home.sanctum.store();
+    let ends = store.write(arca::Lane::Normal, move |tx| {
+        let owner = arca::testkit::athanor(tx, athanor_of(me()));
+        sanctum
+            .vault()
+            .revoke(tx, &owner, EntryId::mint(1, [28; 10]))
+    });
     ends.await.unwrap();
-    let mut more = with(25);
-    more["registries"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "address": AT }));
+    let mut more = with(28);
+    more["namespaces"] = json!([{ "namespace": "alice", "registry": at }]);
     home.does("registry.set", more).await;
-    let pulls = json!({ "entry": "r:alice.weather:1.0.0", "registry": at });
+    let pulls = json!({ "entry": "r:alice.weather:1.0.0" });
     let refused = home.calls(&home.me, "entry.pull", pulls.clone()).await;
-    assert_eq!(
-        refused.unwrap_err().reason.as_str(),
-        "registry_credential_gone"
-    );
-    assert_eq!(
-        home.refused("entry.pull", &pulls).await,
-        "registry_credential_gone"
-    );
+    let gone = "registry_credential_gone";
+    assert_eq!(refused.unwrap_err().reason.as_str(), gone);
+    assert_eq!(home.refused("entry.pull", &pulls).await, gone);
+    // Taken off, it is asked for as anybody would.
+    home.does("registry.set", json!({ "registries": [{ "address": at }] }))
+        .await;
+    home.home.outside.answers(404, Vec::new(), Vec::new());
+    let refused = home.calls(&home.me, "entry.pull", pulls).await;
+    assert_eq!(refused.unwrap_err().reason.as_str(), "registry_has_none");
+    assert!(home.custody.asked().is_empty());
+}
+
+/// Whoever names it, a registry that nobody chose is not asked: neither a
+/// person's own call has it be, nor a turn's, which its person is not even
+/// asked about. An address that was not there before is signed for.
+#[tokio::test]
+async fn a_registry_that_nobody_chose_is_asked_nothing() {
+    let home = Turned::new().await;
+    let unchosen = "https://203.0.113.9";
+    let pulls = json!({ "entry": "r:alice.weather:1.0.0", "registry": unchosen });
+    let refused = home.calls(&home.me, "entry.pull", pulls.clone()).await;
+    let not_chosen = "registry_not_chosen";
+    assert_eq!(refused.unwrap_err().reason.as_str(), not_chosen);
+    assert_eq!(home.refused("entry.pull", &pulls).await, not_chosen);
+    for sets in [
+        json!({ "registries": [{ "address": unchosen }] }),
+        json!({ "namespaces": [{ "namespace": "alice", "registry": unchosen }] }),
+    ] {
+        let refused = home.calls(&home.me, "registry.set", sets).await;
+        assert_eq!(refused.unwrap_err().reason.as_str(), not_chosen);
+    }
+    let adds = json!({ "address": unchosen });
+    let unsigned = home.calls(&home.me, "registry.add", adds).await;
+    let unsigned = unsigned.unwrap_err();
+    assert_eq!(unsigned.class, prima::Class::ConfirmationRequired);
     assert!(home.custody.asked().is_empty() && home.home.outside.sent().is_empty());
 }
 
@@ -1835,7 +1927,7 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
     home.asked("entry.pull", &elsewhere).await;
     // It is to send that credential, and is asked again while another is
     // chosen for the same place.
-    home.uses(another()).await;
+    home.uses(spare()).await;
     let args = pulls("r:alice.weather:1.0.0");
     assert_ne!(home.asked("entry.pull", &args).await, first);
     home.uses(credential()).await;
@@ -1846,7 +1938,7 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
     let args = pulls("r:alice.other:1.0.0");
     let once = home.asked("entry.pull", &args).await;
     home.says(once, "allow_once").await.unwrap();
-    home.uses(another()).await;
+    home.uses(spare()).await;
     assert_ne!(home.asked("entry.pull", &args).await, once);
     home.uses(credential()).await;
     home.forgets().await;
@@ -1868,7 +1960,7 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     let other = home.asked("entry.publish", &signed).await;
     assert_ne!(other, card);
     // Nor is it sent with another credential than they were shown.
-    home.uses(another()).await;
+    home.uses(spare()).await;
     assert_ne!(home.asked("entry.publish", &publishes).await, card);
     home.uses(credential()).await;
 

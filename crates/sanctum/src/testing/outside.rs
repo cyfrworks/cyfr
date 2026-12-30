@@ -17,7 +17,8 @@ type Answer = (u16, Vec<(String, String)>, Vec<Vec<u8>>);
 
 #[derive(Default)]
 struct Script {
-    answers: VecDeque<Result<Answer, Refusal>>,
+    /// None is a request that is never answered.
+    answers: VecDeque<Option<Result<Answer, Refusal>>>,
     sent: Vec<Unattached>,
 }
 
@@ -50,12 +51,17 @@ impl Outside {
     /// The next request is answered so.
     pub fn answers(&self, status: u16, headers: Vec<(String, String)>, body: Vec<Vec<u8>>) {
         let answer = Ok((status, headers, body));
-        self.script().answers.push_back(answer);
+        self.script().answers.push_back(Some(answer));
     }
 
     /// The next request comes to `why`.
     pub fn refuses(&self, why: Refusal) {
-        self.script().answers.push_back(Err(why));
+        self.script().answers.push_back(Some(Err(why)));
+    }
+
+    /// The next request is on its way for as long as it is waited for.
+    pub fn keeps_silent(&self) {
+        self.script().answers.push_back(None);
     }
 
     /// Every request that left so far, in order.
@@ -69,9 +75,12 @@ impl OutwardHttp for Outside {
         let answer = {
             let mut script = self.script();
             script.sent.push(request);
-            script.answers.pop_front().unwrap_or(Err(NOBODY))
+            script.answers.pop_front().unwrap_or(Some(Err(NOBODY)))
         };
         Box::pin(async {
+            let Some(answer) = answer else {
+                return std::future::pending().await;
+            };
             let (status, headers, pieces) = answer?;
             Ok(Attached {
                 status,

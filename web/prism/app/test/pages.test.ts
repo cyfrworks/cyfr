@@ -12,13 +12,14 @@ import { automation } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
-import { el } from "../src/dom.ts";
+import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
+import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
@@ -156,6 +157,24 @@ test("what is remembered is read a page at a time, found by what it is about, an
   assert.deepEqual([kernel.asked("memory.recall"), memory.classed("row").map((row) => row.tagged("strong")[0]?.textContent)], [[{ about: "the blog" }], ["About the blog"]]);
   await twice(memory, "Forget this");
   assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
+});
+
+test("what asks for a second press waits for it however long that takes, and no longer than its person stays with it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  page();
+  let done = 0;
+  const made = sure("Remove", () => void done++) as unknown as Page;
+  made.click();
+  t.mock.timers.tick(3_600_000);
+  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+
+  made.click();
+  made.dispatch("blur");
+  assert.equal(made.textContent, "Remove");
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
 });
 
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
@@ -584,7 +603,9 @@ const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 /** What a home answers of registries, and what each change of them asked for. */
 const chosen = (registries: Json[], namespaces: Json[], defaults: string[]) => ({
   "registry.set": { registries: { registries, namespaces, defaults: { registries: defaults, namespaces: [] } } },
+  "registry.add": { registries: { registries, namespaces, defaults: { registries: defaults, namespaces: [] } } },
   "registry.defaults": { defaults: { registries: defaults, namespaces: [] } },
+  "registry.offer": { defaults: { registries: defaults, namespaces: [] } },
   "vault.list": ({ after }: Json) => ({
     entries: after
       ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
@@ -616,16 +637,33 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
 
   const last = () => kernel.asked("registry.set").filter((asked) => Object.keys(asked).length > 0).at(-1);
+  // Another address is added by itself, which its person signs for.
   await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
-  assert.deepEqual(last()?.registries.at(-1), { address: "https://more.example", credential: REGISTRY });
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", credential: REGISTRY }]);
   // One that is there is changed where it stands: the first is the one that is asked first.
-  await fill(made, "Use a registry", { Address: AT, Credential: "" });
+  await fill(made, "Choose its credential", { Credential: "" });
   assert.deepEqual(last(), { registries: [{ address: AT }, { address: "https://gone.example", credential: "ent_2" }] });
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: "https://registry.cyfr.run" });
   assert.deepEqual(last(), { namespaces: [PLACED, { namespace: "bob", registry: "https://registry.cyfr.run" }] });
   made.button("Remove").click();
   await settle();
   assert.deepEqual(last(), { registries: [{ address: "https://gone.example", credential: "ent_2" }] });
+});
+
+test("every reason a registry is refused for is told with what to do, and in the home's words where no catalog file has it", async () => {
+  for (const [reason, says] of Object.entries(REFUSED)) {
+    // What happened, and then what to do.
+    assert.ok(/[.] .+[.]$/.test(says), reason);
+    const { ground: on } = await ground({ "entry.pull": refusal(reason, "The home's own words.") });
+    const made = await shown(entries(on));
+    await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+    assert.ok(form(made, "Get an entry from a registry").textContent.includes(says), reason);
+    assert.equal(made.textContent.includes("The home's own words."), false, reason);
+  }
+  const { ground: on } = await ground({ "entry.pull": refusal("disk_full", "The disk is full.") });
+  const made = await shown(entries(on));
+  await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+  assert.ok(made.textContent.includes("The disk is full."));
 });
 
 test("offering files is acknowledged in the quiet status area", async () => {
