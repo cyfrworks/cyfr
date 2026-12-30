@@ -33,8 +33,8 @@ use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
-    Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReply, BrainSaid,
-    BrainSession, BrainStart, Opus, RunEnd, RunState,
+    Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainSaid, BrainSession,
+    BrainStart, Opus, RunEnd, RunState,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -484,7 +484,12 @@ impl Engine {
                 match &who.brain {
                     Thinks::Program(program) => {
                         let asked = (request, program, &who, tools.as_slice());
-                        return self.thinks(turn, open, asked, mind, token).await;
+                        return tokio::select! {
+                            biased;
+                            () = token.cancelled() => Ok(None),
+                            ended = self.waits_for_turn_end(turn) => ended.map(|()| None),
+                            answer = self.thinks(turn, open, asked, mind) => answer,
+                        };
                     }
                     Thinks::Model(model) => {
                         let seen = match request.transcript.newest_picture() {
@@ -518,6 +523,22 @@ impl Engine {
             events.extend(said(&open.work, came));
             events
         }))
+    }
+
+    /// Waits for the fence of `turn` to close. A retryable read leaves the
+    /// program exchange running while the fence is checked again.
+    async fn waits_for_turn_end(&self, turn: &Arc<Carrying>) -> Result<(), Refusal> {
+        let mut changed = self.store().signal(EVENTS);
+        loop {
+            changed.borrow_and_update();
+            let live = match tries(|| self.read(turn, |_, _| Ok(()))).await {
+                Err(why) if may_pass(&why) => continue,
+                read => read?,
+            };
+            if live.is_none() || changed.changed().await.is_err() {
+                return Ok(());
+            }
+        }
     }
 
     /// `picture` as `model` sees it: its bytes, or how it is seen in their
@@ -634,9 +655,8 @@ impl Engine {
         open: &Arc<Open>,
         (request, program, who, tools): (&BrainRequest, &Program, &Crewed, &[Tool]),
         mind: &mut Option<Mind>,
-        token: &Token,
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
-        let failed = |why| Ok(Some(vec![TurnEvent::BrainDone(BrainEnd::Failed(why))]));
+        let failed = |why| Ok(Some(brain_failed(why)));
         if mind.is_none() {
             let goes_on = open.session.clone().map(|name| BrainSession {
                 name,
@@ -805,29 +825,21 @@ impl Engine {
         if let Some(came) = &at.came {
             return Ok(Some(came.clone()));
         }
-        let mut changed = self.store().signal(EVENTS);
         loop {
-            changed.borrow_and_update();
-            // A turn that was stopped is listened for no longer.
-            if self.read(turn, |_, _| Ok(())).await?.is_none() {
-                return Ok(None);
-            }
-            let stirred = either(changed.changed(), token.cancelled());
-            let Some(said) = either(mind.brain.next(), stirred).await else {
-                if token.is_cancelled() {
-                    return Ok(None);
-                }
-                continue;
-            };
-            let events = match said {
+            let events = match mind.brain.next().await {
                 None => Some(brain::over()),
+                Some(BrainSaid::Asks(question)) => {
+                    let why = match brain::rejection(&question) {
+                        Some(reply) => match mind.brain.reply(&question.question, &reply).await {
+                            Ok(BrainPosted::Taken) => continue,
+                            Ok(_) => brain::BRAIN_FAILED,
+                            Err(why) => why,
+                        },
+                        None => brain::BRAIN_FAILED,
+                    };
+                    Some(brain_failed(why))
+                }
                 Some(said) => {
-                    // What a program asks its person is its own to ask in
-                    // its own window. A turn answers none of it.
-                    if let BrainSaid::Asks(question) = &said {
-                        let declined = BrainReply::Declined;
-                        let _ = mind.brain.reply(&question.question, &declined).await;
-                    }
                     if let BrainSaid::Calls(call) = &said {
                         mind.made.insert(call.call.clone());
                     }

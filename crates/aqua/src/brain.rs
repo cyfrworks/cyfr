@@ -10,7 +10,10 @@ use aqua_core::{
     ToolOutcome, TurnBudget, TurnEvent,
 };
 use opus::ops::RunStartArgs;
-use opus::{BrainBlock, BrainFailure, BrainSaid, BrainStop, BrainTool, RunEnd};
+use opus::{
+    BrainAsks, BrainBlock, BrainFailure, BrainOption, BrainQuestion, BrainReply, BrainSaid,
+    BrainStop, BrainTool, RunEnd,
+};
 use prima::json::{self, Document, Value};
 use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_description};
 use prima::{Catalog, Class, EntryRef, OpName, Plane, Reason, Refusal};
@@ -416,7 +419,8 @@ fn read(message: &Message, sight: Sight) -> String {
     }
 }
 
-const BRAIN_FAILED: Refusal = Refusal::new(
+/// The program cannot go on with what it was given.
+pub(crate) const BRAIN_FAILED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_brain_failed"),
     "The program could not answer.",
@@ -431,6 +435,18 @@ const SAID_NOTHING: Refusal = Refusal::new(
     Reason::new("program_said_nothing"),
     "The program gave no answer.",
 );
+
+/// A turn can use a one-time rejection or decline a prompt that permits it.
+pub(crate) fn rejection(question: &BrainQuestion) -> Option<BrainReply> {
+    if let BrainAsks::Leave { options, .. } = &question.asks
+        && let Some(reject) = options
+            .iter()
+            .find(|option| option.is == BrainOption::RejectOnce)
+    {
+        return Some(BrainReply::Chosen(reject.id.clone()));
+    }
+    question.declines.then_some(BrainReply::Declined)
+}
 
 /// Nobody knows whether the program was told what the turn asks, and it is
 /// not told again by itself.

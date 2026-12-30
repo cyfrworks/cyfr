@@ -335,8 +335,7 @@ pub struct BrainLeft {
     pub questions: Vec<String>,
 }
 
-/// What a program asks its person while it works. Nobody but the person
-/// answers it, and no answer lets it do anything through CYFR.
+/// What a program asks while it works. The Gate still decides every CYFR call.
 #[derive(Clone, PartialEq)]
 pub struct BrainQuestion {
     pub question: String,
@@ -411,7 +410,7 @@ pub enum BrainTakes {
     },
 }
 
-/// What a person answers a question of a program's.
+/// An answer to a program's question.
 #[derive(Clone, PartialEq)]
 pub enum BrainReply {
     /// The option of this id.

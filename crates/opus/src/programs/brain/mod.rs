@@ -352,8 +352,7 @@ impl Brain {
         self.tells(command).await
     }
 
-    /// Tells the program what its person answered its question `question`,
-    /// once.
+    /// Tells the program the answer to its question `question`, once.
     pub async fn reply(
         &mut self,
         question: &str,

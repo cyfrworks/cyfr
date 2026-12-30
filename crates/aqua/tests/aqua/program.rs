@@ -5,6 +5,7 @@
 //! of its own, told the question and what its calls came to.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use opus::ops::{ProgramCreate, ProgramHandlers};
@@ -86,6 +87,84 @@ async fn a_program_answers_a_turn_and_rests_for_the_threads_next() {
     let told = program.told();
     let names: Vec<_> = told.iter().map(|it| it["t"].as_str().unwrap()).collect();
     assert_eq!(names, ["start", "work", "post", "work", "post"]);
+}
+
+#[tokio::test]
+async fn a_program_permission_is_denied_once_and_the_turn_can_finish() {
+    for (offers_rejection, takes_reply, status) in [
+        (true, true, "Answered"),
+        (true, false, "Failed"),
+        (false, false, "Failed"),
+    ] {
+        let post = Mutex::new(Value::Null);
+        let (home, program, _service) = thinking(move |told| {
+            let accepted = json!({ "t": "accepted", "id": told["id"] });
+            Some(match told["t"].as_str()? {
+                "post" => {
+                    *post.lock().unwrap() = told["id"].clone();
+                    let mut options = vec![
+                        json!({ "id": "approve", "label": "Approve", "is": "allow_once" }),
+                        json!({ "id": "block", "label": "Always reject", "is": "reject_always" }),
+                    ];
+                    if offers_rejection {
+                        options.push(json!({ "id": "reject", "label": "Reject", "is": "reject_once" }));
+                    }
+                    vec![accepted, json!({ "t": "question", "question": "q", "kind": "permission",
+                        "text": "Run it?", "decline": false, "options": options })]
+                }
+                "reply" if takes_reply => vec![
+                    accepted,
+                    json!({ "t": "said", "message": "m1", "text": "I can continue without it." }),
+                    json!({ "t": "idle", "answered": [post.lock().unwrap().clone()], "stop": "end_turn" }),
+                ],
+                "reply" => vec![FakeBrain::refuses(&told["id"], "skipped", "The reply was refused.")],
+                _ => return None,
+            })
+        }).await;
+
+        let thread = home.say("k1", "What can you do?").await;
+        tokio::time::timeout(Duration::from_secs(5), home.carry())
+            .await
+            .expect("the program permission must not leave the turn waiting");
+        assert_eq!(last(&home, thread).await, status);
+        let replies = program.heard("reply");
+        if offers_rejection {
+            let [reply] = replies.as_slice() else {
+                panic!("the question was answered once")
+            };
+            assert_eq!(reply["question"], "q");
+            assert_eq!(reply["outcome"], "chosen");
+            assert_eq!(reply["choice"], "reject");
+        } else {
+            assert!(replies.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn stop_ends_a_turn_while_the_program_has_not_acknowledged_its_post() {
+    let (posted, seen) = tokio::sync::oneshot::channel();
+    let posted = Mutex::new(Some(posted));
+    let (home, _, _service) = thinking(move |told| {
+        if told["t"] != "post" {
+            return None;
+        }
+        posted.lock().unwrap().take().unwrap().send(()).unwrap();
+        Some(Vec::new())
+    })
+    .await;
+    let thread = home.say("k1", "Are you there?").await;
+    let carried = tokio::spawn(home.carried().unwrap());
+    tokio::time::timeout(Duration::from_secs(5), seen)
+        .await
+        .unwrap()
+        .unwrap();
+    home.stop(me(), thread).await.unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(5), carried)
+        .await
+        .expect("Stop must release the turn without a program acknowledgement");
+    assert_eq!(done.unwrap(), prima::task::Exit::Done);
+    assert_eq!(last(&home, thread).await, "Stopped");
 }
 
 #[tokio::test]
