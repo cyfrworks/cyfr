@@ -24,7 +24,7 @@ package guard
 // range, and the route's own chains, installed as it is admitted and
 // removed as it is withdrawn. The route range is the first IPv4 /16 of
 // 10.0.0.0/8, from 10.213.0.0/16 on, that overlaps none of this
-// namespace's routes and none of the private hosts' addresses; with none
+// namespace's routes and none of the private hosts' and resolvers' addresses; with none
 // free the guard ends naming every overlap.
 //
 // A space's packet leaving through its route is judged, every packet of it,
@@ -110,12 +110,12 @@ package guard
 //
 // The namespace's own processes (the island's service, its keeper, this
 // guard) are held as before (CYFR_GUARD, in OUTPUT): a packet of a tracked
-// connection passes, and a new one is refused the metadata, the control
-// plane and the island's subnets, and every private address but the
-// namespace's loopback and the private hosts. Its resolvers alone pass
-// before those refusals: port 53 of each server that Docker asks from here or,
-// in their place, the one that CYFR_GUARD_RESOLVER names, at the port named
-// there. What it sends into a space
+// connection passes, and a new one is refused the control plane and the
+// island's subnets, then the metadata, and every private address but the
+// namespace's loopback and the private hosts. Its resolvers alone pass before
+// the metadata and what follows it, and never one of the control plane's or the
+// island's addresses: port 53 of each server that Docker asks from here or, in
+// their place, the one that CYFR_GUARD_RESOLVER names, at the port named there. What it sends into a space
 // is refused, the ICMP that answers a space's refused packet, the reset of a
 // connection its route no longer passes and the answers of its route's
 // listener, both on a connection carrying that route's mark, and a connection
@@ -282,13 +282,26 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	if err != nil {
 		return refuse("%v", err)
 	}
-	var v4targets []string
+	// The resolvers of the namespace's own processes: the DNS servers Docker
+	// asks from here or, in their place, the one it was given, a person's VM's
+	// guard's the host's guard on a link-local address.
+	resolvers := isl.servers
+	if isl.resolver != "" {
+		resolvers = []netip.AddrPort{netip.MustParseAddrPort(isl.resolver)}
+	}
+	// No space takes an address that something else is reached at.
+	taken := slices.Clone(isl.routes)
 	for _, t := range isl.targets {
 		if family(t) == 4 {
-			v4targets = append(v4targets, t)
+			taken = append(taken, t)
 		}
 	}
-	rng, err := routeRange(log, append(append([]string(nil), isl.routes...), v4targets...))
+	for _, r := range resolvers {
+		if r.Addr().Is4() {
+			taken = append(taken, r.Addr().String())
+		}
+	}
+	rng, err := routeRange(log, taken)
 	if err != nil {
 		return static{}, err
 	}
@@ -328,14 +341,16 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	v6("-A", chainOwn, "-o", "sp+", "-j", "REJECT", "--reject-with", reject6)
 	v4("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
 	v6("-A", chainOwn, "-m", "conntrack", "!", "--ctstate", "NEW", "-j", "ACCEPT")
-	// The one port of what follows that its own processes reach, the guard
-	// asking its routes' names among them: of the DNS servers Docker asks from
-	// here, or of the resolver it was given instead, a person's VM's guard's the
-	// host's guard on a link-local address.
-	resolvers := isl.servers
-	if isl.resolver != "" {
-		resolvers = []netip.AddrPort{netip.MustParseAddrPort(isl.resolver)}
+	// First what no setting opens: a home's addresses and the island's.
+	for _, plane := range planes {
+		reject(chainOwn, plane+"/32")
 	}
+	for _, subnet := range slices.Concat(isl.subnets, isl.v6Subnets) {
+		log.Info("island subnet %s", subnet)
+		reject(chainOwn, subnet)
+	}
+	// Of what is left, one port that its own processes reach past what follows,
+	// the guard asking its routes' names among them.
 	for _, r := range resolvers {
 		log.Info("resolver %s passes this namespace's own processes", r)
 		add, host := v4, r.Addr().String()+"/32"
@@ -351,17 +366,6 @@ func staticRules(log *logx.Logger, isl island) (static, error) {
 	}
 	for _, cidr := range metadataV6 {
 		reject(chainOwn, cidr)
-	}
-	for _, plane := range planes {
-		reject(chainOwn, plane+"/32")
-	}
-	for _, subnet := range isl.subnets {
-		log.Info("island subnet %s", subnet)
-		reject(chainOwn, subnet)
-	}
-	for _, subnet := range isl.v6Subnets {
-		log.Info("island subnet %s", subnet)
-		reject(chainOwn, subnet)
 	}
 	v4("-A", chainOwn, "-o", "lo", "-j", "RETURN")
 	v6("-A", chainOwn, "-o", "lo", "-j", "RETURN")
@@ -499,8 +503,8 @@ func within(addresses, cidrs []string) []string {
 }
 
 // routeRange is the first /16 of 10.0.0.0/8, from 10.213.0.0/16 on and
-// round to 10.212.0.0/16, that overlaps none of the IPv4 routes and
-// private hosts taken (an address is its /32). It logs each /16 passed
+// round to 10.212.0.0/16, that overlaps none of the IPv4 routes, private
+// hosts and resolvers taken (an address is its /32). It logs each /16 passed
 // over and what it overlaps, and with none free refuses naming them all.
 func routeRange(log *logx.Logger, taken []string) (string, error) {
 	type taking struct {
@@ -531,7 +535,7 @@ func routeRange(log *logx.Logger, taken []string) (string, error) {
 		log.Info("%s overlaps %s: the routes take another range", name, strings.Join(hit, ", "))
 		all = append(all, name+": "+strings.Join(hit, ", "))
 	}
-	err := fmt.Errorf("no /16 of 10.0.0.0/8 is free for the routes of the spaces: the routes of this namespace and the private hosts overlap every one (%s)", strings.Join(all, "; "))
+	err := fmt.Errorf("no /16 of 10.0.0.0/8 is free for the routes of the spaces: the routes of this namespace, the private hosts and the resolvers overlap every one (%s)", strings.Join(all, "; "))
 	log.Error("%v", err)
 	return "", err
 }

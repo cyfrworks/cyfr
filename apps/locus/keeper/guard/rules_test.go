@@ -119,10 +119,10 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 			"iptables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
 			"ip6tables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
 		},
-		rejects("CYFR_GUARD", metadataV4),
-		rejects("CYFR_GUARD", metadataV6),
 		rejects("CYFR_GUARD", []string{"172.16.230.2/32", "172.18.0.2/32"}),
 		rejects("CYFR_GUARD", []string{"172.18.0.0/16", "192.168.5.0/24", "fd00:0000:0000:0000:0000:0000:0000:0000/64"}),
+		rejects("CYFR_GUARD", metadataV4),
+		rejects("CYFR_GUARD", metadataV6),
 		[]string{
 			"iptables -A CYFR_GUARD -o lo -j RETURN",
 			"ip6tables -A CYFR_GUARD -o lo -j RETURN",
@@ -545,40 +545,79 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 // The namespace's own processes reach the DNS servers Docker asks from it, a
 // private one and a metadata one too, at port 53 alone and before the rules that
 // would refuse them; a guard given a resolver, a person's VM's given the host's
-// guard at a link-local address, that one address and port in their place. No
-// rule of a space's names any of them.
+// guard at a link-local address, that one address and port in their place. What
+// refuses every address of a home and of the island comes before either, so a
+// server at one of those is not reached; and a space is refused what it was.
 func TestTheResolversAreTheOnlyOwnDestinationsPastTheRefusals(t *testing.T) {
 	log, _ := logged()
 	plain, err := staticRules(log, anIsland())
 	if err != nil {
 		t.Fatal(err)
 	}
-	servers := dockerServers("nameserver 127.0.0.11\n# ExtServers: [192.168.1.1 168.63.129.16 fd00::53 host(10.0.0.2)]\n")
+	home := len(rejects("", []string{"172.16.230.2/32", "172.18.0.2/32", "172.18.0.0/16", "192.168.5.0/24", "fd00::/64"}))
+	servers := dockerServers("nameserver 127.0.0.11\n# ExtServers: [192.168.1.1 168.63.129.16 fd12::53 172.16.230.2 host(10.0.0.2)]\n")
+	passes := func(tool, address, port string) []string {
+		return []string{tool + " -A CYFR_GUARD -d " + address + " -p udp --dport " + port + " -j ACCEPT", tool + " -A CYFR_GUARD -d " + address + " -p tcp --dport " + port + " -j ACCEPT"}
+	}
 	for name, c := range map[string]struct {
-		servers  []netip.AddrPort
 		resolver string
 		want     []string
 	}{
-		"Docker's servers": {servers, "", []string{
-			"iptables -A CYFR_GUARD -d 192.168.1.1/32 -p udp --dport 53 -j ACCEPT", "iptables -A CYFR_GUARD -d 192.168.1.1/32 -p tcp --dport 53 -j ACCEPT",
-			"iptables -A CYFR_GUARD -d 168.63.129.16/32 -p udp --dport 53 -j ACCEPT", "iptables -A CYFR_GUARD -d 168.63.129.16/32 -p tcp --dport 53 -j ACCEPT",
-			"ip6tables -A CYFR_GUARD -d fd00::53/128 -p udp --dport 53 -j ACCEPT", "ip6tables -A CYFR_GUARD -d fd00::53/128 -p tcp --dport 53 -j ACCEPT"}},
-		"a given resolver": {servers, "169.254.0.53:53", []string{
-			"iptables -A CYFR_GUARD -d 169.254.0.53/32 -p udp --dport 53 -j ACCEPT", "iptables -A CYFR_GUARD -d 169.254.0.53/32 -p tcp --dport 53 -j ACCEPT"}},
+		"Docker's servers": {"", cat(passes("iptables", "192.168.1.1/32", "53"), passes("iptables", "168.63.129.16/32", "53"),
+			passes("ip6tables", "fd12::53/128", "53"), passes("iptables", "172.16.230.2/32", "53"))},
+		"a given resolver": {"169.254.0.53:53", passes("iptables", "169.254.0.53/32", "53")},
 	} {
 		isl := anIsland()
-		isl.servers, isl.resolver = c.servers, c.resolver
+		isl.servers, isl.resolver = servers, c.resolver
 		with, err := staticRules(log, isl)
 		if err != nil {
 			t.Fatal(err)
 		}
 		lines := commands(with.rules)
-		first := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, " CYFR_GUARD -d ") })
-		if first < 0 || first+len(c.want) > len(lines) || !slices.Equal(lines[first:first+len(c.want)], c.want) {
-			t.Fatalf("%s: the first destinations of its own processes are\n%s\nwant\n%s", name, strings.Join(lines[max(first, 0):], "\n"), strings.Join(c.want, "\n"))
+		at := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, " CYFR_GUARD -d ") }) + home
+		if at+len(c.want) > len(lines) || !slices.Equal(lines[at:at+len(c.want)], c.want) {
+			t.Fatalf("%s: after what refuses the home and the island comes\n%s\nwant\n%s", name, strings.Join(lines[at:], "\n"), strings.Join(c.want, "\n"))
 		}
-		if rest := slices.Delete(slices.Clone(lines), first, first+len(c.want)); !slices.Equal(rest, commands(plain.rules)) {
+		for _, l := range lines[at-home : at] {
+			if !strings.HasSuffix(l, "-prohibited") {
+				t.Errorf("%s: %s comes before the refusals of the home and the island", name, l)
+			}
+		}
+		if rest := slices.Delete(slices.Clone(lines), at, at+len(c.want)); !slices.Equal(rest, commands(plain.rules)) {
 			t.Errorf("%s changed more than those rules:\n%s", name, strings.Join(lines, "\n"))
+		}
+	}
+}
+
+// No space takes the address of a DNS server Docker asks from the guard's
+// namespace, or of a resolver the guard was given: the routes take another
+// range, and what the spaces are refused stays as it was.
+func TestTheRoutesTakeNoResolversAddress(t *testing.T) {
+	for name, set := range map[string]func(*island){
+		"Docker's server":  func(isl *island) { isl.servers = dockerServers("# ExtServers: [10.213.0.2]\n") },
+		"a given resolver": func(isl *island) { isl.resolver = "10.213.7.7:53" },
+	} {
+		log, _ := logged()
+		plain, err := staticRules(log, anIsland())
+		if err != nil {
+			t.Fatal(err)
+		}
+		isl := anIsland()
+		set(&isl)
+		with, err := staticRules(log, isl)
+		if err != nil || plain.rng != "10.213.0.0/16" || with.rng != "10.214.0.0/16" {
+			t.Fatalf("%s: the routes take %s, and %s beside it (%v)", name, plain.rng, with.rng, err)
+		}
+		spaces := func(rules []rule) (out []string) {
+			for _, l := range commands(rules) {
+				if strings.Contains(l, "CYFR_GUARD_REFUSE") || strings.Contains(l, "CYFR_GUARD_PRIVATE") {
+					out = append(out, l)
+				}
+			}
+			return out
+		}
+		if !slices.Equal(spaces(with.rules), spaces(plain.rules)) || !slices.Equal(with.targets, plain.targets) {
+			t.Errorf("%s changed what the spaces are refused", name)
 		}
 	}
 }
