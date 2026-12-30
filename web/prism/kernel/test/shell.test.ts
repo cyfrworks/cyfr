@@ -362,6 +362,42 @@ test("a link that sets up a home or invites to it is signed for, and its word go
   }
 });
 
+test("back with nothing signed, as when getting a name outlasts the request, the link's door is there to ask again with the same word", async () => {
+  for (const { page, door, word, name, says } of links) {
+    const handoff = JSON.stringify({ kind: page.slice(1), [name]: word });
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", handoff);
+    // The browser's own Back opens the link's page again, its word long out of the address.
+    const reopened = await document_({ store, page });
+    assert.deepEqual([reopened.signIn.textContent, reopened.signIn.hidden, reopened.status.textContent, reopened.posts], [says, false, "", []]);
+    // Of another link's page it opens nothing.
+    store.setItem("cyfr.handoff", handoff);
+    const other = await document_({ store, page: page === "/setup" ? "/invite" : "/setup" });
+    assert.deepEqual([other.signIn.textContent, other.home.sockets.length], ["Sign in", 1]);
+    other.end();
+
+    store.setItem("cyfr.handoff", handoff);
+    const back = await document_({ store, page: "/login" });
+    assert.deepEqual([back.signIn.textContent, back.signIn.hidden, back.status.textContent], [says, false, ""]);
+    // Nothing is asked of the home before it is pressed, and no older session is opened.
+    assert.deepEqual([back.posts, back.home.sockets.length], [[], 0]);
+    back.signIn.click();
+    await settle();
+    // The door is asked for a new request, and the account's pages get that alone.
+    assert.deepEqual(back.posts, [[door, "{}", {}]]);
+    assert.deepEqual([back.left, [...store.held]], [["https://accounts.example/account/sign#cmVxdWVzdA"], [["cyfr.handoff", handoff]]]);
+    const again = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+    assert.deepEqual(again.posts, [[door, JSON.stringify({ signed: "c2lnbmVk", [name]: word }), {}]]);
+    again.end();
+
+    // Whoever opens the home's own address instead has given the link up: it opens as it ever does.
+    store.setItem("cyfr.handoff", handoff);
+    const own = await document_({ store });
+    assert.deepEqual([own.home.sockets.length, own.signIn.textContent, [...store.held]], [1, "Sign in", []]);
+    own.end();
+  }
+});
+
 test("a word is gone from the tab before its door hears it, and one that is refused is not handed over again", async () => {
   for (const { page, door, word, name } of links) {
     const store = new FakeStore();

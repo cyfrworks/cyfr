@@ -49,6 +49,9 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** A door that a link opens, with the link's word. */
+type Link = Exclude<Door, { kind: "sign_in" }>;
+const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
@@ -153,6 +156,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     },
     guard,
   });
+
+  /** The door a link opened stands alone, where there is an account to sign in with, until its person presses it. */
+  function invited(link: Link): SystemLayer {
+    door = link;
+    signIn.textContent = link.kind === "setup" ? "Set up this CYFR" : "Join this CYFR";
+    return stand(browser.pages ? "" : undefined);
+  }
 
   /** Sign-in stands alone, where there is an account to sign in with, beside `said` or what there is to do. */
   function stand(said?: string): SystemLayer {
@@ -259,15 +269,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     // Each is opened by a link with one word in it, used once. Whatever this tab had left for is dropped, so the
     // word goes to no other door, and one that is refused opens no older session. Nor is what the tab kept of
     // whoever was here before kept for whoever the word lets in.
+    const left = handoff;
     handoff = undefined;
     const word = browser.fragment();
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
     if (isOne) {
       confirmations.clear();
-      door = page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word };
-      signIn.textContent = page === "/setup" ? "Set up this CYFR" : "Join this CYFR";
-      return stand(browser.pages ? "" : undefined);
+      return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
+    // Back from the account's pages by the browser's own button.
+    if (word === "" && isLink(left) && `/${left.kind}` === page) return invited(left);
     notice = "This link opens nothing.";
   } else if (page === "/auth/oauth/callback") {
     // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
@@ -276,7 +287,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (!state || !code || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
   }
   signed = handoff ? browser.fragment() : "";
-  if (signed === "") handoff = undefined;
+  if (signed === "") {
+    // Back with nothing signed, as when getting a name took longer than a request lasts: the link's word went to no door yet.
+    if (page === "/login" && isLink(handoff)) return invited(handoff);
+    handoff = undefined;
+  }
   if (handoff && handoff.kind !== "confirm") {
     const { kind, ...word } = handoff;
     // A link that is refused opens no older session.
