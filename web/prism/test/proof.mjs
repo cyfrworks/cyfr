@@ -208,6 +208,53 @@ async function slice() {
   await page.resize(1280, 900);
   step("a card that moved under the pointer takes no approving click until it has stood still again");
 
+  // ── a press, and the window's focus ────────────────────────
+  const pressed = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
+  const spot = await page.call(KERNEL, () => {
+    const { x, y, width, height } = [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once").getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  });
+  const mouse = (type) => page.devtools("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
+  const enter = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...more });
+  /** Another window takes the focus, as one that opens over this one does, and gives it back. */
+  const away = async () => {
+    const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank" });
+    await page.waitFor(KERNEL, "the focus gone", () => !document.hasFocus());
+    await sleep(GUARD_MS + 50);
+    await page.devtools("Page.bringToFront");
+    return () => page.devtools("Target.closeTarget", { targetId });
+  };
+  const stands = async (why) => {
+    await sleep(100);
+    assert.equal(await page.call(KERNEL, says, CARD, "Send a request?"), true, why);
+  };
+  await sleep(GUARD_MS + 50);
+  let close = await away();
+  await mouse("mousePressed");
+  await mouse("mouseReleased");
+  await stands("a press as the window gets the focus back is not taken");
+  await close();
+  step("a card whose window lost the focus and has it back takes no approving press until it has stood again");
+
+  await sleep(GUARD_MS + 50);
+  close = await away();
+  await mouse("mousePressed");
+  await sleep(GUARD_MS + 50);
+  await mouse("mouseReleased");
+  await stands("a button that went down before the card was armed gives nothing as it comes up");
+  await close();
+  // The press left the focus on the approving answer: Enter held down there presses it once, and a key that was down before presses nothing.
+  await enter("keyDown", { text: "\r", autoRepeat: true });
+  await enter("keyDown", { text: "\r", autoRepeat: true });
+  await enter("keyUp");
+  await stands("a key that is held down answers nothing");
+  await mouse("mousePressed");
+  await mouse("mouseReleased");
+  assert.equal(await within(pressed, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("an answer is pressed by a button or a key that went down on it once it was armed, and by none that was down before");
+
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });

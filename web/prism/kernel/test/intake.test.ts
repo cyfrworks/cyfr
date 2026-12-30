@@ -2,15 +2,15 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
-import { Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard, type Watched } from "../src/cards.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, newEntry, readIntake, sealedPut } from "../src/intake.ts";
 import { canonical } from "../src/jcs.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, until, wired } from "./fakes.ts";
+import { type FakeDocument, type FakeElement, FakeStore, type Json, fakeDocument, hand, settle, until, wired } from "./fakes.ts";
 import { curve, open } from "./teller.ts";
 
 const HOME = "abcdefghijklmnop";
@@ -271,6 +271,35 @@ function forms_() {
   const ops = () => home.sent.filter(({ t }) => t === "call").map(({ op }) => op);
   return { forms, dialog, home, store, submit, button, ops };
 }
+
+test("a form is sent by a press of its key or of Enter in a field, once it has stood for its guard, and by no key held down", (t) => {
+  t.after(() => mock.restoreAll());
+  const { forms, dialog, button } = forms_();
+  const page = (globalThis.document as unknown as FakeDocument).createElement("window");
+  forms.guard.watch(page as unknown as Watched, () => false);
+  const keys = hand(page);
+  void forms.share();
+  const [what] = dialog.querySelectorAll("input") as [FakeElement];
+  // A click that was on its way before the form was there sends nothing.
+  assert.equal(button("Continue").dispatch("click").defaultPrevented, true);
+  const now = performance.now();
+  mock.method(performance, "now", () => now + GUARD_MS);
+  // Enter that was down before it sends nothing either, however long it is held.
+  page.dispatch("keydown", { target: what, key: "Enter", repeat: true });
+  assert.equal(button("Continue").dispatch("click").defaultPrevented, true);
+  keys.release(what, "Enter");
+  page.dispatch("keydown", { target: what, key: "Enter", repeat: false });
+  assert.equal(button("Continue").dispatch("click").defaultPrevented, false);
+  keys.release(what, "Enter");
+  keys.down(button("Continue"));
+  page.dispatch("pointerup", { target: button("Continue") });
+  assert.equal(button("Continue").dispatch("click").defaultPrevented, false);
+  // Cancel waits for nothing.
+  forms.guard.arm();
+  keys.down(button("Cancel"));
+  keys.up(button("Cancel"));
+  assert.equal(dialog.open, false);
+});
 
 test("the share form asks what and with whom, in the kernel alone, and its call waits for the signature", async () => {
   const { forms, dialog, home, store, submit } = forms_();

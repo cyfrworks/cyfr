@@ -23,8 +23,8 @@ document.adoptedStyleSheets = [sheet];
 const directory = document.documentElement.getAttribute("data-account-directory") ?? "";
 
 const guard = new Guard(() => performance.now());
-// A card or a question that moved, or that its person could not see, is not answered at once.
-for (const moved of ["resize", "visibilitychange", "pageshow"]) addEventListener(moved, () => guard.arm());
+// The application is the one frame of this page.
+guard.watch(window, () => document.activeElement instanceof HTMLIFrameElement);
 
 void boot({
   dial(heard) {

@@ -9,7 +9,7 @@
 
 import type { Guard } from "./cards.ts";
 import type { Asked, Confirmations } from "./confirm.ts";
-import { button, el, trapFocus } from "./dom.ts";
+import { el, trapFocus } from "./dom.ts";
 import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
@@ -172,10 +172,12 @@ export class Forms {
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    const close = button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" });
+    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, true);
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = again ? [button("Start again", again, { class: "approve" })] : submit && fields.length > 0 ? [send] : [];
+    const more = again ? [this.guard.button("Start again", again, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
+    // A form is sent by a press of its key, or of Enter in one of its fields: a click that is neither sends nothing.
+    this.guard.on(send, () => {}, false, form);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!submit || send.disabled) return;

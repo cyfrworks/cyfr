@@ -9,7 +9,7 @@
 // ended.
 
 import type { Confirmations } from "./confirm.ts";
-import { button, el } from "./dom.ts";
+import { el } from "./dom.ts";
 import { CHATS, type Filled, type Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
 
@@ -38,8 +38,8 @@ const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
 export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
-  /** A button that gives something to somebody: a click that was on its way before the page was there gives nobody anything. */
-  const gives = (label: string, run: () => unknown) => button(label, () => void (forms.guard.holds || run()));
+  /** A button that gives something to somebody: a press that was on its way before the page was there gives nobody anything. */
+  const gives = (label: string, run: () => unknown) => forms.guard.button(label, () => void run());
   /** One thing, how it stands, and what its person can do about it. */
   const row = (what: unknown, stands: string, ...acts: Act[]): HTMLElement => {
     const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, String(what)), ` ${stands}`));

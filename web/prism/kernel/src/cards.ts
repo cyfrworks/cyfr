@@ -6,7 +6,7 @@
 // shown as the home stored it, in plain text, with the answers it offers
 // and no others, and what its person chose goes back to the home.
 
-import { button, el, trapFocus } from "./dom.ts";
+import { el, trapFocus } from "./dom.ts";
 import { isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 import type { Outcome } from "./sync.ts";
@@ -48,24 +48,109 @@ export interface Card {
   payload?: string;
 }
 
-/** An approving answer takes no click this soon after its card is shown. */
+/** Nothing that gives anything to anybody is pressed this soon after it is shown. */
 export const GUARD_MS = 400;
-/** What holds every such answer, in a card, a form and the bar alike: a click on its way to what stood there before is none of theirs. */
+
+/** What a guard watches: the kernel's window, or what stands for one. */
+export interface Watched {
+  addEventListener(type: string, heard: (event: Event) => void, capture?: boolean): void;
+}
+
+/** A press of a key or a pointer, as it began. */
+interface Press {
+  on: EventTarget | null;
+  /** It began on what was armed. */
+  armed: boolean;
+  /** No key that repeats began it, and nothing came, went or moved since. */
+  fresh: boolean;
+  over: boolean;
+}
+
+/**
+ * What holds every answer, in a card, a form, the bar and the kernel's own
+ * page alike. A control is pressed only by a press that began on it and
+ * ended on it, with nothing coming, going or moving between, and what gives
+ * anything to anybody only by one that began once it was armed. A key held
+ * down presses nothing again.
+ */
 export class Guard {
   #until = 0;
+  #press: Press | undefined;
+  /** The focus is in a frame of this page, which is no leaving of it. */
+  #framed = false;
   readonly #now: () => number;
 
   constructor(now: () => number) {
     this.#now = now;
   }
 
-  /** Something came, went, moved or was come back to: what gives anything to anybody waits anew. */
+  /** Something came, went, moved or was come back to: a press on its way is none, and what gives anything to anybody waits anew. */
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
+    if (this.#press?.over) this.#press = undefined;
+    else if (this.#press) this.#press.fresh = false;
   }
 
   get holds(): boolean {
     return this.#now() < this.#until;
+  }
+
+  /**
+   * Hears of `page` what its person presses, and what changes beneath them:
+   * its size, whether it is seen, and whether it has the focus. `framed`
+   * says whether the focus is in a frame of the page itself, which a click
+   * back into the page comes from without having left it.
+   */
+  watch(page: Watched, framed: () => boolean): void {
+    const pressing = (event: Event) => event.type.startsWith("pointer") || ["Enter", " "].includes((event as KeyboardEvent).key);
+    const begins = (event: Event) => {
+      if (!pressing(event) || (event as PointerEvent).button > 0) return;
+      this.#press = { on: event.target, armed: !this.holds, fresh: !(event as KeyboardEvent).repeat, over: false };
+    };
+    const ends = (event: Event) => {
+      if (!pressing(event) || !this.#press) return;
+      // A browser clicks what a pointer or Space is let go on, where it went down there. Enter clicked as it went down, and anything else pressed nothing.
+      const clicks = event.type === "pointerup" || (event as KeyboardEvent).key === " ";
+      if (clicks && event.target === this.#press.on) this.#press.over = true;
+      else this.#press = undefined;
+    };
+    for (const begun of ["pointerdown", "keydown"]) page.addEventListener(begun, begins, true);
+    for (const ended of ["pointerup", "pointercancel", "keyup"]) page.addEventListener(ended, ends, true);
+    for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
+    page.addEventListener("blur", () => {
+      this.#framed = framed();
+      if (!this.#framed) this.arm();
+    });
+    page.addEventListener("focus", () => {
+      if (!this.#framed) this.arm();
+      this.#framed = false;
+    });
+  }
+
+  /**
+   * Has `control` do `pressed` when it is pressed, and nothing when it is
+   * clicked any other way. A `safe` one gives nothing to anybody, and waits
+   * for nothing. A press may begin anywhere in `within`: a form's key is
+   * pressed in its fields.
+   */
+  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, safe = false, within: Node = control): Control {
+    control.addEventListener("click", (event) => (this.#counts(within, safe) ? pressed(event) : event.preventDefault()));
+    return control;
+  }
+
+  /** A button that does `pressed`, and is no form's to send unless it says so. */
+  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, safe = false): HTMLButtonElement {
+    return this.on(el("button", { type: "button", ...attributes }, label), pressed, safe);
+  }
+
+  /** Whether the click that is heard now, on a control `within`, is a press of it. */
+  #counts(within: Node, safe: boolean): boolean {
+    const press = this.#press;
+    if (press?.over) this.#press = undefined;
+    const here = press !== undefined && within.contains(press.on as Node | null);
+    // A click that no key and no pointer made is a press whole, as what reads the page to its person makes one. One that is over elsewhere made none.
+    if (!press || (press.over && !here)) return safe || !this.holds;
+    return here && press.fresh && (safe || press.armed);
   }
 }
 
@@ -171,7 +256,7 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
-    const buttons = offered.map((verdict) => button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }));
+    const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict)));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.dialog.replaceChildren(
@@ -188,7 +273,7 @@ export class SystemLayer {
   }
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {
-    if (this.#busy || (!safe(verdict) && this.#answers.guard.holds)) return;
+    if (this.#busy) return;
     if (verdict === "sign") {
       // Leaving to sign holds the card to nothing: left, kept by the browser or stopped as it loads, it is answered again, its guard begun anew.
       this.#answers.guard.arm();

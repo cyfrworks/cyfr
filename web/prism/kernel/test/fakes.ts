@@ -209,6 +209,12 @@ export class FakeElement {
     return this.elements.flatMap((child) => [child, ...child.all]);
   }
 
+  /** Whether `other` is this element or under it. */
+  contains(other: FakeElement | null | undefined): boolean {
+    for (let at = other ?? undefined; at; at = at.parent) if (at === this) return true;
+    return false;
+  }
+
   /** Elements under this one by tag: `"input, select, button"`. */
   querySelectorAll(tags: string): FakeElement[] {
     const wanted = tags.split(",").map((tag) => tag.trim());
@@ -259,6 +265,35 @@ export class FakeDocument {
     const element = new FakeElement(this, tag);
     this.made.push(element);
     return element;
+  };
+}
+
+/**
+ * A person's hand on a page a guard watches, which hears of it as `watched`
+ * does: a pointer and a key as a browser tells of them, with the click a
+ * browser makes of each.
+ */
+export function hand(watched: FakeElement) {
+  const key = (type: string, on: FakeElement, key: string, repeat = false) => watched.dispatch(type, { target: on, key, repeat });
+  return {
+    down: (on: FakeElement) => void watched.dispatch("pointerdown", { target: on, button: 0 }),
+    /** Lets the pointer go over `on`, which is clicked where it was pressed there too. */
+    up(on: FakeElement, pressed = true) {
+      watched.dispatch("pointerup", { target: on });
+      if (pressed) on.click();
+    },
+    /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. */
+    enter(on: FakeElement, repeat = false, clicks = on) {
+      key("keydown", on, "Enter", repeat);
+      clicks.click();
+    },
+    /** Space goes down on `on`, or is still down. */
+    space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", repeat),
+    /** A key is let go over `on`, which a browser clicks as Space is. */
+    release(on: FakeElement, pressed: "Enter" | " ") {
+      key("keyup", on, pressed);
+      if (pressed === " ") on.click();
+    },
   };
 }
 
