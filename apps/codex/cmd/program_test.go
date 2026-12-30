@@ -210,6 +210,7 @@ func TestUpdateReplacesNothingWhereTheCYFRCannotGoOn(t *testing.T) {
 				os.WriteFile("docker-compose.yml", []byte("services:\n  cyfr:\n    image: ghcr.io/cyfrworks/cyfr:"+c.compose+"\n"), 0600)); err != nil {
 				t.Fatal(err)
 			}
+			useFakeEngine(t)
 			schemaDocker = func(_ context.Context, _ []string, args ...string) (string, error) {
 				if args[0] == "ps" {
 					return "c0ffee\n", nil

@@ -177,7 +177,8 @@ var refusalRows = map[string]refusalRow{
 	"compose_env_refused": {
 		Class: "invalid_argument",
 		Variants: []refusalVariant{
-			{Fixed: map[string]string{}, Slots: []string{"key"}, Template: "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+			{Fixed: map[string]string{}, Slots: []string{"key"}, Template: "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
+			{Fixed: map[string]string{"key": "COMPOSE_PROJECT_NAME", "why": "invalid"}, Slots: []string{}, Template: "`COMPOSE_PROJECT_NAME` in `.env` is no name Docker Compose takes: it has lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and is written as it is, without `$`. It says which stack in Docker is this folder's, so nothing was started or changed. Put the stack's own name back, which `docker volume ls` shows before `_cyfr-folder`, or take the line out of a folder that has no stack yet."},
 			{Fixed: map[string]string{}, Slots: []string{"line"}, Template: "Line {line} of `.env` does not read as Docker Compose reads it, so cyfr cannot read or change .env as compose would. Nothing was changed. Correct that line, then run the command again."},
 		},
 	},

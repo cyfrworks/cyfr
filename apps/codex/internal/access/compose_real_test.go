@@ -249,8 +249,28 @@ func removeAfter(t *testing.T, dir, name string) {
 		if ids := strings.Fields(string(out)); len(ids) > 0 {
 			exec.Command("docker", append([]string{"network", "rm"}, ids...)...).Run()
 		}
+		removeMark(name)
 		removePlaced(t, dir)
 	})
+}
+
+// removeMark removes the mark of the project named name from this computer's
+// Docker.
+func removeMark(name string) { exec.Command("docker", "volume", "rm", markOf(name)).Run() }
+
+// ofItsOwn gives the folder dir, which is to be locked against this computer's
+// Docker, a project that no other run of these tests has, and takes its mark
+// away after.
+func ofItsOwn(t *testing.T, dir string) {
+	t.Helper()
+	name, err := NewProject()
+	if err == nil {
+		err = EditEnvFile(filepath.Join(dir, ".env"), map[string]string{ProjectVar: name}, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { removeMark(name) })
 }
 
 // In a real container, as cyfrd's own user, the description of another
@@ -322,6 +342,7 @@ func TestRealComposeRepeatedBindingIsOneEntry(t *testing.T) {
 	e, dir := realHome(t)
 	writeFile(t, filepath.Join(dir, ".env"), proxiedEnv(t, 1))
 	writeFile(t, filepath.Join(dir, "docker-compose.override.yml"), []byte("services:\n  "+CyfrService+":\n    ports:\n      - \"127.0.0.1:${CYFR_PORT:-4000}:${CYFR_PORT:-4000}\"\n"))
+	ofItsOwn(t, dir)
 	sys := e.docker.(*systemDocker)
 	sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string { return childEnv() }
 	unlock, err := e.Lock("test")
@@ -591,6 +612,7 @@ func proxied(t *testing.T, override string) (Description, []byte) {
 	e, dir := realHome(t)
 	writeFile(t, filepath.Join(dir, ".env"), proxiedEnv(t, 1))
 	writeFile(t, filepath.Join(dir, "docker-compose.override.yml"), []byte(override))
+	ofItsOwn(t, dir)
 	sys := e.docker.(*systemDocker)
 	sys.watchdog, sys.environ = []string{exeOrSkip(t), "-access.watchdog"}, func() []string { return childEnv() }
 	unlock, err := e.Lock("test")

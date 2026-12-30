@@ -388,8 +388,10 @@ func refuseFolder(snap *snapshotFiles) error {
 // configuring what is put back and that snap has not: one of ownerFiles, or another
 // compose file than the ones compose is to read.
 func refuseBeside(snap *snapshotFiles) error {
-	if _, _, err := composeSet(); err != nil {
-		return fmt.Errorf("%s cannot be restored: %v; nothing was changed", snap.dir, err)
+	if access.HasComposeFile(".") {
+		if _, _, err := composeSet(); err != nil {
+			return fmt.Errorf("%s cannot be restored: %v; nothing was changed", snap.dir, err)
+		}
 	}
 	for _, name := range ownerFiles {
 		if _, err := os.Lstat(name); err == nil && !snap.parts[name] && !(name == caddyfile && snap.laidStill()) {

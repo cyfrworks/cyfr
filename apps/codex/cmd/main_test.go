@@ -111,6 +111,8 @@ func testAccountFolder(name string) (string, error) {
 // this test binary: run so, it serves the call through the command tree as
 // cyfr does, and the command exits with the call's status.
 func TestMain(m *testing.M) {
+	// No test takes a lock of this computer's, nor does a cyfr that one runs.
+	access.ProjectLocks = func() string { return cmp.Or(os.Getenv("CYFR_TEST_LOCKS"), os.TempDir()) }
 	// No test opens the browser of the machine it runs on: a test that
 	// opens one stands in for both.
 	hasDisplay = func() bool { return false }
@@ -160,7 +162,7 @@ func TestMain(m *testing.M) {
 	// status the one cyfr exits with, over a fake engine.
 	if scenario := os.Getenv(asCyfr); scenario == "real-mismatch" {
 		openEngine = func(dir string) (stackEngine, error) {
-			e, err := access.Open(dir, &tailnetDocker{node: "cyfr-1.tail1234.ts.net", id: "nBBBBBBBBBCNTRL"})
+			e, err := access.Open(dir, marked(&tailnetDocker{node: "cyfr-1.tail1234.ts.net", id: "nBBBBBBBBBCNTRL"}))
 			if err != nil {
 				return nil, err
 			}
@@ -171,7 +173,7 @@ func TestMain(m *testing.M) {
 	if scenario := os.Getenv(asCyfr); scenario == "real-state" || scenario == "real-state-kill" {
 		docker := &stateDocker{dir: os.Getenv(stateDockerDir), killAtUp: scenario == "real-state-kill"}
 		openEngine = func(dir string) (stackEngine, error) {
-			e, err := access.Open(dir, docker)
+			e, err := access.Open(dir, marked(docker))
 			if err != nil {
 				return nil, err
 			}
@@ -211,6 +213,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("CYFR_TEST_LOCKS", home)
 	os.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	os.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	// Nor does a test reach a CYFR of the machine's: CYFR's folder is the
