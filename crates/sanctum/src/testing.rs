@@ -51,7 +51,7 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Named,
+    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Naming,
     Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
@@ -1422,7 +1422,7 @@ impl DirectoryTransport for Nothing {
         Box::pin(async { Err(ABSENT) })
     }
 
-    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }

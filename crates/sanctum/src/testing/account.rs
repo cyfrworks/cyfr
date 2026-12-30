@@ -21,7 +21,7 @@ use prima::testkit::{text, vectors};
 use prima::{Class, Ingress, Reason, Refusal};
 
 use crate::{
-    ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Named, NewSession, Sanctum, SignInAnswer,
+    ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming, NewSession, Sanctum, SignInAnswer,
 };
 
 /// Where the vectors' accounts keep their logs, and sign with a passkey.
@@ -490,7 +490,7 @@ impl DirectoryTransport for Directory {
         })
     }
 
-    fn name(&self, account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         let asked = (account.to_owned(), tokio::time::Instant::now());
         self.named.lock().unwrap().push(asked);
         let silent = self.unanswered.lock().unwrap().contains(account);
@@ -500,7 +500,7 @@ impl DirectoryTransport for Directory {
             let names = self.names.lock().unwrap();
             Ok(names
                 .get(account)
-                .map_or(Named::Nameless, |answer| Named::Answer {
+                .map_or(Naming::Nameless, |answer| Naming::Answer {
                     registry: "dir.test".to_owned(),
                     answer: answer.clone(),
                 }))

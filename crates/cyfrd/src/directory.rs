@@ -18,7 +18,7 @@ use prima::identity::grammar::Address;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal, json};
 use rustls::pki_types::ServerName;
-use sanctum::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Named};
+use sanctum::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
@@ -115,17 +115,17 @@ impl PinnedDirectory {
     /// holds (`directory_wire.json`, `handles`): its answer, or that the
     /// account holds none, which it says in a refusal of its own. A page that
     /// is not found by anything else on the way is no word of the registry's.
-    async fn named(&self, account: &str) -> Result<Named, Refusal> {
+    async fn named(&self, account: &str) -> Result<Naming, Refusal> {
         let path = format!("/v1/identities/{account}/handle");
         let answer = self.asks(account, &path).await?;
         let status = answer.status;
         let said = answer.whole(MAX_NAME_BYTES).await.map_err(|_| UNREAD)?;
         match status {
-            StatusCode::OK => Ok(Named::Answer {
+            StatusCode::OK => Ok(Naming::Answer {
                 registry: self.host.clone(),
                 answer: said,
             }),
-            StatusCode::NOT_FOUND if refuses(&said, "HANDLE_NOT_FOUND") => Ok(Named::Nameless),
+            StatusCode::NOT_FOUND if refuses(&said, "HANDLE_NOT_FOUND") => Ok(Naming::Nameless),
             // One that asks too often, or of a registry in trouble, has no
             // answer yet.
             _ => Err(UNREAD),
@@ -161,7 +161,7 @@ impl DirectoryTransport for PinnedDirectory {
         })
     }
 
-    fn name(&self, account: &str) -> BoxFuture<'_, Result<Named, Refusal>> {
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         let account = account.to_owned();
         Box::pin(async move {
             let named = timeout(WITHIN, self.named(&account)).await;

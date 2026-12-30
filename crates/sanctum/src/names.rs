@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::Core;
-use crate::ports::Named;
+use crate::ports::Naming;
 
 /// How long what the home read of a name stands before it is read again.
 pub(crate) const LASTS_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -164,8 +164,8 @@ async fn ask(core: &Arc<Core>, person: PersonId) -> Result<Asked, Refusal> {
     *lock(&core.asking.asked) = Some(Instant::now());
     let said = core.directory.name(&row.account).await;
     let (read, asked) = match said {
-        Ok(Named::Nameless) => (Some(None), Asked::Answered),
-        Ok(Named::Answer { registry, answer }) => {
+        Ok(Naming::Nameless) => (Some(None), Asked::Answered),
+        Ok(Naming::Answer { registry, answer }) => {
             let name = held(&answer, &row.account, &registry);
             (name.map(Some), Asked::Answered)
         }

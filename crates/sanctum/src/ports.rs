@@ -207,12 +207,12 @@ pub trait DirectoryTransport: Send + Sync {
 
     /// What the registry says of the one name `account` holds. Whatever is
     /// neither of the two it may say is no answer.
-    fn name(&self, account: &str) -> BoxFuture<'_, Result<Named, Refusal>>;
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Naming, Refusal>>;
 }
 
 /// What a registry says of the name an account holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Named {
+pub enum Naming {
     /// The bytes of its answer (`cyfr-handle/v1`), and the host that was
     /// asked, which is the registry the answer has to name.
     Answer { registry: String, answer: Vec<u8> },

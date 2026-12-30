@@ -91,7 +91,7 @@ async fn a_name_is_asked_of_the_registry_beside_the_directory_by_the_account() {
     let (port, mut asked) = directory(PAGE, None).await;
     let directory = at(&format!("http://127.0.0.1:{port}/at"), &[]);
     // Its answer comes with the host that was asked, which it has to name.
-    let answer = Named::Answer {
+    let answer = Naming::Answer {
         registry: "127.0.0.1".to_owned(),
         answer: b"page".to_vec(),
     };
@@ -118,7 +118,7 @@ async fn an_account_holds_no_name_only_where_the_registry_says_so_in_its_own_wor
     let its_own = r#"{"errors":[{"code":"HANDLE_NOT_FOUND","message":"handle not found"}]}"#;
     let (port, _asked) = directory(not_found(its_own), None).await;
     let nameless = at(&format!("http://127.0.0.1:{port}"), &[]);
-    assert_eq!(nameless.name(ACCOUNT).await, Ok(Named::Nameless));
+    assert_eq!(nameless.name(ACCOUNT).await, Ok(Naming::Nameless));
     for answer in [
         // What is not found by something on the way, or for another reason.
         not_found(""),
