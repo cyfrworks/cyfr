@@ -230,10 +230,14 @@ async fn a_process_is_started_spoken_to_and_closed() {
     let exited = Ended {
         exit_code: Some(0),
         ended_by: None,
+        errors: None,
     };
     for _ in 0..2 {
         let reading = client.recv(&of, &session, after, 30_000).await.unwrap();
-        assert_eq!((reading.entries.len(), reading.ended), (0, Some(exited)));
+        assert_eq!(
+            (reading.entries.len(), reading.ended),
+            (0, Some(exited.clone()))
+        );
         assert_eq!(reading.past(after), after);
     }
 
