@@ -23,6 +23,10 @@ on:
         description: The command, as Bash reads it
         type: string
         required: true
+      arm64:
+        description: Whether on an arm64 machine
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,7 +41,7 @@ jobs:
   command:
     name: The command
     if: startsWith(github.ref, 'refs/heads/try/')
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.arm64 && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
@@ -54,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           scripts/ci/command-needs.sh | tee -a "$GITHUB_OUTPUT"
-          echo "image=$ImageOS" >>"$GITHUB_OUTPUT"
+          { echo "image=$ImageOS"; echo "arch=${RUNNER_ARCH,,}"; } >>"$GITHUB_OUTPUT"
 
       - name: Set up the Rust release rust-toolchain.toml names
         if: steps.needs.outputs.rust == 'true'
@@ -73,7 +77,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             _build/runner
-          key: ${{ runner.os }}-amd64-runner-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-runner-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
       # setup-go's own cache is saved where there is none of its key, so main's
       # is read apart from it.
@@ -92,7 +96,7 @@ jobs:
           path: |
             ${{ steps.go.outputs.GOMODCACHE }}
             ${{ steps.go.outputs.GOCACHE }}
-          key: setup-go-${{ runner.os }}-x64-${{ steps.needs.outputs.image }}-go-${{ steps.go.outputs.go-version }}-${{ hashFiles(format('{0}/go.sum', steps.needs.outputs.go)) }}
+          key: setup-go-${{ runner.os }}-${{ steps.needs.outputs.arch }}-${{ steps.needs.outputs.image }}-go-${{ steps.go.outputs.go-version }}-${{ hashFiles(format('{0}/go.sum', steps.needs.outputs.go)) }}
 
       - name: Set up Node
         if: steps.needs.outputs.node == 'true'
