@@ -54,7 +54,7 @@ pub use event::{
     RECORDS_KEPT, Reaction, RecordKind, unheard,
 };
 pub use replica::{Replica, Upkeep};
-pub use storage::{RowQuota, StorageAllowance};
+pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
     WallTime,

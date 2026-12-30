@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use arca::Quota;
+use arca::{Quota, StorageCeiling};
 use compendium::ops::entry::{Content, Follows, Kind, Origin};
 use compendium::ops::source::Content as Written;
 use compendium::ops::{
@@ -722,14 +722,14 @@ async fn a_source_is_written_at_the_revision_that_was_read() {
 struct Waits(Mutex<Option<(Sender<()>, Receiver<()>)>>);
 
 impl Quota for Waits {
-    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let waits = self.0.lock().unwrap().take();
         Box::pin(async move {
             if let Some((came, go)) = waits {
                 came.send(()).unwrap();
                 go.await.unwrap();
             }
-            Ok(CapacityCeiling::Unlimited)
+            Ok(CapacityCeiling::Unlimited.into())
         })
     }
 }
