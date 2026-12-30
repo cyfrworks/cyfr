@@ -444,7 +444,7 @@ func TestAFileOfAnotherReleaseIsRefused(t *testing.T) {
 		// Refused, and as it was: the release that made it reads it still.
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("PRAGMA user_version = 9")
+		_, err = db.Exec("PRAGMA user_version = 10")
 		must(t, errors.Join(err, db.Close()))
 		s = open(t, path)
 	}

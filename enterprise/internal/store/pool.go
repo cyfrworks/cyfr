@@ -106,9 +106,9 @@ func (c Credential) writes(tx *sql.Tx) error {
 
 // Draw is the term and the epoch by which the node by, which is this one and has the home, says
 // the next thing of the home's credential at the node: later than every one before
-// it, and than what that one says that it heard. It is on the disk before anything is said by it, and from then
-// on the home may be known there, until Ended. It is ErrUntrusted for a node that is
-// not trusted, and ErrRemoved for a home that is on its way, that this node stands by for,
+// it, and than what that one says that it heard. It is on the disk before anything is
+// said by it, and from then on the home may be known there, until Ended. It is
+// ErrUntrusted for a node that is not trusted, and ErrRemoved for a home that is on its way, that this node stands by for,
 // or that is removed: where such a one keeps something is written down for the next node.
 func (s *Store) Draw(home, node, by string, heard *Behind) (term, epoch int64, err error) {
 	return term, epoch, s.write(func(tx *sql.Tx) error {
