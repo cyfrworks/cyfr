@@ -411,10 +411,15 @@ func TestHomesAreMadeOneAtATime(t *testing.T) {
 		if err := b.node.Remove(within, listed[0].ID); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("one that is being made was removed: %v", err)
 		}
-		for i, taken := range []bool{false, false, true} {
-			if err := <-made; errors.Is(err, ErrNameTaken) != taken || err != nil != taken {
-				t.Errorf("%d: %v", i, err)
+		// The one that is refused may be told so before the one that has the name is told of that.
+		var refused []error
+		for range cap(made) {
+			if err := <-made; err != nil {
+				refused = append(refused, err)
 			}
+		}
+		if len(refused) != 1 || !errors.Is(refused[0], ErrNameTaken) {
+			t.Errorf("two of one name are made: %v", refused)
 		}
 		b.did("add one.example", "make /srv/homes/ 50000 50001", "row closed", "add two.example", "make /srv/homes/ 50002 50003", "row closed")
 
@@ -818,7 +823,7 @@ func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
 		held := store.Home{ID: "one", Host: host, State: store.Moving, Held: true}
 		b := with(t, []store.Home{held}, lives)
 		to := store.State("")
-		if err := b.node.Reclaim(t.Context(), "one", func(is store.State) error { to = is; return nil }); err != nil || to != store.Barred {
+		if err := b.node.Reclaim(t.Context(), "one", false, func(is store.State) error { to = is; return nil }); err != nil || to != store.Barred {
 			t.Errorf("it is written down as %q, %v", to, err)
 		}
 		b.is(store.Barred)
@@ -830,10 +835,10 @@ func TestAHomeThatIsHeldAndOnItsWayIsNotOpenedByStaying(t *testing.T) {
 
 		b = with(t, []store.Home{held}, lives)
 		broken := errors.New("the disk says no")
-		if err := b.node.Waives(t.Context(), "one", func() error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
+		if err := b.node.Gone(t.Context(), "one", func(store.State) error { return broken }); !errors.Is(err, broken) || !b.node.all["one"].isHeld() {
 			t.Errorf("it is held no more, and that is not written down: %v", err)
 		}
-		if err := b.node.Waives(t.Context(), "one", func() error { return nil }); err != nil {
+		if err := b.node.Gone(t.Context(), "one", func(store.State) error { return nil }); err != nil {
 			t.Error(err)
 		}
 		b.is(store.Moving)
@@ -901,7 +906,7 @@ func TestAMachineThatIsBeingRestoredHoldsEveryHome(t *testing.T) {
 		if _, _, err := b.node.Unbar(t.Context(), "six"); !errors.Is(err, errMoving) {
 			t.Errorf("it is declared twice: %v", err)
 		}
-		if err := b.node.Reclaim(t.Context(), "six", func(store.State) error { return nil }); err != nil {
+		if err := b.node.Reclaim(t.Context(), "six", false, func(store.State) error { return nil }); err != nil {
 			t.Error(err)
 		}
 		six.mu.Lock()
