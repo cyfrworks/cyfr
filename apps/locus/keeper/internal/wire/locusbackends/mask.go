@@ -46,16 +46,27 @@ func Mask(text string, values []string) string {
 // Masker masks a terminal's output as a stream (Prima's masker/1): a value
 // split across two writes is masked as one, the end of a write that
 // begins a value held until the bytes after it settle whether the value
-// follows. One masker serves one session for its life. It holds the
+// follows. Each value keeps its match state across writes. One masker serves
+// one session for its life and holds the
 // owner's credentials: nothing prints it.
 type Masker struct {
-	values []string
-	held   []byte
+	matches []prefixMatch
+	firsts  [256]bool
+	held    string // the prefix that spells the unsettled bytes
+	came    uint64
+	settled uint64
+	whole   map[uint64]int // longest complete match at each unsettled start
 }
 
 // NewMasker is a masker of the secrets' masked values, holding nothing.
 func NewMasker(secrets []string) *Masker {
-	return &Masker{values: Masked(secrets)}
+	values := Masked(secrets)
+	m := &Masker{matches: make([]prefixMatch, len(values))}
+	for i, value := range values {
+		m.matches[i].value = value
+		m.firsts[value[0]] = true
+	}
+	return m
 }
 
 func (Masker) String() string             { return "Masker(..)" }
@@ -66,41 +77,105 @@ func (Masker) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Masker(..)
 // replaced with [REDACTED], and the end of them that begins one held back.
 // What it answers may be empty.
 func (m *Masker) Chunk(b []byte) []byte {
-	if len(m.values) == 0 {
+	if len(m.matches) == 0 {
 		return b
 	}
-	if len(b) == 0 {
-		return nil
+	var out []byte
+	for i := 0; i < len(b); {
+		if m.held == "" && !m.firsts[b[i]] {
+			end := i + 1
+			for end < len(b) && !m.firsts[b[end]] {
+				end++
+			}
+			m.came += uint64(end - i)
+			m.settled = m.came
+			if i == 0 && end == len(b) {
+				return b
+			}
+			out = append(out, b[i:end]...)
+			i = end
+			continue
+		}
+		out = m.take(out, b[i])
+		i++
 	}
-	buf := append(m.held, b...)
-	// At each start record the longest complete match, or -1 if the
-	// suffix here could still complete a longer match in the next write.
-	matches := make([]int, len(buf))
-	prefix := make([]int, min(len(buf), len(m.values[0])))
-	for _, value := range m.values {
-		if at := bytes.IndexByte(buf, value[0]); at >= 0 {
-			recordMatches(value, buf[at:], prefix, matches[at:])
+	return out
+}
+
+// take advances each match by one new byte and releases the settled bytes.
+// The previous prefix and the new byte spell everything that may be released.
+func (m *Masker) take(out []byte, next byte) []byte {
+	previous, from := m.held, m.settled
+	m.came++
+	m.held = ""
+	for i := range m.matches {
+		match := &m.matches[i]
+		if match.take(next) {
+			if m.whole == nil {
+				m.whole = make(map[uint64]int)
+			}
+			n := len(match.value)
+			at := m.came - uint64(n)
+			m.whole[at] = max(m.whole[at], n)
+		}
+		if match.seen > len(m.held) {
+			m.held = match.value[:match.seen]
 		}
 	}
 
-	var out []byte
-	start := 0
-	for at := 0; at < len(buf); {
-		n := matches[at]
-		if n < 0 {
-			m.held = append([]byte(nil), buf[at:]...)
-			return append(out, buf[start:at]...)
-		}
+	open := m.came - uint64(len(m.held))
+	plain := from
+	for at := from; at < open && len(m.whole) > 0; {
+		n := m.whole[at]
 		if n == 0 {
 			at++
 			continue
 		}
-		out = append(append(out, buf[start:at]...), maskMarker...)
-		at += n
-		start = at
+		out = appendSeen(out, previous, next, plain-from, at-from)
+		out = append(out, maskMarker...)
+		delete(m.whole, at)
+		end := at + uint64(n)
+		for i := at + 1; i < end && len(m.whole) > 0; i++ {
+			delete(m.whole, i)
+		}
+		if end > open {
+			// A prefix begun inside this match is no longer visible.
+			m.keep(int(m.came - end))
+			open = m.came - uint64(len(m.held))
+		}
+		at, plain = end, end
 	}
-	m.held = nil
-	return append(out, buf[start:]...)
+	m.settled = open
+	return appendSeen(out, previous, next, plain-from, open-from)
+}
+
+func appendSeen(out []byte, previous string, next byte, start, end uint64) []byte {
+	if start == end {
+		return out
+	}
+	stop := min(end, uint64(len(previous)))
+	out = append(out, previous[start:stop]...)
+	if end > stop {
+		out = append(out, next)
+	}
+	return out
+}
+
+func (m *Masker) keep(left int) {
+	m.held = ""
+	for i := range m.matches {
+		match := &m.matches[i]
+		if left == 0 {
+			match.seen = 0
+		} else {
+			for match.seen > left {
+				match.seen = match.shorter[match.seen-1]
+			}
+		}
+		if match.seen > len(m.held) {
+			m.held = match.value[:match.seen]
+		}
+	}
 }
 
 // End is what the masker holds when the output ends: nothing, or
@@ -112,39 +187,64 @@ func (m *Masker) End() []byte {
 	return []byte(maskMarker)
 }
 
-// recordMatches scans buf once for value using Knuth–Morris–Pratt. Its
-// prefix table gives the next longest prefix after a mismatch or a complete
-// match, so overlaps are recorded too. At the end that same table gives
-// every proper prefix that is a suffix of buf.
-func recordMatches(value string, buf []byte, prefix, matches []int) {
-	limit := min(len(value), len(buf))
-	for i, n := 1, 0; i < limit; i++ {
-		for n > 0 && value[i] != value[n] {
-			n = prefix[n-1]
-		}
-		if value[i] == value[n] {
-			n++
-		}
-		prefix[i] = n
-	}
-
-	n := 0
-	for i, c := range buf {
-		for n > 0 && c != value[n] {
-			n = prefix[n-1]
-		}
-		if c == value[n] {
-			n++
-		}
-		if n == len(value) {
-			start := i + 1 - n
-			if matches[start] >= 0 {
-				matches[start] = max(matches[start], n)
+// unfinishedSuffix is the most bytes at the end of buf that could still
+// grow into a value. Only bytes within a value's reach of the end can start it.
+func unfinishedSuffix(buf []byte, values []string) int {
+	longest := 0
+	var match prefixMatch
+	for _, value := range values {
+		tail := buf[max(0, len(buf)-len(value)+1):]
+		if at := bytes.IndexByte(tail, value[0]); at >= 0 {
+			match = prefixMatch{value: value, shorter: match.shorter[:0]}
+			for _, c := range tail[at:] {
+				match.take(c)
 			}
-			n = prefix[n-1]
+			longest = max(longest, match.seen)
 		}
 	}
-	for ; n > 0; n = prefix[n-1] {
-		matches[len(buf)-n] = -1
+	return longest
+}
+
+// prefixMatch carries one value's Knuth–Morris–Pratt state across writes.
+// shorter is learned as far as needed: for each prefix it holds the length
+// of the longest shorter prefix it ends with.
+type prefixMatch struct {
+	value   string
+	seen    int
+	shorter []int
+}
+
+// take accepts one byte and reports a complete match, keeping its longest
+// proper prefix that could be the beginning of a later match.
+func (m *prefixMatch) take(c byte) bool {
+	for m.seen > 0 && m.value[m.seen] != c {
+		m.seen = m.shorter[m.seen-1]
 	}
+	if m.value[m.seen] != c {
+		return false
+	}
+	if m.seen == len(m.shorter) {
+		m.learn()
+	}
+	m.seen++
+	if m.seen != len(m.value) {
+		return false
+	}
+	m.seen = m.shorter[m.seen-1]
+	return true
+}
+
+func (m *prefixMatch) learn() {
+	at := len(m.shorter)
+	n := 0
+	if at > 0 {
+		n = m.shorter[at-1]
+		for n > 0 && m.value[at] != m.value[n] {
+			n = m.shorter[n-1]
+		}
+		if m.value[at] == m.value[n] {
+			n++
+		}
+	}
+	m.shorter = append(m.shorter, n)
 }

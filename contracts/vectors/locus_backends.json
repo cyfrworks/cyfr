@@ -6459,6 +6459,17 @@
       "token: sk-ca",
       "nary-01234",
       "56789 done\r\n",
+      "repeat ",
+      "abababa",
+      "b",
+      "a",
+      "x",
+      " again ",
+      "ababa",
+      "bab",
+      "a",
+      "c",
+      " done\n",
       "and sk-c"
     ],
     "end": "[REDACTED]",
@@ -6466,10 +6477,24 @@
       "token: ",
       "",
       "[REDACTED] done\r\n",
+      "repeat ",
+      "",
+      "",
+      "",
+      "[REDACTED]ax",
+      " again ",
+      "",
+      "",
+      "",
+      "[REDACTED]",
+      " done\n",
       "and "
     ],
     "secrets": [
-      "sk-canary-0123456789"
+      "sk-canary-0123456789",
+      "abababab",
+      "ababababac",
+      "babababaz"
     ]
   },
   "open": {

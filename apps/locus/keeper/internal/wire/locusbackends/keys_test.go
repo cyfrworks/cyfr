@@ -461,6 +461,32 @@ func TestTerminalMaskingWaitsForALongerMatchAtTheSameStart(t *testing.T) {
 	}
 }
 
+func TestTerminalMaskingExtendsAHeldPrefixWithoutRebuildingIt(t *testing.T) {
+	const length = 32 << 10
+	value := strings.Repeat("a", length-1) + "b"
+	m := NewMasker([]string{value})
+	if got := string(m.Chunk([]byte(value))); got != maskMarker {
+		t.Fatalf("first complete value released %q", got)
+	}
+	const held = 31 << 10
+	if got := m.Chunk([]byte(value[:held])); len(got) != 0 {
+		t.Fatalf("the unfinished value released %d bytes", len(got))
+	}
+	one := []byte("a")
+	pieces := 0
+	if allocs := testing.AllocsPerRun(16, func() {
+		if got := m.Chunk(one); len(got) != 0 {
+			t.Fatalf("the unfinished value released %d bytes", len(got))
+		}
+		pieces++
+	}); allocs != 0 {
+		t.Fatalf("one byte extending a held prefix allocated %g times", allocs)
+	}
+	if got := string(m.Chunk([]byte(value[held+pieces:]))); got != maskMarker {
+		t.Fatalf("completing the value released %q", got)
+	}
+}
+
 // maskTree is a JSON value with every string in it masked, an object's
 // member names among them, as Prima's mask/2 masks a term: the masking
 // vector's input is a tree, which no service of this package masks.

@@ -51,3 +51,12 @@ func TestStderrSnapshotReportsTheTailItTook(t *testing.T) {
 		t.Fatalf("after the drop stderr reported %q", got)
 	}
 }
+
+func TestScratchStderrKeepsWholeMatchOrderAndHoldsBackTheRightEdge(t *testing.T) {
+	b := NewBuffer(false)
+	b.Stderr([]byte("abcdefgh1234 before sample-val"))
+	secrets := []string{"cdefgh1234", "abcdefgh12", "sample-value"}
+	if got := b.StderrSnapshot().Tail(secrets); got != "ab"+maskMarker+" before " {
+		t.Fatalf("scratch stderr reported %q", got)
+	}
+}

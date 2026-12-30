@@ -24,10 +24,11 @@ import (
 // It takes no other lock and does no I/O: the table may read it under its
 // own lock, never the other way round.
 type buffers struct {
-	mu    sync.Mutex
-	bound uint64
-	total uint64
-	outs  map[*output]uint64 // each session's holding as last charged
+	mu         sync.Mutex
+	bound      uint64
+	total      uint64
+	outs       map[*output]uint64 // each session's holding as last charged
+	maskStderr func(lb.StderrSnapshot, []string) string
 }
 
 // output is one session's output as the role holds it. The session's event
@@ -56,7 +57,7 @@ type terminalMasker interface {
 }
 
 func newBuffers(bound uint64) *buffers {
-	return &buffers{bound: bound, outs: map[*output]uint64{}}
+	return &buffers{bound: bound, outs: map[*output]uint64{}, maskStderr: lb.StderrSnapshot.Tail}
 }
 
 // open is the output of a session of home's, masking with its owner's secrets,
@@ -289,16 +290,13 @@ func (b *buffers) state(o *output) (ended bool, endedBy string) {
 	return o.ended, o.endedBy
 }
 
-// stderrReport is a status's stderr of o: a scratch program's masked tail,
-// or a kept one's count of bytes.
-func (b *buffers) stderrReport(o *output, kept bool) (tail string, bytes uint64) {
+// stderrSnapshot takes a scratch program's stderr for a status, or just the
+// byte count for a kept program.
+func (b *buffers) stderrSnapshot(o *output, kept bool) (lb.StderrSnapshot, uint64) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if kept {
-		bytes = o.buf.StderrBytes()
-		b.mu.Unlock()
-		return "", bytes
+		return lb.StderrSnapshot{}, o.buf.StderrBytes()
 	}
-	stderr := o.buf.StderrSnapshot()
-	b.mu.Unlock()
-	return stderr.Tail(o.secrets), 0
+	return o.buf.StderrSnapshot(), 0
 }
