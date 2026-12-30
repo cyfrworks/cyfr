@@ -32,14 +32,14 @@ var (
 		"there is none":                        {nil},
 		"it is removed":                        {{Owner: self, Generation: 12, Retired: true}, {Owner: x, Generation: 13, Retired: true}},
 		"the other node":                       {{Owner: other, Generation: last}, {Owner: other, Generation: 13, OfferedTo: x}, {Owner: other, Generation: 13, Standby: x}},
-		"the other node, and offers it to this one":    {{Owner: other, Generation: last, OfferedTo: self}},
+		"the other node, and offers it to this one":    {{Owner: other, Generation: last, OfferedTo: self}, {Owner: other, Generation: 13, OfferedTo: self}},
 		"the other node, for which this one stands by": {{Owner: other, Generation: last, Standby: self}, {Owner: other, Generation: 13, Standby: self, Open: true}},
 	}
 	signatures = map[string][]identity.Handover{
 		// One from before the last opening is of an earlier stay.
 		"nobody":  {{}, {To: x, Opening: last - 1}},
 		"X":       {{To: x, Opening: last}, {To: x, Opening: 12}},
-		"another": {{To: z, Opening: last}, {To: z, Opening: 12}},
+		"another": {{To: z, Opening: last}, {To: z, Opening: 12}, {To: other, Opening: last}, {To: other, Opening: 12}},
 	}
 	rows = map[string]Was{"was here": Had, "was to come": Came, "was stood by for": Stood, "was here alone": Alone}
 	is   = map[string]What{
@@ -121,6 +121,8 @@ func of(line string, claim *replica.Claim, over identity.Handover) bool {
 		return true
 	case line == "3":
 		return over.Opening <= claim.Generation
+	case line == "8":
+		return over.Opening < claim.Generation
 	case line == "7" && over.To != "":
 		return over.Opening >= claim.Generation
 	}
@@ -141,5 +143,26 @@ func TestAClaimFromBeforeWhatWasSignedSaysNothing(t *testing.T) {
 	// Nor does one that names another by no later opening.
 	if is := Of(self, Had, other, last, &replica.Claim{Owner: x, Generation: 12}, identity.Handover{To: x, Opening: 12}); is.What == Theirs {
 		t.Errorf("it is %+v", is)
+	}
+}
+
+// The home was here, went to the other node, and is offered back by that one. What this node signed as
+// it left says that it is the other's, and is older than the offer: it comes here. An offer that is no
+// later than that was put back, and has the home come here no more.
+func TestAHomeThatIsOfferedBackComesWhateverWasSignedBefore(t *testing.T) {
+	signed := identity.Handover{To: other, Opening: 12}
+	for generation, want := range map[int64]What{13: Coming, 40: Coming, 12: Elsewhere, 11: Elsewhere} {
+		if is := Of(self, Came, other, last, &replica.Claim{Owner: other, Generation: generation, OfferedTo: self}, signed); is.What != want {
+			t.Errorf("offered by opening %d it is %+v", generation, is)
+		}
+	}
+	// It is the other's still for whoever is not to have it back.
+	for _, was := range []Was{Had, Stood} {
+		if is := Of(self, was, other, last, &replica.Claim{Owner: other, Generation: 13, OfferedTo: self}, signed); is.What != Theirs {
+			t.Errorf("of a home that was as %d it is %+v", was, is)
+		}
+	}
+	if is := Of(self, Came, other, last, &replica.Claim{Owner: other, Generation: 13}, signed); is.What != Theirs {
+		t.Errorf("not offered it is %+v", is)
 	}
 }

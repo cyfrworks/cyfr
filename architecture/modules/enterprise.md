@@ -328,7 +328,7 @@ Backup, restore, and update remain host-level `cyfr` commands. Each stops the st
 - **One home alone** is restored with `node bar`, its folders, and `node unbar`, while the others go on. `hostd.db` is not put back then. If its files are put back without that, its witness has it refused (§4.8).
 - A home that is kept in object storage is restored on the node that had it: its claim names that node, by the key in `node.key`, which no snapshot has. On a machine with another key it is another node's, and exits `76`.
 
-**What a home is by now** (`internal/restored/`). It is asked of three things, and of nothing else: whom the home's claim names, whom this node itself signed the home over to beside that (§4.9), and which of the two nodes of the row this one was, if there is a row of a transfer or a standby from before the restore. What this node signed before the last opening that it knows of is of an earlier stay, and counts as nothing. X is any other node, whichever one the row names. A home that was here alone is one with which nothing was under way.
+**What a home is by now** (`internal/restored/`). It is asked of three things, and of nothing else: whom the home's claim names, whom this node itself signed the home over to beside that (§4.9), and which of the two nodes of the row this one was, if there is a row of a transfer or a standby from before the restore. What this node signed before the last opening that it knows of is of an earlier stay, and counts as nothing. Nor does it where the home is on its way back (8): the claim offers it to this node by a later opening than the one that it was signed over after. X is any other node, whichever one the row names. A home that was here alone is one with which nothing was under way.
 
 | | The claim names | This node signed it over to | The home | So it is |
 |---|---|---|---|---|
@@ -339,7 +339,7 @@ Backup, restore, and update remain host-level `cyfr` commands. Each stops the st
 | 5 | this node, and offers it to X | nobody, another | was here, was to come, was stood by for | not to be told |
 | 6 | nobody | nobody, X | was here | not to be told |
 | 7 | this node, by an opening from before | nobody, X | was here, was to come, was stood by for | not to be told |
-| 8 | the other node, and offers it to this one; this node | nobody | was to come | coming here |
+| 8 | the other node, and offers it to this one; this node | nobody, X, another | was to come | coming here |
 | 9 | the other node, X, nobody | nobody | was to come | another's by the claim alone |
 | 10 | the other node, for which this one stands by | nobody | was stood by for | stood by for |
 | 11 | this node | nobody | was stood by for | not to be told |

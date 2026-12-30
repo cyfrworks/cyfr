@@ -220,13 +220,15 @@ func orders(to map[string]string, names ...string) [][]string {
 // Either of two nodes, or both, is put back to a moment before the transfer or in the middle of it,
 // after it had come as far as it says, and whichever is back first; or one of them is gone for good.
 // The first may have made the home only since its backup, and has nothing of it then but what it
-// sent. At no moment is the home open on both. And while anything is left that opens it, on a node
-// that is there, it opens by itself, or by what one of the two operators can type.
+// sent. Or the home is on its way back to the second, which signed it over when it left. At no moment
+// is the home open on both. And while anything is left that opens it, on a node that is there, it
+// opens by itself, or by what one of the two operators can type.
 func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 	t.Parallel()
-	// By said the other node has the home open and has said so, while the first was off.
-	const said = "said there, and not heard"
-	come := []string{"draining", "handed over", "claimed there", "claimed, and known", said, "done"}
+	// By told the first has said that the home was handed over, while the other was off, and by said
+	// the other has the home open and has said so, while the first was.
+	const told, said = "handed over, and not heard", "said there, and not heard"
+	come := []string{"draining", "handed over", told, "claimed there", "claimed, and known", said, "done"}
 	backs := []string{notBack, toBefore, "draining", "claimed there", isGone}
 	for reached, now := range come {
 		// A node is put back to no later moment than there was.
@@ -240,65 +242,88 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 				if toA == toB && (toA == notBack || toA == isGone) {
 					continue
 				}
-				for _, order := range orders(to, "a", "b") {
-					t.Run(fmt.Sprintf("%s, a %s, b %s, %v first", now, toA, toB, order[:min(1, len(order))]), func(t *testing.T) {
-						t.Parallel()
-						bucket, a, b := none(t)
-						p := &trip{T: t, bucket: bucket, names: []string{"a", "b"}, sides: []*side{a, b}, back: map[string]func(){}}
-						p.keeps(unmade, to)
-						home := a.makes(host)
-						p.home, p.keyring = home, a.is(host).Teller.Keyring
-						p.keeps(toBefore, to)
-						id := ""
-						for _, at := range come[:reached+1] {
-							if at == said && now != said || at == "claimed, and known" && now == said {
-								continue
+				for _, returns := range []bool{false, true} {
+					// What the second signed as the home left it matters where it is put back to when the
+					// home was to come.
+					if returns && (toB != "draining" && toB != "claimed there" || toA != notBack && toA != toBefore && toA != isGone) {
+						continue
+					}
+					for _, order := range orders(to, "a", "b") {
+						t.Run(fmt.Sprintf("%s%s, a %s, b %s, %v first", map[bool]string{true: "on its way back, "}[returns], now, toA, toB, order[:min(1, len(order))]), func(t *testing.T) {
+							t.Parallel()
+							bucket, a, b := none(t)
+							p := &trip{T: t, bucket: bucket, names: []string{"a", "b"}, sides: []*side{a, b}, back: map[string]func(){}}
+							p.keeps(unmade, to)
+							if returns {
+								p.home = b.makes(host)
+								sends(t, bucket, b, a, p.home)
+								quiet(t, bucket, a, b)
+							} else {
+								p.home = a.makes(host)
 							}
-							free := func() {}
-							if at == said {
-								a.stops()
-							} else if at != "done" {
-								free = holds(bucket, points[at].refuses)
+							home := p.home
+							p.keyring = a.is(host).Teller.Keyring
+							p.keeps(toBefore, to)
+							id := ""
+							for _, at := range come[:reached+1] {
+								if at != now && (at == told || at == said) || at == "claimed, and known" && now == said {
+									continue
+								}
+								free := func() {}
+								if point, is := points[at]; is {
+									free = holds(bucket, point.refuses)
+								}
+								if at == said {
+									a.stops()
+								}
+								if id == "" {
+									id = begins(t, a, b, home, false)
+								}
+								switch point, is := points[at]; {
+								case is:
+									a.comes(id, point.from)
+									b.comes(id, point.to)
+								case at == told:
+									eventually(t, "it is said", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, a)
+								case at == said:
+									b.comes(id, store.TransferDone)
+								default:
+									a.comes(id, store.TransferDone)
+									b.comes(id, store.TransferDone)
+								}
+								if at == "handed over" {
+									eventually(t, "it is signed over", func() bool { return a.signed(home).To == b.key.ID() }, a)
+								}
+								if at == "draining" {
+									eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+								}
+								p.keeps(at, to)
+								switch {
+								case at == now:
+									a.stops()
+									b.stops()
+								case at == "handed over" && now == told:
+									b.stops()
+								case at == "claimed there" && now == said:
+									a.stops()
+								}
+								free()
 							}
-							if id == "" {
-								id = begins(t, a, b, home, false)
+							open := p.ends(to, order)
+							// Only a home that had come to the other node, and was deleted here for that, is
+							// lost with what that one has of it.
+							if toA == unmade || toA == isGone {
+								// It is the other node's to open, by the key that it made and what was sent: as soon
+								// as it is told that the home was handed over, by the first node alone.
+								sent := now != "draining" && now != "done" && (now != "handed over" || toA == unmade)
+								if opens := toB == "claimed there" || toB == notBack && (sent || now == "done") || toB == "draining" && sent; open != opens {
+									t.Errorf("it is open: %t, and there was something to open it: %t", open, opens)
+								}
+							} else if lost := now == "done" && toA == notBack && (toB == toBefore || toB == "draining" || toB == isGone); open == lost {
+								t.Errorf("it is open: %t, and there was something to open it: %t", open, !lost)
 							}
-							from, there := store.TransferDone, store.TransferDone
-							if point, is := points[at]; is {
-								from, there = point.from, point.to
-							}
-							if at != said {
-								a.comes(id, from)
-							}
-							b.comes(id, there)
-							if at == "handed over" {
-								eventually(t, "it is signed over", func() bool { return a.signed(home).To == b.key.ID() }, a)
-							}
-							if at == "draining" {
-								eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
-							}
-							p.keeps(at, to)
-							if at == now {
-								a.stops()
-								b.stops()
-							} else if at == "claimed there" && now == said {
-								a.stops()
-							}
-							free()
-						}
-						open := p.ends(to, order)
-						// Only a home that had come to the other node, and was deleted here for that, is
-						// lost with what that one has of it.
-						if toA == unmade {
-							// It is the other node's to open, by the key that it made and what was sent.
-							sent := now != "draining" && now != "done"
-							if opens := toB == "claimed there" || toB == notBack && now != "draining" || toB == "draining" && sent; open != opens {
-								t.Errorf("it is open: %t, and there was something to open it: %t", open, opens)
-							}
-						} else if lost := now == "done" && toA == notBack && (toB == toBefore || toB == "draining" || toB == isGone); toA != isGone && open == lost {
-							t.Errorf("it is open: %t, and there was something to open it: %t", open, !lost)
-						}
-					})
+						})
+					}
 				}
 			}
 		}
