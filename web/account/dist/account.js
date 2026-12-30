@@ -315,8 +315,7 @@
     if (signer.startsWith("recovery:")) {
       if (await listedRecovery(state.recovery, signer)) return;
     } else if (kind === "add_key" || kind === "remove_key" && signer !== map.kid) {
-      const by = listed(state, signer);
-      if (by && !(kind === "add_key" && map.key.kind === "passkey" && by.kind === "device")) return;
+      if (listed(state, signer)?.kind === "passkey") return;
     }
     refuse("wrong_signer");
   }

@@ -192,15 +192,14 @@ async function begin(map) {
   }
 }
 
-// A code alone recovers or adds a code, a passkey or a code alone adds a
-// passkey, and a key never removes itself.
+// A code alone recovers or adds a code; a passkey or a code adds and removes
+// keys, a passkey never itself; and a device's key changes nothing.
 async function authorized(map, state) {
   const {kind, signer} = map
   if (signer.startsWith("recovery:")) {
     if (await listedRecovery(state.recovery, signer)) return
   } else if (kind === "add_key" || (kind === "remove_key" && signer !== map.kid)) {
-    const by = listed(state, signer)
-    if (by && !(kind === "add_key" && map.key.kind === "passkey" && by.kind === "device")) return
+    if (listed(state, signer)?.kind === "passkey") return
   }
   refuse("wrong_signer")
 }

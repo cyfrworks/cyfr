@@ -194,16 +194,15 @@ fn with_a_passkey(genesis: String, recovery: &str) -> Account {
 }
 
 impl Account {
-    /// The account's log with one more entry, in which its device removes
-    /// its passkey.
+    /// The account's log with one more entry, in which its recovery
+    /// key removes its passkey.
     pub fn without_its_passkey(&self) -> Vec<String> {
         let (_, _, point) = passkey();
         let kid = Digest::of(&point);
-        self.log_with([(&self.device, Change::RemoveKey { kid })])
+        self.log_with([Change::RemoveKey { kid }])
     }
 
-    /// The same with one more, in which its recovery key lists the passkey
-    /// again.
+    /// The same with one more, in which it lists the passkey again.
     pub fn with_its_passkey_again(&self) -> Vec<String> {
         let (_, credential_id, point) = passkey();
         let kid = Digest::of(&point);
@@ -212,8 +211,8 @@ impl Account {
             credential_id,
         };
         self.log_with([
-            (&self.device, Change::RemoveKey { kid }),
-            (&self.recovery, Change::AddKey { key, aaguid: None }),
+            Change::RemoveKey { kid },
+            Change::AddKey { key, aaguid: None },
         ])
     }
 
@@ -223,8 +222,8 @@ impl Account {
         let kid = Digest::of(self.device.verifying_key().as_bytes());
         let key = self.device_key();
         self.log_with([
-            (&self.recovery, Change::RemoveKey { kid }),
-            (&self.recovery, Change::AddKey { key, aaguid: None }),
+            Change::RemoveKey { kid },
+            Change::AddKey { key, aaguid: None },
         ])
     }
 
@@ -240,7 +239,7 @@ impl Account {
             keys: vec![passkey, self.device_key()],
             recovery: vec![self.recovery.verifying_key().to_bytes()],
         };
-        self.log_with([(&self.recovery, change)])
+        self.log_with([change])
     }
 
     fn device_key(&self) -> Key {
@@ -249,29 +248,19 @@ impl Account {
         }
     }
 
-    /// The account's log with `changes` after it, each signed by the key
-    /// beside it.
-    fn log_with<const N: usize>(
-        &self,
-        changes: [(&ed25519_dalek::SigningKey, Change); N],
-    ) -> Vec<String> {
+    /// The account's log with `changes` after it, signed by its recovery key.
+    fn log_with<const N: usize>(&self, changes: [Change; N]) -> Vec<String> {
         let mut log = self.log.clone();
-        for (key, change) in changes {
-            let kid = Digest::of(key.verifying_key().as_bytes());
-            let signer = if kid == Digest::of(self.device.verifying_key().as_bytes()) {
-                Signer::Key(kid)
-            } else {
-                Signer::Recovery(kid)
-            };
+        for change in changes {
             let mut entry = Entry {
                 prev: log.last().map(|last| hash_of(last)),
                 seq: log.len() as u64,
                 at: 1_790_000_003_000,
-                signer,
+                signer: Signer::Recovery(Digest::of(self.recovery.verifying_key().as_bytes())),
                 change,
                 signature: None,
             };
-            let signed = key.sign(entry.signing_bytes().as_bytes());
+            let signed = self.recovery.sign(entry.signing_bytes().as_bytes());
             entry.signature = Some(Signature::Ed25519(signed.to_bytes()));
             log.push(json::write(&entry.to_json()));
         }

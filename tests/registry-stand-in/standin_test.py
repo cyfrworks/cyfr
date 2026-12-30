@@ -36,8 +36,8 @@
 #   - the account log's grammar: every chain of contracts/vectors/identity.json
 #     with an entry naming a passkey's maker (`aaguid`) is posted entry by
 #     entry, and its last entry is accepted, or refused with the field the
-#     chain names, and so is every chain of who may add a key, a passkey that a
-#     device adds refused; none of them turns on a signature;
+#     chain names, and so is every chain of who changes an account, whatever a
+#     device's key signs refused; none of them turns on a signature;
 #   - a route the stand-in does not own: a GET answers 404 and any other
 #     method 405;
 #   - a stop on SIGTERM, a restart from the state file, and a refusal to
@@ -516,12 +516,13 @@ def identity_checks():
     entries = IDENTITY["entries"]
     makers = [c for c in IDENTITY["chains"] if any("aaguid" in entries[n]["entry"] for n in c["entries"])]
     check(len(makers) >= 4, "identity.json holds the chains of a passkey's maker", [c["name"] for c in makers])
-    # Who may add what: each key that adds one, and a device that adds a passkey.
-    adding = [c for c in IDENTITY["chains"] if c["name"] in (
-        "a passkey added by the recovery key", "a passkey added by another passkey", "a device added by another device",
-        "a device added by the passkey", "add key of a passkey by a device", "add key of a second passkey by a device")]
-    check(len(adding) == 6, "identity.json holds the chains of who adds a key", [c["name"] for c in adding])
-    chains = makers + adding
+    # Who changes an account: a passkey and the recovery key do, and a device nothing.
+    changing = [c for c in IDENTITY["chains"] if c["name"] in (
+        "a passkey added by the recovery key", "a passkey added by another passkey", "a passkey removed by another passkey",
+        "a device added by the passkey", "a device removed by the passkey")
+        or c["name"].endswith("by a device") and not c["name"].startswith("genesis")]
+    check(len(changing) == 12, "identity.json holds the chains of who changes an account", [c["name"] for c in changing])
+    chains = makers + changing
     for number, chain in enumerate(chains):
         standin = StandIn("identity-%d" % number, "--directory", IDENTITY["directory"])
         genesis, *rest = [entries[n]["entry"] for n in chain["entries"]]

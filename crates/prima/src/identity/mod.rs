@@ -555,13 +555,11 @@ impl State {
         }
         let may = match (entry.signer, &entry.change) {
             (Signer::Recovery(_), _) => true,
-            // A device adds a device, and a passkey alone another passkey.
-            (Signer::Key(signer), Change::AddKey { key, .. }) => match key {
-                Key::Device { .. } => true,
-                Key::Passkey { .. } => matches!(self.key(&signer), Some(Key::Passkey { .. })),
-            },
-            // A key ends another and never itself.
-            (Signer::Key(signer), Change::RemoveKey { kid }) => signer != *kid,
+            // A device's key changes nothing, and a passkey never ends itself.
+            (Signer::Key(signer), Change::AddKey { .. }) => self.has_passkey(&signer),
+            (Signer::Key(signer), Change::RemoveKey { kid }) => {
+                self.has_passkey(&signer) && signer != *kid
+            }
             (
                 Signer::Key(_),
                 Change::Genesis { .. } | Change::Recover { .. } | Change::AddRecovery { .. },
@@ -644,6 +642,11 @@ impl State {
         } else {
             Err(Unfollowed::WrongSigner)
         }
+    }
+
+    /// Whether the listed key of this name is a passkey.
+    fn has_passkey(&self, kid: &Digest) -> bool {
+        matches!(self.key(kid), Some(Key::Passkey { .. }))
     }
 
     /// The listed key of this name.

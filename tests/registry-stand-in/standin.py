@@ -89,7 +89,7 @@
 # already the one after its prev, with the current head. It decides every
 # refusal the vectors name that needs no signature: stale_head,
 # duplicate_key (it lists each log's kids from its entries), broken_link,
-# a passkey added by a device's key (wrong_signer),
+# any entry that a device's key signs (wrong_signer),
 # an entry of the wrong kind for its route, wrong_directory (a genesis
 # naming another directory than its own), a passkey's maker (`aaguid`)
 # beside a device key or in another spelling, a body over 16 KiB (413),
@@ -494,7 +494,7 @@ class StandIn:
                 raise Refused(409, {"error": "stale_head", "head": head})
             if entry["seq"] != len(log["hashes"]):
                 raise Refused(422, {"error": "unverified", "reason": "broken_link"})
-            if self.is_passkey(entry) and entry["signer"] in self.devices(log):
+            if entry["signer"] in self.devices(log):
                 raise Refused(422, {"error": "unverified", "reason": "wrong_signer"})
             kids = self.kids_after(log["kids"], entry)
             log["entries"].append(canonical)
@@ -502,11 +502,6 @@ class StandIn:
             log["kids"] = kids
             self.state.save()
             return self.wrote(identifier, log, len(log["hashes"]) - 1, "accepted")
-
-    @staticmethod
-    def is_passkey(entry):
-        """Whether `entry` adds a passkey."""
-        return entry["kind"] == "add_key" and isinstance(entry["key"], dict) and entry["key"].get("kind") == "passkey"
 
     @staticmethod
     def devices(log):
