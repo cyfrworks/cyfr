@@ -18,7 +18,7 @@ use tokio::time::timeout;
 
 use crate::support::{ACCOUNTS, Ask, BUILT, House, ORIGIN, Reply, Spawned, THREAD, unreached};
 
-const APP: &str = "/_app/cbda3d0c2aa0939b";
+const APP: &str = "/_app/d5f8d387d67793f9";
 const KERNEL_JS: &str = "/_k/404fabe7b6d099cf.js";
 
 fn refused(class: &str, reason: &str) -> (String, String) {

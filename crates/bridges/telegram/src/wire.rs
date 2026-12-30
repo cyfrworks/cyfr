@@ -22,8 +22,9 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
         // Another reader of the same queue, too many requests, or trouble of
         // its own.
         (409 | 429 | 500.., _) => Err(BridgeError::Unavailable),
-        // It will not do this, however often it is asked.
-        _ => Err(BridgeError::Malformed),
+        // It says neither that it did this nor that it did not.
+        (200, None) | (201..=299, _) => Err(BridgeError::Malformed),
+        _ => Err(BridgeError::Refused),
     }
 }
 
@@ -66,7 +67,7 @@ fn id(of: &Value) -> Option<String> {
 pub(crate) fn chat(id: &str) -> Result<Value, BridgeError> {
     match json::read(id.as_bytes()) {
         Ok(Value::Integer(id)) => Ok(Value::Integer(id)),
-        _ => Err(BridgeError::Malformed),
+        _ => Err(BridgeError::Refused),
     }
 }
 
