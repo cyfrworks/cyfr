@@ -990,6 +990,53 @@ async fn a_stop_ends_the_run_its_turn_waits_for() {
     assert_eq!(home.runs.started().len(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_turn_deadline_ends_the_run_it_waits_for() {
+    let hour = std::time::Duration::from_secs(60 * 60);
+    let home = home(Scripted::default().then(Ok(RunState::Running)));
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let run = home.run(0);
+
+    tokio::time::advance(hour - std::time::Duration::from_secs(1)).await;
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    assert_eq!(
+        home.read(me(), thread).await,
+        lines([(1, "person: Hi"), (3, "Failed")])
+    );
+    assert_eq!(
+        home.runs.view(run).unwrap().state,
+        RunState::Ended(RunEnd::Stopped)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_turn_deadline_refuses_a_late_answer() {
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let runs = Scripted::default().then(Ok(RunState::Running));
+    let home = home_with(runs, parts, None);
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+
+    clock.advance_ms(60 * 60 * 1_000);
+    home.answers(0, &says("Too late.")).await;
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    let device = sanctum::testing::by_device(me());
+    let mut events = home.events(&device, thread, None).await.unwrap();
+    assert_eq!(
+        waiting(&mut events).await,
+        lines([(1, "person: Hi"), (3, "Failed")])
+    );
+}
+
 #[tokio::test]
 async fn a_stop_after_the_answer_landed_changes_nothing() {
     let home = home(Scripted::default().then(ended(&says("Hello."))));

@@ -293,15 +293,17 @@ impl Holds {
     }
 }
 
-/// Answers once `jobs` wait for the writer, in whatever lane.
-async fn waits(store: &Store, jobs: usize) {
-    let waiting = || -> usize {
-        let all = store.waits().into_iter();
-        let writes = all.filter(|(name, _)| !["reads", "blobs"].contains(name));
-        writes.map(|(_, waits)| waits.jobs).sum()
-    };
+/// How many jobs wait for the writer in `places`.
+fn waiting(store: &Store, places: &[&str]) -> usize {
+    let all = store.waits().into_iter();
+    let there = all.filter(|(name, _)| places.contains(name));
+    there.map(|(_, waits)| waits.jobs).sum()
+}
+
+/// Answers once `jobs` of them do.
+async fn waits_in(store: &Store, places: &[&str], jobs: usize) {
     soon(async {
-        while waiting() < jobs {
+        while waiting(store, places) < jobs {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
     })

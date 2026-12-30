@@ -633,9 +633,9 @@ async fn the_lease_is_renewed_before_all_that_waits() {
     let mut first = Holds::the_writer(&store, Lane::Normal);
     soon(&mut first.begun).await.unwrap();
     let next = Holds::the_writer(&store, Lane::Control);
-    waits(&store, 1).await;
+    waits_in(&store, &["control"], 1).await;
     let renewed = tokio::spawn(async move { lease.renew().await.map(|()| lease) });
-    waits(&store, 2).await;
+    waits_in(&store, &["keeps", "control"], 2).await;
     first.ends().await;
     // The next has the writer by then, or comes to it, and lets go of it once
     // the lease is renewed.
