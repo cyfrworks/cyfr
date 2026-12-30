@@ -168,6 +168,7 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 - **Generation fencing.** A run has at most one open attempt. Each attempt has a durable **generation** included in every host call and verified inside the transaction performing the effect; calls from an older generation receive `ended`.
 - **Activation fencing.** Every host call also names its **member** (the issuing activation). On startup, a new activation closes the previous activation's open attempts as `lost` before opening its Gate.
 - **Uncertain outcomes.** Every host call carries a retry class (`host_api.json`: `idempotent`, `keyed`, `outcome`, or `never`). After a crash, a `never` call's effect is recorded as unknown and is never retried silently.
+- **Call refusals.** The runner closes a call refused at the JSON boundary with a closed reason. Opus records it and names it in `run.get` and `run.list`, and Prism pairs it with what the caller can do next.
 - **Settling.** `core::close` terminates a run's descendants and releases all holds inside the same transaction that commits the terminal outcome.
 
 ### 4.3 Budgets
