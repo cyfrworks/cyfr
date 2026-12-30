@@ -903,11 +903,6 @@ async fn a_path_that_is_named_as_asked_is_enough_to_share() {
     let (home, me, _) = owned().await;
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
     let args = || json!({ "subject": KEY, "audience": EVERYONE() });
-    let shares = async || {
-        let card = asked(home.share_call(&me, raw(args())).await);
-        answer(home.signs(&me, &alice(), card).await);
-        home.share_call(&me, with(card, args())).await
-    };
     let names = async |paths: Value| {
         let mut to = a_key("OpenAI", "api_key", KEY, 1)["destination"].take();
         to["paths"] = paths;
@@ -916,9 +911,16 @@ async fn a_path_that_is_named_as_asked_is_enough_to_share() {
         answer(home.update(&me, change).await)["updated"]["revision"].take()
     };
     for _ in 0..2 {
-        assert_eq!(why(shares().await).1, "credential_unbounded");
+        // Nobody is asked to sign for what cannot be shared.
+        let refused = why(home.share_call(&me, raw(args())).await);
+        assert_eq!(
+            (refused.1.as_str(), refused.2),
+            ("credential_unbounded", Stage::Fresh)
+        );
         assert_eq!(names(json!(["/"])).await, 1);
     }
     assert_eq!(names(json!(["/v1"])).await, 2);
-    answer(shares().await);
+    let card = asked(home.share_call(&me, raw(args())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    answer(home.share_call(&me, with(card, args())).await);
 }
