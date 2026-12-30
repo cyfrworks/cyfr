@@ -70,6 +70,10 @@ pub const MAX_DATA_BYTES: usize = 16 * 1024;
 /// The longest text of a credential: one a request's head has room for.
 pub const MAX_VALUE_BYTES: usize = 8 * 1024;
 
+/// The longest form a credential's text is looked for in, of those a mask
+/// knows.
+pub const MAX_FORM_BYTES: usize = MAX_VALUE_BYTES * crate::mask::LONGEST_ENCODING;
+
 /// The most unacknowledged bytes either side holds in flight.
 pub const MAX_IN_FLIGHT_BYTES: usize = 32 * 1024;
 

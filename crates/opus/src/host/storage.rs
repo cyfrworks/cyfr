@@ -14,10 +14,9 @@ use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
 use prima::locus::host_api::{Callback, MAX_ANSWER_BYTES};
-use prima::mask::LONGEST_ENCODING;
 use prima::seal::sealed_len;
 use prima::task::BoxFuture;
-use prima::teller::MAX_VALUE_BYTES;
+use prima::teller::MAX_FORM_BYTES;
 use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
@@ -46,10 +45,14 @@ const HOLDS_WHAT_WAS_SHOWN: Refusal = Refusal::new(
     "This holds a credential the run was shown, which is written to no file.",
 );
 
-/// How far before what is added to a file a form of a credential can begin
-/// and go on into it: the longest form of the longest credential there may
-/// be, less one byte. The home is told of no credential how long it is.
-const BEGINS_WITHIN: usize = LONGEST_ENCODING * MAX_VALUE_BYTES - 1;
+/// What of `whole` the teller looks through, where its last `brought` bytes
+/// are new: those, and the bytes before them that a form could begin in and
+/// go on into them. That is the longest form any credential may have, less
+/// one byte: the home is told of no credential how long it is.
+fn looked_through(whole: &[u8], brought: usize) -> &[u8] {
+    let stood = whole.len() - brought;
+    &whole[stood.saturating_sub(MAX_FORM_BYTES - 1)..]
+}
 
 /// The teller could not look through what a file was to have, so nobody can
 /// say what is in it. None of it is stored.
@@ -106,8 +109,7 @@ impl By {
             return Ok(());
         }
         let of = (self.of.run, self.of.fence);
-        let stood = whole.len() - brought;
-        let looked = &whole[stood.saturating_sub(BEGINS_WITHIN)..];
+        let looked = looked_through(whole, brought);
         match self.opus.masked(of, looked, false).await {
             Ok(masked) if masked == looked => Ok(()),
             Ok(_) => Err(HOLDS_WHAT_WAS_SHOWN),
@@ -639,6 +641,21 @@ mod tests {
         };
         assert!(answer(most) <= MAX_ANSWER_BYTES);
         assert!(answer(most + 200) > MAX_ANSWER_BYTES);
+    }
+
+    /// A form that ends in the first byte that is new begins no further back
+    /// than what is looked through does.
+    #[test]
+    fn what_is_added_is_looked_through_with_all_a_form_could_begin_in_before_it() {
+        let (stood, form) = (b"what stood".repeat(7), vec![b'f'; MAX_FORM_BYTES]);
+        let whole = [&stood[..], &form[..], b" and more that is new"].concat();
+        let brought = whole.len() - stood.len() - (form.len() - 1);
+        let looked = looked_through(&whole, brought);
+        assert_eq!(looked, &whole[stood.len()..]);
+        assert!(looked.starts_with(&form));
+        // All of what is written, and of a file shorter than a form may be.
+        assert_eq!(looked_through(&whole, whole.len()), whole);
+        assert_eq!(looked_through(&whole[..99], 9), &whole[..99]);
     }
 
     #[test]
