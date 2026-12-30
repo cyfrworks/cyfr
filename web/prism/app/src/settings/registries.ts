@@ -5,7 +5,7 @@
 
 import { el } from "../dom.ts";
 import { type Ground, type Page, empty, part, pill, row } from "../parts.ts";
-import { words } from "../../../shared/src/lists.ts";
+import { byWords } from "../../../shared/src/lists.ts";
 
 export function registries(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
@@ -39,7 +39,7 @@ export function registries(ground: Ground, page: Page): void {
     const defaultsForm = people.me?.administrator ? page.form(
       "registry.defaults",
       [{ name: "registries", kind: "long", value: defaults.registries.join("\n") }],
-      ({ registries }) => ({ registries: words.read(registries) }),
+      ({ registries }) => ({ registries: byWords.read(registries) }),
       read,
     ) : undefined;
     shown.replaceChildren(

@@ -132,7 +132,7 @@ bounds! {
     SCENE_COPIES, "scene_too_many_copies", "The solids of one scene are copied at most 50,000 times.";
     ASSETS, "too_many_assets", "A canvas holds at most 64 assets.";
     ASSET_BYTES, "assets_too_large", "The assets of a canvas are at most 200 MB together.";
-    SCENE_TRIANGLES, "scene_too_many_triangles", "A scene has at most 1,500,000 triangles.";
+    SCENE_DRAWN, "scene_too_much_geometry", "A scene can draw at most 1,500,000 triangles or 3,000,000 points or line indices. Triangles count twice toward the combined limit.";
     SCENE_TEXTURES, "scene_textures_too_large", "The pictures of a scene take at most 256 MiB once decoded.";
     SCENE_GEOMETRY, "scene_geometry_too_large", "The shapes of a scene take at most 256 MiB.";
 }

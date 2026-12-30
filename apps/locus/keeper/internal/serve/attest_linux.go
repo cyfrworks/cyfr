@@ -33,7 +33,7 @@ func (s *server) handleAttest(c *client, req *protocol.Request) {
 		return
 	}
 	go func() {
-		if *req.Wakes && !s.awaitWhole(m) {
+		if *req.Wakes && !s.awaitWhole(m, c.gone) {
 			s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 			return
 		}

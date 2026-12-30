@@ -269,7 +269,7 @@ pub mod note {
     }
     impl ::prima::op::Bounded for NoteShowArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.at)?;
+            ::prima::op::check_within("at", &self.at)?;
             Ok(())
         }
     }
@@ -440,34 +440,54 @@ pub mod note {
             ::prima::op::check_text("body", &self.body, 1, 1000)?;
             if let Some(value) = &self.entries {
                 ::prima::op::check_len("entries", value.len(), 1, 4)?;
-                for item in value {
-                    ::prima::op::check_written("entries", item, 5, 200)?;
-                }
+                ::prima::op::check_each(
+                    "entries",
+                    value,
+                    |item| {
+                        ::prima::op::check_written("entries", item, 5, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_document("extra", &self.extra, 512)?;
             if let Some(value) = &self.from {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("from", value)?;
             }
             if let Some(value) = &self.grid {
                 ::prima::op::check_len("grid", value.len(), 0, 3)?;
-                for item in value {
-                    ::prima::op::check_len("grid", item.len(), 2, 3)?;
-                    for item in item {
-                        ::prima::op::Bounded::check(item)?;
-                    }
-                }
+                ::prima::op::check_each(
+                    "grid",
+                    value,
+                    |item| {
+                        ::prima::op::check_len("grid", item.len(), 2, 3)?;
+                        ::prima::op::check_each(
+                            "grid",
+                            item,
+                            |item| {
+                                ::prima::op::check_within("grid", item)?;
+                                Ok(())
+                            },
+                        )?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_len("tags", self.tags.len(), 0, 5)?;
-            for item in &self.tags {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "tags",
+                &self.tags,
+                |item| {
+                    ::prima::op::check_within("tags", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
-            ::prima::op::Bounded::check(&self.to)?;
+            ::prima::op::check_within("to", &self.to)?;
             if let Some(value) = &self.r#type {
                 ::prima::op::check_text("type", value, 0, 20)?;
             }
             ::prima::op::check_integer("weight", i128::from(self.weight), -5, 5)?;
-            ::prima::op::Bounded::check(&self.r#where)?;
+            ::prima::op::check_within("where", &self.r#where)?;
             Ok(())
         }
     }
@@ -797,7 +817,7 @@ pub mod note {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Written(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("written", held)?;
                 }
                 Self::Erased(held) => {
                     ::prima::op::check_text("erased", held, 1, 40)?;
@@ -868,7 +888,7 @@ pub mod note {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Nowhere(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("nowhere", held)?;
                 }
                 Self::Page(held) => {
                     ::prima::op::check_integer("page", i128::from(*held), 1, 9)?;

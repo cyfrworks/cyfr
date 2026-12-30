@@ -213,7 +213,7 @@ Once connected, request and response bodies stream both ways within the job's li
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | Upstream answers with a part (`206`, or a `content-range`) | Fails with `unmaskable` and closes, asked for or not, before any of it is told, and whatever it answers: a request, an exchange or an upgrade. A credential echoed in slices is whole in none of them. A run is told that its request was answered and why the answer is not passed on |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
-| Upstream never ends | The job's deadline and byte limit terminate it |
+| Upstream never ends | The job's deadline and byte limit terminate it; the home marks the call `uncertain`, and says of the limit that the answer went past it |
 
 ### 4.5 Exchange
 

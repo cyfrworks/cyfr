@@ -666,6 +666,7 @@ async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
     let args = EntryInspectArgs {
         entry: entry("t:local.mine"),
         after: None,
+        digest: None,
         file: Some("index.html".to_owned()),
         from: None,
         functions: None,

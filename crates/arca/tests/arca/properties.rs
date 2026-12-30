@@ -8,7 +8,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use arca::{BlobRef, Changed, HolderId, Quota};
+use arca::{BlobRef, Changed, HolderId, Quota, StorageCeiling};
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -223,8 +223,8 @@ async fn no_sequence_shows_or_changes_another_scope() {
 struct Ceiling(u64);
 
 impl Quota for Ceiling {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(CapacityCeiling::At(self.0)) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::At(self.0).into()) })
     }
 }
 
