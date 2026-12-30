@@ -90,10 +90,12 @@ export const documentOf = (kind: Exclude<Credential["kind"], "bundle">, secret: 
 
 /** The most bytes of one secret, and of all that a credential is sealed as. */
 const [MAX_VALUE_BYTES, MAX_DOCUMENT_BYTES] = [8 * 1024, 16 * 1024];
+/** What a header takes and no JSON escapes: what is seen of ASCII, but for a quote and a backslash. */
+const IN_A_HEADER = /^(?:(?!["\\])[!-~])*$/;
 /** What each kind's secret is made of, where it is not anything at all: what a header, a path or a form takes. */
 const MADE_OF: Partial<Record<Credential["kind"], RegExp>> = {
-  api_key: /^[!#-[\]-~]*$/,
-  registry: /^[!#-[\]-~]*$/,
+  api_key: IN_A_HEADER,
+  registry: IN_A_HEADER,
   chat: /^[A-Za-z0-9\-._~!$&'()*+,=:@]*$/,
   signing: /^[ -~]*$/,
   oauth_client: /^[ -~]*$/,
