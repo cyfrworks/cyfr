@@ -137,6 +137,59 @@ test("every page shows what the home holds, and none of what an outsider wrote i
   }
 });
 
+test("each page says behind the mark at its title what to do there first, by names that stand on it, and one that says it by itself has no mark", async () => {
+  const scroll = { ...reads("entry.inspect", { entry: "s:local.cyfr" })?.entry, entry: "s:local.cyfr" };
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry: named }: Json) => ({ entry: { ...scroll, entry: named, ...(named.endsWith(".idle") ? { active: undefined } : named.endsWith(".unbuilt") ? { active: undefined, versions: [], origin: undefined, described: undefined, follows: undefined, offered: undefined } : {}) } }),
+  });
+  const views: [string, () => View, names: string[] | undefined, says?: string][] = [
+    ["entries", () => entries(on), ["Details"]],
+    ["a reagent", () => entry(on, "r:local.http"), ["Show its functions", "Run"]],
+    ["a reagent nothing uses", () => entry(on, "r:local.idle"), ["Versions"], "It runs once"],
+    ["a scroll", () => entry(on, "s:local.cyfr"), ["Its files"], "Press Its files to read a version. The one in use goes"],
+    ["a scroll nothing uses", () => entry(on, "s:local.idle"), ["Its files", "Use this version"], "Press Its files to read a version. None is in use"],
+    // One that is not built yet says itself what to do, and has no versions to choose among.
+    ["a scroll that is not built", () => entry(on, "s:local.unbuilt"), undefined],
+    ["a reagent that is not built", () => entry(on, "r:local.unbuilt"), undefined],
+    ["a tincture", () => entry(on, "t:local.weather-lookup"), undefined],
+    ["automation", () => automation(on), ["New schedule"]],
+    ["a run", () => run(on, RUN), undefined],
+    ["files", () => files(on), ["Offered files"]],
+    ["a file", () => files(on, "data/notes.md"), undefined],
+    ["appearance", () => settings(on, "appearance"), undefined],
+    ["credentials", () => settings(on, "credentials"), ["Add a credential"]],
+    ["shares", () => settings(on, "shares"), ["Share a credential"]],
+    ["chats", () => settings(on, "chats"), ["Pair a chat"]],
+    ["devices", () => settings(on, "devices"), []],
+    ["aqua", () => settings(on, "aqua"), ["Change", "Add one to your crew"]],
+    ["servers", () => settings(on, "servers"), ["Connect this server", "Its tools"]],
+    ["registries", () => settings(on, "registries"), []],
+    ["usage", () => settings(on, "usage"), []],
+    ["people", () => settings(on, "people"), ["Access rules"]],
+    ["home", () => settings(on, "home"), ["Decisions"]],
+  ];
+  assert.ok(SECTIONS.every((section) => views.some(([name]) => name === section)));
+  (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = "1.2.3-rc.4";
+  for (const [name, make, names, begins = ""] of views) {
+    const view = make();
+    const made = await shown(view);
+    const [mark] = made.classed("help");
+    assert.equal(mark !== undefined, names !== undefined, name);
+    if (mark && names) {
+      const says = mark.tagged("p")[0]?.textContent ?? "";
+      assert.ok(says.startsWith(begins) && says.split(". ").length <= 2, `${name}: ${says}`);
+      const labels = made.tagged("button", "summary", "h2").map(({ textContent }) => textContent);
+      for (const label of names) assert.ok(says.includes(label) && labels.includes(label), `${name}: ${label}`);
+      // One way out, to the guide of the release that runs.
+      assert.deepEqual(mark.tagged("button").map(({ textContent }) => textContent), ["The whole guide"]);
+      mark.button("The whole guide").click();
+      await settle();
+      assert.deepEqual(kernel.hosted.at(-1), ["open_link", "https://github.com/cyfrworks/cyfr/blob/1.2.3-rc.4/README.md"]);
+    }
+    view.end?.();
+  }
+});
+
 test("Runs shows the next step for each refused call", async () => {
   const cases = [
     ["call_missing_argument", "Supply all required inputs"],

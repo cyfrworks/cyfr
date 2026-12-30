@@ -20,7 +20,7 @@ import type { Place } from "./places.ts";
 import { run } from "./runs.ts";
 import { settings } from "./settings.ts";
 import { why } from "./thread.ts";
-import { Threads, day } from "./threads.ts";
+import { DAY_MS, Threads, day } from "./threads.ts";
 
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
   ["Threads", "threads", { page: "thread" }],
@@ -111,13 +111,12 @@ export function workspace(transport: Transport): void {
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
-  /** The view of today's thread, while it is not known which that is. */
-  let today: ThreadView | undefined;
+  /** The day today's page was opened on, while it is not known which thread that is. */
+  let openedOn: number | undefined;
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
-    today = undefined;
-    threadShown = threadHere = undefined;
+    threadShown = threadHere = openedOn = undefined;
     trouble.textContent = "";
     drawer(false);
     listed.hidden = place.page !== "thread";
@@ -150,14 +149,15 @@ export function workspace(transport: Transport): void {
 
   function thread(named: string | undefined, fresh?: true): ThreadView {
     // Today's is written in before it is known which thread it is.
-    const at = named ?? dayOf(day());
+    if (named === undefined) openedOn = day();
     const made = threadView(
       ground,
       {
         ...threads.stands(named),
         ...(fresh && { fresh }),
         known(thread) {
-          drafts.binds(at, thread);
+          if (openedOn !== undefined) drafts.binds(dayOf(openedOn), thread);
+          [openedOn, threadHere] = [undefined, thread];
           void threads.read();
         },
         stale: () => void threads.look(),
@@ -176,9 +176,8 @@ export function workspace(transport: Transport): void {
       },
       named,
       live,
-      drafts.at(at),
+      drafts.at(named ?? dayOf(day())),
     );
-    if (named === undefined) today = made;
     const tools = el(
       "nav",
       { class: "tools", "aria-label": "Tools" },
@@ -194,18 +193,43 @@ export function workspace(transport: Transport): void {
     if (threadHere === thread) go({ page: "thread" });
   }
 
-  /** The home said how the threads stand: today's may be among them, and the one that is open. */
+  /**
+   * Whose the day `of` is: its thread's, once that is known. Where none came of it, it goes on as today, and is today's
+   * thread's if there is one. By this one rule goes what was written on a day, and the page that was opened on it.
+   */
+  function whose(of: number): { thread: string } | { day: number } {
+    const thread = threads.daily(of);
+    if (typeof thread === "string") return { thread };
+    if (thread === undefined || of >= day()) return { day: of };
+    return threads.today === undefined ? { day: day() } : { thread: threads.today };
+  }
+
+  /** The home said how the threads stand, or the day is another: which thread a day's page is, and how the one that is open stands. */
   function known(): void {
     for (const of of drafts.days()) {
-      const thread = threads.daily(of);
-      if (thread) drafts.binds(dayOf(of), thread);
-      // No thread came of that day: what was written then is for the next.
-      else if (thread === null && of < day()) drafts.binds(dayOf(of), threads.today ?? dayOf(day()));
+      const is = whose(of);
+      drafts.binds(dayOf(of), "thread" in is ? is.thread : dayOf(is.day));
     }
     drafts.keeps((thread) => threads.sits(thread));
-    const { today: thread } = threads;
-    if (thread) today?.adopt(thread);
-    if (threadHere !== undefined) threadShown?.stands(threads.stands(threadHere));
+    if (openedOn !== undefined) {
+      const is = whose(openedOn);
+      if ("thread" in is) {
+        [openedOn, threadHere] = [undefined, is.thread];
+        threadShown?.adopt(is.thread);
+      } else openedOn = is.day;
+    }
+    if (threadHere !== undefined) threads.opens(threadHere);
+    threadShown?.stands(threads.stands(threadHere));
+  }
+
+  /** At the end of each day whatever says "today" is of another thread, and says so. */
+  function turns(): void {
+    const next = setTimeout(() => {
+      if (live && people.me) void threads.read();
+      else known();
+      turns();
+    }, (day() + 1) * DAY_MS + 1000 - Date.now());
+    (next as { unref?(): void }).unref?.();
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */
@@ -251,6 +275,7 @@ export function workspace(transport: Transport): void {
     void people.refresh();
   }
 
+  turns();
   strip.inert = true;
   globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
   void begin();

@@ -39,7 +39,7 @@ async function hears(kernel: Ground["kernel"], { entry, function: called, input 
 
 export function automation(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Automation", "See what ran and manage what starts it.");
+  const page = new Page(ground, "Automation", "See what ran and manage what starts it.", "Press New schedule to have a reagent, or your Aqua, start at times you choose. A feed asks a reagent again and again, and a webhook starts something when another service calls.");
   const ends: (() => void)[] = [];
 
   // What a schedule last started is a run of this list: they are read again together.

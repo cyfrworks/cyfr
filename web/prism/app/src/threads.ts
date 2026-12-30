@@ -13,9 +13,11 @@ import type { Place } from "./places.ts";
 import { isShared, why } from "./thread.ts";
 import { type Choice, begun, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
 export const day = (): number => Math.floor(Date.now() / DAY_MS);
+/** What the thread of a day is called, once that is over. */
+export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
@@ -35,6 +37,8 @@ export interface Stands {
   aqua_listens?: boolean;
   /** A change of it is on its way, or it is read again after the home was out of reach: nothing is asked of it meanwhile. */
   asks?: true;
+  /** Of today's, while there is none: whether that is because the person has said nothing here yet at all, or nothing today. */
+  empty?: "first" | "day";
   /** Of the one that is open: whether it is known who answers there. */
   answers?: Answers;
 }
@@ -134,6 +138,8 @@ export class Threads {
   #next: string | undefined;
   /** All of the person's own that are in use were listed. */
   #isWhole = false;
+  /** There were none. */
+  #isNew = false;
   /** Whether those that were put away are listed, in place of those that are not. */
   #archived = false;
   readonly #put = button("Show those put away", () => {
@@ -187,7 +193,7 @@ export class Threads {
 
   /** How `thread` stands. */
   stands(thread: string | undefined): Stands {
-    if (thread === undefined) return {};
+    if (thread === undefined) return this.daily(day()) === null ? { empty: this.#isNew ? "first" : "day" } : {};
     return { ...this.#said.get(thread), ...((this.#asks.has(thread) || this.#old.has(thread)) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
   }
 
@@ -263,7 +269,7 @@ export class Threads {
       for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#says(listed.id, own(listed));
       this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
       this.#next = threads.next;
-      if (!this.#archived) this.#isWhole = this.#next === undefined;
+      if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
     }, "Your own threads could not be read.", () => this.#readOwn(on));
@@ -312,6 +318,14 @@ export class Threads {
     this.#draw();
   }
 
+  /** `thread` is the one that is open, once the list has it: today's too is one of its day, and stays that as the day ends. */
+  opens(thread: string): void {
+    if (this.#here === thread || !this.#said.get(thread)?.listed) return;
+    this.#here = thread;
+    void this.look();
+    this.#draw();
+  }
+
   /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */
   async change(thread: string, change: Change): Promise<void> {
     if (this.#asks.has(thread)) return;
@@ -350,8 +364,9 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     this.#focused = undefined;
+    const today = this.today;
     const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
-      const current = (place.thread ?? "today") === this.#here;
+      const current = (place.thread ?? "today") === this.#here || (place.thread === undefined && today !== undefined && today === this.#here);
       const made = button(label, () => go(place), {
         class: pair ? "thread-link pair" : "thread-link",
         title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
@@ -372,8 +387,6 @@ export class Threads {
       return open(title ?? seat ?? "Shared thread", { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
     };
     const daily = open("Today", { page: "thread" }, "today");
-    const today = this.today;
-    const days = (thread: Thread) => (thread.day === undefined ? thread.title : new Date(thread.day * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" }));
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
     const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
@@ -386,7 +399,7 @@ export class Threads {
       group("Your threads", of("workspace").map(({ id }) => open(called(id), { page: "thread", thread: id }, "threads"))),
       group("With your crew", of("crew").map(({ id, member }) => open(member ? `${called(id)} (${member})` : called(id), { page: "thread", thread: id }, "threads"))),
       group("Shared threads", sits.map((id) => shared(id, this.stands(id)))),
-      group("Other days", of("daily").map((thread) => open(days(thread), { page: "thread", thread: thread.id }, "today"))),
+      group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];
     this.#groups.replaceChildren(
       daily,

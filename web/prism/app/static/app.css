@@ -637,7 +637,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   flex-direction: column;
   gap: var(--space-3);
 }
-.message-empty { place-self: center; grid-area: 1 / 1; text-align: center; padding: var(--space-4); color: var(--ink-secondary); }
+.message-empty { place-self: center; grid-area: 1 / 1; max-block-size: 100%; overflow-y: auto; text-align: center; padding: var(--space-4); color: var(--ink-secondary); }
 .said { grid-area: 1 / 1; }
 .message-empty .glyph { display: block; width: 26px; height: 26px; margin: 0 auto var(--space-3); color: var(--accent); }
 .message-empty strong { display: block; margin-bottom: var(--space-1); color: var(--ink-primary); font-size: 16px; }
@@ -871,6 +871,17 @@ select + .filled { margin-block-start: var(--space-2); }
 .new-thread .form-panel { padding: var(--space-2); }
 .new-thread :is(select, input, button) { width: 100%; }
 .new-thread .chosen button { width: auto; }
+.page-help { display: contents; }
+.help { flex: none; align-self: center; position: relative; }
+.help > summary { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--ink-secondary); font-size: 13px; font-weight: var(--weight-medium); line-height: 1; cursor: pointer; list-style: none; }
+.help > summary:hover, .help[open] > summary { background: var(--surface-subtle); color: var(--ink-primary); }
+.help .form-panel { position: absolute; z-index: 6; inset-block-start: calc(100% + 2px); inset-inline-start: 0; width: min(20rem, calc(100vw - 2 * var(--space-4))); margin: 0; }
+.help p { margin: 0; font-size: 14px; }
+.thread-head:has(> .page-help:not([hidden])) > h1 { flex: none; }
+.thread-head .help { margin-inline: var(--space-1) auto; }
+.first { display: grid; gap: var(--space-2); justify-items: center; max-width: 24rem; }
+.first p { margin: 0; }
+.first .acts { justify-content: center; }
 .manage > summary.icon { justify-content: center; width: var(--control-height); padding: 0; }
 .manage > summary.icon::after { content: none; }
 .page-actions .form-panel, .manage .form-panel {
@@ -1241,6 +1252,13 @@ select + .filled { margin-block-start: var(--space-2); }
   .sheet { display: flex; flex-direction: column; min-height: 100%; }
   .page-title h1 { position: sticky; z-index: 4; inset-block-start: 0; flex: none; height: var(--head); padding-inline: 52px var(--page-gutter); overflow: hidden; border-block-end: 1px solid var(--border-default); background: var(--surface-raised); line-height: calc(var(--head) - 1px); text-overflow: ellipsis; white-space: nowrap; }
   .page-title p { margin: var(--space-3) var(--page-gutter) 0; }
+  /* The mark of help stands at the end of the head, and what it says under it, within the screen. */
+  .help > summary { width: 32px; height: 32px; }
+  .help .form-panel { inset-inline: auto 0; }
+  .page-title .help { position: sticky; z-index: 5; inset-block-start: calc((var(--head) - 32px) / 2); align-self: end; margin-block: calc((var(--head) + 32px) / -2) calc((var(--head) - 32px) / 2); margin-inline-end: var(--page-gutter); }
+  .page-title:has(.help) h1 { padding-inline-end: calc(var(--page-gutter) + 40px); }
+  .thread-head .help { position: static; }
+  .thread-head .help .form-panel { inset-inline-end: var(--space-2); }
   .page-actions { justify-content: start; margin: var(--space-3) var(--page-gutter) 0; }
   .page-actions .form-panel { right: auto; left: 0; }
   .part-actions .form[open] { width: 100%; }
@@ -1250,7 +1268,7 @@ select + .filled { margin-block-start: var(--space-2); }
   .row button { min-height: 44px; }
   .settings { display: flex; flex-direction: column; }
   .settings > .sheet { display: contents; }
-  .settings h1 { order: -2; }
+  .settings :is(h1, .help) { order: -2; }
   .settings-nav { position: static; order: -1; max-height: none; margin: var(--space-3) var(--page-gutter) 0; padding: 0; overflow: visible; }
   .settings-nav, .page-title p, .sheet > .body { flex: none; }
   .settings-nav-title { display: none; }
