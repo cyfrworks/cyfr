@@ -26,6 +26,7 @@ Every security statement here specifies three things: **the rule**, **what enfor
 - A return link the operating system delivers to a native client (`run.cyfr.app:`): any program may imitate or intercept it, so it is transport and never evidence.
 - Another user's session, another home's claims, or any chat platform's claims about user identity.
 - Any payload returned by Locus.
+- A registry, CYFR's own among them. Its certificate says who answers, and nothing of what it answers: without a signer chosen for a namespace (`registry.set`), an entry of it is whatever its registry says it is, and so is which version is the latest. What bounds it then: nothing called `local`, and so nothing that ships with CYFR, is ever got from one; every part is held to the digest its manifest names; a version that is stored never changes; what was got is not used until its person chooses it; and once it is, its manifest and its person's approvals hold it as they hold any other.
 - `cyfr-hostd` and `cyfr-link` for anything beyond network connection origin.
 
 ### 1.3 Stated limits
@@ -267,6 +268,7 @@ A fresh confirmation is an account-key signature over the digest of the stored c
 | Creating a webhook, pairing a chat channel, or creating an external channel token | Enables autonomous action without user presence |
 | Adding or modifying a program or external tool server | Runs new code alongside user sign-ins |
 | Granting a standing approval covering **any** caller | Broadest standing delegation possible |
+| Choosing a registry that was not there before, for oneself or for everyone in the home | Sends what is asked of it out of the home, to wherever its address says |
 | Readmitting or removing a device | Alters which keys can sign confirmations |
 | Promoting a user to home administrator | Grants home-wide administrative authority |
 | Re-enabling any authority suspended by a declared restore | Prevents untrusted restored state from reactivating silently |
@@ -332,7 +334,7 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 | Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
 | Program session or build that names hosts | Those hosts by name, over TLS on port 443 of the addresses they resolved to at startup | `locus-guard`, by TLS SNI |
 | Program session or build that names none | Any public address | `locus-guard` |
-| Registry (no credential) | The registry a person or the home's administrator chose, or CYFR's own where neither did; pulls alone | Compendium pins the IP; `cyfrd` checks it by the address policy and dials |
+| Registry (no credential) | A registry its person or the home's administrator chose and signed for, or CYFR's own until the administrator says otherwise, and no other whoever names it; pulls alone | Compendium pins the IP; `cyfrd` checks it by the address policy and dials |
 | Registry (with credential) | The registry the credential was chosen for, intersected with its sealed binding | Compendium pins the IP; Teller checks it and dials |
 | `cyfrd` itself | Account directory, S3 | Fixed inventory in home description via pinned transport |
 | `cyfr-hostd` | The operator's object storage, the account directory, the certificate authority, and the nodes of its hosting group whose address and key an operator typed | Its own command line; no home can name a destination |

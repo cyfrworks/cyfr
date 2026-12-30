@@ -18,6 +18,8 @@ use sanctum::{EntryFacts, Sanctum};
 
 use crate::bundle::Files;
 use crate::manifest::{MANIFEST, Manifest};
+use crate::ops::registry::Registry;
+use crate::registry;
 use crate::rows::Held;
 use crate::scroll::{self, SCROLL_BOUNDS};
 use crate::seed::FETCHED;
@@ -193,6 +195,7 @@ impl Shelf {
             shipped: Vec::new(),
             names: Arc::new(crate::registry::SystemNames),
             outward: Arc::new(sanctum::testing::Outside::default()),
+            pulls: crate::registry::Pulls::default(),
             building: std::sync::Mutex::default(),
             listed: Some(self),
         })
@@ -235,6 +238,21 @@ pub async fn fill(
         of.seed().fill(tx, &grant, filling)
     });
     filled.await
+}
+
+/// Has `athanor` use registries, each with the credential it is given, as its
+/// person having signed for each would.
+pub async fn chooses(compendium: &Arc<Compendium>, athanor: AthanorId, registries: Vec<Registry>) {
+    let used = compendium.core.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+        let (before, at) = registry::own(&rows)?;
+        let next = registry::Settings {
+            registries,
+            ..before
+        };
+        registry::keeps(&rows, &next, at)
+    });
+    used.await.expect("the settings are written");
 }
 
 /// A scroll of `files` at the version `entry` names, as a release ships one.

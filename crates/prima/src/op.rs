@@ -213,13 +213,15 @@ pub enum Fresh {
     ProgramDefinition,
     /// Letting a standing answer cover any caller.
     QuestionAlwaysAny,
+    /// Choosing a registry that was not there before.
+    RegistryChoice,
     /// Giving back what a declared restore suspended.
     RestoreReenable,
 }
 
 impl Fresh {
     /// Every row, in the order of their words.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::ChannelPairing,
         Self::CredentialEntry,
         Self::CredentialIssuance,
@@ -230,6 +232,7 @@ impl Fresh {
         Self::PlatformAdminMarking,
         Self::ProgramDefinition,
         Self::QuestionAlwaysAny,
+        Self::RegistryChoice,
         Self::RestoreReenable,
     ];
 
@@ -246,6 +249,7 @@ impl Fresh {
             Self::PlatformAdminMarking => "platform_admin_marking",
             Self::ProgramDefinition => "program_definition",
             Self::QuestionAlwaysAny => "question_always_any",
+            Self::RegistryChoice => "registry_choice",
             Self::RestoreReenable => "restore_reenable",
         }
     }

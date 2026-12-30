@@ -41,6 +41,8 @@ pub struct Operation {
     pub answers: Vec<(String, Type)>,
     pub words: Words,
     pub cases: Vec<Case>,
+    /// The reasons of its own that its caller can do something about.
+    pub refuses: Vec<String>,
 }
 
 /// A call written by hand, for what a type's own reader holds a value to and
@@ -289,6 +291,7 @@ impl Operation {
                     .collect(),
             },
             cases: cases(value),
+            refuses: texts(&value["refuses"]),
         }
     }
 }

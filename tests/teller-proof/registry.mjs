@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { token, destination } from "./home.mjs";
+import { token, destination, confirmed } from "./home.mjs";
 
 const PROBE = {
   caps: {
@@ -40,7 +40,8 @@ export async function install({ alice, hosts }, ...probes) {
     res.writeHead(200, { "docker-content-digest": part.digest, "content-type": part.mediaType, "content-length": part.bytes.length });
     res.end(part.bytes);
   });
-  await alice.call("registry.set", { registries: [{ address: registry, credential }], namespaces: [{ namespace: "proof", registry, signer }] });
+  await confirmed(alice, "registry.add", { address: registry, credential });
+  await alice.call("registry.set", { namespaces: [{ namespace: "proof", registry, signer }] });
   for (const probe of probes) {
     const name = probe.replaceAll("_", "-");
     const version = "1.0.0";

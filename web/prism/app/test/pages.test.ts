@@ -19,6 +19,7 @@ import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
+import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
@@ -569,6 +570,73 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   sections.button("Devices").focus();
   navigation.dispatch("keydown", { key: "Escape" });
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
+});
+
+const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+/** What a home answers of registries, and what each change of them asked for. */
+const chosen = (registries: Json[], namespaces: Json[], defaults: string[]) => ({
+  "registry.set": { registries: { registries, namespaces, defaults: { registries: defaults, namespaces: [] } } },
+  "registry.add": { registries: { registries, namespaces, defaults: { registries: defaults, namespaces: [] } } },
+  "registry.defaults": { defaults: { registries: defaults, namespaces: [] } },
+  "registry.offer": { defaults: { registries: defaults, namespaces: [] } },
+  "vault.list": ({ after }: Json) => ({
+    entries: after
+      ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
+      : { entries: [{ entry: "ent_1", name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, { entry: "ent_2", name: "Old", kind: "registry", state: "suspended", hosts: [] }], more: true },
+  }),
+});
+
+test("whoever chose no registry is told which are used, and never that there are and are not any", async () => {
+  for (const [defaults, own, everyones] of [
+    [["https://registry.cyfr.run"], "You have chosen none, so the default ones below are used.", "https://registry.cyfr.run"],
+    [[], "You have chosen none.", "There are none. Whoever gets an entry chooses a registry first."],
+  ] as const) {
+    const { ground: on } = await ground(chosen([], [], [...defaults]));
+    const made = await shown(settings(on, "registries"));
+    const [yours, theirs] = made.classed("part") as [Page, Page];
+    assert.ok(yours.textContent.includes(own), own);
+    assert.ok(theirs.textContent.includes(everyones), everyones);
+  }
+});
+
+test("a registry is used with a credential chosen by its name, and nobody types an id", async () => {
+  const AT = "https://registry.example";
+  const PLACED = { namespace: "alice", registry: AT, signer: "a key" };
+  const { ground: on, kernel } = await ground(chosen([{ address: AT, credential: REGISTRY }, { address: "https://gone.example", credential: "ent_2" }], [PLACED], ["https://registry.cyfr.run"]));
+  const made = await shown(settings(on, "registries"));
+  assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
+  assert.equal(made.textContent.includes("ent_"), false);
+  const choice = form(made, "Use a registry").tagged("select")[0] as Page;
+  assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
+
+  const last = () => kernel.asked("registry.set").filter((asked) => Object.keys(asked).length > 0).at(-1);
+  // Another address is added by itself, which its person signs for.
+  await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", credential: REGISTRY }]);
+  // One that is there is changed where it stands: the first is the one that is asked first.
+  await fill(made, "Choose its credential", { Credential: "" });
+  assert.deepEqual(last(), { registries: [{ address: AT }, { address: "https://gone.example", credential: "ent_2" }] });
+  await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: "https://registry.cyfr.run" });
+  assert.deepEqual(last(), { namespaces: [PLACED, { namespace: "bob", registry: "https://registry.cyfr.run" }] });
+  made.button("Remove").click();
+  await settle();
+  assert.deepEqual(last(), { registries: [{ address: "https://gone.example", credential: "ent_2" }] });
+});
+
+test("every reason a registry is refused for is told with what to do, and in the home's words where no catalog file has it", async () => {
+  for (const [reason, says] of Object.entries(REFUSED)) {
+    // What happened, and then what to do.
+    assert.ok(/[.] .+[.]$/.test(says), reason);
+    const { ground: on } = await ground({ "entry.pull": refusal(reason, "The home's own words.") });
+    const made = await shown(entries(on));
+    await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+    assert.ok(form(made, "Get an entry from a registry").textContent.includes(says), reason);
+    assert.equal(made.textContent.includes("The home's own words."), false, reason);
+  }
+  const { ground: on } = await ground({ "entry.pull": refusal("disk_full", "The disk is full.") });
+  const made = await shown(entries(on));
+  await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+  assert.ok(made.textContent.includes("The disk is full."));
 });
 
 test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {

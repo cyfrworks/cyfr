@@ -1,56 +1,83 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Where entries are looked for: the registries a person uses, and the ones this CYFR begins with.
+// Where entries are got from: the registries a person uses, and the ones this
+// CYFR has for whoever chose none.
 
 import { el } from "../dom.ts";
-import { type Ground, type Page, empty, part, pill, row, several } from "../parts.ts";
+import type { Kernel } from "../kernel.ts";
+import type { Namespace } from "../gen/registry.ts";
+import { type Field, type Ground, type Page, empty, part, pill, row } from "../parts.ts";
+
+const NONE_NEEDED = "None: what is public needs none";
 
 export function registries(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
   const shown = el("div", { class: "setting-panels" }, loading);
-  const typed = (lines: string) => lines.split("\n").map((line) => line.trim().split(/\s+/)).filter(([first]) => first);
   const read = async () => {
-    const answer = await page.does(() => kernel.call("registry.set", {}), "Your registries could not be read.");
+    const found = await page.does(() => Promise.all([kernel.call("registry.set", {}), credentialsOf(kernel)]), "Your registries could not be read.");
     loading.remove();
-    if (!answer) return;
-    const { registries, namespaces, defaults } = answer.registries;
-    const change = page.form(
+    if (!found) return;
+    const [{ registries: { registries, namespaces, defaults } }, credentials] = found;
+
+    const uses = (credential: string) => {
+      const name = credentials.get(credential);
+      return name === undefined ? pill("Its credential can no longer be used", "warn") : pill(`Uses ${name}`);
+    };
+    const choose = (address: string, credential?: string) => page.form(
       "registry.set",
+      [{ name: "credential", kind: "choice", optional: true, label: "Credential", options: [["", NONE_NEEDED], ...credentials], value: credential ?? "" }],
+      ({ credential }) => ({ registries: registries.map((one) => (one.address === address ? { address, ...(credential ? { credential } : {}) } : one)) }),
+      read,
+      "Choose its credential",
+    );
+    const own = registries.map(({ address, credential }) =>
+      el("div", {},
+        row(address, credential && uses(credential), page.act("registry.set", { registries: registries.filter((one) => one.address !== address) }, read, "Remove")),
+        choose(address, credential),
+      ),
+    );
+    const add = page.form(
+      "registry.add",
       [
-        { name: "registries", kind: "long", optional: true, label: "Registries, one to a line, each with its credential where it takes one", value: registries.map(({ address, credential }) => [address, credential].filter(Boolean).join(" ")).join("\n") },
-        { name: "namespaces", kind: "long", optional: true, label: "Namespaces, one to a line, each with its registry", value: namespaces.map(({ namespace, registry }) => `${namespace} ${registry}`).join("\n") },
+        { name: "address", label: "Address", like: "https://registry.example" },
+        { name: "credential", kind: "choice", optional: true, label: "Credential", options: [["", NONE_NEEDED], ...credentials] },
       ],
-      ({ registries: lines = "", namespaces: named = "" }) => ({
-        registries: typed(lines).map(([address = "", credential]) => ({ address, ...(credential ? { credential } : {}) })),
-        // Whose key signs for a namespace is kept as it was: a key is not typed in a line.
-        namespaces: typed(named).map(([namespace = "", registry = ""]) => ({ namespace, registry, ...signerOf(namespaces, namespace, registry) })),
-      }),
+      ({ address, credential }) => ({ address, ...(credential ? { credential } : {}) }),
       read,
-      "Change your registries",
     );
-    const personal = registries.map(({ address, credential }) => row(address, credential ? pill("Uses a credential") : ""));
-    const mapped = namespaces.map(({ namespace, registry, signer }) =>
-      row(namespace, el("span", { class: "setting-meta" }, signer !== undefined && pill("Signed"), registry)),
+
+    const placed = namespaces.map(({ namespace, registry, signer }) =>
+      row(namespace, el("span", { class: "setting-meta" }, signer !== undefined && pill("Signed"), registry), page.act("registry.set", { namespaces: namespaces.filter((one) => one.namespace !== namespace) }, read, "Remove")),
     );
-    const defaultRows = defaults.registries.map((address) => row(address, ""));
-    const defaultsForm = people.me?.administrator ? page.form(
-      "registry.defaults",
-      [{ name: "registries", kind: "long", value: defaults.registries.join("\n") }],
-      ({ registries }) => ({ registries: several(registries) }),
+    const known = [...new Set([...registries.map(({ address }) => address), ...defaults.registries])];
+    const signer: Field = { name: "signer", kind: "long", optional: true, label: "Public key that has to have signed it, if any", like: "-----BEGIN PUBLIC KEY-----" };
+    const place = page.form(
+      "registry.set",
+      [{ name: "namespace", label: "Namespace", like: "example" }, { name: "registry", kind: "choice", label: "Registry", options: known.map((address) => [address, address]) }, signer],
+      ({ namespace, registry, signer }) => ({ namespaces: put(namespaces, { namespace, registry, ...(signer ? { signer } : {}) }) }),
       read,
-    ) : undefined;
+      "Choose where a namespace comes from",
+      "One that is listed already is changed, its key too.",
+    );
+
+    const runs = people.me?.administrator === true;
+    const everyones = defaults.registries.map((address) =>
+      row(address, "", runs && page.act("registry.defaults", { registries: defaults.registries.filter((one) => one !== address) }, read, "Remove")),
+    );
+    const offer = runs && page.form("registry.offer", [{ name: "address", like: "https://registry.example" }], ({ address }) => ({ address }), read);
     shown.replaceChildren(
       part("Your registries",
-        personal.length > 0 ? el("div", { class: "rows" }, ...personal) : empty("You use the default registries."),
-        el("h3", {}, "Namespace mappings"),
-        mapped.length > 0 ? el("div", { class: "rows" }, ...mapped) : empty("No personal namespace mappings."),
-        change,
+        own.length > 0 ? el("div", { class: "rows" }, ...own) : empty(everyones.length > 0 ? "You have chosen none, so the default ones below are used." : "You have chosen none."),
+        add,
+        el("h3", {}, "Namespaces"),
+        placed.length > 0 ? el("div", { class: "rows" }, ...placed) : empty("You have placed none. Each comes from the first registry."),
+        known.length > 0 && place,
       ),
       part("Default registries",
-        defaultRows.length > 0 ? el("div", { class: "rows" }, ...defaultRows) : empty("This CYFR has no default registries."),
-        defaultsForm,
+        everyones.length > 0 ? el("div", { class: "rows" }, ...everyones) : empty("There are none. Whoever gets an entry chooses a registry first."),
+        offer,
       ),
     );
   };
@@ -58,8 +85,21 @@ export function registries(ground: Ground, page: Page): void {
   void read();
 }
 
-/** The key a namespace was held to, where it still comes from the same registry. */
-function signerOf(held: { namespace: string; registry: string; signer?: string }[], namespace: string, registry: string): { signer?: string } {
-  const signer = held.find((one) => one.namespace === namespace && one.registry === registry)?.signer;
-  return signer ? { signer } : {};
+/** `all` with `one` in the place of the one of its name, or last. */
+function put(all: Namespace[], one: Namespace): Namespace[] {
+  const at = all.findIndex(({ namespace }) => namespace === one.namespace);
+  return at < 0 ? [...all, one] : all.with(at, one);
+}
+
+/** What each credential that a registry takes is called. */
+async function credentialsOf(kernel: Kernel): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (let after: string | undefined, more = true; more; ) {
+    const answer = await kernel.call("vault.list", after ? { after } : {});
+    if (!("entries" in answer)) break;
+    for (const { entry, name, kind, state } of answer.entries.entries) if (kind === "registry" && state === "live") found.set(entry, name);
+    after = answer.entries.entries.at(-1)?.entry;
+    more = answer.entries.more && after !== undefined;
+  }
+  return found;
 }
