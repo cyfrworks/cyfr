@@ -89,6 +89,7 @@
 # already the one after its prev, with the current head. It decides every
 # refusal the vectors name that needs no signature: stale_head,
 # duplicate_key (it lists each log's kids from its entries), broken_link,
+# a passkey added by a device's key (wrong_signer),
 # an entry of the wrong kind for its route, wrong_directory (a genesis
 # naming another directory than its own), a passkey's maker (`aaguid`)
 # beside a device key or in another spelling, a body over 16 KiB (413),
@@ -493,12 +494,26 @@ class StandIn:
                 raise Refused(409, {"error": "stale_head", "head": head})
             if entry["seq"] != len(log["hashes"]):
                 raise Refused(422, {"error": "unverified", "reason": "broken_link"})
+            if self.is_passkey(entry) and entry["signer"] in self.devices(log):
+                raise Refused(422, {"error": "unverified", "reason": "wrong_signer"})
             kids = self.kids_after(log["kids"], entry)
             log["entries"].append(canonical)
             log["hashes"].append("sha256:" + sha256(canonical))
             log["kids"] = kids
             self.state.save()
             return self.wrote(identifier, log, len(log["hashes"]) - 1, "accepted")
+
+    @staticmethod
+    def is_passkey(entry):
+        """Whether `entry` adds a passkey."""
+        return entry["kind"] == "add_key" and isinstance(entry["key"], dict) and entry["key"].get("kind") == "passkey"
+
+    @staticmethod
+    def devices(log):
+        """The kid of every device's key that an entry of the log ever named."""
+        entries = [json.loads(entry) for entry in log["entries"]]
+        named = [key for entry in entries for key in [entry.get("key"), *entry.get("keys", [])]]
+        return {key.get("kid") for key in named if isinstance(key, dict) and key.get("kind") == "device"}
 
     @staticmethod
     def kids_after(kids, entry):

@@ -1553,11 +1553,11 @@
           "prev": "sha256:fac041e061bf52bda7941cc94fbb8b7bec676464900e3026159857a8fcf57353",
           "protocol": "cyfr-identity/v2",
           "seq": 2,
-          "sig": "yO7KyI8jhhsyScJLXUzGhXChNcBMtngMWho-BjW34ByPRDB00r9ekItVWHV21mwbCUDhsqeRW8XqyUJpm0bZBA",
-          "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
+          "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557",
+          "sig": "r2cJhP8YPqqS1n2TSXF5ScGiyhmdGqtPgjhnJ7f3oJugX-ZgmCOGfxx__tPmdUUSEqIKqTr39z1sHB9mIi59Cg"
         },
-        "hash": "sha256:756134c2d8c9e7a41abaf6b6f586d16a2442e3fb5e85224aa1501efd0b54f351",
-        "signer": "device_1"
+        "hash": "sha256:d465fdd08241bd97d7811b2e75b4f8deb081d479b1d1381556f660064fd2865c",
+        "signer": "kit_a"
       },
       "elsewhere": {
         "entry": {
@@ -1622,16 +1622,16 @@
             }
           ],
           "kind": "recover",
-          "prev": "sha256:a36b844b0cc901ee3f38ef1b5338325103edd54c1748a5fcf7052e3a33a41d24",
+          "prev": "sha256:5e99b100facb52bb096644e41cea0eaa665b2b6eb2054d8b236661b0facf739c",
           "protocol": "cyfr-identity/v2",
           "recovery": [
             "Bzg7XuOrzaXGs9_VyThVhQuqNAdDmKJVLFHvJNC2AbI"
           ],
           "seq": 4,
-          "sig": "094t4Km5ZZRTJz1LUQRXBVmUWMi7bYJQiwYYfNXD2lvyShWp87pCH_eZTZFhxDbmO5swsq7Q3ntvzsc3hegrBw",
-          "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+          "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557",
+          "sig": "XFps9rbX7UvwWzKPmppiDgK5PQK7Vm5Atk7dHlo5r28gU-W53D532gDLt55I9__cLYEhndnN6eCxZP0eewQxBw"
         },
-        "hash": "sha256:67592dfc7e030f9d33f36b3fb34bfb15d8ec2059e0351ed24227d55ef4e149f4",
+        "hash": "sha256:23cb66d8e95241b78dfedcc57312d3a7d2a0cb7c3791d8818316bd5cdf7e9b30",
         "signer": "kit_a"
       },
       "remove_device": {
@@ -1639,17 +1639,17 @@
           "at": 1790000003000,
           "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
           "kind": "remove_key",
-          "prev": "sha256:756134c2d8c9e7a41abaf6b6f586d16a2442e3fb5e85224aa1501efd0b54f351",
+          "prev": "sha256:d465fdd08241bd97d7811b2e75b4f8deb081d479b1d1381556f660064fd2865c",
           "protocol": "cyfr-identity/v2",
           "seq": 3,
           "sig": {
             "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
-            "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiNkFGQ1k3eVYzYm5yRVdzQU1fWk1fU09Ld1R4dFJ5NWt1c3pVRm9wcW5aWSIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
-            "signature": "MEYCIQC6hNwFiU_nGPOV4rt0A-tbmPYtUxEls-dwZizCxJV_0wIhANHBinB1tP-Ct5NwI-dDXwTKFOGuJT6Kkxzz-uObJHPH"
+            "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieXMyUzJCSzkxalFvWmNURVRXODkyWFdLdXNPc3lzczZkckVPTGt5ZTVuQSIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+            "signature": "MEYCIQCwL8L1NbGq5Qbfr5SjPHvvq6YjdsLo_jtMT1fulYW0pAIhAKkQ51v7Z5WvOlKDYXlgLFj20StuzSrszBdLYNje7_a8"
           },
           "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
         },
-        "hash": "sha256:a36b844b0cc901ee3f38ef1b5338325103edd54c1748a5fcf7052e3a33a41d24",
+        "hash": "sha256:5e99b100facb52bb096644e41cea0eaa665b2b6eb2054d8b236661b0facf739c",
         "signer": "passkey_1"
       }
     },
@@ -1695,7 +1695,7 @@
           "add_device",
           "add_passkey"
         ],
-        "head": "sha256:756134c2d8c9e7a41abaf6b6f586d16a2442e3fb5e85224aa1501efd0b54f351",
+        "head": "sha256:d465fdd08241bd97d7811b2e75b4f8deb081d479b1d1381556f660064fd2865c",
         "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
         "keys": [
           {
@@ -1726,7 +1726,7 @@
           "remove_device",
           "recover"
         ],
-        "head": "sha256:67592dfc7e030f9d33f36b3fb34bfb15d8ec2059e0351ed24227d55ef4e149f4",
+        "head": "sha256:23cb66d8e95241b78dfedcc57312d3a7d2a0cb7c3791d8818316bd5cdf7e9b30",
         "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
         "keys": [
           {
@@ -1749,7 +1749,7 @@
           "add_passkey",
           "remove_device"
         ],
-        "head": "sha256:a36b844b0cc901ee3f38ef1b5338325103edd54c1748a5fcf7052e3a33a41d24",
+        "head": "sha256:5e99b100facb52bb096644e41cea0eaa665b2b6eb2054d8b236661b0facf739c",
         "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
         "keys": [
           {

@@ -554,7 +554,12 @@ impl State {
             return Err(Unfollowed::BrokenLink);
         }
         let may = match (entry.signer, &entry.change) {
-            (Signer::Recovery(_), _) | (Signer::Key(_), Change::AddKey { .. }) => true,
+            (Signer::Recovery(_), _) => true,
+            // A device adds a device, and a passkey alone another passkey.
+            (Signer::Key(signer), Change::AddKey { key, .. }) => match key {
+                Key::Device { .. } => true,
+                Key::Passkey { .. } => matches!(self.key(&signer), Some(Key::Passkey { .. })),
+            },
             // A key ends another and never itself.
             (Signer::Key(signer), Change::RemoveKey { kid }) => signer != *kid,
             (

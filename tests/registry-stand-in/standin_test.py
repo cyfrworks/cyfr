@@ -36,7 +36,8 @@
 #   - the account log's grammar: every chain of contracts/vectors/identity.json
 #     with an entry naming a passkey's maker (`aaguid`) is posted entry by
 #     entry, and its last entry is accepted, or refused with the field the
-#     chain names; none of them turns on a signature;
+#     chain names, and so is every chain of who may add a key, a passkey that a
+#     device adds refused; none of them turns on a signature;
 #   - a route the stand-in does not own: a GET answers 404 and any other
 #     method 405;
 #   - a stop on SIGTERM, a restart from the state file, and a refusal to
@@ -513,8 +514,14 @@ def unsigned(registry, operation, identifier, body):
 
 def identity_checks():
     entries = IDENTITY["entries"]
-    chains = [c for c in IDENTITY["chains"] if any("aaguid" in entries[n]["entry"] for n in c["entries"])]
-    check(len(chains) >= 4, "identity.json holds the chains of a passkey's maker", [c["name"] for c in chains])
+    makers = [c for c in IDENTITY["chains"] if any("aaguid" in entries[n]["entry"] for n in c["entries"])]
+    check(len(makers) >= 4, "identity.json holds the chains of a passkey's maker", [c["name"] for c in makers])
+    # Who may add what: each key that adds one, and a device that adds a passkey.
+    adding = [c for c in IDENTITY["chains"] if c["name"] in (
+        "a passkey added by the recovery key", "a passkey added by another passkey", "a device added by another device",
+        "a device added by the passkey", "add key of a passkey by a device", "add key of a second passkey by a device")]
+    check(len(adding) == 6, "identity.json holds the chains of who adds a key", [c["name"] for c in adding])
+    chains = makers + adding
     for number, chain in enumerate(chains):
         standin = StandIn("identity-%d" % number, "--directory", IDENTITY["directory"])
         genesis, *rest = [entries[n]["entry"] for n in chain["entries"]]
@@ -527,7 +534,8 @@ def identity_checks():
         if error is None:
             held = held and last_status == 200 and json.loads(last_text).get("result") == "accepted"
         else:
-            want = {"error": "invalid", "reason": error["reason"], "field": error["field"]}
+            want = {"error": "unverified", "reason": "wrong_signer"} if error["reason"] == "wrong_signer" \
+                else {"error": "invalid", "reason": error["reason"], "field": error["field"]}
             held = held and last_status == 422 and json.loads(last_text) == want
         check(held, "identity: " + chain["name"], (status, text, answers))
         standin.stop()

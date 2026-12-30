@@ -85,6 +85,7 @@ pub struct Account {
     pub log: Vec<String>,
     passkey: p256::ecdsa::SigningKey,
     credential_id: Vec<u8>,
+    recovery: ed25519_dalek::SigningKey,
     pub(super) device: ed25519_dalek::SigningKey,
 }
 
@@ -124,6 +125,7 @@ fn make_alice() -> Account {
         log,
         passkey,
         credential_id,
+        recovery: ed25519_dalek::SigningKey::from_bytes(&seed("alice-recovery")),
         device: ed25519_dalek::SigningKey::from_bytes(&seed("alice-device")),
     }
 }
@@ -186,6 +188,7 @@ fn with_a_passkey(genesis: String, recovery: &str) -> Account {
         log: vec![genesis, json::write(&added.to_json())],
         passkey,
         credential_id,
+        recovery,
         device: ed25519_dalek::SigningKey::from_bytes(&seed("stranger")),
     }
 }
@@ -199,7 +202,8 @@ impl Account {
         self.log_with([(&self.device, Change::RemoveKey { kid })])
     }
 
-    /// The same with one more, in which the device lists the passkey again.
+    /// The same with one more, in which its recovery key lists the passkey
+    /// again.
     pub fn with_its_passkey_again(&self) -> Vec<String> {
         let (_, credential_id, point) = passkey();
         let kid = Digest::of(&point);
@@ -209,19 +213,18 @@ impl Account {
         };
         self.log_with([
             (&self.device, Change::RemoveKey { kid }),
-            (&self.device, Change::AddKey { key, aaguid: None }),
+            (&self.recovery, Change::AddKey { key, aaguid: None }),
         ])
     }
 
     /// The account's log with two more entries, in which its recovery key
     /// removes its device and lists it again.
     pub fn with_its_device_again(&self) -> Vec<String> {
-        let recovery = recovery();
         let kid = Digest::of(self.device.verifying_key().as_bytes());
         let key = self.device_key();
         self.log_with([
-            (&recovery, Change::RemoveKey { kid }),
-            (&recovery, Change::AddKey { key, aaguid: None }),
+            (&self.recovery, Change::RemoveKey { kid }),
+            (&self.recovery, Change::AddKey { key, aaguid: None }),
         ])
     }
 
@@ -229,16 +232,15 @@ impl Account {
     /// recovers it and lists the very keys it had.
     pub fn recovered(&self) -> Vec<String> {
         let (_, credential_id, point) = passkey();
-        let recovery = recovery();
         let passkey = Key::Passkey {
             point,
             credential_id,
         };
         let change = Change::Recover {
             keys: vec![passkey, self.device_key()],
-            recovery: vec![recovery.verifying_key().to_bytes()],
+            recovery: vec![self.recovery.verifying_key().to_bytes()],
         };
-        self.log_with([(&recovery, change)])
+        self.log_with([(&self.recovery, change)])
     }
 
     fn device_key(&self) -> Key {
@@ -275,11 +277,6 @@ impl Account {
         }
         log
     }
-}
-
-/// The recovery key of the vectors' Alice.
-fn recovery() -> ed25519_dalek::SigningKey {
-    ed25519_dalek::SigningKey::from_bytes(&seed("alice-recovery"))
 }
 
 /// The request a fragment carries.
