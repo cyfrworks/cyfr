@@ -96,7 +96,7 @@ type routeGuard interface {
 	Change(spawnID string, r guard.Route, reach string, hosts []guard.Host) error
 	Clear(spawnID string, r guard.Route) error
 	// Live reports whether r's connection is the live one at this instant,
-	// with no end waiting unread on it.
+	// not closed behind anything that waits unread on it.
 	Live(r guard.Route) bool
 	// Heard returns once what the guard has said until now was handed on.
 	Heard()
@@ -140,14 +140,14 @@ func (s *server) admitSpawn(sp *spawn, whose string, route *os.File, e egress) (
 
 // admitRoute takes the descriptors a routed stage handed up on route (its
 // network namespace and two name sockets) and has the guard make the
-// space's route with them (admit). Only once the guard has said admitted,
-// and its connection has not ended since, is the route the space's, held
-// in held, and the stage told to go on: anything else refuses the space,
-// and the stage, which waits for that word before it executes anything, is
-// killed by its starter's failure path. A spawn's stage is told only while
-// owner, its role's client, owns it (owns); a role's own start (owner nil)
-// only while the keeper's end has not begun. Such a refusal holds the
-// route admitted in held, for the failure path to withdraw.
+// space's route with them (admit). A route the guard said admitted is held
+// in held, whatever follows, for the space's end or its starter's failure
+// path to withdraw. Only while its connection has not ended since is the
+// stage told to go on: anything else refuses the space, and the stage, which
+// waits for that word before it executes anything, is killed by its
+// starter's failure path. A spawn's stage is told only while owner, its
+// role's client, owns it (owns); a role's own start (owner nil) only while
+// the keeper's end has not begun.
 func (s *server) admitRoute(route *os.File, held **guard.Route, owner *client, admit func(netns, udp, tcp *os.File) (guard.Route, error)) (string, error) {
 	if err := route.SetReadDeadline(time.Now().Add(stageTimeout)); err != nil {
 		return protocol.CodeInternal, fmt.Errorf("the stage's route socket: %w", err)
@@ -172,10 +172,10 @@ func (s *server) admitRoute(route *os.File, held **guard.Route, owner *client, a
 	// the end kills the space.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	*held = &r
 	if s.lostRoutes[r.Conn] || !s.guard.Live(r) {
 		return protocol.CodeGuardUnavailable, errors.New("the guard's connection ended as its route was admitted")
 	}
-	*held = &r
 	if owner != nil && !s.owns(owner) || owner == nil && s.closing.Load() {
 		return protocol.CodeInternal, errNotOwned
 	}

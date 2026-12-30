@@ -803,6 +803,12 @@ func routeChain(r *route, st static) string {
 		line("-A %s -j REJECT --reject-with %s", rc, reject4)
 	default:
 		line("-A %s -j %s", rc, chainRefuse)
+		if r.reach == ReachHosts {
+			// The guard alone answers its names (known.go): a private host
+			// that answers DNS too would pass any other on.
+			line("-A %s -p udp --dport %d -j REJECT --reject-with %s", rc, resolverPort, reject4)
+			line("-A %s -p tcp --dport %d -j REJECT --reject-with tcp-reset", rc, resolverPort)
+		}
 		for _, t := range st.targets {
 			if family(t) == 4 {
 				line("-A %s -d %s -j %s", rc, t, pc)

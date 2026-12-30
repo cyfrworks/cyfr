@@ -92,7 +92,7 @@ func (k known) answer(query []byte, stream bool) (answer []byte, refused refusal
 	addresses = slices.DeleteFunc(slices.Clone(addresses), func(a netip.Addr) bool {
 		return q.Class != dnsmessage.ClassINET || q.Type != typeOf(a)
 	})
-	if held && q.Type == dnsmessage.TypeA && len(addresses) == 0 {
+	if held && q.Class == dnsmessage.ClassINET && q.Type == dnsmessage.TypeA && len(addresses) == 0 {
 		refused = refusal{name, protocol.ReasonNoIPv4}
 	}
 	answer = packed(header, &q, addresses, extended)
