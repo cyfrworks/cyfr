@@ -252,21 +252,25 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if err != nil {
 		return owned{}, err
 	}
-	known := func(dir string) bool {
-		return slices.ContainsFunc(from, func(f string) bool { return sameFolder(f, dir) })
-	}
+	// A folder that says no name has the one its spelling ends in, so each spelling
+	// is asked for itself, of one folder too.
 	here := false
 	for _, c := range started {
 		switch {
 		case c[0] == "":
 		case e.isOwn(c[0]):
 			here = true
-		case !known(c[0]):
+		case !slices.Contains(from, c[0]):
 			from = append(from, c[0])
 		}
 	}
-	gone := slices.Clone(from)
-	if n.folder != "" && !e.isOwn(n.folder) && !known(n.folder) {
+	var gone []string
+	for _, dir := range from {
+		if !slices.ContainsFunc(gone, func(g string) bool { return sameFolder(g, dir) }) {
+			gone = append(gone, dir)
+		}
+	}
+	if n.folder != "" && !e.isOwn(n.folder) && !slices.Contains(from, n.folder) {
 		from = append(from, n.folder)
 	}
 	for _, dir := range from {

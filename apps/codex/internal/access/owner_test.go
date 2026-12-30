@@ -311,6 +311,109 @@ func TestAFolderBehindALinkHasOneName(t *testing.T) {
 	}
 }
 
+// A folder that says no name has the one its spelling ends in, and one folder may
+// have two: Docker marks it by its own path, and Compose started its containers by a
+// link of another name. The stack goes to no copy that says the name of either.
+func TestACopyTakesNoStackOfAFolderKnownByTwoNames(t *testing.T) {
+	h := newHome(t)
+	h.unlock()
+	physical := filepath.Join(filepath.Dir(h.dir), "physical")
+	if err := os.Rename(h.dir, physical); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(physical, h.dir); err != nil {
+		t.Skip("this account makes no links: ", err)
+	}
+	// Taken anew, by the link.
+	clear(h.fake.st.Marks)
+	if err := os.Remove(filepath.Join(h.dir, stateDir, claimFile)); err != nil {
+		t.Fatal(err)
+	}
+	e, err := locks(t, h.dir, h.fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fake.startStack(t, h.head())
+	e.unlock()
+	if h.fake.st.Marks["home"] != physical {
+		t.Fatalf("the stack is marked as of %q, want %s", h.fake.st.Marks["home"], physical)
+	}
+	for _, c := range h.fake.st.Containers {
+		if c.Folder != h.dir {
+			t.Fatalf("%s was started from %q, want the link", c.Name, c.Folder)
+		}
+	}
+	dir, docker := copied(t, h)
+	// The original keeps its files, and neither the name nor the record.
+	if err := EditEnvFile(filepath.Join(h.dir, ".env"), nil, []string{ProjectVar}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(h.dir, stateDir, claimFile)); err != nil {
+		t.Fatal(err)
+	}
+	before := evidence(t, h.fake, h.dir, dir)
+	if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+h.dir) {
+		t.Errorf("the copy answered %v", err)
+	}
+	if after := evidence(t, h.fake, h.dir, dir); after != before {
+		t.Errorf("the refusal left\n%s\nof\n%s", after, before)
+	}
+}
+
+// A command that locked a folder by a link changes nothing in another that the link
+// leads to by then, whose lock somebody else holds: neither its record nor who holds
+// it, not as it ends either.
+func TestALinkThatLeadsElsewhereByNowIsRefused(t *testing.T) {
+	h := newHome(t)
+	h.unlock()
+	alt := t.TempDir()
+	writeFile(t, filepath.Join(alt, ".env"), []byte(ProjectVar+"=second\n"))
+	other, err := Open(alt, h.fake.beside(alt, "second"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := other.Lock("second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	link := filepath.Join(t.TempDir(), "current")
+	if err := os.Symlink(h.dir, link); err != nil {
+		t.Skip("this account makes no links: ", err)
+	}
+	e, err := Open(link, h.fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := e.Lock("first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(alt, link); err != nil {
+		t.Fatal(err)
+	}
+	before := evidence(t, h.fake, h.dir, alt)
+	if err := e.Take(bg); err == nil || !strings.Contains(err.Error(), "is no longer the folder that this command locked") {
+		t.Errorf("the project was taken: %v", err)
+	}
+	if _, err := e.Stop(bg, "down", true); err == nil {
+		t.Error("the stack was stopped")
+	}
+	unlock()
+	if after := evidence(t, h.fake, h.dir, alt); after != before {
+		t.Errorf("there is now\n%s\nof\n%s", after, before)
+	}
+	if _, err := os.Stat(filepath.Join(alt, stateDir, holderFile)); err != nil {
+		t.Errorf("who holds the other folder's lock is gone: %v", err)
+	}
+	if _, err := locks(t, h.dir, h.fake); err != nil {
+		t.Errorf("the first folder's lock is still held: %v", err)
+	}
+}
+
 // The name a stack has had, its folder's, is written into a .env that states
 // none by the first command that changes something, and holds from then on under
 // whatever name the folder has. A folder whose name leaves Docker none is given
