@@ -936,7 +936,7 @@ async fn a_card_says_which_other_host_an_entry_would_send_to() {
     ] {
         let named = entry(&format!("r:local.sends:{version}"));
         let more = more.to_string();
-        let more = format!(",{}", more.trim_matches(['{', '}']).to_owned() + "}");
+        let more = format!(",{}", &more[1..more.len() - 1]);
         let shipped = Shipped::read(&release("sends", "sends", version, &more), &named).unwrap();
         let filled = home.home.fill(athanor_of(me()), &[shipped]).await;
         filled.unwrap();

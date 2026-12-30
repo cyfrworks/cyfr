@@ -157,8 +157,7 @@ impl Entries {
     /// has it now: what they changed of its defaults is of whichever version
     /// runs, and one that cannot be so does not.
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
-        let last = rows::last(rows, entry, rows::activated(rows, entry)?.as_ref())?;
-        self.runnable_with(rows, entry, last.changes)
+        self.runnable_with(rows, entry, self.core.changes(rows, entry)?)
     }
 
     /// The same as a run began with it, whatever its person changed since.

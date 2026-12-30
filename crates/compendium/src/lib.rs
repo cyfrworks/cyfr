@@ -117,6 +117,21 @@ impl Core {
         rows::find(rows, entry)?.ok_or(rows::NOT_FOUND)
     }
 
+    /// What the person of `rows` changed of the defaults of `entry`, which is
+    /// of every version of it.
+    fn changes(
+        &self,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<Option<String>, Refusal> {
+        #[cfg(feature = "testkit")]
+        if self.listed.is_some() {
+            return Ok(None);
+        }
+        let active = rows::activated(rows, entry)?;
+        Ok(rows::last(rows, entry, active.as_ref())?.changes)
+    }
+
     /// The bytes some row of this crate's said it holds.
     async fn bytes(&self, blob: &BlobRef) -> Result<Vec<u8>, Refusal> {
         #[cfg(feature = "testkit")]
