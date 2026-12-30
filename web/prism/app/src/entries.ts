@@ -11,6 +11,7 @@ import type { Build } from "./gen/build.ts";
 import type { EntryInspectAnswer } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Page, type There, bytes, facts, part, pill, row, several, when } from "./parts.ts";
+import { published } from "./published.ts";
 import { there, whole } from "./there.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
@@ -74,7 +75,10 @@ export function entries(ground: Ground): View {
     el(
       "div",
       { class: "page-columns" },
-      part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+      el("div", {},
+        part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+        published(page, () => found.again()),
+      ),
       part("Toolchains", toolchains.element),
     ),
   );
@@ -115,7 +119,6 @@ export function entry(ground: Ground, named: string): View {
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
-      page.act("entry.publish", { entry: at(entry, version) }, (done) => ("published" in done ? page.feedback("Published.") : page.say("It was not published."))),
     ));
     const parts = [
       part(

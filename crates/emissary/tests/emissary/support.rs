@@ -684,6 +684,7 @@ impl Dials for Dialed {
 /// What a home is told that nobody reaches, and that has only its chats.
 pub fn unreached() -> Site {
     Site {
+        of_a_peer: 512,
         hosts: Vec::new(),
         link_secret: None,
         directory: String::new(),
@@ -719,6 +720,15 @@ impl House {
     /// One whose teller answers as `custody` does, and that carries chats by
     /// `bridges`.
     pub fn with(custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        Self::taking(512, custody, bridges)
+    }
+
+    /// One whose listeners take `of_a_peer` connections of one peer.
+    pub fn taking(
+        of_a_peer: usize,
+        custody: FakeCustody,
+        bridges: Vec<Box<dyn ChatBridge>>,
+    ) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
         let (effects, at_work) = (Spawned::default(), AtWork::default());
         let known = [&alice(), &bob_and_device(), &carol()];
@@ -760,6 +770,7 @@ impl House {
         roster.0.set(Arc::downgrade(&parted)).unwrap();
         let (prism, pinned, dialed) = (prism(), Pinned::default(), Dialed::default());
         let site = Site {
+            of_a_peer,
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
                 (Ingress::HomeSocket, vec!["home.example".to_owned()]),

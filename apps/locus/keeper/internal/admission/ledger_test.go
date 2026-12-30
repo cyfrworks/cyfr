@@ -348,6 +348,123 @@ func TestAnAthanorsCeilingBoundsItsSessions(t *testing.T) {
 	}
 }
 
+// relayed is e with a relay the pool is charged for.
+func relayed(e *Entry) *Entry { e.Relay = RelayBytes; return e }
+
+// A relay's room is part of a start's: a start that would fit without it waits,
+// and one whose spawn ends unread had it all along.
+func TestAStartsRelayHasItsRoomBeforeItStarts(t *testing.T) {
+	l := New(2*(Allowance(Session)+RelayBytes), false)
+	a, b, c := relayed(session("ath_a", "p1")), relayed(session("ath_b", "p2")), relayed(session("ath_c", "p3"))
+	admitted(t, l.Place(a, at(0)), a)
+	admitted(t, l.Place(b, at(0)), b)
+	if got := free(l, 0); got != 0 {
+		t.Fatalf("two starts and their relays leave %d", got)
+	}
+	if ev := l.Place(c, at(0)); len(ev.Admitted) != 0 || len(ev.Refused) != 0 {
+		t.Fatalf("a third start beside them: %+v", ev)
+	}
+	admitted(t, l.Drop(a, at(1)), c)
+	tight := New(2*(Allowance(Session)+RelayBytes)-1, false)
+	first := relayed(session("ath_a", "p1"))
+	admitted(t, tight.Place(first, at(0)), first)
+	if ev := tight.Place(relayed(session("ath_b", "p2")), at(0)); len(ev.Admitted) != 0 || len(ev.Refused) != 0 {
+		t.Fatalf("a start a byte short of its relay's room: %+v", ev)
+	}
+	short := New(Allowance(Session)+RelayBytes-1, false)
+	if ev := short.Place(relayed(session("ath_a", "p1")), at(0)); len(ev.Refused) != 1 {
+		t.Fatalf("a start whose relay never fits: %+v", ev)
+	}
+}
+
+// The floor's runner has its relay's room in F, and one given work has its own
+// beside it.
+func TestTheFloorHasItsRelaysRoom(t *testing.T) {
+	l := New(1024*mib, true)
+	floor := relayed(runner("runtime"))
+	spawned(t, l, floor, 0, 40*mib)
+	if got := free(l, 0); got != (1024-46)*mib {
+		t.Fatalf("beside the floor's runner and its relay %d is free", got)
+	}
+	l.Assign(floor, "run", "ath_a", "", at(1))
+	if got := free(l, 1); got != (1024-2*46)*mib {
+		t.Fatalf("beside the floor and the runner that left it %d is free", got)
+	}
+}
+
+// A relay is no part of what its athanor holds: two sessions that fill their
+// athanor's ceiling both run, before their readings and after.
+func TestARelayIsNoPartOfAnAthanorsCeiling(t *testing.T) {
+	l := New(4096*mib, false)
+	a, b, c := relayed(session("ath_a", "p1")), relayed(session("ath_a", "p2")), relayed(session("ath_a", "p3"))
+	for _, e := range []*Entry{a, b, c} {
+		e.AthanorMax = 768 * mib
+	}
+	spawned(t, l, a, 0, 384*mib)
+	l.Read(a, 384*mib, false, 0, at(20))
+	admitted(t, l.Place(b, at(20)), b)
+	// One more is short by all it needs, which one of them at rest covers.
+	l.Rest(a, true, at(20))
+	l.Rest(b, true, at(20.5))
+	if ev := l.Place(c, at(21)); len(ev.Admitted) != 0 || !slices.Equal(ev.GiveWay, []*Entry{a}) {
+		t.Fatalf("a third session past its athanor's ceiling: %+v", ev)
+	}
+	ev := l.Tick(at(39))
+	if len(ev.Refused) != 1 || !reflect.DeepEqual(ev.Refused[0].Held.Mine, []Holding{
+		{Kind: "program", Subject: "p1", Bytes: 384 * mib}, {Kind: "program", Subject: "p2", Bytes: 384 * mib}}) {
+		t.Fatalf("refused %+v", ev.Refused)
+	}
+}
+
+// A relay that has ended frees its room at once, though its place is still ending
+// and keeps its own charge; work at rest asked for room gives its relay's too.
+func TestARelaysRoomIsFreeOnceItHasEnded(t *testing.T) {
+	need := Allowance(Session) + RelayBytes
+	l := New(2*need, false)
+	a, b, c := relayed(session("ath_a", "p1")), relayed(session("ath_b", "p2")), relayed(session("ath_c", "p3"))
+	for i, e := range []*Entry{a, b} {
+		spawned(t, l, e, 0, 384*mib)
+		l.Read(e, 384*mib, false, 0, at(20))
+		l.Rest(e, true, at(20+float64(i)))
+	}
+	if ev := l.Place(c, at(21)); !slices.Equal(ev.GiveWay, []*Entry{a}) {
+		t.Fatalf("asked %v for as much as one of them holds", ev.GiveWay)
+	}
+	l.Ending(a, at(21.5))
+	if ev := l.Tick(at(22)); len(ev.GiveWay) != 0 {
+		t.Fatalf("asked %v beside one that goes", ev.GiveWay)
+	}
+	l.RelayEnded(a, at(22.5))
+	if got := free(l, 22.5); got != RelayBytes {
+		t.Fatalf("a relay that has ended frees %d", got)
+	}
+	admitted(t, l.Drop(a, at(23)), c)
+}
+
+// What the relays take of W is no room for what the work may hold, and a second
+// keeps as much free as a program's start takes with its own.
+func TestRelaysAreLeftTheirRoomByTheWorkBesideThem(t *testing.T) {
+	l := New(FloorBytes+2048*mib, true)
+	kept, a := relayed(runner("runtime")), relayed(session("ath_b", "p1"))
+	for _, e := range []*Entry{relayed(runner("runtime")), kept, a} {
+		spawned(t, l, e, 0, 100*mib)
+	}
+	if got, want := l.SlowAt(), FloorBytes+(2048-2*106-6)*mib-GrowSpareBytes; got != want {
+		t.Fatalf("the work is slowed at %d MiB, want %d", got/mib, want/mib)
+	}
+	l.Assign(kept, "warm", "ath_a", "", at(1))
+	l.Read(kept, 100*mib, false, 0, at(20))
+	l.Read(a, (2048-106-6-390)*mib, false, 0, at(20))
+	if ev := l.Tick(at(20)); len(ev.GiveWay) != 0 {
+		t.Fatalf("asked %v with room for a program", ev.GiveWay)
+	}
+	l.Read(a, (2048-106-6-390)*mib+1, false, 0, at(21))
+	l.Read(kept, 100*mib, false, 0, at(21))
+	if ev := l.Tick(at(21)); !slices.Equal(ev.GiveWay, []*Entry{kept}) {
+		t.Fatalf("asked %v a byte short of a program's start", ev.GiveWay)
+	}
+}
+
 // An ending keeps its charge until it is free.
 func TestAnEndingKeepsItsChargeUntilFree(t *testing.T) {
 	l := New(1000*mib, false)

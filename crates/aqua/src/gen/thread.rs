@@ -69,6 +69,10 @@ pub mod thread {
         };
         type Args = ThreadCreateArgs;
         type Answer = ThreadCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -218,6 +222,15 @@ pub mod thread {
         };
         type Args = ThreadStopArgs;
         type Answer = ThreadStopAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ThreadStopAnswer::Idle { .. } => ::prima::op::CameTo::Nothing,
+                    ThreadStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Own(args.thread))
         }
@@ -300,6 +313,10 @@ pub mod thread {
         };
         type Args = ThreadUpdateArgs;
         type Answer = ThreadUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Own(args.thread))
         }
