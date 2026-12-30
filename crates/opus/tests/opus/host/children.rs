@@ -236,6 +236,17 @@ async fn a_child_the_manifest_does_not_name_is_refused_and_the_refusal_is_told()
         home.events(run).await,
         vec![value(r#"{"denied":"child_undeclared"}"#); 3]
     );
+    // One that names a credential is refused for that before anything else,
+    // whether or not the manifest names it, and that is told without the name.
+    for reference in ["r:local.http:2.0.4", CHILD] {
+        let named = asks_for("ck_1", reference)
+            .replace(r#""function""#, r#""connection":"Personal","function""#);
+        assert_eq!(refused(named).await, "connection_not_granted");
+    }
+    assert_eq!(
+        home.events(run).await[3..],
+        vec![value(r#"{"denied":"child_connection"}"#); 2]
+    );
     // One it names that its person does not hold.
     assert_eq!(
         refused(asks_for("ck_1", "r:local.gone:1.0.0")).await,

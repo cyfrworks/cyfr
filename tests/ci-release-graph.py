@@ -668,7 +668,7 @@ def strings_in(node, path=()):
         yield path, node
 
 
-def check_secrets(wf):
+def check_tokens(wf):
     for j, job in wf["jobs"].items():
         if "secrets" in job:
             return f"{j} passes secrets on"
@@ -683,7 +683,7 @@ def check_secrets(wf):
 
 
 def refusal(wf, full):
-    return check_graph(wf) or check_failures_pass_nothing(wf) or check_secrets(wf) or check_workflow(wf, full)
+    return check_graph(wf) or check_failures_pass_nothing(wf) or check_tokens(wf) or check_workflow(wf, full)
 
 
 def steps_using(job, action):

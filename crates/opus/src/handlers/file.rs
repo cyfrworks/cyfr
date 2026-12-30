@@ -183,12 +183,17 @@ impl FileHandlers for Opus {
 
     fn list(&self, call: Admitted<FileList>) -> BoxFuture<'_, Result<FileListAnswer, Refusal>> {
         Box::pin(async move {
-            let found = self.files().list(call, FILES + 1).await?;
+            let (found, whole) = self.files().list(call, FILES + 1).await?;
             let (found, more) = page(found, FILES);
             let last = found.last().filter(|_| more);
             Ok(FileListAnswer::Files {
                 next: last.map(|last| last.name().to_owned()),
                 files: found.into_iter().map(Into::into).collect(),
+                whole: whole.map(|whole| file::Whole {
+                    files: whole.files,
+                    size: whole.size,
+                    digest: whole.digest.to_string(),
+                }),
             })
         })
     }

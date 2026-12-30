@@ -539,11 +539,19 @@ pub enum Defined<'a> {
 }
 
 impl Defined<'_> {
+    /// The operations that define such a thing.
+    pub(crate) const fn family(self) -> &'static str {
+        match self {
+            Self::ToolServer(_) => "toolserver",
+            Self::Program(_) => "program",
+        }
+    }
+
     /// What an answer that was signed for with it names it by.
     pub(crate) fn word(self) -> String {
         match self {
-            Self::ToolServer(name) => format!("toolserver:{name}"),
-            Self::Program(server) => format!("program:{server}"),
+            Self::ToolServer(name) => format!("{}:{name}", self.family()),
+            Self::Program(server) => format!("{}:{server}", self.family()),
         }
     }
 
@@ -577,43 +585,72 @@ pub(crate) type Called = BTreeMap<&'static str, String>;
 
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
-pub(crate) struct Also {
-    pub(crate) name: &'static str,
-    pub(crate) label: &'static str,
-    pub(crate) value: String,
+pub struct Also {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub value: Detail,
+}
+
+/// What the owner of the thing a change defines says of that change.
+#[derive(Default)]
+pub struct Defining {
+    /// What its card shows before the other arguments.
+    pub first: Vec<Also>,
+    /// The credentials the thing is given by it.
+    pub given: Vec<EntryId>,
+}
+
+/// All that a card of a change is made of.
+pub(crate) struct Content<'a> {
+    pub(crate) args: Arguments<'a>,
+    pub(crate) called: &'a Called,
+    /// What stands before the arguments: what the change comes to, as the owner
+    /// of the thing it defines says it. An argument that is said here is not
+    /// said again.
+    pub(crate) first: Vec<Also>,
+    /// What stands after them.
+    pub(crate) also: Vec<Also>,
 }
 
 /// What its person is shown of a call of `decl` before they sign for it: the
 /// resource it is on, every argument the catalog gives a label, and what its
-/// owner shows `also`, with nothing left out and nothing said of the others.
+/// owner says of it, with nothing left out and nothing said of the others.
 /// An argument that holds others is shown as each of them, and the id of what
 /// is `called` something after its name.
 pub(crate) fn preview(
     home: Home,
     athanor: String,
     decl: &OpDecl,
-    asked: Arguments<'_>,
-    called: &Called,
-    also: Vec<Also>,
+    asked: Content<'_>,
 ) -> Result<Preview, Unconfirmable> {
+    let Content {
+        args,
+        called,
+        first,
+        also,
+    } = asked;
     let mut details = BTreeMap::new();
     let mut labels = Vec::new();
     let named = |arg: &str| {
-        let (value, name) = (asked.get(arg)?, called.get(arg));
+        let (value, name) = (args.get(arg)?, called.get(arg));
         Some(match name {
             Some(name) => Value::Text(format!("{name} ({})", said(value)?)),
             None => value.clone(),
         })
     };
+    let says = |said: Vec<Also>, details: &mut BTreeMap<_, _>, labels: &mut Vec<_>| {
+        for Also { name, label, value } in said {
+            details.insert(name.to_owned(), value);
+            labels.push((name.to_owned(), label.to_owned()));
+        }
+    };
+    says(first, &mut details, &mut labels);
     for (name, label) in decl.labels {
-        if let Some(value) = named(name) {
+        if let Some(value) = named(name).filter(|_| !details.contains_key(*name)) {
             show(name, label, &value, &mut details, &mut labels);
         }
     }
-    for Also { name, label, value } in also {
-        details.insert(name.to_owned(), Detail::Text(value));
-        labels.push((name.to_owned(), label.to_owned()));
-    }
+    says(also, &mut details, &mut labels);
     let resource = decl.resource.as_ref();
     let preview = Preview {
         home,
@@ -1035,7 +1072,7 @@ impl Cards {
     }
 
     /// Takes back whatever a tool server or a program of `owner`'s was given,
-    /// in the commit that removes it, or that leaves it without a credential.
+    /// in the commit that leaves it without a credential.
     /// One that was given nothing stays so.
     pub fn undefine<'x>(
         &self,
@@ -1045,6 +1082,21 @@ impl Cards {
     ) -> Result<(), Refusal> {
         let judge = &self.core.judge;
         judge.undefine(&self.core, tx, own(owner)?, defined)
+    }
+
+    /// The same of one that is removed, which its person calls `name`. What
+    /// waits to be signed for it is withdrawn, and what was signed and not
+    /// used lets nothing on: neither was for whatever is called so later.
+    pub fn removed<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        defined: Defined<'_>,
+        name: &str,
+    ) -> Result<(), Refusal> {
+        let rows = self.core.rows_mut(tx);
+        deck::undefines(&self.core, &rows, own(owner)?, defined, name)?;
+        self.undefine(tx, owner, defined)
     }
 
     /// Ends the cards `asker` raised that still wait: the open ones when the
@@ -1125,6 +1177,16 @@ pub(crate) trait Asking: Send + Sync {
         signed: Confirmed<'x>,
         definition: &Definition,
     ) -> Result<(), Refusal>;
+
+    /// The credentials a tool server or a program was signed for with and is
+    /// not given any more.
+    fn lost(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal>;
 
     /// Leave for one request to a tool server (`Cards::tool_server`).
     fn tool_server(
@@ -1219,6 +1281,16 @@ impl Asking for Live {
         definition: &Definition,
     ) -> Result<(), Refusal> {
         deck::define(core, tx, athanor, admission, &signed, definition)
+    }
+
+    fn lost(
+        &self,
+        core: &Core,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        deck::lost(core, rows, athanor, definition)
     }
 
     fn tool_server(
