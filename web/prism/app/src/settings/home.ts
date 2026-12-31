@@ -61,6 +61,7 @@ function standing(ground: Ground, page: Page, me: Me): Drawn {
 }
 
 export function home(ground: Ground, page: Page, viewer: Viewer): void {
+  page.shows = true;
   const { kernel } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
   const decisions = page.list(

@@ -215,6 +215,6 @@ export interface View {
   reach?(live: boolean, restarted: boolean): void;
   /** A call was handed back that is said on this page, or the one that was is gone with its session: the page says so in place, and nothing else of it moves. */
   handed?(): void;
-  /** Reads anew what the page lists, where it stands and with all that was typed beside it left alone. Answers whether it lists anything. */
+  /** Reads anew what the page lists, where it stands and with all that was typed beside it left alone. Answers whether that is all it shows of the home. */
   anew?(): boolean;
 }

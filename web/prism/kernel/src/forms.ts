@@ -564,6 +564,11 @@ export class Forms {
     this.dialog.setAttribute("aria-busy", "true");
   }
 
+  /** Whether a form of its person's is open, and not only the word that something is at work: whatever is said now would take its place, with what is typed in it. */
+  get holds(): boolean {
+    return this.#open !== undefined && this.#open.form !== this.#works;
+  }
+
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
   rests(): void {
     if (this.#works !== undefined && this.#open?.form === this.#works) this.end();
@@ -584,7 +589,7 @@ export class Forms {
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
       // Nor is one that is still at work: whoever does it again would have it twice.
-      if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. Look whether it is there before you do it again.", []);
+      if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again.", []);
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];

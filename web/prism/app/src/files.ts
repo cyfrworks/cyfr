@@ -171,7 +171,7 @@ function folder(ground: Ground, at: string): View {
       offers(ground, page, at),
     ),
   );
-  return { element: page.element, end: () => left.abort() };
+  return { element: page.element, anew: () => page.anew(), end: () => left.abort() };
 }
 
 /** Takes a refusal that a file is gone, was changed as it was read, or ends before where it was to be read on from, for its being another than was asked for. */

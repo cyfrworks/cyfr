@@ -5443,21 +5443,20 @@ test("Retry reads again the piece that could not be read, and asks the server no
   assert.equal(kernel.asked("toolserver.check").length, 2);
 });
 
-test("what is shown of a server is read again once the home is back", async () => {
+test("what is shown of a server and of its tools is read anew where it stands", async () => {
   const { stands, view, says, presses } = await offering({});
   await presses("Its tools");
-  const comes = async (live: boolean, restarted = false) => {
-    view.reach?.(live, restarted);
+  const comes = async () => {
+    assert.equal(view.anew?.(), true);
     for (let turn = 0; turn < 5; turn++) await settle();
     return says().pill;
   };
   Object.assign(stands, { state: "failing", reason: "program" });
-  assert.equal(await comes(true), "Connected", "it was never gone");
-  assert.equal(await comes(false), "Connected");
-  assert.equal(await comes(true), "Failing");
+  assert.equal(says().pill, "Connected");
+  assert.equal(await comes(), "Failing");
   assert.match(says().notice ?? "", /Its program did not start, or ended/);
   Object.assign(stands, { state: "connected", reason: undefined });
-  assert.equal(await comes(true, true), "Connected");
+  assert.equal(await comes(), "Connected");
   assert.equal(says().retry, false);
 });
 

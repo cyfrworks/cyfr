@@ -46,7 +46,7 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     });
     look("");
     shown.replaceChildren(
-      el("p", { class: "quiet" }, "The registry named here is asked when you open this page and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
+      el("p", { class: "quiet" }, "The registry named here is asked when this page is read and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
       el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search what you can get" }, where, text, button("Search", search)),
       found,
     );

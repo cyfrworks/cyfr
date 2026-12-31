@@ -245,10 +245,10 @@ export interface Detail {
 }
 
 export class Page implements View {
-  readonly #returns: (() => unknown)[] = [];
-  #lost = false;
   readonly element: HTMLElement;
   readonly ground: Ground;
+  /** It shows more of the home than what it lists, and that is read only as the page is opened. */
+  shows = false;
   /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
   refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
@@ -629,19 +629,10 @@ export class Page implements View {
     return { element, chooses };
   }
 
-  /** Has `run` done each time the home is back that was out of reach, or that began again: what the page shows may be of before. */
-  returns(run: () => unknown): void {
-    this.#returns.push(run);
-  }
-  reach(live: boolean, restarted: boolean): void {
-    if (live && (this.#lost || restarted)) for (const run of this.#returns) run();
-    this.#lost = !live;
-  }
-
   anew(): boolean {
     const there = this.#lists.filter(({ element }) => element.isConnected);
     for (const { again } of there) void again();
-    return there.length > 0;
+    return there.length > 0 && !this.shows;
   }
 
   /**
