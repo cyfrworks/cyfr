@@ -30,6 +30,8 @@ import { machine } from "./machine.mjs";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
 const DEVTOOLS = "127.0.0.1:9222";
+/** What the app says of a change that its home was too slow for. */
+export const TOO_SLOW = "That took too long.";
 
 /** What the system's browser is shown in place of the account's page: the way back to the app, which is taken by itself where the browser lets a page do that. */
 const HANDS_ON = `<!doctype html><title>Sign in</title><h1>The account's page is open in another browser</h1><script>
@@ -131,11 +133,30 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     const { hand } = person;
     browser = spawn(system.chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS.split(":")[1]}`, `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
     let pictured = 0;
+    /** What was pressed last. */
+    let pressed;
     const desk = {
       /** Its homes run on processors that are emulated. */
       isEmulated: true,
-      sees: (what, of = "prism") => hand("sees", of, what),
-      presses: (role, called, of = "prism") => hand("presses", of, role, called),
+      /**
+       * They look for `what`. A home whose processors are emulated may be too
+       * slow for what they asked for last. Then it says so, and they press for
+       * it again.
+       */
+      async sees(what, of = "prism") {
+        for (let tries = 1; ; tries++) {
+          try {
+            return await hand("sees", of, what);
+          } catch (why) {
+            if (tries === 3 || !(await hand("shows", of)).includes(TOO_SLOW)) throw why;
+            await hand("presses", ...pressed);
+          }
+        }
+      },
+      presses(role, called, of = "prism") {
+        pressed = [of, role, called];
+        return hand("presses", ...pressed);
+      },
       types: (role, called, words) => hand("types", "prism", role, called, words),
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {
