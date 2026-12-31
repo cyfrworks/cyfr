@@ -2517,7 +2517,8 @@ test("a thread with something unread that is out of sight in the list has a sign
   assert.deepEqual(at.marked(), ["Garden"]);
   const [groups, garden] = [at.list.classed("thread-groups")[0] as Page, at.list.classed("thread-link").find((link) => link.classed("thread-title")[0]?.textContent === "Garden") as Page];
   const edge = (side: string) => at.list.classed("thread-edge").find((made) => made.classList.contains(side)) as Page;
-  const says = () => ["above", "below"].map((side) => [edge(side).hasAttribute("data-more"), (edge(side).tagged("button")[0] as Page).hidden]);
+  const way = (side: string) => at.list.classed("thread-new")[side === "above" ? 0 : 1] as Page;
+  const says = () => ["above", "below"].map((side) => [edge(side).hasAttribute("data-more"), way(side).hidden]);
   let shown: unknown;
   Object.defineProperty(garden, "offsetHeight", { value: 40 });
   Object.assign(garden, { offsetTop: 400, scrollIntoView: (how: unknown) => void (shown = how) });
@@ -2525,8 +2526,10 @@ test("a thread with something unread that is out of sight in the list has a sign
   // At the top the list goes on below, where the unread one is.
   scrolls(0);
   assert.deepEqual(says(), [[false, true], [true, false]]);
-  assert.deepEqual([edge("below").tagged("button")[0]?.textContent, edge("below").tagged("button")[0]?.getAttribute("aria-label")], ["New ↓", "Unread further down"]);
-  (edge("below").tagged("button")[0] as Page).click();
+  assert.deepEqual([way("below").textContent, way("below").getAttribute("aria-label")], ["New ↓", "Unread further down"]);
+  // It stands beyond the list's own room, over no row of it.
+  assert.deepEqual([way("above").parentElement === at.list, way("below").parentElement === at.list], [true, true]);
+  way("below").click();
   assert.deepEqual(shown, { block: "center" });
   // With it in sight both edges say only that the list goes on.
   scrolls(300);

@@ -231,7 +231,7 @@ export class Threads {
   /** The parts that could not be read. */
   readonly #missing = new Map<Part, { says: string; again: () => unknown }>();
   readonly #groups = el("div", { class: "thread-groups" });
-  /** The two edges of the list. Each shows that the list goes on beyond it, and where a thread out of sight there has something unread, a way to it: none is new without a sign of it in sight. */
+  /** The two edges of the list. Each shows that the list goes on beyond it, and where a thread out of sight there has something unread, a way to it stands beyond that edge, in room of its own: none is new without a sign of it in sight, and the sign lies over no name. */
   readonly #edges = { above: this.#edge("above", "New ↑", "Unread further up"), below: this.#edge("below", "New ↓", "Unread further down") };
   /** Where the threads stand between the two. */
   readonly #rows = el("div", { class: "thread-rows" });
@@ -242,7 +242,7 @@ export class Threads {
     this.#ground = ground;
     this.#changed = changed;
     this.element.append(
-      this.#groups, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put,
+      this.#edges.above.way, this.#groups, this.#edges.below.way, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put,
     );
     ground.people.says(this.element, () => this.#draw());
     this.#groups.append(this.#edges.above.element, this.#rows, this.#edges.below.element);
@@ -252,7 +252,8 @@ export class Threads {
 
   #edge(side: Side, label: string, says: string): { way: HTMLElement; element: HTMLElement } {
     const way = button(label, () => this.#beyond(side)[0]?.scrollIntoView({ block: "center" }), { "aria-label": says, hidden: "" });
-    return { way, element: el("div", { class: `thread-edge ${side}` }, way) };
+    way.classList.add("thread-new");
+    return { way, element: el("div", { class: `thread-edge ${side}` }) };
   }
 
   /** The ways to what is unread that are out of sight beyond the edge of `side`, the nearest first. */

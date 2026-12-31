@@ -8579,12 +8579,12 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
   assert.ok(made.classed("look-sample").every((sample) => sample.getAttribute("aria-hidden") === "true" && sample.tagged("button").length === 0));
   const pressed = () => looks.filter((look) => look.getAttribute("aria-pressed") === "true").map((look) => look.classed("look-name")[0]?.textContent);
   const kept = made.classed("look-kept")[0] as Page;
-  assert.deepEqual([pressed(), kept.textContent], [["CYFR Classic", "Board (2D)"], ""]);
+  assert.deepEqual([pressed(), kept.textContent], [["CYFR Classic", "Studio (2D)"], ""]);
   // One athanor and no roles, here as anywhere: in what is read, and in what is only said aloud.
   for (const words of [made.textContent, ...made.all.flatMap((part) => ["title", "aria-label", "aria-description"].flatMap((name) => part.getAttribute(name) ?? []))]) assert.doesNotMatch(words, /switch|workspace|role|owner|member/i);
 
   looks[3]?.click();
-  assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Board (2D)"], "grand-line"]);
+  assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Studio (2D)"], "grand-line"]);
   await shown(view);
   assert.equal(kept.textContent, "Saved to your CYFR");
   looks[7]?.click();

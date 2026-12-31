@@ -275,7 +275,7 @@ test("a view is chosen in the canvas's own bar, takes the place of the board, an
   assert.deepEqual([part("cv-world").hidden, part("cv-stage").hidden, worlds.length], [true, false, 0], "nothing is loaded for the board");
   const picker = part("cv-lens");
   const pressed = () => picker.tagged("button").filter((made) => made.getAttribute("aria-pressed") === "true").map(({ textContent }) => textContent);
-  assert.deepEqual([picker.tagged("button").map(({ textContent }) => textContent), pressed()], [["Board", "Voxel", "Citadel"], ["Board"]]);
+  assert.deepEqual([picker.tagged("button").map(({ textContent }) => textContent), pressed()], [["Studio", "Voxel", "Citadel"], ["Studio"]]);
   picker.button("Voxel").click();
   await settle();
   frame(2);
@@ -288,7 +288,7 @@ test("a view is chosen in the canvas's own bar, takes the place of the board, an
   frame(2);
   assert.deepEqual([worlds.map(({ id }) => id), worlds.map(({ disposed }) => disposed)], [["voxel", "citadel"], [1, 0]]);
   assert.equal(worlds[0]?.canvas.parentElement, undefined, "its drawing surface is off the page");
-  picker.button("Board").click();
+  picker.button("Studio").click();
   frame(2);
   assert.deepEqual([worlds.map(({ disposed }) => disposed), part("cv-stage").hidden, part("cv-world").hidden], [[1, 1], false, true]);
   assert.ok(root.all.some((element) => element.getAttribute("data-node") === "plan"), "the board is drawn again");
@@ -433,12 +433,12 @@ test("a message is read in its panel, and shown among the others from there; a s
   press("square");
   // The board's own way to a scene is the same way: it opens it there, and closes nothing.
   assert.equal((panel.classed("cv-inspect-on")[0] as Page).textContent, "Inspect");
-  panel.button("Open on the board").click();
+  panel.button("Open in Studio").click();
   assert.deepEqual([appearance.get().lens, part("cv-world").hidden, part("cv-alone").hidden], ["studio", true, false]);
   assert.ok(root.button("Back to the board"));
   const again = await walked(NODES, { lens: "voxel" });
   again.press("square");
-  const [inspect, open] = [again.panel.classed("cv-inspect-on")[0] as Page, again.panel.button("Open on the board")];
+  const [inspect, open] = [again.panel.classed("cv-inspect-on")[0] as Page, again.panel.button("Open in Studio")];
   inspect.click();
   open.click();
   assert.deepEqual([again.appearance.get().lens, again.part("cv-alone").hidden], ["studio", false]);
@@ -622,8 +622,8 @@ test("a world this computer draws too slowly stands still as a picture, with why
   frame(60, 50);
   assert.deepEqual([dense(), failed.hidden, world.disposed], [1, true, 0], "twenty a second is a world to walk");
   frame(20, 120);
-  assert.deepEqual([failed.hidden, failed.tagged("p")[0]?.textContent, world.disposed], [false, `${TOO_SLOW} Everything here is on the board too.`, 1]);
-  assert.deepEqual(seen(), ["Try 3D again", "Open in your browser", "Back to the board"]);
+  assert.deepEqual([failed.hidden, failed.tagged("p")[0]?.textContent, world.disposed], [false, `${TOO_SLOW} Everything here is on the board in Studio too.`, 1]);
+  assert.deepEqual(seen(), ["Try 3D again", "Open in your browser", "Back to Studio"]);
   const picture = part("cv-world-ground").tagged("canvas");
   assert.deepEqual([picture.length, picture[0] === world.canvas, failed.getAttribute("data-over")], [1, false, ""], "what was on the screen stands there");
   root.button("Open in your browser").click();
@@ -662,7 +662,7 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   await settle();
   const failed = part("cv-world-failed");
   assert.deepEqual([failed.hidden, failed.getAttribute("role")], [false, "alert"]);
-  assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is on the board too\./);
+  assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is on the board in Studio too\./);
   // What lies under it is reached by no key and no pointer.
   const ground = part("cv-world-ground");
   const isOut = () => [ground.inert, ground.getAttribute("tabindex"), part("cv-world-panel").hidden];
@@ -675,8 +675,8 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   root.button("Try 3D again").click();
   assert.deepEqual([ground.inert, ground.getAttribute("tabindex"), document.activeElement], [false, "0", ground]);
   await settle();
-  assert.deepEqual([tries, failed.hidden, isOut(), document.activeElement], [2, false, [true, "-1", true], failed.button("Back to the board")]);
-  root.button("Back to the board").click();
+  assert.deepEqual([tries, failed.hidden, isOut(), document.activeElement], [2, false, [true, "-1", true], failed.button("Back to Studio")]);
+  root.button("Back to Studio").click();
   assert.deepEqual([appearance.get().lens, part("cv-stage").hidden, part("cv-world").hidden], ["studio", false, true]);
 });
 
@@ -689,7 +689,7 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
     lens.click();
     assert.equal(document.activeElement, lens);
     await settle();
-    assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, part("cv-world-failed").button("Back to the board")], name);
+    assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, part("cv-world-failed").button("Back to Studio")], name);
   }
   // Under a card of the kernel's the way back waits: it has the focus once the page does.
   const under = await walked(NODES, { load: async () => Promise.reject(new Error("no WebGL2")) });
@@ -700,7 +700,7 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
   await settle();
   assert.deepEqual([under.part("cv-world-failed").hidden, document.activeElement], [false, lens]);
   comesToFront(true);
-  assert.equal(document.activeElement, under.part("cv-world-failed").button("Back to the board"));
+  assert.equal(document.activeElement, under.part("cv-world-failed").button("Back to Studio"));
   const writing = later<never>();
   const { part, appearance } = await walked(NODES, { load: () => writing.promise });
   appearance.setLens("voxel");
@@ -750,7 +750,7 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
     inside.focus();
     worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault() {} });
     time.pass(5000);
-    assert.deepEqual([panel.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, p("cv-world-failed").button("Back to the board")]);
+    assert.deepEqual([panel.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, p("cv-world-failed").button("Back to Studio")]);
   }
 });
 
@@ -782,7 +782,7 @@ test("a lost context is waited for and the world built again in a new one; one t
   assert.equal(panel.hidden, false, "what is read is read on while it is waited for");
   time.pass(RESTORE_MS);
   assert.deepEqual([part("cv-world-failed").hidden, worlds[1]?.disposed], [false, 1]);
-  assert.deepEqual([panel.hidden, panel.children.length, ground.inert, ground.getAttribute("tabindex"), document.activeElement], [true, 0, true, "-1", part("cv-world-failed").button("Back to the board")]);
+  assert.deepEqual([panel.hidden, panel.children.length, ground.inert, ground.getAttribute("tabindex"), document.activeElement], [true, 0, true, "-1", part("cv-world-failed").button("Back to Studio")]);
   key("ArrowRight");
   key("Enter");
   assert.equal(panel.hidden, true, "nothing opens behind what is said");

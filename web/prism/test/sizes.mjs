@@ -34,8 +34,10 @@ const stands = (title) => {
   const link = [...document.querySelectorAll(".thread-link")].find((made) => made.querySelector(".thread-title").textContent === title);
   const [list, row] = [document.querySelector(".thread-groups").getBoundingClientRect(), link.getBoundingClientRect()];
   const inSight = link.checkVisibility() && row.top >= list.top - 1 && row.bottom <= list.bottom + 1 && row.bottom <= innerHeight;
-  const signs = [...document.querySelectorAll(".thread-edge button")].filter((made) => made.checkVisibility() && made.getBoundingClientRect().bottom <= innerHeight).map((made) => made.textContent);
-  return { inSight, isNew: link.querySelector(".news") !== null, signs };
+  const signs = [...document.querySelectorAll(".thread-new")].filter((made) => made.checkVisibility() && made.getBoundingClientRect().bottom <= innerHeight);
+  // A sign stands in room of its own: over no row of the list.
+  const over = signs.some((made) => made.getBoundingClientRect().top < list.bottom - 1 && made.getBoundingClientRect().bottom > list.top + 1);
+  return { inSight, isNew: link.querySelector(".news") !== null, signs: signs.map((made) => made.textContent), over };
 };
 
 await proof(async (keep) => {
@@ -84,7 +86,7 @@ await proof(async (keep) => {
   for (const size of SIZES) {
     await sized(...size);
     await lists(size[0]);
-    assert.deepEqual(await page.call(APP, stands, "@bob"), { inSight: true, isNew: true, signs: [] }, size.join(" x "));
+    assert.deepEqual(await page.call(APP, stands, "@bob"), { inSight: true, isNew: true, signs: [], over: false }, size.join(" x "));
     await picture("strip", size);
     await away(size[0]);
   }
@@ -102,10 +104,10 @@ await proof(async (keep) => {
       const now = await page.call(APP, stands, "Roof");
       return (now.inSight || now.signs.join() === "New ↓") && now;
     });
-    assert.equal(first.isNew, true, size.join(" x "));
+    assert.deepEqual([first.isNew, first.over], [true, false], size.join(" x "));
     await picture("strip-many", size);
     if (!first.inSight) {
-      await page.call(APP, click, ".thread-edge button", "New ↓");
+      await page.call(APP, click, ".thread-new", "New ↓");
       await until("the thread it leads to", async () => (await page.call(APP, stands, "Roof")).inSight);
       // The first of them is beyond the other edge now, and has its sign there.
       await until(`its sign there, ${size.join(" x ")}`, async () => (await page.call(APP, stands, "@bob")).signs.join() === "New ↑");

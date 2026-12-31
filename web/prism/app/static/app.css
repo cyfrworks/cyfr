@@ -483,10 +483,9 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-edge[data-more]::after { position: absolute; color: var(--ink-secondary); font-size: 11px; line-height: 12px; }
 .thread-edge.above[data-more]::after { content: "▲"; top: 0; }
 .thread-edge.below[data-more]::after { content: "▼"; bottom: 0; }
-.thread-edge:has(button:not([hidden]))::after { content: none; }
-.thread-edge button { position: absolute; z-index: 1; min-height: 22px; padding: 0 var(--space-2); border-color: transparent; border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-shell); font-size: 11px; font-weight: var(--weight-bold); line-height: 1; white-space: nowrap; pointer-events: auto; }
-.thread-edge.above button { top: 2px; }
-.thread-edge.below button { bottom: 2px; }
+/* Where the way to something new stands beyond an edge, it says that the list goes on there. */
+.thread-new:not([hidden]) + .thread-groups .thread-edge.above::after, .thread-groups:has(+ .thread-new:not([hidden])) .thread-edge.below::after { content: none; }
+.threads > .thread-new { align-self: center; min-height: 22px; padding: 0 var(--space-2); border-color: transparent; border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-shell); font-size: 11px; font-weight: var(--weight-bold); line-height: 1; white-space: nowrap; }
 .threads > :not(.thread-groups) { flex: none; }
 .thread-group { display: grid; gap: 2px; padding-block-start: var(--space-3); }
 .thread-group h2 { padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
@@ -1304,6 +1303,7 @@ select + .filled { margin-block-start: var(--space-2); }
   .host-ways { grid-template-columns: 1fr 1fr; }
   :is(.host-ways button, .rail button, .threads > .thread-history, .new-thread > summary) { min-height: 36px; font-size: 0; }
   .new-thread { margin-block-start: 0; }
+  .threads { padding-block-end: var(--space-1); }
   .strip > .host-waits { flex-direction: row; min-height: 36px; font-size: 13px; }
   .host-waits span { display: none; }
 }
