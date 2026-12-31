@@ -650,6 +650,7 @@ fn the_shell_carries_out_what_the_host_decides() {
             "undefined",
         ),
         ("Navigator.prototype", "bluetooth", "undefined"),
+        ("Navigator.prototype", "clipboard", "undefined"),
         ("Navigator.prototype", "credentials", "undefined"),
         ("Navigator.prototype", "hid", "undefined"),
         ("Navigator.prototype", "mediaDevices", "undefined"),

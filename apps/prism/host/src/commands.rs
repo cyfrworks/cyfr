@@ -157,8 +157,9 @@ pub fn admitted(
 /// only the host may. Each dialog of a page's own answers at once as one that
 /// was dismissed, and the editor's command that prints does nothing. What picks
 /// files, a day, a colour, a screen, a device, a passkey, or a program to share
-/// with is not there; nor is the page as the whole screen, a picture that
-/// floats over every window, or a pointer that is kept from its person.
+/// with is not there; nor is what its person copied, the page as the whole
+/// screen, a picture that floats over every window, or a pointer that is kept
+/// from its person.
 ///
 /// WebKit does not run it in the empty document that stands in a frame until
 /// the frame's own has come, or for good where the policy keeps that out. So
@@ -190,6 +191,7 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [HTMLVideoElement.prototype, "webkitEnterFullscreen", undefined],
   [HTMLVideoElement.prototype, "webkitSetPresentationMode", undefined],
   [Navigator.prototype, "bluetooth", undefined],
+  [Navigator.prototype, "clipboard", undefined],
   [Navigator.prototype, "credentials", undefined],
   [Navigator.prototype, "hid", undefined],
   [Navigator.prototype, "mediaDevices", undefined],

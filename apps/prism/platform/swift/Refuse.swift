@@ -36,7 +36,8 @@ private let nowhere = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
 /// is taken away by a script is there again in a frame whose document has not
 /// come, or is kept out: WebKit runs none in what stands there until then.
 private let refused: Set<String> = [
-  "ContactPickerAPIEnabled", "DigitalCredentialsEnabled", "MediaDevicesEnabled", peers,
+  "AsyncClipboardAPIEnabled", "ContactPickerAPIEnabled", "DigitalCredentialsEnabled",
+  "MediaDevicesEnabled", peers,
   "PictureInPictureAPIEnabled", "PointerLockEnabled", "RemotePlaybackEnabled",
   "ScreenCaptureEnabled", "SelectShowPickerEnabled", "WebAuthenticationEnabled",
   "WebShareEnabled", "WirelessPlaybackTargetAPIEnabled",
