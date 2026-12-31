@@ -19,7 +19,7 @@ export async function x11({ name, root, ada, text, hand }) {
   await ada("--unit=screen-watch", "sh", "-c", "exec xev -root -event substructure >/tmp/screen");
   /** Whether the login manager was told by their locker that the session is locked. */
   const isLocked = async () => (await text(root(`loginctl show-session ${session} --property LockedHint --value`))) === "yes";
-  return {
+  const screen = {
     isLocked,
     unasked: [],
     pictures: ["import", "-window", "root", "png:-"],
@@ -28,8 +28,8 @@ export async function x11({ name, root, ada, text, hand }) {
       const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
       return went.code === 0;
     }),
-    /** Does what they do in their browser, which came in front as it was asked for its page. */
-    atBrowser: (does) => does(),
+    /** Chrome hands on no press where the desktop is X11's, so the app is not in front as its link comes: they go there, as by a desktop's list of windows. */
+    comesBack: () => screen.activates(),
     has: {
       /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
       async opens() {
@@ -64,6 +64,7 @@ export async function x11({ name, root, ada, text, hand }) {
       },
     },
   };
+  return screen;
 }
 
 /**
@@ -76,26 +77,19 @@ export async function wayland({ root, ada, text }) {
   const unasked = ["--setenv=WAYLAND_DEBUG=client", `--property=StandardError=append:${said}`];
   await ada("--unit=screen-watch", "sh", "-c", `exec swaymsg --type subscribe --monitor '["window"]' >/tmp/screen`);
   const told = async (what) => JSON.parse(await text(ada("--pipe", "--wait", "swaymsg", "--raw", "--type", what)));
-  /** The windows of the program `its`, the last that was used first. */
-  async function windowsOf(its) {
+  /** The app's windows, the last that was used first. */
+  async function its() {
     const all = [await told("get_tree")];
     for (const { nodes, floating_nodes: over } of all) all.push(...nodes, ...over);
-    return all.filter(({ app_id: whose }) => whose === its).reverse();
-  }
-  /** They go to a window of the program `its`, as by a desktop's list of windows, once it is there to go to. */
-  async function goesTo(its) {
-    const [window] = await until(`a window of ${its}`, async () => ((all) => all.length > 0 && all)(await windowsOf(its)));
-    await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
+    return all.filter(({ app_id: whose }) => whose === "prism").reverse();
   }
   return {
     unasked,
     pictures: ["grim", "-"],
-    activates: () => goesTo("prism"),
-    /** Does what they do in their browser. No program comes in front here for being asked something, unless whoever asks hands it the right to: they go there, and put it away once it is done. */
-    async atBrowser(does) {
-      await goesTo("google-chrome");
-      await does();
-      await ada("--pipe", "--wait", "swaymsg", `[app_id="google-chrome"] move scratchpad`);
+    /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
+    async activates() {
+      const [window] = await until("the app's window", async () => ((all) => all.length > 0 && all)(await its()));
+      await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
     },
     has: {
       /** They open it by a key of the desktop's, which hands it the right to the front. */
