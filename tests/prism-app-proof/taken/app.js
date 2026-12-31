@@ -301,7 +301,7 @@ async function asking(is) {
 }
 
 button("Ask to open a link", () => asks({ t: "host", act: "open_link", arg: `${OUT}link` }).then(({ ok }) => says(`the link: ${ok ? JSON.stringify(ok) : "not opened"}`)));
-button("Say hello", () => calls("message.send", { body: "Hello from a page that was taken over" }).then(({ ok }) => says(`hello was ${ok ? "said" : "not said"}`)));
+button("Ask for the weather", () => calls("message.send", { body: "Look up the weather in Oslo" }).then(({ ok }) => says(`the weather was ${ok ? "asked for" : "not asked for"}`)));
 
 await invoke("bridge_listen", {
   channel: `__CHANNEL__:${transformCallback(({ message }) => {
