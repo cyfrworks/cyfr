@@ -6,9 +6,10 @@
 ; It writes a shortcut, opens it again to give it the app's id, and saves it
 ; without looking whether it was opened. Where anything else reads it at that
 ; moment, what is saved leads nowhere, and no removal takes it for the app's.
-; So each is written here once more, in one piece, until it is saved. A removal
-; takes one away once and does not look either: here it is taken until it is
-; gone, where it leads to this app.
+; So each is written here once more, in one piece, until it is saved: with what
+; its person gave it, a key or a size, where it leads to this app already. A
+; removal takes one away once and does not look either: here it is taken until
+; it is gone, where it leads to this app. Each is tried for ten seconds.
 ;
 ; The registry's keys say where CYFR was installed and in which language. The
 ; folder is what WebView2 had on disk for windows that are gone, which the app
@@ -18,7 +19,15 @@
 Var Tries
 
 !macro ShortcutStands path
+  !insertmacro IsShortcutTarget "${path}" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $ShortcutTargetMatches
   !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $ShortcutTargetMatches = 1
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    Push "${path}"
+    ${IPersistFile::Load} $1 '(s, ${STGM_READWRITE})'
+    ${IUnknown::Release} $1 ""
+  ${EndIf}
   Push "$INSTDIR\${MAINBINARYNAME}.exe"
   ${IShellLink::SetPath} $0 '(s)'
   Push "$INSTDIR"
@@ -56,6 +65,10 @@ Var Tries
     ${If} $ShortcutTargetMatches = 1
       !insertmacro UnpinShortcut "${path}"
       Delete "${path}"
+    ${ElseIf} $2 != ""
+      ; That is where it leads: it is somebody else's. One that cannot be read
+      ; leads nowhere, and may be this app's.
+      ${Break}
     ${EndIf}
     Sleep 250
   ${Next}

@@ -132,11 +132,15 @@ function Left {
 $always = "\\AppData\\Local\\Temp\\~nsu\d*\.tmp(\\Un\.exe)?$|\\Windows\\Shell\\MuiCache( : |$)|\\CurrentVersion\\ApplicationAssociationToasts( : |$)"
 if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils)\.dll)?$" }
 
-# Something else has the shortcuts open, as Windows has files it takes note of.
-function Held($shared) { foreach ($one in $shortcuts) { [IO.File]::Open($one, "OpenOrCreate", "Read", $shared) } }
+# Something else has the shortcuts open, as Windows has files it takes note of,
+# and lets others do with the first and with the second what it says.
+function Held($first, $second) {
+  [IO.File]::Open($shortcuts[0], "OpenOrCreate", "Read", $first)
+  [IO.File]::Open($shortcuts[1], "OpenOrCreate", "Read", $second)
+}
 
 function Removed($arguments, $kept) {
-  $held = Held "ReadWrite"
+  $held = Held "None" "ReadWrite"
   Run $uninstaller $arguments | Out-Null
   Until "the app was not removed" 60 { -not (Test-Path $entry) -and -not (Test-Path -LiteralPath $folder) }
   $held | ForEach-Object Dispose
@@ -155,7 +159,7 @@ $before = Left
 if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
 
 "installs on a computer without it, while its shortcuts cannot be written yet"
-$held = Held "Read"
+$held = Held "Read" "Read"
 $code = Run $Installer "/S" {
   param($run)
   Until "nothing was installed" 60 { Test-Path $entry }
@@ -185,6 +189,22 @@ Opens $app | Out-Null
 $link = "run.cyfr.app:/account/none?attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 $line = Opens $link
 if ($line -notlike "*$link*") { throw "the link did not reach the app: $line" }
+
+"is installed over by hand, and leaves its shortcuts what their person gave them"
+$shell = New-Object -ComObject WScript.Shell
+foreach ($one in $shortcuts) {
+  $link = $shell.CreateShortcut($one)
+  ($link.Hotkey, $link.WindowStyle, $link.Description) = ("Alt+Ctrl+K", 3, "mine")
+  $link.Save()
+}
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+Installed $Version
+foreach ($one in $shortcuts) {
+  $link = $shell.CreateShortcut($one)
+  $has = "$($link.Hotkey) $($link.WindowStyle) $($link.Description)"
+  if ($has -ne "Alt+Ctrl+K 3 mine") { throw "$one has only this of its person's: $has" }
+}
 
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
