@@ -352,6 +352,7 @@ fn stop(end: &str) -> Option<Stop> {
         })
         .into(),
         "held" => OpenError::Held.into(),
+        "late" => OpenError::Late.into(),
         "teller_absent" => teller(refusal(Class::Unavailable)),
         "teller_silent" => teller(refusal(Class::Timeout)),
         "listener_taken" => Stop::Unavailable(because()),

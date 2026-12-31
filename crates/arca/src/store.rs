@@ -74,6 +74,9 @@ pub enum FileStanding {
 pub enum OpenError {
     /// Another process holds it.
     Held,
+    /// This one had it, and took longer to open it than it is had for without
+    /// a renewal. What it had begun is undone, and it has let go.
+    Late,
     /// The folder is another home's. Nothing was written.
     AnotherHome,
     /// There is no home in the folder, where one is asked for that is there.
@@ -436,7 +439,7 @@ impl Store {
         let Opening { store, lease, .. } = opening;
         drop(store);
         let _ = lease.release().await;
-        Err(OpenError::Held)
+        Err(OpenError::Late)
     }
 
     pub(crate) fn new(inner: Inner) -> Self {

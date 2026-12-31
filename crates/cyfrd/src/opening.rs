@@ -103,6 +103,13 @@ impl From<OpenError> for Stop {
             OpenError::Held => {
                 return Self::Unavailable("another process holds this home".to_owned());
             }
+            OpenError::Late => {
+                return Self::Unavailable(format!(
+                    "opening this home took longer than {} s, for which it is held: the machine \
+                     slept, or this process or its disk was too slow",
+                    STALLED.as_secs()
+                ));
+            }
             OpenError::Failed(why) => return Self::Faulted(why.to_string()),
             OpenError::Elsewhere => return LeaseLost::Claimed.into(),
             OpenError::ClaimTooLarge => {

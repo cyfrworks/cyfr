@@ -57,7 +57,7 @@ pub struct Opening {            // answered once per process by Store::open
     pub lease: LeaseKeeper,     // cyfrd runs its renewal on the reserved runtime
     pub standing: FileStanding, // Fresh | Continued | RestoreDeclared(id)
 }
-pub enum OpenError { Held, RolledBack { row: Option<Mark>, floor: Mark }, UnknownMigration,
+pub enum OpenError { Held, Late, RolledBack { row: Option<Mark>, floor: Mark }, UnknownMigration,
                      Elsewhere, Unreached, ClaimTooLarge, Unclaimed, Behind, Unrestorable, /* … */ }
 pub enum LeaseLost { Taken, StoodStill, Unrenewed, GaveUp, Claimed, Unshipped }       // §4.1, §4.10
 
