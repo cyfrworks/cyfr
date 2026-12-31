@@ -125,6 +125,8 @@ pub enum Directory {
         /// What the account is called, to be shown to its person.
         handle: String,
     },
+    /// The account is closed.
+    Closed,
     Unreachable,
 }
 
@@ -151,8 +153,10 @@ pub fn reconcile(
     offered: &Digest,
     known: Option<&Digest>,
 ) -> Reconciled {
-    let Directory::Answered { log, .. } = directory else {
-        return Reconciled::Unreachable;
+    let log = match directory {
+        Directory::Answered { log, .. } => log,
+        Directory::Closed => return Reconciled::Absent,
+        Directory::Unreachable => return Reconciled::Unreachable,
     };
     let Ok(state) = State::walk(log, &Curves) else {
         return Reconciled::NotTrusted;

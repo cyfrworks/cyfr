@@ -11,6 +11,7 @@
 use prima::Secret;
 use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::identity::grammar::Home;
 use prima::task::BoxFuture;
 
 use crate::outside::Draw;
@@ -121,8 +122,8 @@ impl Page {
     }
 }
 
-/// Whether `host` is this computer by a name that no other answers to: only
-/// there does anything go without TLS.
+/// Whether `host` is this computer, by a name that is never anybody else's
+/// (RFC 6761): only there does anything go without TLS.
 pub(crate) fn is_this_computer(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
@@ -153,6 +154,11 @@ fn unescaped(text: &str) -> Option<String> {
         });
     }
     String::from_utf8(bytes).ok()
+}
+
+/// Whether a home is on this computer. It alone may be gone to in the clear.
+pub fn is_here(home: &Home) -> bool {
+    is_this_computer(home.host())
 }
 
 /// One opening of the account pages: 32 random bytes, by which its return

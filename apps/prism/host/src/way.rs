@@ -29,8 +29,6 @@ pub struct Way {
 pub enum Astray {
     /// It is no address of a home.
     NoAddress,
-    /// Nothing is sent to another computer without TLS.
-    Unprotected,
     /// It is a setup link or an invitation, and a part of it is missing.
     Broken,
 }
@@ -46,14 +44,11 @@ impl Way {
         let (authority, page) = rest.split_at(end);
         let authority = authority.to_ascii_lowercase();
         let host = authority.split(':').next().unwrap_or_default();
-        let is_here = is_this_computer(host);
-        let scheme = scheme.unwrap_or_else(|| if is_here { "http" } else { "https" }.to_owned());
+        let usual = if is_this_computer(host) { "http" } else { "https" };
+        let scheme = scheme.unwrap_or_else(|| usual.to_owned());
         let port = if scheme == "http" { ":80" } else { ":443" };
         let authority = authority.strip_suffix(port).unwrap_or(&authority);
         let home = Home::parse(&format!("{scheme}://{authority}")).ok_or(Astray::NoAddress)?;
-        if scheme == "http" && !is_here {
-            return Err(Astray::Unprotected);
-        }
         let (path, word) = page.split_once('#').unwrap_or((page, ""));
         let admission = match path.trim_end_matches('/') {
             SETUP => Some(Admission::setup(word).ok_or(Astray::Broken)?),
@@ -112,17 +107,6 @@ mod tests {
             "http://[::1]:4000",
         ] {
             assert_eq!(led(pasted), Err(Astray::NoAddress), "{pasted}");
-        }
-    }
-
-    #[test]
-    fn nothing_goes_to_another_computer_without_tls() {
-        for pasted in [
-            "http://alice.example",
-            "http://192.168.1.5:4000",
-            "http://localhost.example",
-        ] {
-            assert_eq!(led(pasted), Err(Astray::Unprotected), "{pasted}");
         }
     }
 

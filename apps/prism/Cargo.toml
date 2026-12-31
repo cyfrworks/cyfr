@@ -39,6 +39,7 @@ prima = { path = "../../crates/prima" }
 prism-host = { path = "host" }
 prism-net = { path = "net" }
 prism-platform = { path = "platform" }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 # The updater's own client, of the version it has it in. It is named for its
 # TLS, which is by whatever library the process provides (`prism_net::provide`):
 # the updater's own feature for that brings a second one.

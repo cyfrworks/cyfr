@@ -26,7 +26,7 @@ use super::{Act, Homes, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::channel::Door;
 use crate::kept::Kept;
-use crate::links::is_this_computer;
+use crate::links::is_here;
 use crate::outside::Now;
 use crate::refusals::refused;
 use crate::sync::{Older, frame};
@@ -41,11 +41,10 @@ pub(super) struct Adding {
 
 /// What a home is called before its person names it.
 fn called(home: &Home) -> String {
-    let host = home.host();
-    if is_this_computer(host) {
+    if is_here(home) {
         "This computer".to_owned()
     } else {
-        host.to_owned()
+        home.host().to_owned()
     }
 }
 
@@ -126,19 +125,12 @@ impl Homes {
                         return acts
                             .extend(self.connect(&home, admission, now).unwrap_or_default());
                     }
-                    Err(Unenrolled::TooMany) => not_added(
-                        "too_many",
-                        "This app holds no more CYFRs. Remove one first.",
-                    ),
+                    Err(why) => why.rejection(),
                 }
             }
             Err(Astray::NoAddress) => not_added(
                 "no_address",
                 "That is no address of a CYFR. One looks like cyfr.example.com.",
-            ),
-            Err(Astray::Unprotected) => not_added(
-                "unprotected",
-                "That address begins with http, so what is said on the way there could be read. Ask for one that begins with https.",
             ),
             Err(Astray::Broken) => not_added(
                 "broken_link",

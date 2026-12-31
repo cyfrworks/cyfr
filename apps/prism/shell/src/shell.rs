@@ -133,8 +133,9 @@ impl Shell {
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
-        let sign_in = SignIn::new(holder, directory, account);
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -321,7 +322,7 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Redeem(code) => self.network.redeem(code),
+            Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => self.store.keep(*kept),
             Act::Open(address) => open::address(self, &address.0),
             Act::Visit(home) => open::home(&home),

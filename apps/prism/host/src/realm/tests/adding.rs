@@ -209,7 +209,7 @@ fn what_leads_nowhere_is_said_before_anybody_is_asked() {
     let mut app = App::asks_to_add(Lets::In);
     for (pasted, reason) in [
         ("alice example", "no_address"),
-        ("http://carol.example", "unprotected"),
+        ("http://carol.example", "home_in_the_clear"),
         ("https://carol.example/invite#A", "broken_link"),
     ] {
         app.adds(pasted);
