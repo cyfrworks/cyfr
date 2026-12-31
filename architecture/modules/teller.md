@@ -310,7 +310,8 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 
 - `import-key` needs a directory that holds nothing. It writes `import.json` whole or not at all, prints the same key when it is run again for the same transfer, and refuses another transfer while one is pending.
 - `import` opens the bundle and checks all three files, their lengths included, before it writes any: a Teller starts on whatever it lets in. What it is handed is at most 3 MiB, as an import key handed to `export` is at most 1 KiB, and anything longer is refused rather than cut. It then writes `floor`, `policy.json`, and `keyring.json` in that order, each atomically, and deletes `import.json` last.
-- While `import.json` exists, `serve` refuses to start. A Teller that started there would mint new keys for a home that already has some, or serve before the keyring arrived.
+- While `import.json` exists, `serve` refuses to start (`import_pending`). A Teller that started there would mint new keys for a home that already has some, or serve before the keyring arrived.
+- `custody`, `export`, and `follow` say `never_served` of a directory that waits and has no keyring yet: the keyring is written last, so nothing there opens a home. With one an `import` was cut off after it, and they say `import_pending` until that is run again.
 - An `import` cut off at any point is run again with the same bundle, or a later one of the same transfer, and completes. A bundle older than the floor already written is refused.
 - Once it completes, the first Teller to start enforces the moved floor from its first job.
 

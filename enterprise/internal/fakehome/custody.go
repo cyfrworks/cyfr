@@ -107,9 +107,15 @@ func (b bundled) info() []byte {
 	return fmt.Appendf(nil, "%d %s %s %s %d", b.V, b.Home, b.Transfer, b.KID, b.Generation)
 }
 
+// waits is whether the folder waits for what is to come to it.
+func waits(folder string) bool {
+	_, err := os.Stat(filepath.Join(folder, pendingFile))
+	return err == nil
+}
+
 // serves has the folder be one that a teller may begin in, with a keyring.
 func serves(folder string) error {
-	if _, err := os.Stat(filepath.Join(folder, pendingFile)); err == nil {
+	if waits(folder) {
 		return refusal("import_pending")
 	}
 	path := filepath.Join(folder, keyringFile)
@@ -229,12 +235,14 @@ func tells(name string, value any) error {
 // kept fails unless there is something to move.
 func kept(folder string) error {
 	switch {
-	case floorOf(folder) == 0:
+	case floorOf(folder) == 0 || waits(folder) && Keyring(folder) == "":
 		return refusal("never_served")
+	case waits(folder):
+		return refusal("import_pending")
 	case Keyring(folder) == "":
 		return refusal("custody_unreadable")
 	}
-	return serves(folder)
+	return nil
 }
 
 func pending(folder string) (is pendingKey, private *ecdh.PrivateKey, err error) {
@@ -336,8 +344,14 @@ func imports(folder, home, transfer string, cut bool) error {
 	if err != nil {
 		return err
 	}
+	switch {
+	case is.Home != home:
+		return refusal("other_home")
+	case is.Transfer != transfer:
+		return refusal("no_import_key")
+	}
 	var b bundled
-	if is.Home != home || is.Transfer != transfer || json.Unmarshal(text, &b) != nil || b.Home != home || b.Transfer != transfer {
+	if json.Unmarshal(text, &b) != nil || b.Home != home || b.Transfer != transfer {
 		return refusal("bundle_unopened")
 	}
 	key, err := hpke.NewDHKEMPrivateKey(private)
@@ -352,7 +366,9 @@ func imports(folder, home, transfer string, cut bool) error {
 	if b.Generation < floorOf(folder) {
 		return refusal("bundle_older")
 	}
-	if err := errors.Join(raises(folder, b.Generation), os.WriteFile(filepath.Join(folder, keyringFile), secret, 0o400), os.Remove(filepath.Join(folder, pendingFile))); err != nil {
+	// One that was cut off has a keyring there by now, which nobody writes to.
+	path := filepath.Join(folder, keyringFile)
+	if err := errors.Join(raises(folder, b.Generation), os.WriteFile(path+".new", secret, 0o400), os.Rename(path+".new", path), os.Remove(filepath.Join(folder, pendingFile))); err != nil {
 		return err
 	}
 	if cut {
