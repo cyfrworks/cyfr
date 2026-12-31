@@ -562,12 +562,12 @@ A browser session alone signs nothing.
 
 | Action | Browser host | Native host |
 |---|---|---|
-| `open_link` | Shows the hostname in the kernel bar; opens with `noopener` after a click there | Asks on the system surface naming the hostname; opens in the default browser |
+| `open_link` | Shows the site in the kernel bar; opens with `noopener` after a click there | Asks on the system surface naming the site; opens in the default browser |
 | `copy` | Writes plain text after a click in the kernel bar | Writes plain text to the clipboard |
 | `download` | Asks at the press, with *Cancel* there at once; reads the file itself, says its name and size, and offers *Save* then; saves under the home's filename | The same, through the operating system's save panel or share sheet |
 | `pick` | Opens the browser file picker after a click in the kernel bar | Opens the operating system's picker |
 
-No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`.
+No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`. The site is the host as a browser writes it, a number as the address it leads to, and the port where it is not the scheme's own. Both hosts are held to the same cases (`sites` of `host_bridge.json`).
 
 What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address. The native host calls the opener and registers it nowhere: registered, it would run a script in every document.
 
