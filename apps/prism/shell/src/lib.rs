@@ -14,6 +14,8 @@ compile_error!("on a handheld the system surface is a view of the platform's own
 
 mod commands;
 mod computer;
+#[cfg(target_os = "linux")]
+mod contexts;
 mod links;
 mod menu;
 #[cfg(target_os = "linux")]
@@ -53,6 +55,8 @@ pub fn run() {
         Some(_) => app.plugin(tauri_plugin_updater::Builder::new().build()),
         None => app,
     };
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|webview| windows::ended(&webview.window()));
     let app = app
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
@@ -67,7 +71,10 @@ pub fn run() {
         .on_menu_event(|app, event| menu::pressed(app, &event))
         .setup(move |app| {
             #[cfg(target_os = "linux")]
-            app.manage(sandbox::Sandbox::watched());
+            {
+                app.wry_plugin(contexts::Contexts);
+                app.manage(sandbox::Sandbox::watched());
+            }
             app.manage(menu::Waiting::default());
             #[cfg(target_os = "macos")]
             app.set_menu(menu::bar(app.handle())?)?;

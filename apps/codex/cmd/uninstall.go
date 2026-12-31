@@ -84,9 +84,6 @@ type uninstallPlan struct {
 	// that package, or where the package records cannot tell (doubt, why),
 	// and then it stays (packageOf).
 	packaged, owner, doubt string
-	// bundled is the program's path where the CYFR app at app holds it
-	// (appHolding), and then it stays with the app, and so does its link.
-	bundled, app string
 	// self and link are the program and its link onto PATH, which the
 	// uninstall removes; inFolder are those of them the project folder
 	// holds, or holds what they resolve to, which stay.
@@ -97,17 +94,15 @@ type uninstallPlan struct {
 	// "" when there is none or the folder holds it.
 	cache string
 	// own is this program's folder for this account, ~/.cyfr, where it
-	// holds anything besides the cache: it stays, and of what is in it the
-	// keys alone (accountKeys) are said with their removal. "" when there is none
-	// or the folder holds it, as one that resolves into the folder is the
-	// folder's.
+	// holds anything besides the cache: it stays. "" when there is none or the
+	// folder holds it, as one that resolves into the folder is the folder's.
 	own string
 	// ownGone is that folder where the cache is all it holds, or it holds
 	// nothing: it goes with the cache. ownLink is where it links, where it
 	// is a link, which alone goes. "" otherwise.
 	ownGone, ownLink string
-	// parts are what else of CYFR's this computer holds (installedParts,
-	// accountKeys), which stay, but for one the folder holds.
+	// parts are what else of CYFR's this computer holds (installedParts),
+	// which stay, but for one the folder holds.
 	parts []installedPart
 	// appArmor is the AppArmor profile this CYFR runs under, as .env names
 	// it, else this cyfr's, when this machine has it loaded: every CYFR on
@@ -159,9 +154,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 		owner, perr := packageOf(self)
 		if removable(self) {
 			// A doubt never removes.
-			switch app := appHolding(self); {
-			case app != "":
-				p.bundled, p.app = self, app
+			switch {
 			case perr != nil:
 				p.packaged, p.doubt = self, perr.Error()
 			case owner != "":
@@ -171,7 +164,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 			}
 		}
 		// The link onto PATH goes with what it links, this program.
-		if p.bundled == "" && (!alone || p.self != "") && usrLocalLink != self && samePath(usrLocalLink, self) {
+		if (!alone || p.self != "") && usrLocalLink != self && samePath(usrLocalLink, self) {
 			p.link = removable(usrLocalLink)
 		}
 	}
@@ -179,7 +172,6 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 	p.parts = installedParts(machine.system(), there)
 	if own, err := accountFolder(); err == nil && !resolvesInto(realDir, own) {
 		p.readOwn(own)
-		p.parts = append(p.parts, accountKeys(own, there)...)
 	}
 	name := apparmor.ProfileName
 	if values, err := access.ReadEnvValues(filepath.Join(p.dir, ".env")); err == nil && values[appArmorEnv] != "" {
@@ -221,14 +213,8 @@ func (p *uninstallPlan) readOwn(own string) {
 	p.own = own
 }
 
-// ownWords say what of this program's folder for this account is named by no
-// part.
+// ownWords say what of this program's folder for this account stays.
 func (p *uninstallPlan) ownWords() string { return "whatever else is in " + p.own }
-
-// bundledWords say whose the cyfr inside an app is.
-func (p *uninstallPlan) bundledWords() string {
-	return "this program, " + p.bundled + ", inside the CYFR app at " + p.app + ", which goes with the app"
-}
 
 // ownGoneWords name this program's folder for this account as it goes:
 // a link as a link, with where it links, which stays.
@@ -250,15 +236,6 @@ func removal(path string, root bool) string {
 		command = "sudo " + command
 	}
 	return command
-}
-
-// fileRemoval is the command, in this system's own shell, that removes the one
-// file at path.
-func fileRemoval(path string) string {
-	if machine.system() == "windows" {
-		return "Remove-Item -LiteralPath " + powerShellQuote(path) + " -Force"
-	}
-	return "rm -f -- " + shellQuote([]string{path})
 }
 
 // powerShellPlain is a word PowerShell hands a program as it is.
@@ -364,9 +341,7 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if p.appArmor != "" {
 		fmt.Fprintf(out, "  this machine's AppArmor profile %s, which every CYFR on it may share\n", p.appArmor)
 	}
-	if p.bundled != "" {
-		fmt.Fprintln(out, "  "+p.bundledWords())
-	} else if p.owner != "" {
+	if p.owner != "" {
 		fmt.Fprintf(out, "  this program, %s, which the package %s installed: remove it with the system's package tool ('sudo apt remove %s')\n", p.packaged, p.owner, p.owner)
 	} else if p.packaged != "" {
 		fmt.Fprintf(out, "  this program, %s, since this system's package records could not tell whether a package installed it (%s)\n", p.packaged, p.doubt)
@@ -520,8 +495,6 @@ func (p *uninstallPlan) left(volumes []string) string {
 	}
 	b.WriteString(p.partsLeft())
 	switch {
-	case p.bundled != "":
-		fmt.Fprintln(&b, "  "+p.bundledWords())
 	case p.owner != "":
 		fmt.Fprintf(&b, "  this program, %s, which goes with the package %s:\n    sudo apt remove %s\n", p.packaged, p.owner, p.owner)
 	case p.packaged != "":

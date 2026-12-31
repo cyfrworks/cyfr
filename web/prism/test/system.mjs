@@ -248,7 +248,7 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
     // Return begins a sign-in, and neither calls one off that is under way nor says whose account it is.
     const before = (await asked()).length;
     await page.type("\n");

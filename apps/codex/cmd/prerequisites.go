@@ -55,11 +55,13 @@ type machineSeams struct {
 	selinux func(ctx context.Context) (bool, error)
 	// installed is whether dpkg holds the package installed.
 	installed func(pkg string) bool
+	// installedByRPM is whether rpm holds the package installed.
+	installedByRPM func(pkg string) bool
 	// there is whether path is on this machine, a link among them.
 	there func(path string) bool
-	// programsFolder and configFolder are where this account's own programs
-	// and their settings are.
-	programsFolder, configFolder func() (string, error)
+	// localData is the folder this account's programs keep their data in, on
+	// this computer alone.
+	localData func() (string, error)
 	// running is whether the Docker service runs.
 	running func() bool
 	// groups lists the groups of account, or of this process when account
@@ -133,8 +135,10 @@ var machine = machineSeams{
 		out, err := exec.Command("dpkg-query", "-W", "-f", "${db:Status-Status}", pkg).Output()
 		return err == nil && string(out) == "installed"
 	},
-	programsFolder: programsFolder,
-	configFolder:   configFolder,
+	installedByRPM: func(pkg string) bool {
+		return exec.Command("rpm", "--query", "--quiet", pkg).Run() == nil
+	},
+	localData: localData,
 	there: func(path string) bool {
 		_, err := os.Lstat(path)
 		return err == nil

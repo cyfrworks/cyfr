@@ -352,7 +352,10 @@ impl Shell {
             Act::StopUpdate => self.updates.stop(),
             Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
-            Act::Keep(kept) => self.store.keep(*kept),
+            Act::Keep(kept) => {
+                let is_kept = self.store.keep(*kept);
+                self.with(|homes, now| homes.was_kept(is_kept, now));
+            }
             Act::Open(address) => open::address(self, &address.0),
             Act::Visit(home) => open::home(self, &home),
             Act::Read(account) => self.network.read(&account),

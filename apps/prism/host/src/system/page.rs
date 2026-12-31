@@ -66,6 +66,9 @@ pub enum Note {
     HomeOlder {},
     /// Neither says that it is.
     Unlike {},
+    /// Its application ended again and again on this device, or could not be
+    /// shown at all.
+    Stopped {},
 }
 
 impl Note {
@@ -94,10 +97,13 @@ pub struct HomeRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
-    /// `account` is the one this app has, where it has one.
+    /// `account` is the one this app has, where it has one, and `others`
+    /// whether homes are kept of any other.
     Start {
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
     },
     Waiting {
         name: String,
@@ -110,6 +116,8 @@ pub enum SignInPage {
         why: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
     },
 }
 
@@ -126,6 +134,8 @@ pub enum Notice {
     /// What came back from a provider's page is of no connection that is
     /// open here.
     NotFinished,
+    /// What the next start is to find could not be written. It is tried again.
+    NotKept,
 }
 
 /// What the host says of a newer release of the app.
@@ -199,6 +209,10 @@ pub enum SignInAct {
     Start,
     /// With another than that.
     Another,
+    /// Nothing is kept here of the account this app has, its key included.
+    Forget,
+    /// Nor of any other account.
+    ForgetOthers,
     Cancel,
     Confirm,
 }
@@ -316,16 +330,19 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
 /// An act the step that is shown offers.
 fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     let (act, held) = case(value)?;
-    let (begins, has_one) = match step {
-        SignInPage::Start { account } | SignInPage::Failed { account, .. } => {
-            (true, account.is_some())
-        }
-        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false),
+    let (begins, has_one, has_others) = match step {
+        SignInPage::Start { account, others }
+        | SignInPage::Failed {
+            account, others, ..
+        } => (true, account.is_some(), *others),
+        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false, false),
     };
     let confirms = matches!(step, SignInPage::ConfirmAccount { .. });
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "another" if has_one && is_nothing(held) => SignInAct::Another,
+        "forget" if has_one && is_nothing(held) => SignInAct::Forget,
+        "forget_others" if has_others && is_nothing(held) => SignInAct::ForgetOthers,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
         _ => return None,

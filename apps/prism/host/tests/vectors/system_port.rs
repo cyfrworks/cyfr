@@ -97,6 +97,7 @@ fn note(json: &Json) -> Note {
         "app_older" => Note::AppOlder {},
         "home_older" => Note::HomeOlder {},
         "unlike" => Note::Unlike {},
+        "stopped" => Note::Stopped {},
         other => panic!("{other}"),
     }
 }
@@ -138,6 +139,7 @@ fn page_of(json: &Json) -> Page {
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 account: json.get("account").map(account),
+                others: json.get("others").is_some(),
             },
             "waiting" => SignInPage::Waiting {
                 name: string(&json["name"]),
@@ -149,6 +151,7 @@ fn page_of(json: &Json) -> Page {
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
                 account: json.get("account").map(account),
+                others: json.get("others").is_some(),
             },
             other => panic!("{other}"),
         }),
@@ -166,6 +169,7 @@ fn page_of(json: &Json) -> Page {
                 says: string(&json["says"]),
             },
             "not_finished" => Notice::NotFinished,
+            "not_kept" => Notice::NotKept,
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
@@ -220,6 +224,8 @@ fn submit_json(submit: &Submit) -> Json {
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
+            SignInAct::Forget => json!({"forget": {}}),
+            SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
             SignInAct::Confirm => json!({"confirm": {}}),
         }}),
