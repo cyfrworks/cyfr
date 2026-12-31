@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1514,6 +1515,86 @@ func TestAHomeThatIsNotUnbarredByKeysMadeNewIsHadBackWhereItWas(t *testing.T) {
 	eventually(t, "the claim has stood still", func() bool { return a.givesUp(t.Context(), id) == nil }, a)
 	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
 		t.Errorf("it answers %+v, and its teller had %q", is, was.Teller.Keyring)
+	}
+}
+
+// jammed is a machine on which nothing of a home goes for as long as it is so: that ends before the first
+// file does.
+type jammed struct {
+	homes.Machine
+	is *atomic.Bool
+}
+
+func (s jammed) Unmake(ctx context.Context, row store.Home, disks bool) error {
+	if s.is.Load() {
+		return errors.New("its groups are there still")
+	}
+	return s.Machine.Unmake(ctx, row, disks)
+}
+
+func (s *side) sticks() (is *atomic.Bool) {
+	is = new(atomic.Bool)
+	s.change = func(config *homes.Config, h *homes.Host) { config.Machine = jammed{h, is} }
+	s.again()
+	return is
+}
+
+// The backup is from when what was here of the home was being taken away, and nothing of it had gone
+// yet: it had gone to another node, or did not come here. The home came since, and is this node's by its
+// claim. What opens it is here by the backup, and is the last. It is barred, and opens by a restore. No
+// home is made at its name in its place.
+func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
+	t.Parallel()
+	for name, went := range map[string]bool{"it had gone": true, "it had not come": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			it := map[bool]*side{true: a, false: b}[went]
+			is := it.sticks()
+			was := a.is(host)
+			if went {
+				is.Store(true)
+				begins(t, a, b, home, false)
+			} else {
+				free := holds(bucket, func(method, key string, text []byte) bool {
+					return method == http.MethodPut && strings.HasSuffix(key, "/claim") && bytes.Contains(text, []byte(`"owner":"`+b.key.ID()))
+				})
+				id := begins(t, a, b, home, false)
+				eventually(t, "its keys are there", func() bool { return b.keyring(home) == was.Teller.Keyring }, a, b)
+				is.Store(true)
+				if _, err := b.Abandon(t.Context(), id, false); err == nil {
+					t.Fatal("it is all gone")
+				}
+				free()
+			}
+			left := func() bool {
+				rows, err := it.rows.Homes()
+				return err != nil || slices.ContainsFunc(rows, func(row store.Home) bool { return row.ID == home && row.State == store.Removed })
+			}
+			eventually(t, "it is being taken away", left, a, b)
+			back := it.backup()
+			is.Store(false)
+			it.again() // It would try again later and later.
+			eventually(t, "it is all gone", func() bool { return !left() }, a, b)
+			quiet(t, bucket, a, b)
+			if went {
+				b.is(host)
+				sends(t, bucket, b, a, home)
+			} else {
+				sends(t, bucket, a, b, home)
+			}
+			back()
+			eventually(t, "it is barred", func() bool { return it.state(home) == store.Barred }, it)
+			if _, err := it.Create(t.Context(), host); err == nil {
+				t.Error("another home is made at its name")
+			}
+			if is, err := it.Unbar(t.Context(), home); err != nil || len(is.Declared) != 1 {
+				t.Errorf("%+v, %v", is, err)
+			}
+			if is := it.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v, and its teller had %q", is, was.Teller.Keyring)
+			}
+		})
 	}
 }
 

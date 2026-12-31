@@ -640,6 +640,15 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 	next := row
 	switch row.State {
 	case store.TransferPreparing:
+		if left, err := e.isLeft(row.Home); err != nil {
+			return err
+		} else if left && row.Restored == 0 {
+			// It was not to come any more, and not all that was made here for it could go then.
+			e.mu.Lock()
+			why := cmp.Or(e.lately[row.ID], "it was not to come any more before this node was started last")
+			e.mu.Unlock()
+			return e.stops(ctx, t, row, true, why)
+		}
 		if t.told {
 			if err := e.fences(ctx, t, row); err != nil || !t.fenced {
 				return err
@@ -648,7 +657,7 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 		if handed, err := e.hears(ctx, row, handedOff); err != nil {
 			return err
 		} else if handed != nil {
-			return e.imports(ctx, t, row, handed)
+			return e.unless(ctx, t, row, e.imports(ctx, t, row, handed))
 		}
 		if over, err := e.hears(ctx, row, abandon); err != nil {
 			return err
@@ -682,13 +691,7 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 	case store.TransferHandedOff:
 		claim, err := e.claim(ctx, row, row.Predecessor)
 		if err != nil {
-			// This node said that it does not take the home, was ended as it did, and the other
-			// had it stay.
-			over, failed := e.hears(ctx, row, abandon)
-			if failed != nil || over == nil {
-				return errors.Join(err, failed)
-			}
-			return e.leaves(ctx, t, row, over)
+			return e.unless(ctx, t, row, err)
 		}
 		if claim.Owner != e.self {
 			// It claims the home before it opens.
@@ -745,6 +748,19 @@ func (e *Transfers) fences(ctx context.Context, t *under, row store.Transfer) er
 	}
 	t.fenced = true
 	return nil
+}
+
+// unless is err, unless the other node has had the home stay since it handed that over: this one said
+// that it does not take it, and was ended as it did, or could not take away what it had of it yet.
+func (e *Transfers) unless(ctx context.Context, t *under, row store.Transfer, err error) error {
+	if err == nil {
+		return nil
+	}
+	over, failed := e.hears(ctx, row, abandon)
+	if failed != nil || over == nil {
+		return errors.Join(err, failed)
+	}
+	return e.leaves(ctx, t, row, over)
 }
 
 // claim is the claim of a home that was handed to this node, and that is this

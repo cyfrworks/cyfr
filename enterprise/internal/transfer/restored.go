@@ -69,6 +69,15 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 	}
 	next := row
 	next.Restored = store.Known
+	if back, err := e.cameBack(ctx, row); err != nil {
+		return "", err
+	} else if back {
+		// It was being taken away as the backup was made, and has come back since. Nobody takes it
+		// away by the word from before, and it opens by a restore, as any home that was put back.
+		e.since(row, "hostd.db was put back to when what was here of the home was being taken away, and the home is this node's by its claim")
+		next.State = store.TransferDone
+		return IsBarred, e.barred(ctx, t, next)
+	}
 	switch is.What {
 	case restored.Ours:
 		// What this node wrote to hand the home over may be on its way still.
@@ -162,6 +171,23 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		return "", err
 	}
 	return e.ends(ctx, t, next, here, as)
+}
+
+// cameBack is whether the home was being taken away here, is this node's by its claim all the same, and
+// what opens it is here.
+func (e *Transfers) cameBack(ctx context.Context, row store.Transfer) (bool, error) {
+	if left, err := e.isLeft(row.Home); err != nil || !left {
+		return false, err
+	}
+	claim, _, err := e.Group.Claim(ctx, row.Home)
+	if err != nil || claim == nil || claim.Retired || claim.Owner != e.self || claim.OfferedTo != "" {
+		return false, err
+	}
+	err = e.Homes.Keys(ctx, row.Home)
+	if errors.Is(err, homes.ErrKeyless) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // comes is of a home that its claim offers to this node, or names it for: the transfer goes on
@@ -472,6 +498,12 @@ func (e *Transfers) here(home string) (store.State, error) {
 		}
 	}
 	return "", err
+}
+
+// isLeft is whether the home was being taken away here, and something of it is here still.
+func (e *Transfers) isLeft(home string) (bool, error) {
+	rows, err := e.Rows.Homes()
+	return slices.ContainsFunc(rows, func(row store.Home) bool { return row.ID == home && row.State == store.Removed }), err
 }
 
 // ends has the transfer be over, and the home be as it is said, if it is here. It is what the

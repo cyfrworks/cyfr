@@ -51,8 +51,15 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 	}
 	next := row
 	if row.Node == e.self {
-		// What was said before by the home's own node may be from before what is here (leaves).
-		next.Restored = store.Known
+		// What the home's own node said before, that this one is dismissed, may be from before what is
+		// here (leaves), also where that node is not heard yet. What it says from now on is not.
+		said, err := e.box.Kept.Read(ctx, row.ID, dismiss)
+		if err != nil {
+			return err
+		}
+		if next.Restored = 0; said != nil {
+			next.Restored = store.Known
+		}
 		return e.stood(ctx, t, next, is, word)
 	}
 	next.Restored = 0

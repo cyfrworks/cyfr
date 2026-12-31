@@ -378,7 +378,11 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		return said(fmt.Sprintf("set: %s stands by for %s %s\n", c.Node, found[0].ID, found[0].Host), node.Appoint(ctx, of[0], c.Node)), of
 	case "standby clear":
 		told, err := node.Clear(ctx, of[0])
-		answer := said(about("cleared:"), err)
+		done := "cleared:"
+		if told != "" {
+			done = "cleared, with a copy left:"
+		}
+		answer := said(about(done), err)
 		if told != "" && err == nil {
 			answer.Err = fmt.Sprintf("cyfr-hostd: of the home %s (%s) %s\n", found[0].ID, found[0].Host, told)
 		}

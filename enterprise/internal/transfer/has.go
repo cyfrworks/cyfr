@@ -38,10 +38,10 @@ type question struct {
 	least  int64
 	// kid is the key that what the node sent is sealed to, where the home is offered to this one.
 	kid string
-	// said is whether it is there for that node, and heard when it was first known here to have said
-	// that it has the home.
-	said  bool
-	heard time.Time
+	// said is whether it is there for that node, and at when this node began to ask it: what is
+	// said to it is said after that.
+	said bool
+	at   time.Time
 }
 
 // answer is what the node said to that.
@@ -91,7 +91,7 @@ func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to 
 		if err := e.unask(ctx, asked); err != nil {
 			return silent, "", err
 		}
-		was = question{id: newID(), to: to, least: least, kid: kid}
+		was = question{id: newID(), to: to, least: least, kid: kid, at: time.Now()}
 	}
 	sets := func(now question) {
 		e.mu.Lock()
@@ -121,15 +121,13 @@ func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to 
 	if yes, err := hears(routed); err != nil || yes == nil || yes.Generation < least {
 		return silent, "", err
 	}
-	if was.heard.IsZero() {
-		was.heard = time.Now()
-		sets(was)
-	}
 	return has, "", nil
 }
 
-// justNow is how long a node's word that it has a home is one that it has just said.
-const justNow = time.Minute
+// justNow is how long after it was asked a node's word that it has a home is one that it has just
+// said: it may lie here unread for longer. It is longer than any step waits to be tried again, or
+// the answer to a question would always come too late.
+const justNow = 2 * longest
 
 // Has is nil where another node has just said that it has the home and what opens it, by which what
 // is here of the home may go (homes.Config.Has). That is the node that its claim names, or where it
@@ -142,12 +140,20 @@ func (e *Transfers) Has(ctx context.Context, home store.Home, had homes.Had) err
 	}
 	node := had.Node
 	if claim != nil && !claim.Retired {
-		if node = claim.Owner; had.Said && node == had.Node {
-			return nil
-		}
+		node = claim.Owner
 	}
-	if node == e.self || node == "" {
+	// This one may be to stand by for the home again since: its copy is not what was let go of then.
+	again := claim != nil && !claim.Retired && claim.OfferedTo == "" && claim.Standby == e.self
+	if had.Said && node == had.Node && !again {
+		return nil // Or it was removed since, by its operator's word.
+	}
+	switch {
+	case node == e.self:
 		return &homes.Unanswered{Node: node, Why: "the home is this node's by its claim, and no other says that it has it", Final: true}
+	case node == "" && claim != nil:
+		return nil // It is removed, by the word of an operator of the node that had it.
+	case node == "":
+		return &homes.Unanswered{Why: "the home has no claim, and no other node is known to have it", Final: true}
 	}
 	if e.rests {
 		return &homes.Unanswered{Node: node, Why: "no other node is heard before the restore here is over", Final: true}
@@ -172,7 +178,7 @@ func (e *Transfers) Has(ctx context.Context, home store.Home, had homes.Had) err
 // just is wonder, but that the node has it only where it has just said so.
 func (e *Transfers) just(ctx context.Context, asked *question, home, host, to string, least int64, kid string) (is answer, why string, err error) {
 	e.mu.Lock()
-	old := !asked.heard.IsZero() && time.Since(asked.heard) > justNow
+	old := asked.id != "" && since(asked.at) > justNow
 	e.mu.Unlock()
 	if old {
 		if err := e.unask(ctx, asked); err != nil {
@@ -236,6 +242,12 @@ func (e *Transfers) givesBack(ctx context.Context, t *under, row store.Transfer,
 			return errStops
 		}
 	}
+}
+
+// since is how long ago that was: by the wall's clock too, where that says more. The other one stands
+// still while the machine is put to sleep, and what was said before that is not of now.
+func since(at time.Time) time.Duration {
+	return max(time.Since(at), time.Now().Round(0).Sub(at.Round(0)))
 }
 
 // question is what this process asks of the home: that of its transfer where that asks the very

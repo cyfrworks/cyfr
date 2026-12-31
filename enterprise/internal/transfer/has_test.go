@@ -561,8 +561,8 @@ func TestAHomeOnItsWayIsGivenBackToANodeThatSaysNothingByWhoMeansIt(t *testing.T
 // that it keeps nothing.
 func (s *side) busy(t *testing.T) (sets func(is bool)) {
 	t.Helper()
-	at := t.TempDir()
-	flag, program := filepath.Join(at, "busy"), filepath.Join(at, "teller.sh")
+	// Where whoever the home is run as reads it too.
+	flag, program := filepath.Join(s.root, "busy"), filepath.Join(s.root, "teller.sh")
 	s.change = func(_ *homes.Config, h *homes.Host) {
 		if h.CyfrTeller == program {
 			return
@@ -863,6 +863,56 @@ func TestAnAnswerThatComesLateIsTakenAway(t *testing.T) {
 		}
 	}
 	quiet(t, bucket, a, b)
+}
+
+// The node that the home went to said that it has it, and this one did not read that: it was cut off. It
+// is lost meanwhile. What it said is of when it was asked, however late it is read: nothing goes by that,
+// and it is asked anew. One that is there answers that, and what is here goes.
+func TestAnAnswerThatLayThereForLongIsNone(t *testing.T) {
+	t.Parallel()
+	for name, lost := range map[string]bool{"it is lost": true, "it is there": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			var id atomic.Value
+			free := holds(bucket, func(method, key string, _ []byte) bool {
+				its, _ := id.Load().(string)
+				return method == http.MethodGet && strings.HasSuffix(key, "/"+routed) && (its == "" || !strings.Contains(key, its))
+			})
+			id.Store(begins(t, a, b, home, false))
+			b.comes(id.Load().(string), store.TransferDone)
+			asks := func() (is question) {
+				a.Transfers.mu.Lock()
+				defer a.Transfers.mu.Unlock()
+				if t := a.under[id.Load().(string)]; t != nil {
+					is = t.asked
+				}
+				return is
+			}
+			var first question
+			eventually(t, "it has said that it has the home", func() bool {
+				first = asks()
+				return first.said && bucket.Get("group/transfers/"+first.id+"/"+routed) != nil
+			}, a, b)
+			if lost {
+				b.stops()
+			}
+			a.Transfers.mu.Lock()
+			a.under[id.Load().(string)].asked.at = time.Now().Add(-justNow - time.Second)
+			a.Transfers.mu.Unlock()
+			free()
+			if !lost {
+				eventually(t, "nothing of it is here", func() bool { return a.state(home) == "" }, a, b)
+				return
+			}
+			eventually(t, "it is asked anew", func() bool { is := asks(); return is.said && is.id != first.id }, a)
+			time.Sleep(200 * time.Millisecond)
+			if is := a.keyring(home); is != was.Teller.Keyring {
+				t.Errorf("there is %q, and was %q", is, was.Teller.Keyring)
+			}
+		})
+	}
 }
 
 // This node asked another whether it has the home, and was ended before it heard anything. Once it is

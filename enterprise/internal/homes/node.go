@@ -361,10 +361,8 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if err := n.restoring(); err != nil {
 		return "", err
 	}
-	if left := n.leftAt(host); left != "" {
-		if err := n.Remove(ctx, left); err != nil {
-			return "", fmt.Errorf("what is left of the last home at %s: %w", host, err)
-		}
+	if err := n.clears(ctx, host); err != nil {
+		return "", err
 	}
 	home, err := n.begins(newID(), host, store.Removed, n.Rows.Add)
 	if err != nil {
@@ -390,6 +388,35 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	home.state = store.Closed
 	n.byHost[host] = home
 	return home.row.ID, nil
+}
+
+// clears takes away what is left of the last home at host, whose name another is to have. Nobody has
+// typed that this one is to be removed: of a home that was put back to when it was being taken away,
+// what opens it may be here, and be the last. It goes by the one rule for that (mayGo).
+func (n *Node) clears(ctx context.Context, host string) error {
+	left := n.leftAt(host)
+	if left == "" {
+		return nil
+	}
+	home, err := n.home(left)
+	if err != nil {
+		return err
+	}
+	if home.told().Replicated {
+		err = home.put(ctx, []store.State{store.Removed}, func(ctx context.Context) error {
+			return n.mayGo(ctx, home, Had{Opening: max(home.told().Generation, 1)})
+		})
+		if errors.As(err, new(*Unanswered)) {
+			return fmt.Errorf("the last home at %s, %s, is not all gone here: %w. `cyfr-hostd home remove %s` takes it away for good, with what object storage has of it, if this node has it", host, left, err, left)
+		}
+	}
+	if err == nil {
+		err = n.Remove(ctx, left)
+	}
+	if err != nil {
+		return fmt.Errorf("what is left of the last home at %s: %w", host, err)
+	}
+	return nil
 }
 
 // leftAt is the home that was at host and is not all gone, or nothing.

@@ -891,7 +891,7 @@ func TestAHomeIsTakenFromANodeByWhoMeansItAlone(t *testing.T) {
 }
 
 // Whoever clears a standby may clear the last copy: the home's own node says that it has the home, and
-// is lost before it is stood by for again. That is said before anything is done, and not after it.
+// is lost, or put back, before the copy at the other one is deleted. That is said before anything is done, and not after it.
 func TestAClearSaysBeforeItIsDoneWhatItMayCost(t *testing.T) {
 	var said strings.Builder
 	c, _, err := Read([]string{"standby", "clear", "home.example"})
@@ -901,7 +901,7 @@ func TestAClearSaysBeforeItIsDoneWhatItMayCost(t *testing.T) {
 	if err := c.Confirmed(t.Context(), false, strings.NewReader(""), &said); err != nil {
 		t.Fatal(err)
 	}
-	for _, what := range []string{"home.example", "deletes its copy by this", "keys too", "If that node is lost after that, nothing else opens the home"} {
+	for _, what := range []string{"home.example", "deletes its copy by this", "keys too", "If that node is lost or put back before the copy is deleted, nothing opens the home any more"} {
 		if !strings.Contains(said.String(), what) {
 			t.Errorf("it says %q, and nothing of %q", said.String(), what)
 		}

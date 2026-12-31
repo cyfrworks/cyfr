@@ -210,10 +210,11 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 	if free < is.Bytes {
 		return &Declined{fmt.Errorf("the home has %d MiB, and there is room for %d here", is.Bytes>>20, free>>20)}
 	}
-	if left := n.leftAt(is.Host); left != "" {
-		if err := n.Remove(ctx, left); err != nil {
-			return fmt.Errorf("what is left of the last home at %s: %w", is.Host, err)
+	if err := n.clears(ctx, is.Host); err != nil {
+		if no := new(Unanswered); errors.As(err, &no) && no.Final {
+			return &Declined{err}
 		}
+		return err
 	}
 	// Whatever comes to be kept from here on is by a word that is written down.
 	kept, err := n.Machine.Programs(ctx, store.Home{ID: is.ID}, false)
