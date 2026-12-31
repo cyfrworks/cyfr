@@ -1069,14 +1069,15 @@ impl Homes {
                     home,
                     submit,
                 } => self.submitted(number, home, submit, now, acts),
-                system::Act::Answered { number, yes } => match self.opened.remove(&number) {
-                    Some(Opened::Question { asker, link }) => match (yes, link) {
-                        (true, Some(page)) => acts.push(Act::Browse { asker, page }),
-                        (true, None) => acts.push(Act::Agreed { asker }),
-                        (false, _) => self.reply(asker, &Reply::Cancelled, acts),
-                    },
-                    _ => {}
-                },
+                system::Act::Answered { number, yes } => {
+                    if let Some(Opened::Question { asker, link }) = self.opened.remove(&number) {
+                        match (yes, link) {
+                            (true, Some(page)) => acts.push(Act::Browse { asker, page }),
+                            (true, None) => acts.push(Act::Agreed { asker }),
+                            (false, _) => self.reply(asker, &Reply::Cancelled, acts),
+                        }
+                    }
+                }
                 system::Act::Closed { number } => {
                     self.entering.remove(&number);
                     match self.opened.remove(&number) {
