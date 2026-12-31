@@ -681,6 +681,120 @@ async fn an_asset_is_read_by_a_browsers_session_and_by_a_native_hosts_alike() {
     );
 }
 
+/// The session of the native host's `/sync` at the home, by `cookie`.
+async fn synced(house: &House, cookie: &str) -> (Kernel, String) {
+    let ask = Kernel::asks()
+        .header("origin", ORIGIN)
+        .header("cookie", cookie);
+    let mut socket = Kernel::opens(house, Ingress::Loopback, ask).await.unwrap();
+    socket.says(&json!({ "t": "hello", "v": 1 })).await;
+    let ready = socket.hears().await;
+    assert_eq!(ready["t"], "ready", "{ready}");
+    (socket, ready["session_id"].as_str().unwrap().to_owned())
+}
+
+/// `/sync` under a session that a device unlocked is as good as any: its cards
+/// come over it and are answered there. It goes on over whichever channel the
+/// device has, and is over with the last of them.
+#[tokio::test]
+async fn a_native_hosts_sync_goes_on_for_as_long_as_its_device_is_there() {
+    let house = House::new();
+    let (first, client, cookie) = set_up(&house).await;
+    let (mut socket, session) = synced(&house, &cookie).await;
+    socket
+        .says(&json!({ "t": "sub", "id": 1, "stream": "system.cards", "args": {} }))
+        .await;
+    let card = house.asks_leave(&cookie, "example.com").await.to_string();
+    let shown = socket.hears().await;
+    assert_eq!(
+        (&shown["t"], &shown["data"]["card"]),
+        (&json!("ev"), &json!(card))
+    );
+    let deny = json!({ "card": card, "revision": shown["data"]["revision"], "verdict": "deny" });
+    socket
+        .says(&json!({ "t": "call", "id": 2, "op": "system.settle", "args": deny, "idem": "k1" }))
+        .await;
+    let (mut is_answered, mut is_settled) = (false, false);
+    while !(is_answered && is_settled) {
+        let said = socket.hears().await;
+        match said["t"].as_str() {
+            Some("ret") => {
+                assert!(said.get("ok").is_some(), "{said}");
+                is_answered = true;
+            }
+            Some("ev") => is_settled = said["data"]["state"] == "settled",
+            _ => panic!("{said}"),
+        }
+    }
+
+    // The channel was lost on the way, and the device has another before the
+    // home knows that. What it unlocked is not over, for this `/sync` and for
+    // one that is dialed anew.
+    let mut second = Device::opens(&house, alice()).await;
+    let renew = FromDevice::Renew {
+        client_id: client,
+        certificate: None,
+    };
+    second.says(renew).await;
+    second.proves().await;
+    assert!(matches!(second.hears().await, FromHome::Certificate(_)));
+    assert!(matches!(second.hears().await, FromHome::Standing(_)));
+    drop(first);
+    socket.hears_nothing().await;
+    let (mut again, same) = synced(&house, &cookie).await;
+    assert_eq!(same, session);
+
+    // With the last channel both are told that it is over, and whoever comes
+    // back by it is nobody.
+    drop(second);
+    let ended = json!({ "t": "revoke", "reason": "ended" });
+    for socket in [&mut socket, &mut again] {
+        assert_eq!(socket.hears().await, ended);
+        assert!(matches!(socket.next().await, Heard::Closed(_)));
+    }
+    let ask = Kernel::asks()
+        .header("origin", ORIGIN)
+        .header("cookie", &cookie);
+    let mut nobody = Kernel::opens(&house, Ingress::Loopback, ask).await.unwrap();
+    nobody.says(&json!({ "t": "hello", "v": 1 })).await;
+    let none = json!({ "t": "revoke", "reason": "no_session" });
+    assert_eq!(nobody.hears().await, none);
+}
+
+/// A device that is locked ends what it unlocked by what it signed then, and
+/// nothing else of its person's. The next session it unlocks is another.
+#[tokio::test]
+async fn a_device_that_locks_ends_the_sync_it_unlocked_and_no_other() {
+    let house = House::new();
+    let (mut device, _, _) = set_up(&house).await;
+    let browser = house.alice().await;
+    let (mut beside, _) = synced(&house, &browser).await;
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        let begun = device.calls("int_3", "session.unlock", json!({})).await;
+        let challenge = Challenge::read(&document(&begun.unwrap()["challenge"])).unwrap();
+        let binding = challenge.binding().clone();
+        let locks = Challenge::lock(binding, challenge.session().unwrap().clone());
+        let signed = |challenge: &Challenge| json!({ "proof": plain(&device.account.device_proves(challenge).to_json()) });
+        let (unlock, lock) = (signed(&challenge), signed(&locks));
+        let ticketed = device.calls("int_4", "session.unlock", unlock).await;
+        let ticketed = ticketed.unwrap();
+        let ticket = ticketed["ticketed"]["ticket"].as_str().unwrap();
+        let unlocked = house.page(completes(ticket)).await;
+        let cookie = unlocked.header("set-cookie").unwrap();
+        let cookie = cookie.split(';').next().unwrap();
+        let (mut socket, session) = synced(&house, cookie).await;
+        assert_eq!(session, challenge.session().unwrap().as_str());
+        sessions.push(session);
+        let locked = device.calls("int_5", "session.lock", lock).await;
+        assert_eq!(locked, Ok(json!({ "locked": {} })));
+        let ended = json!({ "t": "revoke", "reason": "ended" });
+        assert_eq!(socket.hears().await, ended);
+    }
+    assert_ne!(sessions[0], sessions[1]);
+    beside.hears_nothing().await;
+}
+
 /// A device that set the home up over its channel, with the browser beside
 /// it unlocked: what the home calls it, and the cookie the browser keeps.
 async fn set_up(house: &House) -> (Device, Id, String) {
