@@ -99,9 +99,18 @@ impl Desk {
         }
     }
 
-    /// With `card` of alice's presented.
+    /// With `card` of alice's presented. One to sign is of a call made in
+    /// this app: begun elsewhere it would wait to be taken up.
     fn showing(card: Card) -> Self {
         let mut desk = Self::new();
+        if card.is_signed() {
+            let now = desk.now();
+            assert!(
+                desk.surface
+                    .own(&home("alice"), card.id, false, now)
+                    .is_empty()
+            );
+        }
         assert_eq!(desk.card("alice", card), ["shown"]);
         desk
     }
@@ -225,6 +234,21 @@ impl Desk {
         let text = Zeroizing::new(message.to_string());
         let acts = self.surface.respond(instance, command, text, now);
         self.heard(acts)
+    }
+
+    /// The surface ends by itself.
+    fn falls(&mut self) -> Vec<String> {
+        let (instance, now) = (self.instance, self.now());
+        let acts = self.surface.gone(instance, now);
+        self.heard(acts)
+    }
+
+    /// The person closes its window, which goes by that.
+    fn dismisses(&mut self) -> Vec<String> {
+        let acts = self.surface.dismissed(self.instance);
+        let mut heard = self.heard(acts);
+        heard.extend(self.falls());
+        heard
     }
 
     /// The document says `closed` of what is presented.
@@ -594,7 +618,10 @@ fn a_presence_that_comes_as_the_device_locks_signs_nothing() {
 fn a_card_is_signed_for_the_home_that_asks_alone() {
     // Alice's record, on a card of bob's home.
     let mut desk = Desk::new();
-    desk.card("bob", confirmation(1));
+    assert!(desk.card("bob", confirmation(1)).is_empty());
+    let now = desk.now();
+    let acts = desk.surface.resume(now);
+    assert_eq!(desk.heard(acts), ["shown"]);
     desk.arm();
     assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
     assert!(desk.prompts.is_empty());
@@ -756,6 +783,17 @@ fn a_document_registers_once_and_without_a_token() {
     assert_ne!(new, instance);
     // So does another document than the one that was made.
     assert!(matches!(surface.listen(instance, 0)[..], [Act::Destroy(it)] if it == new));
+    // Nor has a page closed by that.
+    let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+    surface.queue_page(None, Page::Homes { homes: Vec::new() }, 0);
+    let first = surface.instance().unwrap();
+    surface.listen(first, 0);
+    let acts = surface.listen(first, 0);
+    assert!(
+        matches!(acts[..], [Act::Open(false), Act::Destroy(it)] if it == first),
+        "{acts:?}"
+    );
+    assert!(matches!(surface.gone(first, 0)[..], [Act::Create(_)]));
     assert!(
         Surface::new(Arc::new(FakeDraw::default()))
             .listen(1, 0)
@@ -883,6 +921,95 @@ fn a_surface_that_is_gone_answers_nothing() {
             .is_empty()
     );
     assert_ne!((desk.instance, &desk.token), (instance, &token));
+}
+
+/// Where a surface ends by itself whose card was answered, that answer stands.
+/// The card is asked again only where its home does not take it.
+#[test]
+fn an_answer_on_its_way_outlives_its_surface() {
+    let settling = || {
+        let mut desk = Desk::showing(line(1));
+        desk.arm();
+        assert_eq!(desk.verdict("deny"), ["settle Deny"]);
+        assert!(desk.falls().is_empty());
+        assert!(desk.pass(60_000).is_empty(), "it is not asked meanwhile");
+        desk
+    };
+    let mut desk = settling();
+    assert!(desk.settled(1, Ok(())).is_empty());
+    let over = json!({"revision": 1, "state": "settled", "verdict": "deny", "verdicts": []});
+    assert!(desk.card("alice", card_of(1, over)).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    let mut desk = settling();
+    assert_eq!(desk.settled(1, Err(Fault::Busy.rejection())), ["shown"]);
+}
+
+/// The person closes the window itself. That does what the document's own way
+/// out would do, and one that says nothing any more keeps nobody.
+#[test]
+fn a_window_its_person_closes_is_a_way_out() {
+    // A card is set aside, and the next one asked. The press that closes the
+    // window took the focus from it.
+    let mut desk = Desk::showing(line(1));
+    desk.card("bob", line(2));
+    desk.arm();
+    desk.surface.disturbed(desk.now());
+    assert_eq!(desk.dismisses(), ["shown"]);
+    assert_eq!(asked(&desk), Some(("bob", "Card 2")));
+    assert_eq!(desk.surface.aside(), 1);
+    // So is one to sign that was begun elsewhere and taken up here, whose
+    // person is looked for, and nothing is signed.
+    let mut desk = Desk::new();
+    assert!(desk.card("alice", confirmation(1)).is_empty());
+    let now = desk.now();
+    let acts = desk.surface.resume(now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    desk.arm();
+    desk.verdict("sign");
+    assert_eq!(desk.dismisses(), ["end prompt"]);
+    assert_eq!(desk.surface.aside(), 1);
+    // One that a call of this app waits for is asked again.
+    let mut desk = Desk::showing(line(1));
+    let now = desk.now();
+    let acts = desk.surface.own(&home("alice"), card_id(1), false, now);
+    desk.heard(acts);
+    assert_eq!(desk.dismisses(), ["shown"]);
+    assert_eq!(desk.surface.aside(), 0);
+    // An answer that is on its way stays so.
+    desk.arm();
+    desk.verdict("deny");
+    assert!(desk.dismisses().is_empty());
+    assert_eq!(desk.settled(1, Err(Fault::Busy.rejection())), ["shown"]);
+    // A page closes, also one whose submission is being carried out.
+    let start = || {
+        Page::SignIn(SignInPage::Start {
+            account: None,
+            others: false,
+        })
+    };
+    for works in [false, true] {
+        let mut desk = Desk::new();
+        desk.page(start());
+        if works {
+            desk.arm();
+            desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
+        }
+        assert_eq!(desk.dismisses(), ["unanswered"]);
+        assert_eq!(desk.surface.instance(), None);
+    }
+    // So does one whose document never spoke. A card that nobody saw waits.
+    let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+    surface.card(place("alice"), line(1), 0);
+    let (page, _) = surface.queue_page(None, start(), 0);
+    let instance = surface.instance().unwrap();
+    assert!(surface.dismissed(instance + 1).is_empty());
+    let acts = surface.dismissed(instance);
+    assert!(
+        matches!(acts[..], [Act::Closed { number }] if number == page),
+        "{acts:?}"
+    );
+    assert!(surface.dismissed(instance).is_empty());
+    assert_eq!((surface.waiting(&home("alice")), surface.aside()), (1, 0));
 }
 
 #[test]
@@ -1353,7 +1480,8 @@ fn the_document_is_told_what_the_port_says() {
     let now = desk.now();
     let card = confirmation(1);
     let whole: Json = serde_json::from_str(card.whole().as_str()).unwrap();
-    let acts = desk.surface.card(place("alice"), card, now);
+    assert!(desk.surface.card(place("alice"), card, now).is_empty());
+    let acts = desk.surface.resume(now);
     let [Act::Create(instance)] = acts[..] else {
         panic!("{acts:?}");
     };
@@ -1457,9 +1585,7 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
     let now = desk.now();
     let acts = desk.surface.owned_anew(now);
     assert_eq!(desk.heard(acts), ["destroyed", "shown"]);
-    let instance = desk.instance;
-    let acts = desk.surface.gone(instance, now);
-    assert_eq!(desk.heard(acts), ["unanswered"]);
+    assert_eq!(desk.dismisses(), ["unanswered"]);
 }
 
 #[test]

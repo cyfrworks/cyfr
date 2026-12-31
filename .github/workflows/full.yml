@@ -46,8 +46,8 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace parts prism-native enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
-          # The slice's proof needs Chrome, which has no build for it, and
+            suites: workspace parts prism-native enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice desktop teller shared-thread chat card consent hosting homes update link compose builder backends
+          # The slice's proof and the desktop app's need Chrome, which has no build for it, and
           # locus-arm64.yml builds Locus's image there. The parts, the seed and
           # the tooling are of no architecture, and the native client is
           # compiled for one.

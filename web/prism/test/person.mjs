@@ -42,6 +42,12 @@ async function watched(ms) {
   return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: dialog.contains(document.elementFromPoint(x + 4, y + 4)) };
 }
 
+/** In the kernel: brings the end of the card before its person, as reading it does: a card longer than its window takes no approving answer before. */
+function read() {
+  const dialog = document.querySelector("dialog.system");
+  dialog.scrollTop = dialog.scrollHeight;
+}
+
 /** In the kernel: presses the first `selector` whose text is `text` the moment its card is there, and says whether it found one. The card is closed as Escape closes it, and is back at once: a busy machine takes longer than a guard to get here. */
 function soon(selector, text) {
   const dialog = document.querySelector("dialog.system");
@@ -113,6 +119,8 @@ export function person(page, kernel) {
     assert.ok(stood.frames >= 5, "the card was watched frame by frame");
     assert.deepEqual({ ...stood, frames: 0 }, { frames: 0, moved: false, hidden: false, inView: true, top: true }, "the card stood still, in sight and on top for its guard");
     assert.equal(await page.call(kernel, says, CARD, card), true, "an approving click inside the guard is not taken");
+    await page.call(kernel, read);
+    await page.waitFor(kernel, "the card read to its end", () => !document.querySelector("dialog.system").hasAttribute("data-unread"));
     await page.call(kernel, click, "dialog.system button", label);
   }
 

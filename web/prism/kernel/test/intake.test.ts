@@ -1377,7 +1377,7 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
 test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
   const { forms, dialog, home, field, labels } = forms_();
   const none = { entries: { entries: [], more: false } };
-  for (const [more, says] of [[{ "vault.list": none }, /^ShareYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^ShareWhat you have and who is here could not be read\./]] as const) {
+  for (const [more, says] of [[{ "vault.list": none }, /^Share a credentialYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^Share a credentialWhat you have and who is here could not be read\./]] as const) {
     void forms.share();
     await opensShare(home, more);
     assert.match(dialog.textContent, says);
@@ -1386,7 +1386,7 @@ test("the share form says what is missing where there is nothing to choose, and 
   // With nothing but what has to be narrowed there is nothing to send, and it says what to do.
   void forms.share();
   await opensShare(home, { "vault.list": { entries: { more: false, entries: [{ entry: LENT, name: "Wide", kind: "api_key", hosts: ["a.example"], state: "live", shareable: "narrowed" }] } } });
-  assert.match(dialog.textContent, /^ShareNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
+  assert.match(dialog.textContent, /^Share a credentialNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
   assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   // Somebody alone here shares with nobody yet, and sits in no thread.
   void forms.share();
