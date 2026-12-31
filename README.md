@@ -152,7 +152,7 @@ The Linux packages are not signed. [Check the download](#verifying-releases) bef
 3. Back in the app, press **This is me**.
 4. Under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an address](#reaching-it-from-other-devices) that begins with `https://`.
 
-**On Linux** the app keeps its key in your desktop's keyring, and asks through polkit whether it is you before you sign for a change. Without a keyring it cannot sign you in, and without polkit it signs for nothing. It says so, and your browser can do both.
+**On Linux** the app keeps its key in your desktop's keyring, and asks through polkit whether it is you before you sign for a change. Without a keyring it cannot sign you in, and without polkit it signs for nothing. It says so, and your browser can do both. The screen lockers `swaylock` and `hyprlock` do not tell it that the screen is locked: it goes on signing behind them.
 
 ### Update it
 
