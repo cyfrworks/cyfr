@@ -445,6 +445,71 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
     }
 }
 
+/// A person is asked once for what every run of a feed would ask them while
+/// nobody watches: the next one finds the card of the one before, as they left
+/// it. What is anything else, or begun by something else, has a card of its own,
+/// and so has a run that somebody watches.
+#[tokio::test]
+async fn what_waits_for_a_person_already_is_not_asked_by_the_next_run_nobody_watches() {
+    let of_runs = kinds().into_iter().filter(|kind| !kind.of_turn);
+    for kind in of_runs {
+        let (on, (home, me)) = (kind.line, home_that_asks().await);
+        let [feed, another] = [1, 2].map(|at| BegunBy::Standing(StandingId::mint(1, [at; 10])));
+        home.begins_by(feed);
+        let by_run = |at: u8, code: &str| {
+            let (id, mut made) = (RunId::mint(1, [at; 10]), kind.made.clone());
+            if let LineKind::Secret { to, .. } = &mut made {
+                *to = Reader::Attempt {
+                    run: id,
+                    attempt: Generation::FIRST,
+                };
+            }
+            let principal = person_of(&me);
+            Line {
+                by: Actor::Run { id, principal },
+                ..asks(&me, 1, code, made)
+            }
+        };
+        let left = asked_card(home.checks_unwatched(by_run(1, "code")).await);
+        let was = home.card(&me, left).await;
+        assert_eq!((was.state, was.deadline), (CardState::Left, None), "{on}");
+        for at in [2, 3] {
+            home.clock.advance_ms(MINUTE_MS);
+            let checked = home.checks_unwatched(by_run(at, "code")).await;
+            assert_eq!(asked_card(checked), left, "{on}");
+        }
+        let waiting = home.waiting(&me).await;
+        let waiting: Vec<_> = waiting.iter().map(|it| (it.card, it.revision)).collect();
+        assert_eq!(waiting, [(left, was.revision)], "{on}");
+
+        // Other code, another thing, another feed, and whoever waits for it.
+        let mut others = vec![asked_card(
+            home.checks_unwatched(by_run(4, "other code")).await,
+        )];
+        let mut other = by_run(5, "code");
+        other.digest = Digest::of(b"something else");
+        others.push(asked_card(home.checks_unwatched(other).await));
+        home.begins_by(another);
+        others.push(asked_card(home.checks_unwatched(by_run(6, "code")).await));
+        home.begins_by(feed);
+        others.push(asked_card(home.checks(by_run(7, "code")).await));
+        let waiting = home.waiting(&me).await;
+        let mut waiting: Vec<_> = waiting.iter().map(|it| it.card).collect();
+        let mut all = [&[left][..], &others].concat();
+        waiting.sort_by_key(CardId::to_string);
+        all.sort_by_key(CardId::to_string);
+        assert_eq!(waiting, all, "{on}");
+
+        // Refused, it is asked anew by the next run, and allowed for good by none.
+        answer(home.says(&me, left, "deny").await);
+        let anew = asked_card(home.checks_unwatched(by_run(8, "code")).await);
+        assert!(!all.contains(&anew), "{on}");
+        answer(home.says(&me, anew, "allow_always").await);
+        let checked = home.checks_unwatched(by_run(9, "code")).await;
+        assert!(is_allowed(&checked), "{on}");
+    }
+}
+
 /// What a person always allows is allowed to the tool, whichever version of it
 /// asks. A version that nobody chose has none of that, whatever it asks: it is
 /// allowed once, and its card says when it may always be.

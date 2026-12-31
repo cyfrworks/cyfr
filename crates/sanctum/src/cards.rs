@@ -1209,7 +1209,15 @@ impl Cards {
     /// Decides a guarded call: by a standing answer, by what was already
     /// answered to this very question, or by raising a card in `tx`.
     pub fn check(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-        self.core.judge.line(&self.core, tx, line)
+        self.core.judge.line(&self.core, tx, line, true)
+    }
+
+    /// The same for a run that nobody watches, which ends in `tx` where its
+    /// person has to be asked. The card is left for them as it is raised, as
+    /// `leave` does it. Where one of an earlier run of what began this one waits
+    /// for them that asks the very same, that is the card, and none is raised.
+    pub fn check_unwatched(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
+        self.core.judge.line(&self.core, tx, line, false)
     }
 
     /// Whether the card `by` asked on at `fence` under `number` is over, so that
@@ -1673,8 +1681,15 @@ pub(crate) trait Asking: Send + Sync {
         admission: &Admission,
     ) -> Result<Confirmed<'x>, Refusal>;
 
-    /// Decides a guarded call (`Cards::check`).
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal>;
+    /// Decides a guarded call, of whoever waits for the answer or of a run that
+    /// nobody watches (`Cards::check`, `Cards::check_unwatched`).
+    fn line(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        line: Line,
+        is_watched: bool,
+    ) -> Result<Checked, Refusal>;
 
     /// Whether what `allowed` attaches may be attached still
     /// (`Cards::stands`).
@@ -1839,8 +1854,14 @@ impl Asking for Live {
         deck::confirmed(core, tx, admission)
     }
 
-    fn line(&self, core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-        deck::line(core, tx, line)
+    fn line(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        line: Line,
+        is_watched: bool,
+    ) -> Result<Checked, Refusal> {
+        deck::line(core, tx, line, is_watched)
     }
 
     fn stands_still(

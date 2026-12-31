@@ -4,11 +4,15 @@
 //! What a reagent asks its person leave for, and what becomes of a run that
 //! asks where nobody is there.
 
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
 use arca::ScopedTx;
 use opus::Origin;
 use opus::testkit::starts;
 use prima::RunId;
 use sanctum::testing::card_state;
+use sanctum::{Event, Source};
 
 use super::children::child;
 use super::vectors::{Case, cases_of, wire};
@@ -224,14 +228,32 @@ pub(super) async fn watched(
     (run, runner)
 }
 
-/// The first card its person is shown, as it stands once it is left.
-pub(super) async fn left(home: &Home, browser: &sanctum::Caller) -> sanctum::ops::system::Card {
+/// The cards its person is shown, from the first that waits.
+async fn cards(
+    home: &Home,
+    browser: &sanctum::Caller,
+) -> Source<Event<sanctum::ops::system::Card>> {
     use sanctum::ops::{SystemCards, SystemHandlers};
     let every = serde_json::value::to_raw_value(&json!({})).unwrap();
     let every = sanctum::RawSubject(every.into());
     let shown = home.sanctum.gate().open::<SystemCards>(browser, every);
     let shown = SystemHandlers::cards(&*home.sanctum, shown.await.unwrap(), None);
-    let mut shown = shown.await.unwrap();
+    shown.await.unwrap()
+}
+
+/// The cards that wait for its person now.
+async fn waiting(home: &Home, browser: &sanctum::Caller) -> Vec<CardId> {
+    let (mut shown, mut waiting) = (cards(home, browser).await, Vec::new());
+    let mut now = Context::from_waker(Waker::noop());
+    while let Poll::Ready(card) = pin!(shown.next()).poll(&mut now) {
+        waiting.push(card.unwrap().data.card);
+    }
+    waiting
+}
+
+/// The first card its person is shown, as it stands once it is left.
+pub(super) async fn left(home: &Home, browser: &sanctum::Caller) -> sanctum::ops::system::Card {
+    let mut shown = cards(home, browser).await;
     let left = async {
         loop {
             let card = shown.next().await.unwrap().data;
@@ -448,6 +470,14 @@ async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     // It is over for its runner too.
     let again = runner.call(Callback::QuestionAsk, &drops(4, "more")).await;
     assert_eq!(again.refused().0, "ended");
+
+    // The next one that asks the same ends there as well, and its person has the
+    // one card.
+    let (next, mut runner) = scheduled(&home, &mut worker).await;
+    plays(&mut runner, "unwatched").await;
+    let ended = home.run(next).await.unwrap().state;
+    assert_eq!(ended, RunState::Ended(RunEnd::Lapsed));
+    assert_eq!(waiting(&home, &browser).await, [card.card]);
 
     // Its person comes back to the card, and what they say of it reaches the
     // next run, and never the one that is over.

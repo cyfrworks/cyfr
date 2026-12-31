@@ -185,14 +185,18 @@ impl Using {
             facts: Fact::whole("With", &json::write(arguments)),
             until,
         };
-        match cards.check(tx, line)? {
+        let unwatched = run.filter(|run| !run.origin.is_watched());
+        let checked = match &unwatched {
+            None => cards.check(tx, line),
+            Some(_) => cards.check_unwatched(tx, line),
+        };
+        match checked? {
             Checked::Allowed(_) => Ok(Leave::Given(number)),
             Checked::Refused(why) => Err(why),
             Checked::Asked(card) => {
-                // Of a run nobody watches the card is left for its person,
-                // and nothing of what began it goes on without the answer.
-                if let Some(run) = run.filter(|run| !run.origin.is_watched()) {
-                    cards.leave(tx, card)?;
+                // Of a run nobody watches the card waits for its person, and
+                // nothing of what began it goes on without the answer.
+                if let Some(run) = unwatched {
                     for id in [run.id, run.root] {
                         settle(rows, id, &RunEnd::Lapsed, Ending::HERE)?;
                     }
