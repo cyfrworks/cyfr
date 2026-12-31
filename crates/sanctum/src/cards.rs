@@ -19,7 +19,7 @@ use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
-use prima::dest::{Destination, Method};
+use prima::dest::{Destination, Method, Scheme};
 use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::identity::grammar::Home;
@@ -60,8 +60,13 @@ const NO_SESSION: Refusal = Refusal::new(
 /// What a guarded call is about to do: one for each kind of line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineKind {
-    /// A request that carries no credential.
-    Http { host: String },
+    /// A request that carries no credential, to `host` by any of what the
+    /// manifest names. The one that is asked about is of these.
+    Http {
+        host: String,
+        schemes: Vec<Scheme>,
+        methods: Vec<Method>,
+    },
     /// A request a credential is attached to, for the manifest's `need`.
     Credential {
         need: String,
@@ -164,6 +169,53 @@ pub struct To {
     pub path: String,
 }
 
+/// The code that asks, or what is known as one: a person's Aqua.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Code {
+    /// Of its manifest: this very version.
+    pub manifest: Digest,
+    /// The tool it is a version of. What its person always allows is allowed to
+    /// that, and holds for every version of it. None for a version that nobody
+    /// chose yet: it goes by no such answer, and leaves none.
+    pub tool: Option<Digest>,
+    /// Whether it was made in its person's athanor, where their Aqua makes
+    /// versions of it too.
+    pub is_own: bool,
+}
+
+impl Code {
+    /// What has no versions, and is known by `one` name for all.
+    pub const fn whole(one: Digest) -> Self {
+        Self {
+            manifest: one,
+            tool: Some(one),
+            is_own: false,
+        }
+    }
+}
+
+/// One version of an entry as it is stored. What its person always allows a tool
+/// is kept for as long as one of its versions is chosen, and no longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolVersion {
+    pub manifest: Digest,
+    /// The tool it is a version of, chosen or not.
+    pub tool: Digest,
+    pub is_chosen: bool,
+    pub is_own: bool,
+}
+
+impl ToolVersion {
+    /// It, as whoever is asked for leave by it knows it.
+    pub fn code(&self) -> Code {
+        Code {
+            manifest: self.manifest,
+            tool: self.is_chosen.then_some(self.tool),
+            is_own: self.is_own,
+        }
+    }
+}
+
 /// One guarded call, asked about once: the same number with the same digest
 /// is the same question, and with another it is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,9 +227,8 @@ pub struct Line {
     pub fence: Generation,
     /// Its own number for the call, from 1.
     pub number: u64,
-    /// The code that asks: another manifest is another asker. A turn names
-    /// its person's Aqua so.
-    pub manifest: Digest,
+    /// The code that asks. A turn names its person's Aqua so.
+    pub code: Code,
     /// The entry at its version whose code asks, as its person reads it.
     /// None for a turn, which is their Aqua.
     pub entry: Option<EntryRef>,
@@ -1421,7 +1472,7 @@ impl Cards {
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
 
-    /// Takes back all that was allowed of `entry` of `owner`'s, which is
+    /// Takes back all that was allowed about `entry` of `owner`'s, which is
     /// removed in `tx`: every standing answer, and what was allowed once and
     /// is not done yet. What waits to be answered about it is withdrawn.
     /// Another entry may be made by that name, and is asked about as any,
@@ -1436,6 +1487,33 @@ impl Cards {
         doing: Option<&OpName>,
     ) -> Result<(), Refusal> {
         deck::forgets(&self.core.rows_mut(tx), owner.athanor(), entry, doing)
+    }
+
+    /// Has what waits for an answer say of each of `versions`, all there are of an
+    /// entry of `owner`'s of which one was chosen in `tx`, which tool it is from
+    /// then on, or that it is none: what was asked before is always allowed, or
+    /// is allowed once alone, as what is asked after. A tool that is left with no
+    /// chosen version by that loses all it was always allowed.
+    pub fn chosen<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        versions: &[ToolVersion],
+    ) -> Result<(), Refusal> {
+        deck::are_now(&self.core.rows_mut(tx), owner.athanor(), versions)
+    }
+
+    /// Takes back all that `owner` always allowed the entry of `versions`, all
+    /// there are of it, which is removed or switched off in `tx`, whoever made
+    /// each and whether or not it was chosen, and withdraws what any of them waits
+    /// for: whichever is used by that name from then on asks for all of it again.
+    pub fn ends<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        versions: &[ToolVersion],
+    ) -> Result<(), Refusal> {
+        deck::ends_tools(&self.core.rows_mut(tx), owner.athanor(), versions)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if

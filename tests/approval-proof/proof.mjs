@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 
 import { Cell } from "../release-boot/fixture.mjs";
-import { MODELS, REAGENT, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs.mjs";
+import { MODELS, REAGENT, TOOL, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs.mjs";
 
 const [folder, asked] = process.argv.slice(2);
 const step = (what) => console.log(`ok  ${what}`);
@@ -22,7 +22,7 @@ const session = await cell.signsIn("alice");
 const [bob, alice] = [await Runner.of(await cell.signsIn("bob")), await Runner.of(session)];
 const KEYS = keysOf("work", "home", "own", "elsewhere");
 const called = world(asked, KEYS);
-const standing = async () => (await session.call("system.answers", {})).answers.answers.map(({ about, caller, line, verdict }) => ({ about, caller, line, verdict }));
+const standing = async () => (await session.call("system.answers", {})).answers.answers.map(({ about, caller, line }) => ({ about, caller, line }));
 
 try {
   // credentials
@@ -79,7 +79,7 @@ try {
   step("default: the credential its person says is used first is the one the next card names, and the one that is sent");
 
   // allow_always
-  const kept = [{ about: `Use “OpenAI Work” at ${HOST}, for GET requests`, caller: REAGENT, line: "credential", verdict: "allow" }];
+  const kept = [{ about: `Use “OpenAI Work” at ${HOST}, for GET requests`, caller: TOOL, line: "credential" }];
   assert.deepEqual(await standing(), kept);
   await alice.runs();
   assert.deepEqual(called(), ["work"]);

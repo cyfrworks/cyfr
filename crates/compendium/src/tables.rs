@@ -14,6 +14,7 @@ arca::domain! {
         compendium_entries: Athanor,
         compendium_versions: Athanor,
         compendium_activations: Athanor,
+        compendium_chosen: Athanor,
         compendium_changes: Athanor,
         compendium_seeded: Athanor,
         compendium_shipped: Home,
@@ -45,6 +46,7 @@ arca::domain! {
     sourceless {
         compendium_entries: "An entry's name is on each of its versions, which have them.",
         compendium_activations: "Which of its versions runs.",
+        compendium_chosen: "Which of them ever did.",
         compendium_seeded: "What a release gave.",
         compendium_source_revisions: "A number.",
         compendium_registries: "A person alone sets them.",
@@ -54,12 +56,14 @@ arca::domain! {
 arca::statements! { CompendiumTables;
     // An entry's versions, by the one named or by the one that runs.
     VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
-            v.wit, v.functions, v.libraries, v.scroll_files, v.provenance, v.source_scopes
+            v.wit, v.functions, v.libraries, v.scroll_files, v.provenance, v.source_scopes,
+            EXISTS (SELECT 1 FROM own_compendium_chosen c WHERE c.entry = v.entry AND c.version = v.version) AS chosen
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.wit_digest, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     ACTIVE_VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
-            v.wit, v.functions, v.libraries, v.scroll_files, v.provenance, v.source_scopes
+            v.wit, v.functions, v.libraries, v.scroll_files, v.provenance, v.source_scopes,
+            EXISTS (SELECT 1 FROM own_compendium_chosen c WHERE c.entry = v.entry AND c.version = v.version) AS chosen
         FROM own_compendium_activations a JOIN own_compendium_versions v
             ON v.entry = a.entry AND v.version = a.version
         WHERE a.entry = :entry";
@@ -71,7 +75,8 @@ arca::statements! { CompendiumTables;
         FROM own_compendium_activations a JOIN own_compendium_versions v
             ON v.entry = a.entry AND v.version = a.version
         WHERE a.entry >= 's:' AND a.entry < 's;' ORDER BY a.entry";
-    VERSIONS = query "SELECT v.version, v.manifest_digest, v.provenance, v.stored_at, v.source_scopes
+    VERSIONS = query "SELECT v.entry, v.version, v.manifest_digest, v.provenance, v.stored_at, v.source_scopes,
+            EXISTS (SELECT 1 FROM own_compendium_chosen c WHERE c.entry = v.entry AND c.version = v.version) AS chosen
         FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
     // One of its versions says what an entry is: the one that runs, or the
     // last that was stored where none does.
@@ -110,6 +115,9 @@ arca::statements! { CompendiumTables;
         set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
+    ADD_CHOSEN = insert compendium_chosen (entry, version);
+    DROP_CHOSEN = delete compendium_chosen where "entry = :entry";
+    DROP_CHOSEN_VERSION = delete compendium_chosen where "entry = :entry AND version = :version";
     ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, used_addresses, told_addresses, stored_bytes);
     SET_CHANGES = update compendium_changes
         set "changes = :changes, source_scopes = :source_scopes, used_addresses = :used_addresses, told_addresses = :told_addresses, stored_bytes = :stored_bytes"

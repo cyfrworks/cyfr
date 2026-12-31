@@ -1395,29 +1395,21 @@ fn tables_that_contradict_themselves_are_refused() {
         }
     };
     said(&uncarded("ask"), "the line ask is asked on no card");
-    // What is asked each time has the card of it, whichever line it is of,
-    // and no surface allows that card for good.
-    for kept in ["operation", "storage"] {
-        let uncarded_once = |tables: &mut Value| {
-            uncarded("line_once")(tables);
-            for line in tables["lines"].as_array_mut().unwrap() {
-                if line["line"] != kept {
-                    line["once_only"] = json!([]);
-                }
-            }
-        };
-        said(
-            &uncarded_once,
-            "what is allowed once at a time is asked on no card",
-        );
-    }
+    // What is asked each time has the card of it, though no line is always
+    // asked so: a version that nobody chose asks any of them each time. And no
+    // surface allows that card for good.
     let nothing_once = |tables: &mut Value| {
         uncarded("line_once")(tables);
         for line in tables["lines"].as_array_mut().unwrap() {
             line["once_only"] = json!([]);
         }
     };
-    assert_eq!(refused(&nothing_once), [] as [String; 0]);
+    for uncarded_once in [&uncarded("line_once") as &dyn Fn(&mut Value), &nothing_once] {
+        said(
+            uncarded_once,
+            "what is allowed once at a time is asked on no card",
+        );
+    }
     for surface in ["kernel", "channel"] {
         let for_good = |tables: &mut Value| {
             let settlements = tables["settlements"].as_array_mut().unwrap();

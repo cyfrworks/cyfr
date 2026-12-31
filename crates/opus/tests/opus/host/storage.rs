@@ -695,9 +695,9 @@ async fn a_delete_is_asked_about_each_time_whatever_stands() {
     home.closes().await;
     by_hand(
         &folder,
-        "INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, named, about)
+        "INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, named, about)
          SELECT answer_id || 'd', athanor_id, caller, replace(line, ':write:', ':delete:'), kind,
-             verdict, named, about FROM sanctum_answers",
+             named, about FROM sanctum_answers",
     );
     let stand = "SELECT line FROM sanctum_answers ORDER BY line";
     let stand = || -> Vec<String> {

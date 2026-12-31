@@ -27,6 +27,8 @@ pub struct Authority {
     /// The class a call is refused with, by the step that refuses it.
     pub refusals: BTreeMap<String, String>,
     pub lines: Vec<Line>,
+    /// The card that whatever a version asks is asked on that nobody chose.
+    pub unchosen: String,
     pub cards: Vec<Card>,
     pub surfaces: Vec<String>,
     pub verdicts: Vec<String>,

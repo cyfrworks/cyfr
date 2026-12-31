@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::authority::{Authority, OnceOnly, Settlement};
+use crate::authority::{Authority, Settlement};
 use crate::model::{Case, ComesTo, Family, Field, Object, Operation, Stream, Type, halves, pascal};
 use crate::{shape, written};
 
@@ -1052,12 +1052,9 @@ pub fn authority(table: &Authority, rows: &[&str]) -> Vec<String> {
             say(format!("the line {} is asked on no card", line.line));
         }
     }
-    // What is asked each time is worth asking only if no answer stands.
-    let once_only = table
-        .lines
-        .iter()
-        .any(|line| line.once_only != OnceOnly::These(Vec::new()));
-    if once_only && !cards.iter().any(|card| card == ASKED_EACH_TIME) {
+    // What is asked each time is worth asking only if no answer stands. Any
+    // line may be: a version that nobody chose asks all of them so.
+    if !is_card(&table.unchosen) {
         say("what is allowed once at a time is asked on no card".to_owned());
     }
     let for_good = |it: &&Settlement| it.card == ASKED_EACH_TIME && it.verdict == "allow_always";

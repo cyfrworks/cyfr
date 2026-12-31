@@ -214,7 +214,7 @@ impl Opus {
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
-                manifest: runnable.manifest,
+                manifest: runnable.code.manifest,
                 artifact: runnable.artifact.digest,
                 most_output: runnable.limits.max_response_size,
                 changes: runnable.changes.as_deref(),

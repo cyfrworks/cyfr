@@ -18,7 +18,7 @@ use prima::{
 
 use crate::Core;
 use crate::called;
-use crate::cards::{Fact, Line, LineKind};
+use crate::cards::{Code, Fact, Line, LineKind};
 use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
@@ -32,9 +32,8 @@ pub struct Said {
     /// The fence of the attempt or the step that says it: what a run was
     /// allowed once is one attempt's.
     pub fence: Generation,
-    /// The code that says it, as the line that asks for it names it: a
-    /// standing answer is to one caller.
-    pub manifest: Digest,
+    /// The code that says it, as the line that asks for it names it.
+    pub code: Code,
     /// Everything it drew on.
     pub read_scopes: ScopeSet,
     /// Of exactly what is written.
@@ -165,10 +164,12 @@ impl Speaking for Live {
         }
         let athanor = rows.athanor_of(person)?.ok_or(NOWHERE)?.id;
 
-        let answers = rows.answers_aloud(athanor, &said.manifest, thread)?;
+        let answers = match &said.code.tool {
+            Some(tool) => rows.answers_aloud(athanor, tool, thread)?,
+            None => Vec::new(),
+        };
         let stands = |answer: &AnswerRow| {
-            answer.allow
-                && answer.audience_rev == Some(audience_rev)
+            answer.audience_rev == Some(audience_rev)
                 && answer.until.is_none_or(|until| now < until)
         };
         let mut allowed = ScopeSet::new();
@@ -183,7 +184,7 @@ impl Speaking for Live {
         let given = |card: &CardRow| {
             deck::allows_once(card, now)
                 && card.asker == asker
-                && card.manifest == Some(said.manifest)
+                && card.manifest == Some(said.code.manifest)
                 && card.digest == said.digest
                 && card.thread == Some(thread)
                 && card.audience_rev == Some(audience_rev)

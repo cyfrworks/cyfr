@@ -191,7 +191,7 @@ Every upward dependency is inverted through an explicit trait port:
 |---|---|---|---|
 | Storage quota per person (athanor or shared thread) | `arca::Quota` | `sanctum::Foundation::quota` | Store |
 | Outbox consumer declarations and cursors | `arca::ConsumerSpec` | Constant in each consuming domain | Stateless |
-| Entry facts needed by the Gate (whether a release exists, and its manifest digest) | `sanctum::EntryFacts` | `compendium::ports::Facts` | Stateless (uses caller's transaction) |
+| Entry facts needed by the Gate (which version of an entry is in use, and whose tool it is) | `sanctum::EntryFacts` | `compendium::ports::Facts` | Stateless (uses caller's transaction) |
 | External tool-server schemas during admission | `sanctum::ToolProxy` | `opus::ports::ToolTable` | Stateless (uses caller's transaction) |
 | What a change to a person's definition adds, for its confirmation | `sanctum::Definitions` | `opus::ports::DefinitionTable` | Stateless (uses caller's transaction) |
 | Live run/turn execution-fence verification, with a turn's `read_scopes` and the place it may act in (`place`) | `sanctum::ExecutionFences` | `cyfrd::OwnersFences` over `opus::ports::Fences` and `aqua::ports::Fences` | Stateless (uses caller's `AthanorRead` inside the transaction) |

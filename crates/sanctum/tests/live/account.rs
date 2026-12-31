@@ -10,7 +10,7 @@ use std::sync::Arc;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{Actor, CardId, EntryRef, Ingress, Operation};
-use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
+use sanctum::cards::{Allowed, Checked, Code, Line, LineKind, To};
 use sanctum::ops::system::Card;
 use sanctum::ops::{
     SystemCards, SystemHandlers, SystemSettle, VaultAuthorize, VaultHandlers, VaultIntake, VaultPut,
@@ -110,7 +110,7 @@ impl Signed {
             by: Actor::Run { id, principal },
             fence: Generation::FIRST,
             number,
-            manifest: Digest::of(b"a reagent"),
+            code: Code::whole(Digest::of(b"a reagent")),
             entry: Some(EntryRef::parse("r:local.http:2.0.4").unwrap()),
             digest: Digest::of(&number.to_be_bytes()),
             kind: LineKind::Credential {

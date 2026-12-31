@@ -23,6 +23,7 @@ use opus::ops::{
 use opus::testkit::Scripted;
 use opus::{EgressPolicy, Opus};
 use prima::chat::ChatBridge;
+use prima::dest::{Method, Scheme};
 use prima::digest::Digest;
 use prima::link::{LinkSecret, PeerKey};
 use prima::op::{
@@ -34,7 +35,7 @@ use prima::{
     Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
     StreamName, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Fact, FactKind, Line, LineKind};
+use sanctum::cards::{Checked, Code, Fact, FactKind, Line, LineKind};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
@@ -1061,6 +1062,8 @@ impl House {
         };
         let kind = LineKind::Http {
             host: host.to_owned(),
+            schemes: vec![Scheme::Https],
+            methods: vec![Method::Get],
         };
         let address = Fact {
             label: "Address".to_owned(),
@@ -1092,7 +1095,7 @@ impl House {
             by,
             fence: Generation::FIRST,
             number: 1,
-            manifest: Digest::of(b"whoever asks"),
+            code: Code::whole(Digest::of(b"whoever asks")),
             entry,
             digest: Digest::of(b"what is asked"),
             kind,

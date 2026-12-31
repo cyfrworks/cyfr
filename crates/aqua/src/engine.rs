@@ -1388,7 +1388,7 @@ impl Engine {
                 person: step.person,
             },
             fence: step.fence,
-            manifest: asking::aqua(turns.rows.scope()),
+            code: asking::aqua(turns.rows.scope()),
             read_scopes: step.read.clone(),
             digest,
         }

@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What Sanctum does about what became of others' things: an entry whose
-//! active version is another one or none, or that is gone, and a run, a program's
-//! session or a turn that ended. Each only takes away what stood on it.
+//! active version is another one, and a run, a program's session or a turn that
+//! ended. Each takes away what waited for it.
 //!
 //! Whoever owns a kind of record here writes it with the payload that is
 //! declared here for it, in the scope of the athanor the thing is of. A home
@@ -17,19 +17,13 @@ use prima::digest::Digest;
 use prima::{Actor, AthanorId, EntryRef, Refusal, RunId, ScopeId, TurnId};
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{Withdrawal, sessions_of};
-use crate::rows::CardRow;
+use crate::cards::{Code, Withdrawal, sessions_of};
 use crate::tables::{RowsMut, SanctumTables};
 use crate::{Core, Entered, Reactions, Sanctum, deck, vault};
 
 /// Owed when another version of an entry becomes the active one of an
 /// athanor.
 pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activated");
-/// Owed when no version of an entry is active in an athanor any more, and all
-/// of them are kept.
-pub const ENTRY_DEACTIVATED: RecordKind = RecordKind::new("compendium.entry.deactivated");
-/// Owed when an entry is removed from an athanor.
-pub const ENTRY_REMOVED: RecordKind = RecordKind::new("compendium.entry.removed");
 /// Owed when a run has ended.
 pub const RUN_ENDED: RecordKind = RecordKind::new("opus.run.ended");
 /// Owed when a program's session has ended.
@@ -50,24 +44,6 @@ pub struct EntryActivated {
     /// entry's first, which the record says: one without it is not read.
     #[serde(deserialize_with = "Option::deserialize")]
     pub replaced: Option<Digest>,
-}
-
-/// What an `ENTRY_DEACTIVATED` record says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EntryDeactivated {
-    pub entry: EntryRef,
-    /// The manifest of the version that was active until here.
-    pub manifest: Digest,
-}
-
-/// What an `ENTRY_REMOVED` record says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EntryRemoved {
-    pub entry: EntryRef,
-    /// The manifest of every version of it that was ever active there.
-    pub manifests: Vec<Digest>,
 }
 
 /// What a `RUN_ENDED` record says.
@@ -109,9 +85,10 @@ fn athanor_of(record: &Delivered<'_>) -> Option<AthanorId> {
     }
 }
 
-/// Withdraws what waits for an answer to code that is no longer active, and
-/// drops every answer for good that was given to it: it asks again, as the
-/// code it is then.
+/// Withdraws what the version waits for that another one took the place of. What
+/// its person always allows the tool stays, and which versions are that was said
+/// as the other was chosen (`Cards::chosen`). An entry that is switched off or
+/// removed loses all of it as it is (`Cards::ends`).
 pub(crate) struct EntryChanges(Arc<Core>);
 
 impl EntryChanges {
@@ -119,27 +96,20 @@ impl EntryChanges {
         Self(sanctum.core.clone())
     }
 
-    /// Those of `manifests` that are not the active version's in `tx`: a
-    /// version that was replaced and is active again keeps what it was
-    /// given since.
-    fn over<'x>(
+    /// The version of `entry` that is used in `tx`, which may be another than
+    /// `record` says by now.
+    fn in_use<'x>(
         &self,
         tx: &WriteTx<'x>,
         record: &Delivered<'x>,
         entry: &EntryRef,
-        manifests: impl IntoIterator<Item = Digest>,
-    ) -> Result<Vec<Digest>, Refusal> {
+    ) -> Result<Option<Code>, Refusal> {
         let core = &self.0;
-        let active = match Reactions::new(core.clone()).enter(tx, record)? {
-            Entered::Athanor(grant) => {
-                let rows = tx.read_athanor(&grant);
-                core.entries.manifest(&rows, &entry.unversioned())?
-            }
+        match Reactions::new(core.clone()).enter(tx, record)? {
+            Entered::Athanor(grant) => core.entries.in_use(&tx.read_athanor(&grant), entry),
             // Nothing runs in an athanor nobody may enter.
-            Entered::Seats(_) | Entered::Nothing => None,
-        };
-        let over = manifests.into_iter().filter(|it| Some(*it) != active);
-        Ok(over.collect())
+            Entered::Seats(_) | Entered::Nothing => Ok(None),
+        }
     }
 }
 
@@ -147,10 +117,10 @@ impl Consumer for EntryChanges {
     type Domain = SanctumTables;
     const SPEC: ConsumerSpec = ConsumerSpec {
         name: "sanctum.entry",
-        subscribes: &[ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED],
+        subscribes: &[ENTRY_ACTIVATED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
-        undone: "Cards and standing answers for a version that is no longer used were not withdrawn.",
+        undone: "Cards of a version that is no longer used were not withdrawn.",
     };
     const REDUCES_AUTHORITY: bool = true;
 
@@ -158,25 +128,14 @@ impl Consumer for EntryChanges {
         let Some(athanor) = athanor_of(record) else {
             return Ok(Reaction::Done);
         };
-        let over = if record.is(ENTRY_ACTIVATED) {
-            let EntryActivated {
-                entry, replaced, ..
-            } = record.read()?;
-            self.over(tx, record, &entry, replaced)?
-        } else if record.is(ENTRY_DEACTIVATED) {
-            let EntryDeactivated { entry, manifest } = record.read()?;
-            self.over(tx, record, &entry, [manifest])?
-        } else {
-            let EntryRemoved { entry, manifests } = record.read()?;
-            self.over(tx, record, &entry, manifests)?
-        };
-        let rows = self.0.rows_mut(tx);
-        let asked = |row: &CardRow| row.manifest.is_some_and(|it| over.contains(&it));
-        for row in rows.cards_waiting(athanor)?.into_iter().filter(asked) {
-            deck::withdrawn(&rows, row, tx.now().0)?;
-        }
-        for manifest in &over {
-            rows.drop_answers_to(athanor, manifest)?;
+        let EntryActivated {
+            entry, replaced, ..
+        } = record.read()?;
+        let (rows, in_use) = (self.0.rows_mut(tx), self.in_use(tx, record, &entry)?);
+        // One that was replaced and is used again waits on.
+        let over = replaced.filter(|it| in_use.is_none_or(|code| code.manifest != *it));
+        if let Some(over) = over {
+            deck::withdraw_code(&rows, athanor, |it| it == over)?;
         }
         Ok(Reaction::Done)
     }

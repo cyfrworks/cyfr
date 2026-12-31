@@ -213,11 +213,14 @@ export class Page {
   tagged(...tags: string[]): Page[] {
     return this.all.filter(({ tagName }) => tags.includes(tagName));
   }
-  /** The first under this one that `selector` names: tags and classes, each within the one before. */
-  querySelector(selector: string): Page | null {
+  /** Those under this one that `selector` names: tags and classes, each within the one before. */
+  querySelectorAll(selector: string): Page[] {
     let found: Page[] = [this];
     for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : within.tagged(one)));
-    return found[0] ?? null;
+    return found;
+  }
+  querySelector(selector: string): Page | null {
+    return this.querySelectorAll(selector)[0] ?? null;
   }
   /** Whether this one, or one it is in, has any of the classes in `selector`. */
   closest(selector: string): Page | null {

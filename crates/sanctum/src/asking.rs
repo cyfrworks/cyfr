@@ -19,7 +19,7 @@ use prima::op::TurnApproval;
 use prima::{CardId, Class, EntryRef, OpName, Operation, Reason, Refusal, ScopeId};
 
 use crate::Admitted;
-use crate::cards::{Cards, Checked, Fact, Line, LineKind, Registry, StorageAction};
+use crate::cards::{Cards, Checked, Code, Fact, Line, LineKind, Registry, StorageAction};
 use crate::gate::Execution;
 
 /// How often one turn, or one attempt of a run, may have done the same once
@@ -32,10 +32,10 @@ const TOO_OFTEN: Refusal = Refusal::new(
     "This was asked for too often. Say it another way, or allow it for good.",
 );
 
-/// The manifest that names the Aqua of the person whose athanor is `own`:
-/// each has the one, and what is allowed to it is known by this name.
-pub fn aqua(own: ScopeId) -> Digest {
-    Digest::of(own.to_string().as_bytes())
+/// What names the Aqua of the person whose athanor is `own`: each has the one,
+/// and what is allowed to it is known by this.
+pub fn aqua(own: ScopeId) -> Code {
+    Code::whole(Digest::of(own.to_string().as_bytes()))
 }
 
 /// The number `question` is asked under: the same question is asked under
@@ -206,7 +206,7 @@ impl Cards {
             by,
             fence,
             number: number(digest, |it| self.is_used_up(tx, by, fence, it))?,
-            manifest: aqua(own),
+            code: aqua(own),
             entry: None,
             digest,
             kind,

@@ -62,6 +62,12 @@ impl Signer {
         key.map(Self).map_err(|_| SIGNER_INVALID)
     }
 
+    /// The fingerprint of the key, by which it is told from every other.
+    pub(crate) fn key(&self) -> Digest {
+        let point = self.0.to_sec1_point(false);
+        Digest::of(&[&SPKI[..], point.as_bytes()].concat())
+    }
+
     /// Fails unless `bundle` is this key's signature of `digest`.
     pub(crate) fn verify(&self, bundle: &[u8], digest: Digest) -> Result<(), Refusal> {
         self.signed(bundle, digest).ok_or(NOT_SIGNED)

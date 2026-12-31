@@ -13,6 +13,7 @@ use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
 use prima::{AthanorId, EntryRef, Refusal, Revision, ScopeSet};
+use sanctum::cards::Code;
 use sanctum::testing::NoQuota;
 use sanctum::{EntryFacts, Sanctum};
 
@@ -138,6 +139,7 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             scroll,
             provenance: Provenance::Seed {},
             drew_on: ScopeSet::new(),
+            chosen: true,
         },
         bytes: Arc::new(bytes),
     }
@@ -220,12 +222,21 @@ pub fn facts() -> Facts {
 pub struct Facts(Shelf);
 
 impl EntryFacts for Facts {
-    fn manifest(
+    fn in_use(
         &self,
         _rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
-        Ok(self.0.held(entry).map(|held| held.manifest.digest))
+    ) -> Result<Option<Code>, Refusal> {
+        Ok(self.0.held(entry).map(|held| held.code()))
+    }
+
+    fn makers(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        // All it has is from one.
+        Ok(Vec::new())
     }
 }
 
@@ -242,6 +253,22 @@ pub async fn fill(
         seed::stores(tx, &tx.athanor(&grant), filling)
     });
     filled.await
+}
+
+/// Keeps `one` in `athanor` as a version that is from where `from` says, which
+/// nobody chose yet.
+pub async fn keeps(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    one: Shipped,
+    from: Provenance,
+) -> Result<(), Refusal> {
+    let put = compendium.core.stage_version(athanor, &one.0, from).await?;
+    let kept = compendium.core.store().write(Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        rows::store(&tx.athanor(&grant), &one.0, put, &ScopeSet::new())
+    });
+    kept.await
 }
 
 /// Has `athanor` use registries, each with the credential it is given, as its

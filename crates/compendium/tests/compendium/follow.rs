@@ -19,7 +19,8 @@ use compendium::ops::{
 };
 use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
-use compendium::{Compendium, Shipped};
+use compendium::{Compendium, Provenance, Shipped};
+use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -918,7 +919,12 @@ fn first(more: &[arca::Statement]) -> DomainSpec {
 }
 
 /// The tables that later migrations make, and what is in each.
-const LATER_TABLES: [(&str, &str); 2] = [
+const LATER_TABLES: [(&str, &str); 3] = [
+    (
+        "compendium_chosen",
+        "athanor_id TEXT NOT NULL, entry TEXT NOT NULL, version TEXT NOT NULL,
+         PRIMARY KEY (athanor_id, entry, version)",
+    ),
     (
         "compendium_source_revisions",
         "athanor_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY (athanor_id, revision)",
@@ -954,6 +960,90 @@ const LATER: [(&str, &str); 8] = [
     ("compendium_orders", "record INTEGER NOT NULL DEFAULT 0"),
 ];
 const SOURCES: &str = "source_scopes TEXT NOT NULL DEFAULT '[]'";
+
+/// A home from before a version said whether anybody chose it knows it of those
+/// that run, and of no other. One that was let in by a signature is a tool of its
+/// own, since nobody wrote down whose key that was, and it may not be another's.
+#[tokio::test]
+async fn a_home_from_before_versions_were_chosen_knows_it_of_those_that_run() {
+    let place = Place::new();
+    let now = compendium::DOMAIN;
+    let tables = now
+        .tables
+        .iter()
+        .filter(|it| it.name != "compendium_chosen");
+    let tables: Vec<Table> = tables.cloned().collect();
+    let before = DomainSpec {
+        migrations: &now.migrations[..10],
+        tables: tables.leak(),
+        statements: &[],
+        ..now
+    };
+    place.opens_with(before, &[]).closes().await;
+    let [first, second] = [Digest::of(b"first"), Digest::of(b"second")];
+    let pulled = |digest: Digest, more: &str| {
+        format!(
+            r#"{{"origin":"pulled","registry":"https://a.example","repository":"alice/r/a","digest":"{digest}"{more}}}"#
+        )
+    };
+    let signature = r#","signature":"{\"mediaType\":\"a bundle\"}""#;
+    by_hand(
+        &place.0,
+        "INSERT INTO compendium_entries (athanor_id, entry, origin, revision)
+         VALUES ('one', 'r:alice.a', 'pulled', 1), ('other', 'r:alice.a', 'pulled', 1)",
+    );
+    for (athanor, version, from) in [
+        ("one", "1.0.0", &pulled(first, signature)),
+        ("one", "2.0.0", &pulled(second, "")),
+        ("one", "3.0.0", &pulled(second, signature)),
+        ("other", "1.0.0", &r#"{"origin":"seed"}"#.to_owned()),
+    ] {
+        let row = format!(
+            "INSERT INTO compendium_versions (athanor_id, entry, version, manifest,
+                 manifest_digest, artifact_digest, artifact_holder, artifact_bytes, provenance,
+                 stored_at, stored_bytes)
+             VALUES ('{athanor}', 'r:alice.a', '{version}', '', '', '', '', 0, '{from}', 1,
+                 length('{from}'))"
+        );
+        by_hand(&place.0, &row);
+    }
+    by_hand(
+        &place.0,
+        "INSERT INTO compendium_activations (athanor_id, entry, version, follows, revision)
+         VALUES ('one', 'r:alice.a', '1.0.0', 'pinned', 1)",
+    );
+    place.opens(&[]).closes().await;
+    let rows = "SELECT v.athanor_id || ' ' || v.version || ' ' || (SELECT count(*)
+                FROM compendium_chosen c WHERE c.athanor_id = v.athanor_id
+                    AND c.entry = v.entry AND c.version = v.version) AS it,
+            provenance, stored_bytes - length(provenance) AS uncounted
+        FROM compendium_versions v ORDER BY it";
+    let rows = read_by_hand(&place.0, rows);
+    let read: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let from: Provenance = serde_json::from_str(&row[1].1).unwrap();
+            assert_eq!(row[2].1, "0");
+            let Provenance::Pulled {
+                signature, signer, ..
+            } = from
+            else {
+                return (row[0].1.as_str(), None);
+            };
+            assert_eq!(signature.is_some(), signer.is_some());
+            (row[0].1.as_str(), signer.map(|key| key.hex()))
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("one 1.0.0 1", Some(first.hex())),
+            ("one 2.0.0 0", None),
+            ("one 3.0.0 0", Some(second.hex())),
+            ("other 1.0.0 0", None)
+        ]
+    );
+}
 
 /// A home where only the first migration ran keeps a shared thread's page,
 /// with its files, and how somebody's screen is arranged. It opens with their

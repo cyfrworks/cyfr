@@ -9,6 +9,7 @@ use canvas::ops::CanvasApply;
 use canvas::testkit::{Passage, commit_shared, drawn};
 use prima::digest::Digest;
 use prima::{Generation, Refusal, Revision, ScopeId, ScopeSet, ThreadRef};
+use sanctum::cards::Code;
 use sanctum::{Caller, Clearance, Said};
 use serde_json::{Value as Json, json};
 
@@ -703,7 +704,7 @@ async fn a_clearance_lets_in_what_it_was_given_for_and_nothing_else() {
         let said = Said {
             by: call.actor(),
             fence: Generation::FIRST,
-            manifest: Digest::of(b"an Aqua"),
+            code: Code::whole(Digest::of(b"an Aqua")),
             read_scopes: ScopeSet::from_iter([ScopeId::Shared(thread)]),
             digest: one.digest().unwrap(),
         };

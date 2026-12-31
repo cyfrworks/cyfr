@@ -95,9 +95,9 @@ pub use threads::{
 };
 
 pub use cards::{
-    Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames,
-    renews, revokes, stood,
+    Shown, allows_once, answers_kept, attached, chat_of, chats_of, disclosed, ends_at, enters_anew,
+    gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames, renews,
+    revokes, stood,
 };
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
@@ -1616,12 +1616,20 @@ impl Handlers for Nothing {
 }
 
 impl EntryFacts for Nothing {
-    fn manifest(
+    fn in_use(
         &self,
         _rows: &arca::AthanorRead<'_, '_>,
         _entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
+    ) -> Result<Option<crate::cards::Code>, Refusal> {
         Ok(None)
+    }
+
+    fn makers(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
     }
 }
 

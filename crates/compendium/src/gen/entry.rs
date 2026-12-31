@@ -74,7 +74,9 @@ pub mod entry {
                 "{\"additionalProperties\":false,\"properties\":{\"changes\":{\"description\":\"Changed defaults\",\"type\":\"object\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Use this version",
-            sentence: None,
+            sentence: Some(
+                "What you always allowed it goes on with another version from the same maker. Where that version asks for something else, it asks you.",
+            ),
         };
         type Args = EntryActivateArgs;
         type Answer = EntryActivateAnswer;
@@ -153,7 +155,7 @@ pub mod entry {
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
+                "It is not used until you choose a version again, unless something names one of its versions exactly. What you always allowed it is forgotten. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;

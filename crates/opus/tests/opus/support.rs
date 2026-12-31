@@ -636,7 +636,7 @@ impl Home {
         let entry = prima::EntryRef::parse(entry).unwrap();
         let read = self.sanctum.store().read(move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
-            compendium::ports::Facts.manifest(&tx.athanor(&grant), &entry)
+            compendium::ports::Facts.in_use(&tx.athanor(&grant), &entry)
         });
         read.await.unwrap().is_some()
     }

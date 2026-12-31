@@ -7,6 +7,7 @@
 use arca::{AthanorGrant, AthanorRead, ReadTx};
 use prima::digest::Digest;
 use prima::{EntryRef, Refusal, Seq};
+use sanctum::cards::Code;
 use sanctum::{EntryFacts, Execution, ExecutionFences};
 
 use crate::scroll::{self, ActiveScroll};
@@ -16,13 +17,26 @@ use crate::{builds, rows};
 pub struct Facts;
 
 impl EntryFacts for Facts {
-    fn manifest(
+    fn in_use(
         &self,
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
-        let held = rows::find(rows, entry)?;
-        Ok(held.map(|held| held.manifest.digest))
+    ) -> Result<Option<Code>, Refusal> {
+        let held = rows::find(rows, &entry.unversioned())?;
+        Ok(held.map(|held| held.code()))
+    }
+
+    fn makers(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        let mut makers = Vec::new();
+        for it in rows::versions(rows, entry)? {
+            let of = it.stands.is_chosen.then_some((it.stands.tool, it.maker));
+            makers.extend(of.filter(|of| !makers.contains(of)));
+        }
+        Ok(makers)
     }
 }
 

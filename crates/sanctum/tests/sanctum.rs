@@ -40,7 +40,7 @@ use prima::{
     Operation, Plane, Refusal, Revision, RunId, ScopeId, ScopeSet, Stage, StandingId, StreamName,
     ThreadRef, TurnId,
 };
-use sanctum::cards::{Allowed, Checked, Confirmed, Line, LineKind, StorageAction, To};
+use sanctum::cards::{Allowed, Checked, Code, Confirmed, Line, LineKind, StorageAction, To};
 use sanctum::ops::{
     ChannelPair, ChannelPairAnswer, ChannelPairArgs, ShareAudience, ShareCreate, SystemCards,
     SystemSettle, VaultPut, VaultPutAnswer,
@@ -788,7 +788,7 @@ fn line(number: u64, kind: LineKind) -> Line {
         by: Actor::Person(people().seated[0]),
         fence: Generation::FIRST,
         number,
-        manifest: Digest::of(b"manifest"),
+        code: Code::whole(Digest::of(b"manifest")),
         entry: None,
         digest: Digest::of(b"what is about to be done"),
         kind,
@@ -929,6 +929,8 @@ async fn a_line_without_a_credential_attaches_none() {
     });
     let http = LineKind::Http {
         host: "example.com".to_owned(),
+        schemes: vec![Scheme::Https],
+        methods: vec![Method::Get],
     };
     let mut checked = decided(&sanctum, vec![line(1, http)]).await;
     let Some(Checked::Allowed(allowed)) = checked.pop() else {
@@ -951,6 +953,8 @@ fn every_kind() -> Vec<LineKind> {
     vec![
         LineKind::Http {
             host: "example.com".to_owned(),
+            schemes: vec![Scheme::Https],
+            methods: vec![Method::Get],
         },
         LineKind::Credential {
             need: "api_key".to_owned(),
@@ -1062,6 +1066,8 @@ async fn lines_are_answered_in_the_order_of_the_script() {
     let sanctum = testing::lines(script).sanctum(Parts::default());
     let http = LineKind::Http {
         host: "example.com".to_owned(),
+        schemes: vec![Scheme::Https],
+        methods: vec![Method::Get],
     };
     let lines = (1..=4).map(|number| line(number, http.clone())).collect();
     let checked = decided(&sanctum, lines).await;

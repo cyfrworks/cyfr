@@ -270,6 +270,7 @@ fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow
         number: None,
         digest: Digest::of(shown.as_bytes()),
         manifest: None,
+        tool: None,
         line: None,
         entry: None,
         stood: None,

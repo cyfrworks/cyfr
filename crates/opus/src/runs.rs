@@ -840,7 +840,7 @@ impl Opus {
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
-                manifest: runnable.manifest,
+                manifest: runnable.code.manifest,
                 artifact: runnable.artifact.digest,
                 most_output: runnable.limits.max_response_size,
                 changes: runnable.changes.as_deref(),
@@ -905,7 +905,7 @@ impl Opus {
         };
         let line = authority::Line {
             chain: given.chain,
-            manifest: &runnable.manifest.to_string(),
+            manifest: &runnable.code.manifest.to_string(),
             // What a tree takes is counted against its root.
             budget: &format!("bgt_{}", given.root),
         };

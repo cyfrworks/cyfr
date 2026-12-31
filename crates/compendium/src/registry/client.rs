@@ -29,7 +29,7 @@ use sanctum::{Admitted, Attach, Attached, Repeat, Unattached, Unheard};
 use tokio::time::{Instant, sleep};
 
 use super::oci::{self, BUNDLE, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
-use super::signature::{MAX_BUNDLE_BYTES, NOT_SIGNED, is_published_as};
+use super::signature::{MAX_BUNDLE_BYTES, NOT_SIGNED, Signer, is_published_as};
 use super::{Address, Chosen, LOCAL, Place};
 use crate::Core;
 use crate::asking::{Acted, about, goes_out, has_read};
@@ -871,6 +871,7 @@ pub(crate) async fn pull(
         repository: there.name.clone(),
         digest,
         signature,
+        signer: place.signer.as_ref().map(Signer::key),
     };
     let pulled = Pulled {
         entry,

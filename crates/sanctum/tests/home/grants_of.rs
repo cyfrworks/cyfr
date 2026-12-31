@@ -496,19 +496,19 @@ async fn what_is_signed_for_is_given_its_credentials() {
     let him = two.him();
     let mut expected = vec![
         json!({
-            "caller": "Tool server docs", "line": "credential", "verdict": "allow",
+            "caller": "Tool server docs", "line": "credential",
             "about": "Use “OpenAI” at api.example.com", "may_be_for_any": false,
         }),
         json!({
-            "caller": "Program coder", "line": "secret", "verdict": "allow",
+            "caller": "Program coder", "line": "secret",
             "about": "Show api_key of “OpenAI”", "may_be_for_any": false,
         }),
         json!({
-            "caller": "Program coder", "line": "secret", "verdict": "allow",
+            "caller": "Program coder", "line": "secret",
             "about": "Show token of “Tokens”", "may_be_for_any": false,
         }),
         json!({
-            "caller": "Program thinker", "line": "credential", "verdict": "allow",
+            "caller": "Program thinker", "line": "credential",
             "about": "Use “OpenAI” at api.example.com", "may_be_for_any": false,
         }),
     ];
@@ -1378,7 +1378,7 @@ async fn whoever_was_just_removed_is_given_nothing() {
 async fn what_was_given_answers_no_line_and_no_line_gives_it() {
     let two = Two::with_both().await;
     let him = two.him();
-    // Code whose manifest has the digest the person signed for.
+    // Code that is known by the digest the person signed for.
     let destination = Destination {
         hosts: vec![HostPattern::parse("api.example.com").unwrap()],
         scheme: Scheme::Https,
@@ -1386,8 +1386,8 @@ async fn what_was_given_answers_no_line_and_no_line_gives_it() {
         methods: vec![Method::Post],
         paths: Vec::new(),
     };
-    let line = |number, manifest| Line {
-        manifest,
+    let line = |number, tool| Line {
+        code: Code::whole(tool),
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: destination.clone(),

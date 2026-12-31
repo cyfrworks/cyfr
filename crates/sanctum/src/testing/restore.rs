@@ -136,6 +136,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         number: Some(1),
         digest: digest("what is asked"),
         manifest: Some(digest("a manifest")),
+        tool: Some(digest("a tool")),
         line: Some("http:example.com".to_owned()),
         entry: None,
         stood: None,
@@ -414,14 +415,13 @@ fn things(
         rows.put_share_use(mine, &used)?;
     }
 
-    for (at, athanor, allow) in [(1, mine, true), (2, mine, false), (3, others, true)] {
+    for (at, athanor) in [(1, mine), (2, mine), (3, others)] {
         rows.put_answer(&AnswerRow {
             id: format!("ans_{at}"),
             athanor,
-            caller: (at != 2).then(|| digest("a manifest")),
+            caller: (at != 2).then(|| digest("a tool")),
             line: format!("http:{at}.example.com"),
             kind: "http".to_owned(),
-            allow,
             entry: None,
             share: None,
             thread: None,

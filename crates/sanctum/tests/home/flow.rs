@@ -31,7 +31,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
             person: me,
         },
         fence: Generation::FIRST,
-        manifest: Digest::of(b"her Aqua's soul"),
+        code: Code::whole(Digest::of(b"her Aqua's soul")),
         read_scopes: ScopeSet::from_iter(read.iter().copied()),
         digest: Digest::of(words.as_bytes()),
     }
@@ -45,7 +45,7 @@ fn asks(said: &Said, number: u64, widening: Widening) -> Line {
         fence: said.fence,
         number,
         entry: of_run.then(|| EntryRef::parse(REAGENT).unwrap()),
-        manifest: said.manifest,
+        code: said.code,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: vec![Fact {
@@ -498,7 +498,7 @@ async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let more = says(me, &[own, ScopeId::Shared(some)], "Of both.");
     assert!(clears(sanctum, at, &more).await.unwrap().is_some());
     let another = Said {
-        manifest: Digest::of(b"another soul"),
+        code: Code::whole(Digest::of(b"another soul")),
         ..says(me, &[own], "Something else.")
     };
     assert!(clears(sanctum, at, &another).await.unwrap().is_some());
@@ -566,7 +566,7 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
     ] {
         allows(&asked, 1).await;
         let other_code = Said {
-            manifest: Digest::of(b"another soul"),
+            code: Code::whole(Digest::of(b"another soul")),
             ..says.clone()
         };
         for other in others.iter().chain([&other_code]) {
@@ -601,7 +601,7 @@ async fn an_answer_that_is_taken_back_clears_nothing_more() {
     let said = says(me, &[own], WORDS);
     let more = says(me, &[own, ScopeId::Shared(some)], WORDS);
     let of_others = Said {
-        manifest: Digest::of(b"another soul"),
+        code: Code::whole(Digest::of(b"another soul")),
         ..said.clone()
     };
     let wider = async |place, said: &Said| {

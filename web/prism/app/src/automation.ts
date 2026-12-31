@@ -40,7 +40,7 @@ export function automation(ground: Ground): View {
 
   // What a schedule last started is a run of this list: they are read again together.
   let schedules: Listing | undefined;
-  const ran = runs(ground, page, () => void schedules?.again());
+  const ran = runs(ground, page, () => void schedules?.again(), ends);
 
   const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua, under Today" : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */

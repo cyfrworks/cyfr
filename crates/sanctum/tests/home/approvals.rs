@@ -635,7 +635,7 @@ async fn what_asks_nobody_raises_no_card() {
         },
         fence: Generation::FIRST,
         number: 1,
-        manifest: Digest::of(b"aqua"),
+        code: Code::whole(Digest::of(b"aqua")),
         entry: None,
         digest: Digest::of(b"it"),
         kind: LineKind::Operation {
@@ -870,17 +870,14 @@ async fn a_move_is_allowed_where_both_its_places_are() {
     answer(home.says(&me, card, "allow_once").await);
     assert_eq!(moves("data/c/", "data/d/", folder).await, Came::Done);
 
-    // One of the two is taken back, and then refused.
+    // One of the two is taken back.
     let stands = home.stands(&me).await;
     let of_b = stands
         .iter()
         .find(|it| it["about"] == "Write anything under data/b/")
         .unwrap();
-    testing::denies(&home.sanctum, of_b["answer"].as_str().unwrap(), None).await;
-    let no = Came::Refused("line_denied".to_owned());
-    assert_eq!(out().await, no);
-    assert_eq!(within_notes(&home, &aqua).await, Came::Done);
     answer(home.forget(&me, of_b["answer"].as_str().unwrap()).await);
+    assert_eq!(within_notes(&home, &aqua).await, Came::Done);
     out().await.card();
     // Each place is one its own folder covers, and is shown as it is.
     let undeclared = Came::Refused("path_undeclared".to_owned());
