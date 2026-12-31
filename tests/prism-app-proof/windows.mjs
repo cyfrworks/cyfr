@@ -56,7 +56,9 @@ const WINDOWS = {
     await writeFile(own, password);
     await run("net", ["user", process.env.USERNAME, password]);
     await rules("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "DisableCAD");
-    // Their browser is past its welcome.
+    // They are past the welcome of a computer that is new, which lies over the
+    // screen on arm64, and past their browser's.
+    await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     const session = await shell("(Get-Process -Id $PID).SessionId");
     const program = join(scratch, "hand", "hand.exe");

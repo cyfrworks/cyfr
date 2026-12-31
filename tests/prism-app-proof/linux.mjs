@@ -40,7 +40,7 @@ async function built() {
 }
 
 /** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
-export async function begin({ accounts, packages, pictures, keeps, screen = "x11" }) {
+export async function begin({ accounts, packages, pictures, keeps, screen }) {
   const image = await built();
   const homes = [];
   let desk;
