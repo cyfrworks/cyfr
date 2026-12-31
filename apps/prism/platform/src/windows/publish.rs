@@ -8,6 +8,9 @@ use std::path::Path;
 use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
 use windows::core::HSTRING;
 
+/// Every disk here has the one step, so no name is taken first.
+pub const NO_LINKS: &[i32] = &[];
+
 #[expect(unsafe_code, reason = "std has no rename that replaces nothing")]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     let written = |path: &Path| -> HSTRING {
