@@ -49,6 +49,7 @@ pub fn main() {
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
         run(*tries);
     }
+    make_hand();
     let this = std::env::current_exe().expect("this program");
     let mut failed = 0;
     for (name, _) in TRIES {
@@ -324,20 +325,33 @@ fn since(before: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// Does it as a person's hand would, and says what their eye sees.
-fn hand(does: &[&str]) -> String {
+/// The hand and the eye, compiled once for all of the tries.
+const HAND: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/hand.exe");
+
+fn make_hand() {
     const HERE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wall");
     let mut command = if cfg!(windows) {
         let mut command = Command::new("powershell");
-        command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
-        command.arg(format!("{HERE}/hand.ps1"));
+        command.args(["-NoProfile", "-Command"]).arg(format!(
+            "$ErrorActionPreference = 'Stop'; Add-Type -Path '{HERE}/hand.cs' \
+             -OutputType ConsoleApplication -OutputAssembly '{HAND}' \
+             -ReferencedAssemblies System.Management"
+        ));
         command
     } else {
         let mut command = Command::new("xcrun");
-        command.args(["swift", &format!("{HERE}/hand.swift")]);
+        command.args(["swiftc", &format!("{HERE}/hand.swift"), "-o", HAND]);
         command
     };
-    let done = command.args(does).output().expect("there is one");
+    let done = command.output().expect("there is a compiler");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}");
+}
+
+/// Does it as a person's hand would, and says what their eye sees.
+fn hand(does: &[&str]) -> String {
+    let done = Command::new(HAND).args(does).output();
+    let done = done.expect("it was made");
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{does:?}: {said}");
     String::from_utf8_lossy(&done.stdout).into_owned()
