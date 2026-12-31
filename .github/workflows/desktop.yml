@@ -7,7 +7,8 @@ name: Desktop app
 # started by hand and makes no release: its package is kept with the run for a
 # day, where whoever is signed in to GitHub can fetch it.
 #
-# A package is made in three jobs, each on a machine of its own. The first
+# What the app shows is built once, and handed to every system's compile. A
+# package is then made in three jobs, each on a machine of its own. The first
 # compiles, and so runs what every dependency's build script and macro does: it
 # has no secret, and hands on the unsigned app alone. The second has the signing
 # secrets: it takes that app by its digest, runs nothing of it, and gives them
@@ -29,8 +30,47 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
+  # Once, for every system: one app is in each package. It has no secret.
+  web:
+    name: What the app shows, built once
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.web.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up what it is built by
+        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+
+      - name: Compile it
+        id: web
+        run: |
+          set -euo pipefail
+          npm run build --prefix web/prism
+          tar -cf web.tar -C web/prism dist
+          sha256=$(shasum -a 256 web.tar)
+          echo "sha256=${sha256%% *}" >>"$GITHUB_OUTPUT"
+
+      - name: Set it aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: web.tar
+          if-no-files-found: error
+          retention-days: 1
+
   mac-compile:
     name: The app for macOS, compiled
+    needs: web
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-26
     timeout-minutes: 45
@@ -54,6 +94,11 @@ jobs:
 
       - name: Set up what the app is packed by
         run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+
+      - name: Set out what the app shows
+        uses: ./.github/actions/prism-web
+        with:
+          sha256: ${{ needs.web.outputs.sha256 }}
 
       - name: Compile the app
         run: apps/prism/package/tauri.sh build --bundles app --no-sign -- --locked
