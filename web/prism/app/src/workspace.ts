@@ -235,7 +235,8 @@ export function workspace(transport: Transport): void {
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
     kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
-    [at, isUsed] = [place, false];
+    // What is put among the files is put there once: the page that is read anew puts nothing.
+    [at, isUsed] = [place.page === "files" ? { page: "files", ...(place.path !== undefined && { path: place.path }) } : place, false];
     if (place.page === "thread") last = place.thread;
     shown = view(place);
     main.replaceChildren(shown.element);
@@ -292,7 +293,7 @@ export function workspace(transport: Transport): void {
       case "automation":
         return place.run ? run(ground, place.run) : automation(ground);
       case "files":
-        return files(ground, place.path);
+        return files(ground, place.path, place.puts);
       case "settings":
         return settings(ground, place.section);
     }
