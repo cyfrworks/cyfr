@@ -5918,7 +5918,16 @@ test("the page of a run says how it stands as its events say it, also where it w
     at.mock.timers.tick(1000);
     await turns();
   };
-  for (const next of ["parked", "running", "completed"]) {
+  // Whoever is at Stop keeps it until they leave it.
+  const stop = made.button("Stop this run");
+  stop.focus();
+  await says("parked");
+  assert.deepEqual([stop.isConnected, stands()], [true, "running"]);
+  (document.body as unknown as Page).focus();
+  at.mock.timers.tick(250);
+  await turns();
+  assert.deepEqual([stop.isConnected, stands()], [false, "parked"]);
+  for (const next of ["running", "completed"]) {
     await says(next);
     assert.equal(stands(), next);
   }
