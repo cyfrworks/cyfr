@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a reagent sees: the one world `cyfr:host/reagent@1.0.0`
-//! (`wit/host.wit`), its fourteen async imports bound by one `bindgen!`,
+//! (`wit/host.wit`), its fifteen async imports bound by one `bindgen!`,
 //! the store's data a run's imports answer from, and each import. Beside
 //! them a reagent gets WASI 0.2 with no standard input or output,
 //! arguments, preopened directory, socket or name lookup. Its environment

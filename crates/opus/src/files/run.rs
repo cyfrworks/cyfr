@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use arca::{AthanorTx, Blobs, Lane};
+use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Reason, Refusal, ScopeSet};
 use sanctum::Sanctum;
@@ -96,6 +97,15 @@ impl Tree for Kept {
     fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal> {
         let there = tree::find(rows, &file(path)?)?;
         Ok(there.map_or(0, |file| file.revision))
+    }
+
+    fn holds(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        path: &str,
+    ) -> Result<Option<(Digest, ScopeSet)>, Refusal> {
+        let there = tree::find(rows, &file(path)?)?;
+        Ok(there.map(|file| (file.blob.digest, file.drew_on)))
     }
 
     fn read<'a>(

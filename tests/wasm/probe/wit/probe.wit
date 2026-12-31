@@ -46,6 +46,9 @@ interface api {
         fetch(fetch),
         read(string),
         write(tuple<string, list<u8>>),
+        /// The path, the digest of what the file was, and what it is to be:
+        /// `nothing` where it is another by now.
+        replace(tuple<string, string, list<u8>>),
         append(tuple<string, list<u8>>),
         /// A write of so many bytes, made by the probe.
         write-filled(tuple<string, u64>),

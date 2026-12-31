@@ -181,6 +181,8 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
         {"read": "notes/a.txt"},
         {"write": ["notes/a.txt", "aGVsbG8="]},
         {"append": ["notes/a.txt", "IHdvcmxk"]},
+        {"replace": ["notes/a.txt", WAS, "aGVsbG8="]},
+        {"replace": ["notes/a.txt", WAS, "aGVsbG8="]},
         {"list": "notes/"},
         {"delete": "notes/a.txt"},
         {"exists": "notes/b.txt"},
@@ -194,6 +196,10 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             Some("append") => {
                 Reply::Ok(json!({"path": "notes/a.txt", "appended": true, "size": 11}))
             }
+            Some("replace") if call.args["ask_no"] == 4 => {
+                Reply::Ok(json!({"path": "notes/a.txt", "written": true, "size": 5}))
+            }
+            Some("replace") => Reply::Ok(json!({"path": "notes/a.txt", "written": false})),
             Some("list") => Reply::Ok(json!({"files": ["notes/a.txt", "notes/old/"]})),
             Some("delete") => Reply::Ok(json!({"path": "notes/a.txt", "deleted": true})),
             Some("exists") => Reply::Ok(json!({"path": "notes/b.txt", "exists": false})),
@@ -207,6 +213,8 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             {"ok": {"bytes": "aGk="}},
             {"ok": {"size": 5}},
             {"ok": {"size": 11}},
+            {"ok": {"size": 5}},
+            {"ok": "nothing"},
             {"ok": {"paths": ["notes/a.txt", "notes/old/"]}},
             {"ok": {"flag": true}},
             {"ok": {"flag": false}},
@@ -221,9 +229,13 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
                    "content": "aGVsbG8="}),
             json!({"action": "append", "ask_no": 3, "path": "notes/a.txt",
                    "content": "IHdvcmxk"}),
-            json!({"action": "list", "ask_no": 4, "path": "notes/"}),
-            json!({"action": "delete", "ask_no": 5, "path": "notes/a.txt"}),
-            json!({"action": "exists", "ask_no": 6, "path": "notes/b.txt"}),
+            json!({"action": "replace", "ask_no": 4, "path": "notes/a.txt",
+                   "content": "aGVsbG8=", "was": WAS}),
+            json!({"action": "replace", "ask_no": 5, "path": "notes/a.txt",
+                   "content": "aGVsbG8=", "was": WAS}),
+            json!({"action": "list", "ask_no": 6, "path": "notes/"}),
+            json!({"action": "delete", "ask_no": 7, "path": "notes/a.txt"}),
+            json!({"action": "exists", "ask_no": 8, "path": "notes/b.txt"}),
         ]
     );
     assert_eq!(
@@ -232,10 +244,37 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             ("read", "ok"),
             ("write", "ok"),
             ("append", "ok"),
+            ("replace", "ok"),
+            ("replace", "ok"),
             ("list", "ok"),
             ("delete", "ok"),
             ("exists", "ok"),
         ])
+    );
+}
+
+/// The digest of what a file held, as a guest spells it.
+const WAS: &str = "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+#[test]
+fn a_replace_that_names_no_digest_is_refused_before_anything_is_posted() {
+    let mut service = Service::start();
+    let bare = WAS.strip_prefix("sha256:").expect("a digest");
+    let shouted = format!("sha256:{}", bare.to_uppercase());
+    let wrong = ["", bare, &WAS[..70], &shouted];
+    let ops: Vec<Value> = wrong
+        .iter()
+        .map(|was| json!({"replace": ["a.txt", was, "aGk="]}))
+        .collect();
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(&job, Box::new(standard));
+    let (output, events) = closed(&service, &job);
+    let no = refused(words::INVALID_KIND, words::STORAGE_WAS);
+    assert_eq!(output["results"], json!(vec![no; 4]), "{output}");
+    assert!(service.calls_of("storage").is_empty());
+    assert_eq!(
+        storage_events(&events, &job),
+        pairs(&[("replace", "error"); 4])
     );
 }
 

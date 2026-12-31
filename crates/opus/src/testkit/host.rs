@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{AthanorTx, Lane, Quota, ScopedRead as _, Store};
 use compendium::Runnable;
+use prima::digest::Digest;
 use prima::json::object;
 use prima::task::BoxFuture;
 use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, ScopeSet};
@@ -259,6 +260,16 @@ impl Tree for Papers {
         let shelf = lock(&self.shelf);
         let paper = shelf.get(&(own(rows), path.to_owned()));
         Ok(paper.map_or(0, |paper| paper.revision))
+    }
+
+    fn holds(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        path: &str,
+    ) -> Result<Option<(Digest, ScopeSet)>, Refusal> {
+        let shelf = lock(&self.shelf);
+        let paper = shelf.get(&(own(rows), path.to_owned()));
+        Ok(paper.map(|paper| (Digest::of(&paper.bytes), paper.drew_on.clone())))
     }
 
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {

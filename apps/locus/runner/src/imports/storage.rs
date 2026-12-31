@@ -10,7 +10,8 @@
 //! write's or append's contents whose call would seal past a host call's
 //! bound (`prima::locus::envelope::MAX_BODY_BYTES`), whatever the node's
 //! `max_request_size` says, or past `max_request_size` itself, is refused
-//! `request_too_large`, before anything is posted. A read names only a
+//! `request_too_large`, before anything is posted. So is a replace, as
+//! `invalid_request`, whose `was` spells no digest. A read names only a
 //! path, so its size is checked by the storage owner against the lesser of
 //! `max_response_size` and a host answer's room. Then it takes its permit
 //! and room, waits in the run's line for its answer's room, and asks CYFR,
@@ -30,6 +31,7 @@
 use std::time::Instant;
 
 use prima::b64;
+use prima::digest::Digest;
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::host_api::Callback;
 use serde_json::Value;
@@ -59,8 +61,29 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         contents: Vec<u8>,
     ) -> wasmtime::Result<Result<u64, Error>> {
         let run = run_of(accessor);
-        operate(&run, "write", path, Some(contents), |stored| {
+        operate(&run, "write", path, Some(contents.into()), |stored| {
             stored.small("size", Value::as_u64)
+        })
+        .await
+    }
+
+    async fn replace(
+        accessor: &Accessor<U, Self>,
+        path: String,
+        was: String,
+        contents: Vec<u8>,
+    ) -> wasmtime::Result<Result<Option<u64>, Error>> {
+        let run = run_of(accessor);
+        let brought = Brought {
+            contents,
+            was: Some(was),
+        };
+        operate(&run, "replace", path, Some(brought), |stored| {
+            if stored.small("written", Value::as_bool)? {
+                stored.small("size", Value::as_u64).map(Some)
+            } else {
+                Ok(None)
+            }
         })
         .await
     }
@@ -71,7 +94,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         contents: Vec<u8>,
     ) -> wasmtime::Result<Result<u64, Error>> {
         let run = run_of(accessor);
-        operate(&run, "append", path, Some(contents), |stored| {
+        operate(&run, "append", path, Some(contents.into()), |stored| {
             stored.small("size", Value::as_u64)
         })
         .await
@@ -112,6 +135,20 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
 /// `Err` of the outer result ends the run.
 pub async fn read(run: &Run, path: String) -> wasmtime::Result<Result<Vec<u8>, Error>> {
     operate(run, "read", path, None, Stored::content).await
+}
+
+/// What a call has beside its path: a file's contents, and the digest of what
+/// the file still has to hold, where it is written over no other.
+struct Brought {
+    contents: Vec<u8>,
+    was: Option<String>,
+}
+
+impl From<Vec<u8>> for Brought {
+    fn from(contents: Vec<u8>) -> Self {
+        let was = None;
+        Self { contents, was }
+    }
 }
 
 /// CYFR's answer to a storage call, read under the run's opening, which it
@@ -182,21 +219,21 @@ fn answer_room(action: &str) -> u64 {
     }
 }
 
-/// Run `action` on `path`, with `contents` for a write or an append: CYFR's
+/// Run `action` on `path`, with what a write, a replace or an append brings: CYFR's
 /// answer's members, or the guest's refusal. An `Err` of the outer result
 /// ends the run.
 async fn operate<T>(
     run: &Run,
     action: &'static str,
     path: String,
-    contents: Option<Vec<u8>>,
+    brought: Option<Brought>,
     typed: impl FnOnce(&Stored) -> Result<T, Error>,
 ) -> wasmtime::Result<Result<T, Error>> {
     let started = Instant::now();
     let ask_no = run.ask_no();
     // The ticket goes last: what is answered is counted until the guest has
     // it, however long the event waits for the channel.
-    let (answer, _ticket) = match first_poll(run, action, ask_no, path, contents) {
+    let (answer, _ticket) = match first_poll(run, action, ask_no, path, brought) {
         Err(refusal) => (Ok(Err(refusal)), None),
         Ok((call, ticket)) => {
             let answer = asked(run, action, call, ask_no, &ticket).await;
@@ -231,9 +268,19 @@ fn first_poll(
     action: &'static str,
     ask_no: u64,
     path: String,
-    contents: Option<Vec<u8>>,
+    brought: Option<Brought>,
 ) -> Result<(serde_json::Map<String, Value>, Ticket), Error> {
-    let lifted = (path.len() + contents.as_ref().map_or(0, Vec::len)) as u64;
+    let (contents, was) = brought.map(|it| (it.contents, it.was)).unzip();
+    let was = was.flatten();
+    if was.as_ref().is_some_and(|was| Digest::parse(was).is_err()) {
+        return Err(refused(words::INVALID_KIND, words::STORAGE_WAS));
+    }
+    let lifted = [
+        path.len(),
+        contents.as_ref().map_or(0, Vec::len),
+        was.as_ref().map_or(0, String::len),
+    ];
+    let lifted = lifted.iter().sum::<usize>() as u64;
     if let Some(contents) = &contents
         && contents.len() as u64 > run.limits.max_request_size
     {
@@ -249,6 +296,9 @@ fn first_poll(
     ];
     if let Some(contents) = contents {
         members.push(("content", Value::String(b64::encode(&contents))));
+    }
+    if let Some(was) = was {
+        members.push(("was", Value::String(was)));
     }
     let call = args(members);
     let text = crate::wire::json_len(&call) as u64;

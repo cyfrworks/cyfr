@@ -158,6 +158,13 @@ var wit = []Source{
 		"    read: async func(path: string) -> result<list<u8>, error>;\n" +
 		"    /// Replace the file's contents; answers the bytes written.\n" +
 		"    write: async func(path: string, contents: list<u8>) -> result<u64, error>;\n" +
+		"    /// Write `contents` over the file only where it still holds the bytes\n" +
+		"    /// that were read from it, named by their SHA-256 as `sha256:` and 64\n" +
+		"    /// lower-case hexadecimal digits; answers the bytes written, and none\n" +
+		"    /// where the file holds others by now, or is gone. It is held to that\n" +
+		"    /// before the person is asked, and again as it is written. The manifest\n" +
+		"    /// has to name both `read` and `write`.\n" +
+		"    replace: async func(path: string, was: string, contents: list<u8>) -> result<option<u64>, error>;\n" +
 		"    /// Add to the end of the file, creating it; answers the bytes written.\n" +
 		"    append: async func(path: string, contents: list<u8>) -> result<u64, error>;\n" +
 		"    /// The paths directly under `prefix`.\n" +

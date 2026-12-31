@@ -361,6 +361,9 @@ pub fn http_failed(code: &str) -> String {
     format!("HTTP request failed: {code}")
 }
 
+/// A replace that does not say what the file held.
+pub const STORAGE_WAS: &str =
+    "Storage refused: `was` is sha256: and the 64 lower-case hexadecimal digits of what was read";
 /// A storage write past its node's `max_request_size`.
 pub fn storage_too_large(max: u64) -> String {
     format!("Storage refused: the contents are past the max_request_size ({max} bytes)")
