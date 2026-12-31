@@ -20,7 +20,7 @@ export interface Home {
   epoch: number;
   /** The home's activation, as its last `ready` named it. */
   activation: string;
-  state: "live" | "lost" | "locked" | "mismatch" | "signed_out";
+  state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
 }
 
 export type ToHost =

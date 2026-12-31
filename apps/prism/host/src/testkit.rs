@@ -317,6 +317,11 @@ impl Holder for FakeHolder {
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
+    /// Its person opens it at once.
+    fn asks_to_open(&self) {
+        self.lock(false);
+    }
+
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
         self.signs(&what.message())
     }

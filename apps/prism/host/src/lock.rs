@@ -23,6 +23,8 @@ use crate::signin::SignIn;
 pub enum DeviceState {
     Unlocked,
     Locked,
+    /// The device is open, and what keeps its key is not.
+    KeyLocked,
     Suspended,
     Unknown,
 }
@@ -94,9 +96,23 @@ impl Keys {
         }
     }
 
-    /// Whether the device is unlocked at this moment.
+    /// Has the person asked to open what keeps the key, where that alone is
+    /// locked.
+    pub fn asks_to_open(&self) {
+        self.holder.asks_to_open();
+    }
+
+    /// How the device stands at this moment. Of one that cannot be watched
+    /// nothing is known.
+    pub fn state(&self) -> DeviceState {
+        match self.watched {
+            Ok(()) => self.watch.state(),
+            Err(_) => DeviceState::Unknown,
+        }
+    }
+
     pub fn is_unlocked(&self) -> bool {
-        self.watched.is_ok() && self.watch.state() == DeviceState::Unlocked
+        self.state() == DeviceState::Unlocked
     }
 
     fn unlocked(&self) -> Result<PublicKey, HolderError> {
@@ -201,6 +217,7 @@ mod tests {
         assert!(keys.sign_unattended(Unattended::Proof(&proof)).is_ok());
         for state in [
             DeviceState::Locked,
+            DeviceState::KeyLocked,
             DeviceState::Suspended,
             DeviceState::Unknown,
         ] {

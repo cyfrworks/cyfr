@@ -444,10 +444,13 @@ impl Homes {
     /// How a home stands, as its person is told it.
     fn state_of(&self, at: usize) -> State {
         let state = self.homes[at].sync.state();
-        if state == State::Live || self.keys.is_unlocked() {
-            state
-        } else {
-            State::Locked
+        if state == State::Live {
+            return state;
+        }
+        match self.keys.state() {
+            DeviceState::Unlocked => state,
+            DeviceState::KeyLocked => State::KeyLocked,
+            DeviceState::Locked | DeviceState::Suspended | DeviceState::Unknown => State::Locked,
         }
     }
 
