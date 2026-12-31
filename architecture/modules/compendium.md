@@ -21,7 +21,7 @@ Compendium owns entries: what a reagent, a tincture, or a scroll is, which versi
 
 - **Execution.** Reagents run in [Opus](opus.md).
 - **Authorization.** Admission, seats, and lines belong to [Sanctum](sanctum.md). Compendium supplies facts through a port and accepts `Admitted<Op>`.
-- **System cards.** Compendium raises none, holds no card row, and formats no card text.
+- **Cards.** Compendium raises none, holds no card row, and formats no card text.
 - **Credentials.** Registry tokens are attached by [Teller](teller.md), reached through `sanctum::Custody`. A registry asked without one is asked by `cyfrd`, behind `sanctum::OutwardHttp`.
 - **Locus wire protocols.** The builds wire belongs to Opus, behind the `BuildRunner` port.
 - **What a thread shows.** That is a document of [Canvas](canvas.md), drawn by [Prism](prism.md). A tincture is an entry that is a page, and CYFR runs none.

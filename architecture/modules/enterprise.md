@@ -23,7 +23,7 @@ Enterprise is the multi-home hosting daemon: `cyfr-hostd`, the single long-lived
 **Never owns**
 
 - **Home content.** `cyfr-hostd` is strictly **content-free**: it inspects only the request's hostname, parses no body, stores no path, query, or header, and holds no session, keyring, or signing key belonging to any home. It holds the operator's key to the group's object storage and relays a home's bytes to it unread. The one thing it reads there is a home's claim, which names a home and nodes, and nobody and nothing in the home.
-- **Home decisions or system cards.** It admits no operations and renders no cards. After a declared restore, each affected person receives their own `RestoreChecklist`, raised by `cyfrd` through Sanctum and shown only to that person once they sign back in. `cyfr-hostd`'s tables never name a person, an athanor, or a thread.
+- **Home decisions or cards.** It admits no operations and renders no cards. After a declared restore, each affected person receives their own `RestoreChecklist`, raised by `cyfrd` through Sanctum and shown only to that person once they sign back in. `cyfr-hostd`'s tables never name a person, an athanor, or a thread.
 - **Home-internal schema or multi-tenancy inside `cyfrd`.** It owns no tables inside a home's database and introduces no multi-tenant branches into `cyfrd`: the same `cyfrd` binary runs self-hosted and hosted, serving only the single home named in its description ([cyfr-host.md](cyfr-host.md)).
 
 ## 2. Layer, language, binary, and dependency rules

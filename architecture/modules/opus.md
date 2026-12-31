@@ -19,7 +19,7 @@ Opus owns execution: every reagent run, every program session, and every backgro
 **Never owns**
 
 - **Authorization.** The Gate, seats, standings, and standing answers belong to [Sanctum](sanctum.md).
-- **System cards.** `sanctum::cards` alone raises, stores, formats, streams, and settles every system card. Opus requests a card, parks the attempt, and resumes when it settles.
+- **Cards.** `sanctum::cards` alone raises, stores, formats, streams, and settles every card. Opus requests a card, parks the attempt, and resumes when it settles.
 - **Credential material.** Only [Teller](teller.md) decrypts credentials; Opus issues orders through `sanctum::Custody`.
 - **Entries, turns, or isolation.** Entries belong to [Compendium](compendium.md), turns belong to [Aqua](aqua.md) (which Opus never calls), and runtime isolation belongs to Locus.
 - **Shared threads.** Nothing executes inside a shared thread; the only Opus state stored there is an open file offer.
@@ -156,7 +156,7 @@ Opus runs seven outbox consumers:
 
 `Runs::start` accepts `Admitted<RunStart>` and nothing weaker. A single write transaction re-verifies the standing, resolves `compendium::Entries::runnable`, acquires budget holds, and inserts the run and its first attempt. Dispatch occurs only after the transaction commits.
 
-- **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its system cards go to that person regardless of what triggered the run.
+- **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its cards go to that person regardless of what triggered the run.
 - **Initiator tracking.** `started_by` records who initiated the run: the principal, or a standing belonging to them.
 - **Defaults as they were.** The run's row keeps what its person had changed of the entry's defaults, and every host call of the run is held to that, its hosts included. A change made while it runs is of later runs. `run.get` shows it. The run has read what the defaults were written from before it does anything, and so has each child that starts with some.
 - **The same build throughout.** The row keeps the digests of the manifest and the artifact. A host call, and a child that is handed over again, go on only while the entry still holds that build under its name (`Entries::began`).
@@ -232,7 +232,7 @@ Any call outside the manifest's declarations is refused without prompting and re
 ### 4.5 Egress
 
 - Opus resolves a hostname only after policy permits it, and pins the resolved IP address. What is known of a host as it is written is judged before its person is asked, and nobody is asked about a request that is refused all the same: that it is an address itself, in any spelling a lookup reads as one (`127.1`, `0x7f000001`), or `localhost` or a name below it. A name below `localhost` that the operator listed is looked up as any other, and `localhost` itself is reached by nobody, listed or not. The run's events say `private_ip_blocked` of such a request, as of one whose name leads to such an address once it is looked up, and either counts against the run's rate. A tool server at such an address is refused before its card is made (§4.9), and so is a program's key for a provider there. Every HTTP redirect triggers a fresh policy check and a fresh address pin.
-- Resolved addresses are judged by Prima's single pure function, `net::judge`, exactly as specified in [prima.md](prima.md) §4 and [SECURITY.md](../SECURITY.md). Unspecified, loopback, link-local, multicast, broadcast, documentation, cloud metadata, and the home's own control-plane ranges are **always refused** before any allow rule: neither a manifest nor a person's answer can admit them. Private or unique-local addresses pass only when listed in the operator's policy (`CYFR_PRIVATE_EGRESS_TARGETS`); user approvals never widen that list.
+- Resolved addresses are judged by Prima's single pure function, `net::judge`, exactly as specified in [prima.md](prima.md) §4 and [SECURITY.md](../SECURITY.md). Unspecified, loopback, link-local, multicast, broadcast, documentation, cloud metadata, and the home's own control-plane ranges are **always refused** before any allow rule: neither a manifest nor a person's answer can admit them. Private or unique-local addresses pass only when listed in the operator's policy (`CYFR_PRIVATE_EGRESS_TARGETS`); no yes ever widens that list.
 
 ### 4.6 Credentials and masking
 
@@ -314,7 +314,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
   - If Grok Build's removal of a model-listing session is cut off at shutdown, the session stays in Grok's own history.
 - **Pictures.** A `BrainPost` is a list of blocks. A picture its turn looked at (§4.13) goes as `BrainBlock::File { media_type, bytes }`, after the text that names it and held to the same 128 KiB; the brain wire writes it as its `image` block.
 - **Scrolls.** A brain session mounts the scrolls its person uses read-only, each at `/run/cyfr/scrolls/<mount>/` (`cyfr` for `s:local.cyfr`). Opus asks `compendium::ports::Scrolls` ([compendium.md](compendium.md) §3.2) in its own read transaction, with the `AthanorGrant` of the session's person, and names the set by its files' digests and paths. Locus, which calls each one a pack, keeps every set under that name; one it does not have is handed over a part at a time, each scroll unpacked from its archive and held to the digests its row lists. A scroll removed on the way has the rows read again. A session at rest goes on only while its set is the one its person uses.
-- **Questions and tools.** A program can send Aqua its internal prompts over the brain wire. Aqua answers a permission prompt with a one-time rejection if offered, or declines when the prompt allows it. It records each kind of denial once in the turn's own thread, without quoting the program. A withdrawn prompt takes no reply and the turn can go on. A prompt with neither answer, a refusal while it is still open, or a program that cancels its turn after taking the denial ends the CYFR turn as `program_permission_denied`. An open prompt and its reply acknowledgment keep the session's 30-minute silence timeout. Internal prompts never become system cards. Any CYFR tool the program invokes returns through the Gate on the `turn` plane.
+- **Questions and tools.** A program can send Aqua its internal prompts over the brain wire. Aqua answers a permission prompt with a one-time rejection if offered, or declines when the prompt allows it. It records each kind of denial once in the turn's own thread, without quoting the program. A withdrawn prompt takes no reply and the turn can go on. A prompt with neither answer, a refusal while it is still open, or a program that cancels its turn after taking the denial ends the CYFR turn as `program_permission_denied`. An open prompt and its reply acknowledgment keep the session's 30-minute silence timeout. Internal prompts never become cards. Any CYFR tool the program invokes returns through the Gate on the `turn` plane.
 
 ### 4.11 Locus wires
 
@@ -357,12 +357,12 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 
 **Looking at a picture.** `file.look {path, seen?}` tells a turn what a picture is before its brain is shown it: `{revision, blob, media_type, size, width, height}`.
 
-- It is a `read` on the `turn` plane alone, with `turn_approval: none`.
+- It is a `read` on the `turn` plane alone, with `turn_card: none`.
 - It takes a PNG, JPEG, or WebP of at most 128 KiB and 2,048 pixels an edge, decided from the header; anything else is refused. `cyfrd` decodes no pixel.
 - With `seen`, a file at another revision is refused as `stale`.
 - It answers with no bytes. Aqua reads those as it asks its brain, at most one picture a request, as `prima::model::Block::Image` for a model reagent or `BrainBlock::File` for a program ([aqua.md](aqua.md) §4.11).
 
-**A file reaches another person only through an offer they explicitly accept.** An offer is not a system card; it is a user-visible fact displayed on the Files pages ([sanctum.md](sanctum.md) §4.10):
+**A file reaches another person only through an offer they explicitly accept.** An offer is not a card; it is a user-visible fact displayed on the Files pages ([sanctum.md](sanctum.md) §4.10):
 
 ```
  offer ──► offered ──accept──► accepted      receipt: received ─► published ─► completed
@@ -437,7 +437,7 @@ A session outlives neither its keeper and its service nor the opening of its hom
 
 - **Effects require a witness.** Every state-changing function takes `Admitted<Op>` or an `AttemptFence` constructed exclusively by `host::verify`; `trybuild` tests enforce this.
 - **Stale owners do nothing:** no work dispatched, no credential accessed, no result written, and no file overwritten.
-- **One owner for every system card.** Opus maintains no card table, wording, or stream and settles no cards.
+- **One owner for every card.** Opus maintains no card table, wording, or stream and settles no cards.
 - **Guest claims carry no identity.** Athanor, person, and run identity come exclusively from the sealed assignment.
 - **No plaintext secrets.** No type in Opus contains `Secret<T>`; stored events are masked before persistence.
 - **Bounds are types.** No operator capacity setting can relax a security bound.

@@ -724,7 +724,7 @@ The card is called **Allow what a reagent asks**. It names your reagent, the act
 
 **When.** Before any effect of that operation, and again for the next one. A batch of one action asks once, with the whole batch as its operation. When you cannot tell which action something is, ask under the harsher one, or decline it.
 
-**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied` and on `none`, do nothing and say so. `invalid` means the manifest does not name the action, or that the words cannot be shown. `unavailable` means that CYFR could not ask just now. You are not told whether the person answered now or earlier, so never write "you approved".
+**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied` and on `none`, do nothing and say so. `invalid` means the manifest does not name the action, or that the words cannot be shown. `unavailable` means that CYFR could not ask just now. You are not told whether the person answered now or earlier, so never write "you allowed this just now".
 
 More than 60 asks in a minute, counted over a run and all it started, wait their turn.
 
