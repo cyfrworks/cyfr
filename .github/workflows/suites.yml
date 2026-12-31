@@ -327,6 +327,29 @@ jobs:
       - name: Check its dependency bans, licences and sources
         run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
 
+  # What each of the two brings is compiled there alone, and the lints that have
+  # each piece of unsafe code say why it is sound are clippy's.
+  prism-native-systems:
+    name: Prism's native client on ${{ matrix.system }}
+    if: contains(format(' {0} ', inputs.suites), ' prism-native ')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macOS, runner: macos-latest }
+          - { system: Windows, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Lint every crate of it
+        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
+
+      - name: Test them
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
+
   enterprise:
     name: The hosting daemon
     if: contains(format(' {0} ', inputs.suites), ' enterprise ')
