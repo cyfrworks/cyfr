@@ -153,13 +153,9 @@ impl Updates {
 async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdated> {
     let by = *app.state::<Installs>();
     let client = client().ok_or(NotUpdated::NotFetched)?;
-    let said = fetch(
-        &client,
-        &manifest(version),
-        MAX_MANIFEST_BYTES,
-        WORDS_WITHIN,
-    );
-    let said = said.await.ok_or(NotUpdated::NotFetched)?;
+    let said = manifest(version);
+    let said = fetch(&client, &said, MAX_MANIFEST_BYTES, WORDS_WITHIN).await;
+    let said = said.ok_or(NotUpdated::NotFetched)?;
     let update = Update::of(version, by, &said).ok_or(NotUpdated::NotOurs)?;
     let bytes = fetch(&client, &update.address, MAX_UPDATE_BYTES, UPDATE_WITHIN);
     let bytes = bytes.await.ok_or(NotUpdated::NotFetched)?;
