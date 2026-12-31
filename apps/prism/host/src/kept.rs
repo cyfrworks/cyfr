@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What the device keeps between one start of the program and the next: the
+//! account, a sign-in that waits for its return, and the homes with what each
+//! calls this device. The device's key is none of it: that is `Holder`'s.
+//!
+//! Each home is kept with the account it was added under. Whoever signs out
+//! sees none of theirs and finds them again, and another account begins with
+//! none.
+//!
+//! It is one record, read whole or not at all.
+
+use prima::device::Id;
+use prima::identity::Identifier;
+use prima::identity::grammar::Home;
+use prima::json::{self, Members, Value};
+
+use crate::signin::{Account, Pending};
+use crate::system::page::{MAX_LISTED, MAX_NAME_CHARS};
+use crate::wire::{Fields, Unfit, text};
+
+const VERSION: u64 = 1;
+
+/// There is a record, and it does not read: nothing is known of what was
+/// kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unread;
+
+/// A home the device is enrolled at, or asks to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptHome {
+    /// Whose it is.
+    pub account: Identifier,
+    pub home: Home,
+    /// As its person named it.
+    pub name: String,
+    /// What the home calls this device. None before it has let it in.
+    pub client: Option<Id>,
+}
+
+impl KeptHome {
+    fn is_of(&self, account: &Identifier, home: &Home) -> bool {
+        self.account == *account && self.home == *home
+    }
+
+    fn to_json(&self) -> Value {
+        let mut members = Members::from([
+            (
+                "account".to_owned(),
+                self.account.to_string().as_str().into(),
+            ),
+            ("home".to_owned(), self.home.as_str().into()),
+            ("name".to_owned(), self.name.as_str().into()),
+        ]);
+        if let Some(client) = &self.client {
+            members.insert("client".to_owned(), client.as_str().into());
+        }
+        Value::Object(members)
+    }
+
+    fn read(value: &Value) -> Result<Self, Unfit> {
+        let fields = Fields::of(value, "home")?;
+        fields.only("home", &["account", "home", "name"], &["client"])?;
+        Ok(Self {
+            account: fields.need("account", |it| Identifier::parse(it.as_text()?))?,
+            home: fields.need("home", |it| Home::parse(it.as_text()?))?,
+            name: fields
+                .need("name", |it| text(it, MAX_NAME_CHARS))?
+                .to_owned(),
+            client: fields.may("client", |it| Id::parse(it.as_text()?))?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub account: Option<Account>,
+    pub pending: Option<Pending>,
+    homes: Vec<KeptHome>,
+}
+
+impl Kept {
+    /// The record `bytes` are.
+    pub fn read(bytes: &[u8]) -> Result<Self, Unread> {
+        let value = json::read(bytes).map_err(|_| Unread)?;
+        Self::of(&value).map_err(|_| Unread)
+    }
+
+    fn of(value: &Value) -> Result<Self, Unfit> {
+        let fields = Fields::of(value, "kept")?;
+        fields.only("kept", &["v", "homes"], &["account", "pending"])?;
+        fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
+        let mut kept = Self {
+            account: fields.may("account", |it| Account::read(it).ok())?,
+            pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            homes: Vec::new(),
+        };
+        for home in fields.need("homes", Value::as_list)? {
+            if !kept.put(KeptHome::read(home)?) {
+                return Err(Unfit("homes"));
+            }
+        }
+        Ok(kept)
+    }
+
+    /// The record's bytes, which `read` reads back.
+    pub fn write(&self) -> String {
+        let homes = self.homes.iter().map(KeptHome::to_json).collect();
+        let mut members = Members::from([
+            ("v".to_owned(), VERSION.into()),
+            ("homes".to_owned(), Value::List(homes)),
+        ]);
+        if let Some(account) = &self.account {
+            members.insert("account".to_owned(), account.to_json());
+        }
+        if let Some(pending) = &self.pending {
+            members.insert("pending".to_owned(), pending.to_json());
+        }
+        json::write(&Value::Object(members))
+    }
+
+    /// Whether `before` had somebody signed in who is not signed in here. A
+    /// start that went by `before` would sign them in again.
+    pub fn signs_out(&self, before: &Self) -> bool {
+        let signed_in = |it: &Self| {
+            let account = it.account.as_ref().filter(|it| it.signed_in);
+            account.map(|it| it.identifier)
+        };
+        signed_in(before).is_some() && signed_in(self) != signed_in(before)
+    }
+
+    /// Puts a home in the record. One that is there already under its
+    /// account is not put there twice, and nobody has more than the switcher
+    /// lists.
+    fn put(&mut self, home: KeptHome) -> bool {
+        let of = |it: &&KeptHome| it.account == home.account;
+        let is_there = self
+            .homes
+            .iter()
+            .any(|it| it.is_of(&home.account, &home.home));
+        let fits = !is_there && self.homes.iter().filter(of).count() < MAX_LISTED;
+        if fits {
+            self.homes.push(home);
+        }
+        fits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value as Json, json};
+
+    const ALICE: &str = "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5";
+    const BOB: &str = "per_b1e8c0782eb58d2ccbc1afcad8a9c2caaf0ad79e009cebab1e92083054ec057a";
+
+    fn whole() -> Json {
+        let digest = format!("sha256:{}", "7".repeat(64));
+        json!({
+            "v": 1,
+            "account": {"identifier": ALICE, "seq": 3, "head": digest, "signed_in": true},
+            "pending": {
+                "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
+            },
+            "homes": [
+                {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1"},
+                {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},
+                // The same home, added by somebody else before.
+                {"account": BOB, "home": "http://localhost:4000", "name": "Bob’s"},
+            ],
+        })
+    }
+
+    fn read(json: &Json) -> Result<Kept, Unread> {
+        Kept::read(json.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_record_reads_back_as_it_was_written() {
+        for json in [whole(), json!({"v": 1, "homes": []})] {
+            let kept = read(&json).unwrap();
+            let written = kept.write();
+            assert_eq!(serde_json::from_str::<Json>(&written).unwrap(), json);
+            assert_eq!(Kept::read(written.as_bytes()), Ok(kept));
+        }
+        assert_eq!(read(&json!({"v": 1, "homes": []})), Ok(Kept::default()));
+    }
+
+    /// Nothing is made out of a part of a record: whoever is signed in and
+    /// what a home gave are not to be guessed.
+    #[test]
+    fn a_record_that_does_not_read_whole_is_not_read_at_all() {
+        let changed = |change: &dyn Fn(&mut Json)| {
+            let mut json = whole();
+            change(&mut json);
+            json
+        };
+        let refused = [
+            ("another version", changed(&|it| it["v"] = 2.into())),
+            ("a member more", changed(&|it| it["key"] = "x".into())),
+            (
+                "no homes",
+                changed(&|it| drop(it.as_object_mut().unwrap().remove("homes"))),
+            ),
+            (
+                "an account of no name",
+                changed(&|it| it["account"]["identifier"] = "me".into()),
+            ),
+            (
+                "a sign-in of no attempt",
+                changed(&|it| it["pending"]["attempt"] = "".into()),
+            ),
+            (
+                "a home of no address",
+                changed(&|it| it["homes"][1]["home"] = "here".into()),
+            ),
+            (
+                "a home of no name",
+                changed(&|it| it["homes"][1]["name"] = "".into()),
+            ),
+            (
+                "a home twice",
+                changed(&|it| {
+                    let home = it["homes"][1].clone();
+                    it["homes"].as_array_mut().unwrap().push(home);
+                }),
+            ),
+            (
+                "a home that calls this device by no id",
+                changed(&|it| it["homes"][0]["client"] = "".into()),
+            ),
+        ];
+        for (why, json) in refused {
+            assert_eq!(read(&json), Err(Unread), "{why}");
+        }
+        let whole = whole().to_string();
+        for bytes in [
+            &b""[..],
+            b"{",
+            b"null",
+            &whole.as_bytes()[..whole.len() - 1],
+        ] {
+            assert_eq!(Kept::read(bytes), Err(Unread));
+        }
+    }
+
+    #[test]
+    fn signing_out_is_told_from_every_other_change() {
+        let signed_in = read(&whole()).unwrap();
+        let mut signed_out = signed_in.clone();
+        signed_out.account.as_mut().unwrap().signed_in = false;
+        let mut waits_no_more = signed_in.clone();
+        waits_no_more.pending = None;
+        assert!(signed_out.signs_out(&signed_in));
+        assert!(Kept::default().signs_out(&signed_in));
+        for (now, before) in [
+            (&waits_no_more, &signed_in),
+            (&signed_in, &signed_out),
+            (&signed_out, &signed_out),
+            (&signed_in, &Kept::default()),
+        ] {
+            assert!(!now.signs_out(before));
+        }
+    }
+}

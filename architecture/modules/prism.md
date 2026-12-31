@@ -95,7 +95,7 @@ Every shape that crosses a seam is generated from the catalog or pinned by a vec
 
 ## 3. Public contracts and owned state
 
-Prism owns no table in a home. On the device the native host keeps exactly three things: the device key record, the list of enrolled homes with their certificates and whether the account is signed in, and at most one pending sign-in attempt with its key. The session, every asset, and everything the application reads live in memory and end with the process. The application keeps nothing between launches on any host (§4.15).
+Prism owns no table in a home. On the device the native host keeps the device's key (§4.9) and one file, `kept.json`, in the app's own folder of its person's local data and for that person alone. It holds the account and whether it is signed in, at most one pending sign-in attempt, and each enrolled home under the account it was added by, with its name and the id that home calls this device by. Neither proves anything without the key, and no certificate is kept. It is read whole or not at all and written whole or not at all. Where it does not read, nobody is signed in: the app says so, and its person signs in and adds their homes again. Where it cannot be written, the next start goes by the one before, but a sign-out that cannot be written takes the file away, so that no start signs anybody in again. The session, every asset, and everything the application reads live in memory and end with the process. The application keeps nothing between launches on any host (§4.15).
 
 ### 3.1 `HostBridge`: application ↔ host
 

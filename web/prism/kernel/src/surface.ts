@@ -36,6 +36,7 @@ const FAILED: Record<Failure, string> = {
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
   no_key: "This computer could not make or keep a key for you.",
+  unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
 };
 
 /** How a home stands, in words. */

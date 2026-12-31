@@ -13,12 +13,13 @@ use std::time::Duration;
 use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
+use prism_host::kept::Unread;
 use prism_host::keys::Presence;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock as _, Millis, Now, SystemClock, SystemDraw};
 use prism_host::realm::{Act, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Pending, SignIn};
+use prism_host::signin::{Account, Pending, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -28,8 +29,8 @@ use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
 use crate::rest::{account, copy, grants, homes, open, pick, save};
-use crate::store::Kept;
-use crate::{links, windows};
+use crate::store::Store;
+use crate::{computer, links, windows};
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -75,6 +76,7 @@ pub struct Shell {
     app: AppHandle,
     presence: Arc<dyn Presence>,
     network: Network,
+    store: Store,
     clock: SystemClock,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -96,7 +98,12 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub(crate) fn new(app: AppHandle, platform: Platform, kept: &Kept) -> Self {
+    pub(crate) fn new(
+        app: AppHandle,
+        platform: Platform,
+        store: Store,
+        account: Option<Account>,
+    ) -> Self {
         let Platform {
             holder,
             watch,
@@ -109,7 +116,7 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone(), kept.known);
+        let sign_in = SignIn::new(holder, account::PAGES, account, None);
         let network = Network::new(Arc::new(Told(app.clone())));
         let homes = Homes::new(
             Catalog::GENERATED,
@@ -117,13 +124,14 @@ impl Shell {
             Arc::new(SystemDraw),
             keys,
             sign_in,
-            &kept.device,
+            &computer::name(),
             DESK_CACHE_BYTES,
         );
         Self {
             app,
             presence,
             network,
+            store,
             clock: SystemClock::start(),
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -141,7 +149,11 @@ impl Shell {
         &self.network
     }
 
-    pub(crate) fn begin(&self, pending: Option<Pending>) {
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub(crate) fn begin(&self, pending: Result<Option<Pending>, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {

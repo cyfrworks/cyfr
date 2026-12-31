@@ -22,6 +22,7 @@ pub mod commands;
 mod curves;
 #[path = "gen/mod.rs"]
 mod generated;
+pub mod kept;
 pub mod keys;
 pub mod links;
 pub mod lock;

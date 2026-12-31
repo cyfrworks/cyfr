@@ -13,6 +13,7 @@
 compile_error!("on a handheld the system surface is a view of the platform's own, not a window");
 
 mod commands;
+mod computer;
 mod links;
 mod menu;
 mod rest;
@@ -24,6 +25,7 @@ mod windows;
 use tauri::{Manager as _, RunEvent, WindowEvent};
 
 use shell::Shell;
+use store::Store;
 
 /// Runs the program until it is quit.
 pub fn run() {
@@ -39,10 +41,12 @@ pub fn run() {
             commands::system_call,
         ])
         .setup(|app| {
-            let platform = prism_platform::open(&app.path().app_local_data_dir()?);
-            let kept = store::read();
-            app.manage(Shell::new(app.handle().clone(), platform, &kept));
-            app.state::<Shell>().begin(kept.pending);
+            let folder = app.path().app_local_data_dir()?;
+            let platform = prism_platform::open(&folder);
+            let (store, kept) = Store::open(folder);
+            let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
+            app.manage(Shell::new(app.handle().clone(), platform, store, account));
+            app.state::<Shell>().begin(kept.map(|kept| kept.pending));
             Ok(())
         })
         .build(tauri::generate_context!())
