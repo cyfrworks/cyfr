@@ -34,7 +34,9 @@ pub struct HomeFace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccountFace {
     pub id: String,
-    pub name: String,
+    /// The name it holds, where it holds one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl From<&Account> for AccountFace {
@@ -92,6 +94,12 @@ pub enum ToSystem {
         /// The stored record, unchanged.
         #[serde(serialize_with = "whole")]
         card: Card,
+        /// A call made in this app waits for it: it cannot be set aside.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        own: bool,
+        /// It is asked in the place of one its person signed.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     Page {
         showing: Showing,
@@ -139,7 +147,7 @@ pub enum ToSystem {
 impl fmt::Debug for ToSystem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Card { showing, card } => write!(f, "{showing:?} of {}", card.id),
+            Self::Card { showing, card, .. } => write!(f, "{showing:?} of {}", card.id),
             Self::Page { showing, .. } => write!(f, "{showing:?} of a page"),
             Self::Ask { showing, ask, .. } => write!(f, "{showing:?} of {ask:?}"),
             Self::Arm { .. } => f.write_str("arm"),
@@ -181,6 +189,7 @@ pub enum FromSystem {
         token: String,
         yes: bool,
     },
+    /// Its person is done with a page or a question, or sets a card aside.
     Closed {
         token: String,
     },
@@ -198,9 +207,11 @@ pub enum FromSystem {
     /// To open the provider's page that the last answer named.
     Visit {
         token: String,
+        id: u64,
     },
     SignOut {
         token: String,
+        id: u64,
     },
 }
 
@@ -234,8 +245,8 @@ impl FromSystem {
             | Self::Closed { token }
             | Self::Call { token, .. }
             | Self::Copy { token, .. }
-            | Self::Visit { token }
-            | Self::SignOut { token } => token,
+            | Self::Visit { token, .. }
+            | Self::SignOut { token, .. } => token,
         }
     }
 
@@ -257,13 +268,15 @@ impl FromSystem {
             "verdict" => &["t", "token", "verdict"],
             "submit" => &["t", "token", "submit"],
             "answer" => &["t", "token", "yes"],
-            "closed" | "visit" | "sign_out" => &["t", "token"],
+            "closed" => &["t", "token"],
+            "visit" | "sign_out" => &["t", "token", "id"],
             "call" => &["t", "token", "id", "op", "args"],
             "copy" => &["t", "token", "id", "text"],
             _ => return Err(Unfit("t")),
         };
         fields.only(WHOLE, own, &[])?;
         let token = fields.need("token", Value::as_text)?.to_owned();
+        let id = || fields.need("id", Value::as_integer);
         Ok(match kind {
             "verdict" => Self::Verdict {
                 token,
@@ -279,7 +292,7 @@ impl FromSystem {
             },
             "call" => Self::Call {
                 token,
-                id: fields.need("id", Value::as_integer)?,
+                id: id()?,
                 op: fields
                     .need("op", |it| text_of(it, prima::op::MAX_NAME_BYTES))?
                     .to_owned(),
@@ -287,15 +300,15 @@ impl FromSystem {
             },
             "copy" => Self::Copy {
                 token,
-                id: fields.need("id", Value::as_integer)?,
+                id: id()?,
                 text: Text(
                     fields
                         .need("text", |it| text_of(it, MAX_COPY_CHARS))?
                         .to_owned(),
                 ),
             },
-            "visit" => Self::Visit { token },
-            "sign_out" => Self::SignOut { token },
+            "visit" => Self::Visit { token, id: id()? },
+            "sign_out" => Self::SignOut { token, id: id()? },
             _ => Self::Closed { token },
         })
     }

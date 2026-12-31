@@ -3,9 +3,13 @@
 
 //! The device's lock, as its login manager has it.
 
+use std::thread;
+use std::time::Duration;
+
 use prism_host::keys::HolderError;
 use prism_host::lock::DeviceState;
 
+use crate::locker::Locker;
 use crate::person::{Computer, attempt, sh, step, until};
 
 pub fn proof(computer: &Computer) {
@@ -38,6 +42,76 @@ pub fn proof(computer: &Computer) {
     computer.desktop_says_locked(false);
     app.is(DeviceState::Unlocked);
     assert_eq!(app.told(), [DeviceState::Unlocked]);
+
+    step("whoever is slow to be told holds no lock back");
+    let slow = computer.starts_and(|_| thread::sleep(Duration::from_secs(2)));
+    computer.desktop_says_locked(true);
+    until("it is telling", || slow.told() == [DeviceState::Locked]);
+    computer.desktop_says_locked(false);
+    assert_eq!(slow.signs_by(&key), Ok(true));
+    computer.desktop_says_locked(true);
+    assert_eq!(slow.platform.watch.state(), DeviceState::Locked);
+    assert_eq!(slow.signs_by(&key), Err(HolderError::Locked));
+    computer.desktop_says_locked(false);
+    // One that came and went as they were told of the last is told too.
+    until("it is telling again", || {
+        slow.told() == [DeviceState::Unlocked]
+    });
+    computer.desktop_says_locked(true);
+    computer.desktop_says_locked(false);
+    let both = [DeviceState::Locked, DeviceState::Unlocked];
+    thread::sleep(Duration::from_secs(4));
+    assert_eq!(slow.told(), both);
+
+    step("and where they fall over, nothing is signed any more");
+    let falls = computer.starts_and(|_| panic!("whoever is told falls over, as they should here"));
+    assert_eq!(falls.signs_by(&key), Ok(true));
+    computer.desktop_says_locked(true);
+    computer.desktop_says_locked(false);
+    until("nothing is known", || {
+        falls.platform.watch.state() == DeviceState::Unknown
+    });
+    assert_eq!(falls.signs_by(&key), Err(HolderError::Locked));
+
+    step("nobody else locks it or unlocks it by saying so");
+    app.is(DeviceState::Unlocked);
+    app.told();
+    for member in ["Lock", "NameOwnerChanged"] {
+        computer.eve_says(member);
+    }
+    computer.login_manager("Lock");
+    app.is(DeviceState::Locked);
+    assert_eq!(app.told(), [DeviceState::Locked]);
+    computer.eve_says("Unlock");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(app.platform.watch.state(), DeviceState::Locked);
+    computer.login_manager("Unlock");
+    app.is(DeviceState::Unlocked);
+
+    step("a desktop's own locker is asked where it tells the login manager nothing");
+    for name in ["cinnamon", "mate", "xfce"] {
+        app.told();
+        let locker = Locker::starts(name);
+        assert_eq!(app.platform.watch.state(), DeviceState::Unlocked);
+        locker.is_in_front(true);
+        app.is(DeviceState::Locked);
+        assert_eq!(app.signs_by(&key), Err(HolderError::Locked));
+        locker.is_in_front(false);
+        app.is(DeviceState::Unlocked);
+    }
+
+    step("a login manager that does not answer is asked until it does");
+    sh("sudo pkill -STOP -x systemd-logind");
+    assert_eq!(app.platform.watch.state(), DeviceState::Unknown);
+    assert_eq!(app.signs_by(&key), Err(HolderError::Locked));
+    sh("sudo pkill -CONT -x systemd-logind");
+    assert_eq!(app.platform.watch.state(), DeviceState::Unlocked);
+
+    step("started where there is no screen, it still sees the desktop's lock");
+    computer.desktop_says_locked(true);
+    assert_eq!(computer.elsewhere(), "Locked");
+    computer.desktop_says_locked(false);
+    assert_eq!(computer.elsewhere(), "Unlocked");
 
     step("another person at the screen locks it");
     sh("sudo systemctl start session@eve");

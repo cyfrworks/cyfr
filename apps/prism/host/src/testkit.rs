@@ -26,7 +26,9 @@ use crate::keys::{
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::realm::Homes;
 use crate::signin::{Account, Attempt, SignIn};
+use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
 
@@ -209,6 +211,8 @@ impl LockWatch for FakeLockWatch {
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
+    /// Whether the device's own is sealed by something that is not here.
+    is_shut: bool,
 }
 
 /// What a holder in memory holds.
@@ -244,7 +248,7 @@ impl FakeHolder {
         let holder = Self::empty(watch);
         *held(&holder.seeds) = Seeds {
             own: Some(seed),
-            pending: None,
+            ..Seeds::default()
         };
         holder
     }
@@ -262,6 +266,12 @@ impl FakeHolder {
     pub fn of_seed(seed: [u8; 32]) -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
         Self::new(seed, watch)
+    }
+
+    /// The device's own key is not to be opened, as on another computer than
+    /// the one it was made on, or is again.
+    pub fn shuts(&self, is_shut: bool) {
+        held(&self.seeds).is_shut = is_shut;
     }
 
     /// Locks what keeps the keys, or opens it.
@@ -294,7 +304,11 @@ impl FakeHolder {
         if self.watch.state() != DeviceState::Unlocked {
             return Err(HolderError::Locked);
         }
-        let seed = self.open()?.own.ok_or(HolderError::Absent)?;
+        let seeds = self.open()?;
+        let seed = seeds.own.ok_or(HolderError::Absent)?;
+        if seeds.is_shut {
+            return Err(HolderError::Unavailable);
+        }
         Ok(opened(&seed).sign(message))
     }
 }
@@ -317,6 +331,7 @@ impl Holder for FakeHolder {
     fn adopt(&self) -> Result<(), HolderError> {
         let mut seeds = self.open()?;
         seeds.own = Some(seeds.pending.take().ok_or(HolderError::Absent)?);
+        seeds.is_shut = false;
         Ok(())
     }
 
@@ -328,6 +343,11 @@ impl Holder for FakeHolder {
     fn destroy_device(&self) -> Result<(), HolderError> {
         let gone = self.open()?.own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
+    }
+
+    /// Its person opens it at once.
+    fn asks_to_open(&self) {
+        self.lock(false);
     }
 
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
@@ -350,12 +370,20 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
     let (seq, head) = log.head();
     let account = Account {
         identifier: log.account(),
-        handle: "alice".to_owned(),
+        handle: Some("alice".to_owned()),
         seq,
         head,
         signed_in,
     };
     SignIn::new(holder.clone(), directory(), Some(account))
+}
+
+/// What there is to say of a home, as its person's list has it.
+pub fn note_of(homes: &Homes, home: &Home) -> Option<Note> {
+    let Page::Homes { homes } = homes.switcher() else {
+        return None;
+    };
+    homes.into_iter().find(|it| it.home == home.as_str())?.note
 }
 
 /// `holder`'s key behind `watch`, for a person who is signed in.

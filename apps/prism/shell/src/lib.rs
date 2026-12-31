@@ -18,6 +18,8 @@ mod computer;
 mod contexts;
 mod links;
 mod menu;
+#[cfg(target_os = "linux")]
+mod press;
 mod rest;
 #[cfg(target_os = "linux")]
 mod sandbox;
@@ -29,7 +31,7 @@ mod windows;
 use std::sync::Arc;
 
 use prism_host::outside::{Clock, SystemClock};
-use tauri::{Manager as _, RunEvent};
+use tauri::{Manager as _, RunEvent, WindowEvent};
 
 use shell::Shell;
 use store::Store;
@@ -38,11 +40,17 @@ use store::Store;
 pub fn run() {
     prism_net::provide();
     #[cfg(target_os = "linux")]
-    sandbox::begin();
+    {
+        // The witness is started as this program is, and goes no further.
+        sandbox::begin();
+        press::begin();
+    }
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.
     #[cfg(not(target_os = "macos"))]
     let app = app.plugin(links::one_program());
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|webview| windows::ended(&webview.window()));
     let app = app
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
@@ -54,20 +62,29 @@ pub fn run() {
             commands::system_closed,
             commands::system_call,
         ])
+        .on_menu_event(|app, event| menu::pressed(app, &event))
         .setup(|app| {
             #[cfg(target_os = "linux")]
             {
                 app.wry_plugin(contexts::Contexts);
                 app.manage(sandbox::Sandbox::watched());
             }
+            app.manage(menu::Waiting::default());
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu::bar(app.handle())?)?;
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
             let (store, kept) = Store::open(folder);
             let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
             rest::begin(app.handle())?;
-            let shell = Shell::new(app.handle().clone(), clock, platform, store, account);
-            app.manage(shell);
+            app.manage(Shell::new(
+                app.handle().clone(),
+                clock,
+                platform,
+                store,
+                account,
+            ));
             app.state::<Shell>().begin(kept);
             Ok(())
         })
@@ -82,10 +99,15 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for url in urls {
-                links::came(app, Some(url.into()));
+                links::came(app, Some(url.into()), None);
             }
         }
-        RunEvent::WindowEvent { label, event, .. } => windows::happened(app, &label, &event),
+        // By now the window's label is free for the next.
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } => app.state::<Shell>().destroyed(&label),
         _ => {}
     });
 }

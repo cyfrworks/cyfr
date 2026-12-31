@@ -3011,16 +3011,23 @@ fn asked_from(
 /// Decides one guarded call: by a standing answer, by what was answered to
 /// this very question, or by a card raised here. A call a card was raised for
 /// is decided of the credential that card showed: once it no longer covers
-/// the request the call is refused, whatever else would.
-pub(crate) fn line(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
-    match decided(core, tx, line) {
+/// the request the call is refused, whatever else would. The card of a run that
+/// is not watched is left for its person at once, and is one that waits for
+/// them already where that is the same to them (`waits_already`).
+pub(crate) fn line(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    line: Line,
+    is_watched: bool,
+) -> Result<Checked, Refusal> {
+    match decided(core, tx, line, is_watched) {
         Ok(checked) => Ok(checked),
         Err(Stop::Refused(why)) => Ok(Checked::Refused(why)),
         Err(Stop::Failed(why)) => Err(why),
     }
 }
 
-fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
+fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Result<Checked, Stop> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let line = &flow::told(&rows, line)?;
     let asker = asker(line.by, line.fence).ok_or(NOT_A_LINE)?;
@@ -3117,8 +3124,12 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         keep(&rows, &mut row)?;
         return Ok(Checked::Allowed(allowed));
     }
-    let deadline = now + WAITS_MS;
-    if line.until.is_some_and(|until| until < deadline) {
+    let (state, deadline) = if is_watched {
+        (CardState::Open, Some(now + WAITS_MS))
+    } else {
+        (CardState::Left, None)
+    };
+    if line.until.is_some_and(|until| Some(until) < deadline) {
         return Err(NOBODY_ANSWERED.into());
     }
     let from = asked_from(core, (&rows, &tx.read_athanor(&own)), begun_by)?;
@@ -3146,13 +3157,34 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         thread,
         audience_rev,
         revision: 0,
-        state: CardState::Open,
+        state,
         verdict: None,
-        deadline: Some(deadline),
+        deadline,
         seq: 0,
     };
+    if !is_watched && let Some(card) = waits_already(&rows, &row)? {
+        return Ok(Checked::Asked(card));
+    }
     raise(&rows, &mut row)?;
     Ok(Checked::Asked(row.id))
+}
+
+/// The card that a run which is over left for its person, and that is the same to
+/// them as `row` would be: it says the same to the last word, what began it
+/// included, and what they always allow by it covers the same, of the same code
+/// and with the credential as it stands. The two calls may differ in what no card
+/// shows, as in what stands behind a page's `?` or in what a file is to hold:
+/// neither is made by the answer, which is for the next run.
+fn waits_already(rows: &Rows<'_, '_>, row: &CardRow) -> Kept<Option<CardId>> {
+    let asks = |it: &CardRow| {
+        (it.kind, it.manifest, it.tool) == (row.kind, row.manifest, row.tool)
+            && (&it.line, it.entry, it.stood) == (&row.line, row.entry, row.stood)
+            && (it.thread, it.audience_rev) == (row.thread, row.audience_rev)
+            && it.shown == row.shown
+    };
+    let mut waiting = rows.cards_waiting(row.athanor)?.into_iter();
+    let same = waiting.find(|it| asker_is_over(it) && asks(it));
+    Ok(same.map(|it| it.id))
 }
 
 /// One answer to one card, as `system.settle` was called with it.

@@ -94,6 +94,22 @@ impl Seed {
     }
 }
 
+/// More of the stack than any store's work with a seed takes.
+const STACK_BYTES: usize = 65_536;
+
+/// What `work` comes to, which is a store's with a seed. A value that is moved
+/// or set down leaves itself behind on this thread's stack, where nobody owns
+/// it any more: all that is there is overwritten as the store is done.
+pub(crate) fn leaving_no_seed<T>(work: impl FnOnce() -> T) -> T {
+    #[inline(never)]
+    fn apart<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+    let done = apart(work);
+    zeroize::zeroize_stack::<STACK_BYTES>();
+    done
+}
+
 /// Why a holder did not do what it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolderError {
@@ -116,10 +132,12 @@ pub enum HolderError {
 /// What is signed with nobody there.
 #[derive(Debug, Clone, Copy)]
 pub enum Unattended<'a> {
-    /// To connect, renew, unlock or lock.
+    /// To have a certificate, or to unlock or lock a session.
     Proof(&'a ProofRequest),
     /// To sign in at a home.
     SignIn(&'a SignInRequest),
+    /// To see whether the key opens. Nobody is shown the signature.
+    Trial,
 }
 
 impl Unattended<'_> {
@@ -128,6 +146,7 @@ impl Unattended<'_> {
         match self {
             Self::Proof(request) => request.message(),
             Self::SignIn(request) => request.0.digest().as_bytes().to_vec(),
+            Self::Trial => b"cyfr-device-key-trial".to_vec(),
         }
     }
 }
@@ -327,6 +346,10 @@ pub trait Holder: Send + Sync {
     /// Destroys the device's own key. Only its account's log listing it no
     /// more is a reason to.
     fn destroy_device(&self) -> Result<(), HolderError>;
+    /// Has the system's own window ask the person to open what keeps the key,
+    /// where that is locked apart from the device
+    /// (`lock::DeviceState::KeyLocked`). It waits for nobody.
+    fn asks_to_open(&self) {}
     /// Signs what `lock::Keys` admits, and is called by nothing else.
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
     /// Signs `record` for the person who was there for it. `lock::Keys` has

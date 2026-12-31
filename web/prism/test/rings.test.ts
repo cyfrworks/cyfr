@@ -100,7 +100,7 @@ function rings(store = new FakeStore()) {
   let now = 0;
   const guard = known(new Guard(() => now));
   stands.push(() => void (now += GUARD_MS));
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),

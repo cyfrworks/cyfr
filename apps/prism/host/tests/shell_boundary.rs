@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
+use prism_host::links::SCHEME;
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -153,6 +154,15 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
     let updater = members(config.pointer("/plugins/updater"));
     let may = ["endpoints", "pubkey", "requireSignedVersion", "windows"];
     assert!(updater.is_subset(&set(may)), "{updater:?}");
+}
+
+/// A package has the system hand the app the links the host reads, and those
+/// of no other scheme.
+#[test]
+fn a_package_registers_the_hosts_scheme() {
+    let links = json_of("../package/links.json");
+    let registered = json!({"plugins": {"deep-link": {"desktop": {"schemes": [SCHEME]}}}});
+    assert_eq!(links, registered);
 }
 
 #[test]
@@ -325,7 +335,15 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "platform",
             "dependencies",
             LINUX,
-            &["zbus +blocking-api +tokio"],
+            &[
+                "aes +zeroize",
+                "cbc +block-padding +zeroize",
+                "crypto-bigint",
+                "hkdf",
+                "rustix +process +std",
+                "sha2",
+                "zbus +blocking-api +tokio",
+            ],
         ),
         (
             "platform",
@@ -333,6 +351,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "cfg(windows)",
             &[
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
+                 +Win32_Storage_FileSystem \
                  +Win32_System_DataExchange +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
@@ -583,17 +602,15 @@ fn the_shell_carries_out_what_the_host_decides() {
     // Peer connections and the system's dialogs are gone before a document
     // runs, in every frame, and it can put none of them back.
     assert!(windows.contains(".initialization_script_for_all_frames(DOCUMENT_START)"));
-    for (of, name, value) in [
-        ("globalThis", "RTCPeerConnection", "undefined"),
-        ("globalThis", "webkitRTCPeerConnection", "undefined"),
-        ("globalThis", "alert", "() => undefined"),
-        ("globalThis", "confirm", "() => false"),
-        ("globalThis", "prompt", "() => null"),
-        ("globalThis", "print", "() => undefined"),
-        ("Document.prototype", "execCommand", "() => false"),
+    for (name, value) in [
+        ("RTCPeerConnection", "undefined"),
+        ("webkitRTCPeerConnection", "undefined"),
+        ("alert", "() => undefined"),
+        ("confirm", "() => false"),
+        ("prompt", "() => null"),
     ] {
         assert!(
-            DOCUMENT_START.contains(&format!("[{of}, \"{name}\", {value}]")),
+            DOCUMENT_START.contains(&format!("[\"{name}\", {value}]")),
             "{name}"
         );
     }

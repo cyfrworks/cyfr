@@ -251,7 +251,7 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Build them
+      - name: Compile them
         run: |
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
           npm run build --prefix web/prism

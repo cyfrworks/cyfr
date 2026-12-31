@@ -3,6 +3,11 @@
 
 //! The device's key, in the keyring.
 
+use std::fs::{self, File};
+use std::process::Command;
+use std::time::Duration;
+use std::{env, thread};
+
 use prism_host::keys::{HolderError, HolderKind};
 use prism_host::lock::DeviceState;
 
@@ -44,7 +49,9 @@ pub fn proof(computer: &Computer) {
     let last = holder.create_pending(&attempt()).unwrap();
     let newest = holder.create_pending(&attempt()).unwrap();
     assert_ne!(last, newest);
+    assert_eq!(computer.kept(), 2);
     holder.adopt().unwrap();
+    assert_eq!(computer.kept(), 1);
     assert_eq!(app.signs_by(&newest), Ok(true));
     assert_eq!(app.signs_by(&last), Ok(false));
 
@@ -56,18 +63,23 @@ pub fn proof(computer: &Computer) {
     step("a keyring that is locked locks the device, and asks nobody by itself");
     app.told();
     computer.locks_the_keyring();
-    app.is(DeviceState::Locked);
+    app.is(DeviceState::KeyLocked);
     assert_eq!(app.signs_by(&newest), Err(HolderError::Locked));
     assert!(!Window::KEYRING.is_up());
 
     step("at a start it asks for its password in a window of its own");
     let started = computer.starts();
     until("it is locked from the start", || {
-        started.platform.watch.state() == DeviceState::Locked
+        started.platform.watch.state() == DeviceState::KeyLocked
     });
     assert_eq!(started.platform.holder.key(), Some(newest));
     computer.answers(Window::KEYRING, "Escape");
     assert_eq!(started.signs_by(&newest), Err(HolderError::Locked));
+
+    step("whoever put it off is asked again when the host says so");
+    started.platform.holder.asks_to_open();
+    computer.answers(Window::KEYRING, "Escape");
+    assert_eq!(started.platform.watch.state(), DeviceState::KeyLocked);
 
     step("and again when a key is to be made, which waits for nobody");
     let made = started.platform.holder.create_pending(&attempt());
@@ -76,9 +88,51 @@ pub fn proof(computer: &Computer) {
     app.is(DeviceState::Unlocked);
     assert_eq!(started.signs_by(&newest), Ok(true));
 
+    step("whoever asks which key it is has no seed opened, and one that signs has");
+    computer.desktop_says_locked(true);
+    let asks = heard(|| assert_eq!(holder.key(), Some(newest)));
+    assert!(!contains(&asks, b"GetSecret") && contains(&asks, b"SearchItems"));
+    let refused = heard(|| assert_eq!(app.signs_by(&newest), Err(HolderError::Locked)));
+    assert!(!contains(&refused, b"GetSecret"));
+    computer.desktop_says_locked(false);
+    app.is(DeviceState::Unlocked);
+
+    step("no seed passes over the bus as it is, and nobody reads the program's memory");
+    let signs = heard(|| assert_eq!(app.signs_by(&newest), Ok(true)));
+    let named = prism_host::prima::b64::encode_url(&newest.0);
+    let lookup = format!("secret-tool lookup application run.cyfr.app key {named}");
+    let seed = Command::new("sh")
+        .args(["-c", &lookup])
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(seed.len(), 32);
+    assert!(contains(&signs, b"GetSecret") && !contains(&signs, &seed));
+    let memory = format!("cat /proc/{}/environ", std::process::id());
+    let read = Command::new("sh").args(["-c", &memory]).output().unwrap();
+    assert!(
+        !read.status.success(),
+        "another program of ada's reads this one's"
+    );
+
+    step("a lock that comes while the keyring takes its time stops the signature");
+    let keyring = sh("pgrep -o -x -u ada gnome-keyring-d");
+    sh(&format!("kill -STOP {keyring}"));
+    thread::scope(|scope| {
+        let signs = scope.spawn(|| app.signs_by(&newest));
+        thread::sleep(Duration::from_millis(500));
+        computer.desktop_says_locked(true);
+        sh(&format!("kill -CONT {keyring}"));
+        assert_eq!(signs.join().unwrap(), Err(HolderError::Locked));
+    });
+    computer.desktop_says_locked(false);
+    app.is(DeviceState::Unlocked);
+    assert_eq!(app.signs_by(&newest), Ok(true));
+
     step("once destroyed it is gone, and signs nothing");
     holder.destroy_device().unwrap();
     assert_eq!(holder.key(), None);
+    assert_eq!(computer.kept(), 0);
     assert_eq!(app.signs_by(&newest), Err(HolderError::Absent));
 
     step("where there is no keyring yet, its window makes the first");
@@ -93,4 +147,29 @@ pub fn proof(computer: &Computer) {
     });
     holder.adopt().unwrap();
     assert!(holder.key().is_some());
+}
+
+/// All that passes over the person's bus while `does` goes on.
+fn heard(does: impl FnOnce()) -> Vec<u8> {
+    let into = env::temp_dir().join("heard");
+    let file = File::create(&into).unwrap();
+    let mut monitor = Command::new("dbus-monitor")
+        .args(["--session", "--binary"])
+        .stdout(file)
+        .spawn()
+        .unwrap();
+    // It has said something once it hears.
+    until("the bus is heard", || {
+        fs::metadata(&into).unwrap().len() > 0
+    });
+    does();
+    // What was said last is written by then.
+    thread::sleep(Duration::from_millis(300));
+    monitor.kill().unwrap();
+    monitor.wait().unwrap();
+    fs::read(into).unwrap()
+}
+
+fn contains(all: &[u8], part: &[u8]) -> bool {
+    all.windows(part.len()).any(|it| it == part)
 }

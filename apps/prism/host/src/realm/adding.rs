@@ -10,7 +10,9 @@
 //! **A home is here once it knows this device.** What a person pasted is gone
 //! to, and is kept only as the home lets the device in, or has it wait for its
 //! person. Until then the page that asked stands and waits, and what comes of
-//! it is said there.
+//! each try is said there. The tries go on until the home answers for good or
+//! the person sends something else or leaves: a word that is good once may
+//! have let them in though they never heard so.
 //!
 //! **What a home says of this device stands in its row**, in its own words
 //! where it has any, and under its address.
@@ -18,6 +20,7 @@
 //! No home is told of another one.
 
 use prima::Class;
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::object;
 use prima::words::titled;
@@ -25,7 +28,7 @@ use prima::words::titled;
 use super::{Act, Homes, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::channel::Door;
-use crate::kept::Kept;
+use crate::kept::{Client, Kept};
 use crate::links::is_this_computer;
 use crate::outside::Now;
 use crate::refusals::refused;
@@ -37,15 +40,18 @@ use crate::way::{Astray, Way};
 pub(super) struct Adding {
     page: u64,
     home: Home,
+    /// What the person gave, which is not written out here.
+    given: Digest,
+    /// What the page says of the last try.
+    told: Option<prima::GateRejection>,
 }
 
 /// What a home is called before its person names it.
 fn called(home: &Home) -> String {
-    let host = home.host();
-    if is_this_computer(host) {
+    if is_this_computer(home.host()) {
         "This computer".to_owned()
     } else {
-        host.to_owned()
+        home.host().to_owned()
     }
 }
 
@@ -63,6 +69,22 @@ fn said(words: &str) -> String {
     }
 }
 
+/// Why nothing was added, by the host's own words and then by the home's,
+/// where it gave any that can be shown.
+fn turned_away(class: Class, reason: &str, mut told: String, says: &str) -> prima::GateRejection {
+    if !says.is_empty() {
+        told += &format!(" It says: “{says}”");
+    }
+    let class = serde_json::to_value(class).unwrap_or_default();
+    let refusal = object([
+        ("class", class.as_str().unwrap_or_default().into()),
+        ("reason", reason.into()),
+        ("message", told.as_str().into()),
+        ("stage", "surface".into()),
+    ]);
+    frame::rejection(&refusal).unwrap_or_else(frame::unreadable)
+}
+
 /// Why nothing was added, where the host says it itself.
 fn not_added(reason: &'static str, message: &'static str) -> prima::GateRejection {
     refused(Class::InvalidArgument, reason, message)
@@ -71,8 +93,16 @@ fn not_added(reason: &'static str, message: &'static str) -> prima::GateRejectio
 impl Homes {
     /// Changes what the next start finds.
     pub(super) fn keeps(&mut self, change: impl FnOnce(&mut Kept), acts: &mut Vec<Act>) {
+        let before = self.kept.clone();
         change(&mut self.kept);
-        acts.push(Act::Keep(Box::new(self.kept.clone())));
+        if self.kept != before {
+            acts.push(Act::Keep(Box::new(self.kept.clone())));
+        }
+    }
+
+    /// The ID of the device's key, for a person who is signed in.
+    fn key(&self) -> Option<Digest> {
+        self.keys.key().map(|key| key.kid())
     }
 
     /// The person is signed in: the homes that were kept for their account
@@ -81,10 +111,13 @@ impl Homes {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
+        let key = self.key();
         let kept: Vec<_> = self.kept.homes_of(&account).cloned().collect();
         for it in kept {
-            // Each is kept once, and no more of them than there may be.
-            if self.enroll(it.home.clone(), &it.name, it.client).is_ok() {
+            // Each is kept once, and no more of them than there may be. One
+            // that knows the device by another key is said hello to.
+            let client = it.client_by(key).cloned();
+            if self.enroll(it.home.clone(), &it.name, client).is_ok() {
                 acts.extend(self.connect(&it.home, None, now).unwrap_or_default());
             }
         }
@@ -103,12 +136,28 @@ impl Homes {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
+        let given = Digest::of(pasted.trim().as_bytes());
+        if let Some(adding) = &mut self.adding
+            && (adding.page, adding.given) == (page, given)
+            && self.keys.is_unlocked()
+        {
+            // That home is gone to already: it is now, and is brought nothing
+            // that it may have taken before.
+            adding.told = None;
+            let home = adding.home.clone();
+            return acts.extend(self.at_the_door(&home, now, |channel, device| {
+                channel.wake(device, now.steady)
+            }));
+        }
+        if let Some(before) = self.adding.take() {
+            self.forgets(&before.home, now, acts);
+        }
         let why_not = match Way::parse(pasted) {
             Ok(_) if !self.keys.is_unlocked() => not_added(
                 "locked",
                 "This computer counts as locked, so nothing can be added. Unlock it and try again.",
             ),
-            Ok(way) if self.kept.client(&account, &way.home).is_some() => {
+            Ok(way) if self.kept.is_in(&account, &way.home, self.key()) => {
                 self.close_page(page, FormEnd::Done, now, acts);
                 return self.switch(&way.home, now, acts);
             }
@@ -121,6 +170,8 @@ impl Homes {
                         let adding = Adding {
                             page,
                             home: home.clone(),
+                            given,
+                            told: None,
                         };
                         self.adding = Some(adding);
                         return acts
@@ -132,10 +183,6 @@ impl Homes {
             Err(Astray::NoAddress) => not_added(
                 "no_address",
                 "That is no address of a CYFR. One looks like cyfr.example.com.",
-            ),
-            Err(Astray::Unprotected) => not_added(
-                "unprotected",
-                "That address begins with http, so what is said on the way there could be read. Ask for one that begins with https.",
             ),
             Err(Astray::Broken) => not_added(
                 "broken_link",
@@ -164,7 +211,8 @@ impl Homes {
         self.homes.retain(|it| it.home != *home);
     }
 
-    /// What came of coming to a home that had not let this device in.
+    /// What came of coming to a home that had not let this device in, or to
+    /// any that nobody vouches for.
     pub(super) fn came(&mut self, home: &Home, door: Door, now: Now, acts: &mut Vec<Act>) {
         let (Some(account), Some(at)) = (
             self.sign_in.account().map(|it| it.identifier),
@@ -173,14 +221,16 @@ impl Homes {
             return;
         };
         let name = self.homes[at].name.clone();
-        let adding = self.adding.take_if(|it| it.home == *home);
+        let is_added = |it: &mut Adding| it.home == *home;
         let host = home.host();
+        let goes_on = matches!(door, Door::Unreached | Door::Untrusted | Door::Failed(_));
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
-                self.keeps(|kept| kept.put(account, home, &name, Some(client)), acts);
+                let client = self.key().map(|key| Client { id: client, key });
+                self.keeps(|kept| kept.put(account, home, &name, client), acts);
                 let is_first = self.shown().is_none();
-                if let Some(adding) = adding {
+                if let Some(adding) = self.adding.take_if(is_added) {
                     self.close_page(adding.page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
                 } else if is_first && let Some(page) = self.switcher_page() {
@@ -194,16 +244,37 @@ impl Homes {
             Door::Waits(says) => {
                 let says = said(&says);
                 self.homes[at].note = Some(Note::Waits { says });
+                self.adding.take_if(is_added);
                 self.keeps(|kept| kept.put(account, home, &name, None), acts);
                 return self.show_rows(now, acts);
             }
             Door::Unreached => (
-                self.homes[at].note.clone(),
+                self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
                     "unreached",
-                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs.",
+                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs. This app goes on trying.",
                 ),
             ),
+            Door::Untrusted => (
+                Some(Note::Untrusted {}),
+                not_added(
+                    "untrusted",
+                    "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address. This app goes on trying.",
+                ),
+            ),
+            Door::Failed(None) => (
+                self.homes[at].note.take_if(|it| !it.is_for_now()),
+                not_added(
+                    "not_this_time",
+                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through. This app goes on trying.",
+                ),
+            ),
+            Door::Failed(Some((class, message))) => {
+                let says = said(&message);
+                let told = format!("{host} cannot let this computer in now, and is asked again.");
+                let why = turned_away(class, "not_now", told, &says);
+                (Some(Note::Later { says }), why)
+            }
             Door::NoHome => (
                 Some(Note::NoHome {}),
                 not_added("no_home", "What answers at that address is no CYFR."),
@@ -217,33 +288,45 @@ impl Homes {
             ),
             Door::Refused { class, message } => {
                 let says = said(&message);
-                let mut told = format!("{host} did not let this computer in.");
-                if !says.is_empty() {
-                    told += &format!(" It says: “{says}”");
-                }
-                let class = serde_json::to_value(class).unwrap_or_default();
-                let refusal = object([
-                    ("class", class.as_str().unwrap_or_default().into()),
-                    ("reason", "not_let_in".into()),
-                    ("message", told.as_str().into()),
-                    ("stage", "surface".into()),
-                ]);
-                let why = frame::rejection(&refusal).unwrap_or_else(frame::unreadable);
+                let told = format!("{host} did not let this computer in.");
+                let why = turned_away(class, "not_let_in", told, &says);
                 (Some(Note::Refused { says }), why)
             }
         };
         self.homes[at].note = note;
-        if self.kept.has(&account, home) {
+        // What it calls the device goes only where it says so.
+        if !goes_on && self.kept.has(&account, home) {
             self.keeps(|kept| kept.put(account, home, &name, None), acts);
         }
-        match adding {
-            Some(adding) => {
+        let mut page = None;
+        if let Some(adding) = self.adding.as_mut().filter(|it| it.home == *home) {
+            // The page says each thing once, and stands meanwhile.
+            let is_new = adding.told.as_ref() != Some(&why_not);
+            adding.told = Some(why_not.clone());
+            page = is_new.then_some(adding.page);
+            if !goes_on {
+                self.adding = None;
                 self.forgets(home, now, acts);
-                let shown = self.surface.finish(adding.page, why_not, now.steady);
-                self.surfaced(shown, now, acts);
             }
-            None => self.show_rows(now, acts),
         }
+        self.show_rows(now, acts);
+        if let Some(page) = page {
+            let shown = self.surface.finish(page, why_not, now.steady);
+            self.surfaced(shown, now, acts);
+        }
+    }
+
+    /// The homes that are the person's: not one that is gone to for the first
+    /// time, which has said nothing of this device yet.
+    fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
+        let account = self.sign_in.account().map(|it| it.identifier);
+        let adding = self.adding.as_ref().map(|it| &it.home);
+        let is_new = move |home: &Home| {
+            let is_kept = account.is_some_and(|it| self.kept.has(&it, home));
+            adding == Some(home) && !is_kept
+        };
+        let homes = self.homes.iter().enumerate();
+        homes.filter(move |(_, it)| !is_new(&it.home))
     }
 
     /// The home lets this device in no more.
@@ -283,34 +366,45 @@ impl Homes {
         }
     }
 
-    pub(super) fn switcher(&self) -> Page {
+    pub(crate) fn switcher(&self) -> Page {
         let row = |(at, it): (usize, &super::Enrolled)| HomeRow {
             home: it.home.as_str().to_owned(),
             name: it.name.clone(),
             origin: it.home.as_str().to_owned(),
             state: self.state_of(at),
-            note: it.note.clone(),
+            note: it.note.clone().or_else(|| {
+                let is_given_up = self.is_given_up(&it.home);
+                is_given_up.then_some(Note::Stopped {})
+            }),
             waiting: self.surface.waiting(&it.home),
             shown: self.shown() == Some(&it.home),
         };
         Page::Homes {
-            homes: self.homes.iter().enumerate().map(row).collect(),
+            homes: self.listed().map(row).collect(),
         }
     }
 
     /// The page that lists the homes, where one is open.
-    fn switcher_page(&self) -> Option<u64> {
+    pub(super) fn switcher_page(&self) -> Option<u64> {
         self.surface.page(|page| matches!(page, Page::Homes { .. }))
     }
 
-    /// Shows the list as it is now, where it is open.
+    /// Shows the list as it is now, where it is open. What it said of a home
+    /// that is being added it says still.
     pub(super) fn show_rows(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if let Some(number) = self.switcher_page() {
-            let shown = self
-                .surface
-                .replace_page(number, self.switcher(), now.steady);
-            self.surfaced(shown, now, acts);
+        let Some(number) = self.switcher_page() else {
+            return;
+        };
+        let mut shown = self
+            .surface
+            .replace_page(number, self.switcher(), now.steady);
+        let adding = self.adding.as_ref().filter(|it| it.page == number);
+        if !shown.is_empty()
+            && let Some(told) = adding.and_then(|it| it.told.clone())
+        {
+            shown.extend(self.surface.finish(number, told, now.steady));
         }
+        self.surfaced(shown, now, acts);
     }
 
     pub fn rename(&mut self, home: &Home, name: &str, now: Now) -> Vec<Act> {
@@ -338,12 +432,12 @@ impl Homes {
         let shown = self.shown() == Some(home);
         self.homes.retain(|it| it.home != *home);
         if shown {
-            let next = self.homes.first().map(|it| it.home.clone());
+            let next = self.listed().next().map(|(_, it)| it.home.clone());
             self.leave(next, now, &mut acts);
         }
         self.show_rows(now, &mut acts);
         self.tell(&mut acts);
-        if self.homes.is_empty() {
+        if self.listed().next().is_none() {
             // There is no application to add one from.
             acts.extend(self.open_switcher(now));
         }

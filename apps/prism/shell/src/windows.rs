@@ -18,14 +18,6 @@ const TITLE: &str = "CYFR";
 /// where others see it, and says no more.
 const UNREAD: &str = "• CYFR";
 
-/// What WebView2 is started with: what the framework gives it where it is
-/// given nothing else, and that it finds no host. It sends the request of a
-/// navigation before it asks whether there may be one, and a request that is
-/// sent has said what its address says.
-#[cfg(windows)]
-const ENGINE: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-     --host-resolver-rules=\"MAP * ~NOTFOUND\"";
-
 /// Where each WebView is told that its data is, one folder for each
 /// generation. On Windows that is its own store and browser process, which a
 /// private WebView shares with any other of the same folder. On Linux it is
@@ -76,25 +68,19 @@ pub(crate) fn make<R: Resource>(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = generation;
-    #[cfg(windows)]
-    {
-        window = window.additional_browser_args(ENGINE);
+    // A Mac has the program's menu whatever window there is. Elsewhere a
+    // menu is a window's, and the application's has it.
+    #[cfg(not(target_os = "macos"))]
+    if label == MAIN {
+        window = window.menu(crate::menu::bar(app)?);
     }
     if label == SYSTEM {
-        window = window.inner_size(520.0, 640.0).resizable(false);
+        window = window.inner_size(520.0, 640.0).resizable(false).center();
         if let Some(main) = app.get_webview_window(MAIN) {
             window = window.parent(&main)?;
         }
-    } else {
-        // At first all of the application side by side, the bar over the board
-        // in one line, or as much of that as there is room for. And never so
-        // little that anything of its strip is cut off.
-        window = window
-            .inner_size(1280.0, 800.0)
-            .min_inner_size(400.0, 640.0)
-            .prevent_overflow();
     }
-    let window = window.center().build()?;
+    let window = window.build()?;
     window.resources_table().add(made);
     #[cfg(target_os = "linux")]
     {
@@ -103,53 +89,55 @@ pub(crate) fn make<R: Resource>(
             covering(app, &window)?;
         }
     }
+    let app = app.clone();
+    window.on_window_event(move |event| {
+        let shell = app.state::<Shell>();
+        match event {
+            // Closing the application's window quits. So does closing the
+            // host's where there is no other; over the application it only
+            // puts off what is asked.
+            WindowEvent::CloseRequested { .. }
+                if label == MAIN || app.get_webview_window(MAIN).is_none() =>
+            {
+                shell.quit(0);
+            }
+            WindowEvent::Focused(true) if label == MAIN => {
+                shell.with(|homes, now| homes.wake(now));
+            }
+            WindowEvent::Focused(_)
+            | WindowEvent::Moved(_)
+            | WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+                if label == SYSTEM =>
+            {
+                disturbed(&shell);
+            }
+            _ => {}
+        }
+    });
     Ok(())
 }
 
-/// Has the window go whose page's process ended by itself, or never began: it
+/// The process of a page ended by itself, or never began. Its window goes: it
 /// would stand there empty, and the host would not know.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn ended(window: &tauri::Window) {
+    eprintln!("the page of the {} window ended by itself", window.label());
+    let _ = window.destroy();
+}
+
+/// Hears of that where the framework does not tell it.
 #[cfg(target_os = "linux")]
 fn dying(window: &WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::ObjectExt as _;
-    let its = window.clone();
+    let its = window.as_ref().window();
     window.with_webview(move |webview| {
         let webview = webview.inner();
         webview.connect_local("web-process-terminated", false, move |_| {
-            eprintln!("the page of the {} window ended by itself", its.label());
-            let _ = its.destroy();
+            ended(&its);
             None
         });
     })
-}
-
-/// What happened to the window of `label`, from the moment it is there: its
-/// person may close it before its page is.
-pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
-    let shell = app.state::<Shell>();
-    match event {
-        // By now the window's label is free for the next.
-        WindowEvent::Destroyed => shell.destroyed(label),
-        // Closing the application's window quits. So does closing the host's
-        // where there is no other; over the application it only puts off what
-        // is asked.
-        WindowEvent::CloseRequested { .. }
-            if label == MAIN || app.get_webview_window(MAIN).is_none() =>
-        {
-            shell.quit(0);
-        }
-        WindowEvent::Focused(true) if label == MAIN => {
-            shell.with(|homes, now| homes.wake(now));
-        }
-        WindowEvent::Focused(_)
-        | WindowEvent::Moved(_)
-        | WindowEvent::Resized(_)
-        | WindowEvent::ScaleFactorChanged { .. }
-            if label == SYSTEM =>
-        {
-            disturbed(&shell);
-        }
-        _ => {}
-    }
 }
 
 fn disturbed(shell: &Shell) {
@@ -187,14 +175,30 @@ pub(crate) fn marks(app: &AppHandle, unread: bool) {
     }
 }
 
-/// Brings the app before its person: what the host asks, where it asks, and
-/// the application otherwise.
-pub(crate) fn front(app: &AppHandle) {
-    let mut windows = [SYSTEM, MAIN].into_iter();
-    if let Some(window) = windows.find_map(|label| app.get_webview_window(label)) {
+/// Brings the app before its person, who pressed for it elsewhere: what the
+/// host asks, where it asks, and the application otherwise. No system is made
+/// to where nobody did.
+pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let mut windows = [SYSTEM, MAIN].into_iter();
+        let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
+            return;
+        };
         let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = window.gtk_window() {
+            crate::press::front(&window, press.as_deref());
+        }
+        // The start that was pressed for handed on its right to the front.
+        #[cfg(windows)]
+        if let Ok(window) = window.hwnd() {
+            prism_platform::front(window);
+        }
+        // A Mac brings a program to the front with the link it tells it of.
+        #[cfg(not(target_os = "linux"))]
+        drop(press);
+    });
 }
 
 /// While the host asks, the application takes no pointer and no key: its

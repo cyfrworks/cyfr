@@ -36,9 +36,9 @@ use tokio::sync::Notify;
 use crate::links::Early;
 use crate::rest::{copy, grants, open, pick, save};
 use crate::store::Store;
-use crate::{computer, windows};
+use crate::{computer, menu, windows};
 
-fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -61,7 +61,8 @@ impl Resource for Made {
     }
 }
 
-fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
+/// The generation that instance was made under.
+pub(crate) fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
     let table = webview.resources_table();
     let mut names = table.names();
     let told = names.find_map(|(id, name)| (name == MADE).then_some(id))?;
@@ -139,8 +140,7 @@ impl Shell {
         let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let program = Arc::new(Told(app.clone()));
-        let network = Network::new(program, directory, runtime);
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -176,8 +176,8 @@ impl Shell {
     }
 
     /// Opens an address of the host's own in the system's own window for it,
-    /// and answers whether there is one. The one before is taken away: its
-    /// return is waited for no more.
+    /// where there is one, which it answers. The one before is taken away:
+    /// its return is waited for no more.
     pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
             return false;
@@ -220,6 +220,8 @@ impl Shell {
     /// How long the ticking sleeps, which is told to the alarm while nothing
     /// else can change what is due.
     fn sleeps(&self) -> Millis {
+        // What nobody told the host, as that the device was unlocked, it sees
+        // for itself within this.
         const LONGEST_MS: Millis = 60_000;
         let homes = held(&self.homes);
         let now = self.clock.now();
@@ -232,16 +234,18 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let late = {
+        let (late, aside) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
-            held(&self.alarm).is_late_for(homes.due(now))
+            let late = held(&self.alarm).is_late_for(homes.due(now));
+            (late, homes.aside())
         };
         if late {
             self.changed.notify_one();
         }
+        menu::counts(&self.app, aside);
         self.carry_all();
     }
 
@@ -338,10 +342,9 @@ impl Shell {
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => self.store.keep(*kept),
             Act::Open(address) => open::address(self, &address.0),
-            Act::Visit(home) => open::home(&home),
+            Act::Visit(home) => open::home(self, &home),
             Act::Read(account) => self.network.read(&account),
-            Act::Provider(page) => grants::provider(self, &page),
-            Act::NotFinished => grants::not_finished(self),
+            Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
@@ -349,7 +352,7 @@ impl Shell {
                 accept,
                 many,
             } => pick::pick(self, asker, &accept, many),
-            Act::Save { asker, name } => save::ask(self, asker, &name),
+            Act::Save { asker, name } => save::ask(self, asker, name),
             Act::Write { asker, bytes } => save::write(self, asker, bytes),
             // What waits for it waits on, and is tried again once the program
             // is woken.

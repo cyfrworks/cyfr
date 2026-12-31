@@ -5,25 +5,49 @@
 
 use prism_host::Text;
 use prism_host::bridge::Reply;
+use prism_host::commands::{MAIN, SYSTEM};
 use prism_host::realm::Asker;
+use tauri::{AppHandle, Manager as _};
 
 use super::undone;
 use crate::Shell;
+use crate::shell::told_of;
 
 pub(crate) fn copy(shell: &Shell, asker: Asker, text: &Text) {
     let Text(text) = text.clone();
     let app = shell.app().clone();
     // The clipboard is the thread's that has the windows.
     let _ = shell.app().run_on_main_thread(move || {
-        let came = put(&text).map(|()| Reply::Copied).map_err(|_| {
-            undone(
+        let came = if is_in_use(&app, asker) {
+            put(&text).map(|()| Reply::Copied).map_err(|_| {
+                undone(
+                    "not_copied",
+                    "This computer did not let that be copied. Nothing was copied.",
+                )
+            })
+        } else {
+            Err(undone(
                 "not_copied",
-                "This computer did not let that be copied. Nothing was copied.",
-            )
-        });
-        let shell = tauri::Manager::state::<Shell>(&app);
+                "Only the window you are working in can copy. Nothing was copied.",
+            ))
+        };
+        let shell = app.state::<Shell>();
         shell.with(|homes, _| homes.replied(asker, came));
     });
+}
+
+/// Whether its person works in the very window that asked. Nobody is asked
+/// before a copy, so none is made behind their back, while they are in another
+/// program and may paste there.
+fn is_in_use(app: &AppHandle, asker: Asker) -> bool {
+    let asked = match asker {
+        Asker::App { generation, .. } => {
+            let main = app.get_webview_window(MAIN);
+            main.filter(|main| told_of(main) == Some(generation))
+        }
+        Asker::Form { .. } => app.get_webview_window(SYSTEM),
+    };
+    asked.is_some_and(|window| window.is_focused().unwrap_or(false))
 }
 
 #[cfg(not(target_os = "linux"))]

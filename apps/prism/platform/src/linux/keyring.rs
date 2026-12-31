@@ -2,23 +2,27 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! The device's key in the desktop's own keyring, which any desktop's brings
-//! by the Secret Service. It is an item of the keyring that programs use where
-//! they name none, and what protects it at rest is what opens that keyring.
+//! by the Secret Service. A seed is an item of the keyring that programs use
+//! where they name none, and what protects it at rest is what opens that
+//! keyring. The item goes by the key's public half.
 //!
-//! The seed is read for one signature and overwritten. It passes over the
-//! person's own bus, as it is: whoever can read there can ask the keyring for
-//! it too, and what the bus itself held is not this program's to overwrite.
+//! Which key is the device's is said by a file beside it, that public half
+//! alone. So whoever asks which it is opens no seed, whether or not the keyring
+//! is locked, and another takes its place in one step. A seed is read for one
+//! signature and overwritten.
 //!
 //! A keyring may be locked, most often on a computer that signs its person in
-//! by itself. The device counts as locked then, and the keyring's own window
-//! asks them to open it: once as the program starts, and again whenever they
-//! have a key made. Which key the device has is known meanwhile: its public
-//! half is a file too, read only while the keyring does not say.
+//! by itself. The device is locked with it, and the keyring's own window asks
+//! them to open it: as the program starts, when they have a key made, and
+//! whenever the host has them asked. Nothing waits for them.
+//!
+//! One that asks its person for every item it keeps or gives, as KeePassXC
+//! does, is no keyring for this: a device proves itself with nobody there.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::{fs, io};
 
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Seed, Signature,
@@ -31,43 +35,19 @@ use prism_host::signin::Attempt;
 use zbus::blocking::connection::Builder;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
-use zeroize::Zeroizing;
 
 use super::login::Watch;
-use super::{NOWHERE, asked, connected, is, is_of_service, property, signals, starts};
+use super::sealed::{ALGORITHM, Agreed, agree};
+use super::{ANSWERS_WITHIN, NOWHERE, Service, asked, connected, property, signals, starts};
 
-const SERVICE: &str = "org.freedesktop.secrets";
-const ROOT: &str = "/org/freedesktop/secrets";
+pub const SERVICE: Service = Service {
+    name: "org.freedesktop.secrets",
+    under: "/org/freedesktop/secrets",
+};
 const KEEPER: &str = "org.freedesktop.Secret.Service";
 const COLLECTION: &str = "org.freedesktop.Secret.Collection";
 const ITEM: &str = "org.freedesktop.Secret.Item";
 const PROMPT: &str = "org.freedesktop.Secret.Prompt";
-
-/// Which of the two keys an item is.
-#[derive(Clone, Copy)]
-enum Which {
-    Own,
-    Pending,
-}
-
-impl Which {
-    /// What an item is found by.
-    fn attributes(self) -> HashMap<&'static str, &'static str> {
-        let key = match self {
-            Self::Own => "device",
-            Self::Pending => "pending device",
-        };
-        HashMap::from([("application", "run.cyfr.app"), ("key", key)])
-    }
-
-    /// What the person's own view of their keyring calls it.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Own => "CYFR: this device's key",
-            Self::Pending => "CYFR: a key for this device, while you sign in",
-        }
-    }
-}
 
 /// Why an item cannot be had.
 #[derive(Debug)]
@@ -76,7 +56,7 @@ enum Shut {
     Absent,
     /// Its person has to open the keyring, or to make their first.
     Locked,
-    /// There is no keyring, or it does not do what it is asked.
+    /// There is no keyring, or none that does what it is asked.
     Failed,
 }
 
@@ -102,38 +82,75 @@ impl From<Shut> for HolderError {
     }
 }
 
-pub struct Keyring {
-    watch: Watch,
-    /// The public half of the device's own key.
-    public: PathBuf,
+/// Which keys the device has, each by its public half in a file of the app's
+/// own folder.
+#[derive(Clone)]
+pub struct Records(PathBuf);
+
+#[derive(Clone, Copy)]
+enum Which {
+    Own,
+    Pending,
 }
 
-impl Keyring {
-    pub fn new(watch: Watch, folder: &Path) -> Self {
-        Self {
-            watch,
-            public: folder.join("device.pub"),
-        }
+impl Records {
+    pub fn of(folder: &Path) -> Self {
+        Self(folder.to_owned())
     }
 
-    fn keeps(&self, key: &PublicKey) -> std::io::Result<()> {
-        fs::create_dir_all(self.public.parent().unwrap_or(Path::new("")))?;
-        let next = self.public.with_extension("next");
-        fs::write(&next, b64::encode_url(&key.0))?;
-        fs::rename(&next, &self.public)
+    fn path(&self, which: Which) -> PathBuf {
+        self.0.join(match which {
+            Which::Own => "device.pub",
+            Which::Pending => "pending.pub",
+        })
     }
 
-    fn kept(&self) -> Option<PublicKey> {
-        let key = b64::decode_url(&fs::read_to_string(&self.public).ok()?)?;
+    fn read(&self, which: Which) -> Option<PublicKey> {
+        let key = b64::decode_url(&fs::read_to_string(self.path(which)).ok()?)?;
         key.try_into().map(PublicKey).ok()
     }
 
+    /// Keeps the pending one, in the place of the last.
+    fn begins(&self, key: &PublicKey) -> io::Result<()> {
+        fs::create_dir_all(&self.0)?;
+        let next = self.0.join("next.pub");
+        fs::write(&next, b64::encode_url(&key.0))?;
+        fs::rename(next, self.path(Which::Pending))
+    }
+
+    /// Has the pending one be the device's own.
+    fn adopts(&self) -> io::Result<()> {
+        fs::rename(self.path(Which::Pending), self.path(Which::Own))
+    }
+
+    fn forgets(&self, which: Which) {
+        // Whoever has no such file has nothing to forget.
+        let _ = fs::remove_file(self.path(which));
+    }
+}
+
+pub struct Keyring {
+    watch: Watch,
+    records: Records,
+}
+
+impl Keyring {
+    pub fn new(watch: Watch, records: Records) -> Self {
+        Self { watch, records }
+    }
+
     fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
+        let key = self.records.read(Which::Own).ok_or(HolderError::Absent)?;
+        let is_open = || match self.watch.state() {
+            DeviceState::Unlocked => Ok(()),
+            _ => Err(Shut::Locked),
+        };
         visits(|ring| {
-            if self.watch.state() != DeviceState::Unlocked {
-                return Err(Shut::Locked);
-            }
-            Ok(ring.read(Which::Own)?.sign(message))
+            is_open()?;
+            let seed = ring.read(&key)?;
+            // The keyring may have taken its time over it.
+            is_open()?;
+            Ok(seed.sign(message))
         })
     }
 }
@@ -144,44 +161,49 @@ impl Holder for Keyring {
     }
 
     fn key(&self) -> Option<PublicKey> {
-        match visits(|ring| ring.read(Which::Own).map(|seed| seed.key())) {
-            Ok(key) => Some(key),
-            Err(HolderError::Absent) => None,
-            Err(_) => self.kept(),
-        }
+        let key = self.records.read(Which::Own)?;
+        let found = visits(|ring| ring.find(&key).map(drop));
+        // A keyring that is open and has it no more was emptied.
+        (found != Err(HolderError::Absent)).then_some(key)
     }
 
     fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
         let made = visits(|ring| {
+            // What an attempt before this one left goes, and never the
+            // device's own.
+            ring.sweeps(self.records.read(Which::Own).as_ref())?;
             let seed = Seed::drawn(&SystemDraw);
-            ring.store(Which::Pending, &seed)?;
+            ring.stores(&seed)?;
+            self.records.begins(&seed.key()).map_err(|_| Shut::Failed)?;
             Ok(seed.key())
         });
         if made == Err(HolderError::Locked) {
-            has_it_opened();
+            self.asks_to_open();
         }
         made
     }
 
     fn adopt(&self) -> Result<(), HolderError> {
-        let key = visits(|ring| {
-            let seed = ring.read(Which::Pending)?;
-            ring.store(Which::Own, &seed)?;
-            // One that stays is this very key, and goes with the next.
-            let _ = ring.delete(Which::Pending);
-            Ok(seed.key())
-        })?;
-        self.keeps(&key).map_err(|_| HolderError::Unavailable)
+        let pending = self.records.read(Which::Pending);
+        let pending = pending.ok_or(HolderError::Absent)?;
+        visits(|ring| ring.find(&pending).map(drop))?;
+        let before = self.records.read(Which::Own);
+        self.records
+            .adopts()
+            .map_err(|_| HolderError::Unavailable)?;
+        if let Some(before) = before.filter(|it| *it != pending) {
+            // One that stays signs nothing, and goes as the next is made.
+            let _ = visits(|ring| ring.deletes(&before));
+        }
+        Ok(())
     }
 
     fn destroy_pending(&self) -> Result<(), HolderError> {
-        visits(|ring| ring.delete(Which::Pending))
+        self.destroys(Which::Pending)
     }
 
     fn destroy_device(&self) -> Result<(), HolderError> {
-        // Whoever has no such file has nothing to forget.
-        let _ = fs::remove_file(&self.public);
-        visits(|ring| ring.delete(Which::Own))
+        self.destroys(Which::Own)
     }
 
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
@@ -195,42 +217,44 @@ impl Holder for Keyring {
     ) -> Result<Signature, HolderError> {
         self.signs(&record.message())
     }
+
+    fn asks_to_open(&self) {
+        has_it_opened(self.records.clone());
+    }
 }
 
-/// Tells `watch` whether the keyring is locked, now and whenever that
-/// changes. One that is locked as the program starts is asked to open. Where
-/// there is no keyring nothing is locked, and there is no key either.
-pub fn follow(watch: Watch) {
-    starts(move || {
-        let _ = follows(&watch);
-        watch.keyring(false);
+impl Keyring {
+    /// The key is the device's no more, whatever the keyring says. An item that
+    /// is locked away meanwhile goes as the next is made.
+    fn destroys(&self, which: Which) -> Result<(), HolderError> {
+        let key = self.records.read(which).ok_or(HolderError::Absent)?;
+        self.records.forgets(which);
+        visits(|ring| ring.deletes(&key))
+    }
+}
+
+/// Whether the device's key is locked away, or where it has none, whether one
+/// could not be kept.
+pub fn is_locked(records: &Records) -> bool {
+    let locked = visits(|ring| match records.read(Which::Own) {
+        Some(key) => ring.find(&key).map(drop),
+        None if ring.is_locked()? => Err(Shut::Locked),
+        None => Ok(()),
     });
-}
-
-fn follows(watch: &Watch) -> Result<(), Shut> {
-    let signals = signals(&Ring::visited()?.0, SERVICE, ROOT)?;
-    let ring = Ring::visited()?;
-    let is_locked = || matches!(ring.find(Which::Own), Err(Shut::Locked));
-    if is_locked() {
-        watch.keyring(true);
-        has_it_opened();
-    }
-    for _ in signals {
-        watch.keyring(is_locked());
-    }
-    Ok(())
+    locked == Err(HolderError::Locked)
 }
 
 /// Has the keyring's own window ask its person to open it, or to make their
 /// first, unless it asks them already.
-fn has_it_opened() {
+pub fn has_it_opened(records: Records) {
     static ASKS: AtomicBool = AtomicBool::new(false);
     if ASKS.swap(true, Ordering::AcqRel) {
         return;
     }
-    starts(|| {
+    starts(move || {
         // Whatever comes of it, the keyring says how it stands after.
-        let _ = Ring::visited().and_then(|ring| ring.opens());
+        let own = records.read(Which::Own);
+        let _ = Ring::visited().and_then(|ring| ring.opens(own.as_ref()));
         ASKS.store(false, Ordering::Release);
     });
 }
@@ -245,7 +269,7 @@ struct Ring(Connection);
 
 impl Ring {
     fn visited() -> Result<Self, Shut> {
-        Ok(Self(connected(Builder::session())?))
+        Ok(Self(connected(Builder::session(), ANSWERS_WITHIN)?))
     }
 
     fn at<'a>(
@@ -253,107 +277,112 @@ impl Ring {
         path: impl TryInto<ObjectPath<'a>, Error: Into<zbus::Error>>,
         interface: &'static str,
     ) -> Result<Proxy<'a>, Shut> {
-        Ok(Proxy::new(&self.0, SERVICE, path, interface)?)
+        Ok(Proxy::new(&self.0, SERVICE.name, path, interface)?)
     }
 
-    /// The items of `which` that are open, and those that are locked.
-    fn search(&self, which: Which) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>), Shut> {
-        let of = which.attributes();
-        Ok(self.at(ROOT, KEEPER)?.call("SearchItems", &(of,))?)
+    /// The items with `attributes` that are open, and those that are locked.
+    fn search(
+        &self,
+        attributes: &HashMap<&str, String>,
+    ) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>), Shut> {
+        let keeper = self.at(SERVICE.under, KEEPER)?;
+        Ok(keeper.call("SearchItems", &(attributes,))?)
     }
 
     /// The keyring programs use where they name none.
     fn default(&self) -> Result<Option<OwnedObjectPath>, Shut> {
-        let path: OwnedObjectPath = self.at(ROOT, KEEPER)?.call("ReadAlias", &("default",))?;
+        let keeper = self.at(SERVICE.under, KEEPER)?;
+        let path: OwnedObjectPath = keeper.call("ReadAlias", &("default",))?;
         Ok(Some(path).filter(|it| it.as_str() != NOWHERE))
     }
 
-    fn is_locked(&self, collection: &OwnedObjectPath) -> Result<bool, Shut> {
+    fn is_locked(&self) -> Result<bool, Shut> {
+        let Some(ring) = self.default()? else {
+            return Ok(false);
+        };
         Ok(property(
-            &self.0, SERVICE, collection, COLLECTION, "Locked",
+            &self.0,
+            SERVICE.name,
+            &ring,
+            COLLECTION,
+            "Locked",
         )?)
     }
 
-    fn find(&self, which: Which) -> Result<Vec<OwnedObjectPath>, Shut> {
-        let (open, locked) = self.search(which)?;
-        if !open.is_empty() {
-            return Ok(open);
+    fn find(&self, key: &PublicKey) -> Result<OwnedObjectPath, Shut> {
+        let (open, locked) = self.search(&named(Some(key)))?;
+        if let Some(item) = open.into_iter().next() {
+            return Ok(item);
         }
         // One that is locked does not always say what it has.
-        let is_locked = match self.default()? {
-            _ if !locked.is_empty() => true,
-            Some(collection) => self.is_locked(&collection)?,
-            None => false,
-        };
-        Err(if is_locked {
+        Err(if !locked.is_empty() || self.is_locked()? {
             Shut::Locked
         } else {
             Shut::Absent
         })
     }
 
-    /// Where secrets pass, as they are.
-    fn session(&self) -> Result<OwnedObjectPath, Shut> {
-        let plain = ("plain", Value::from(""));
-        let answer: (OwnedValue, OwnedObjectPath) =
-            self.at(ROOT, KEEPER)?.call("OpenSession", &plain)?;
-        Ok(answer.1)
+    /// Where secrets pass, and the key they pass under.
+    fn session(&self) -> Result<(OwnedObjectPath, Agreed), Shut> {
+        let keeper = self.at(SERVICE.under, KEEPER)?;
+        let agreed = agree(|mine| {
+            let says = (ALGORITHM, Value::from(mine.to_vec()));
+            let (theirs, path): (OwnedValue, OwnedObjectPath) =
+                keeper.call("OpenSession", &says)?;
+            Ok::<_, Shut>((theirs.try_into()?, path))
+        });
+        agreed?.ok_or(Shut::Failed)
     }
 
-    fn read(&self, which: Which) -> Result<Seed, Shut> {
-        let items = self.find(which)?;
-        let item = items.first().ok_or(Shut::Absent)?;
-        let session = self.session()?;
-        let answer = self.at(item, ITEM)?.call_method("GetSecret", &(session,))?;
+    fn read(&self, key: &PublicKey) -> Result<Seed, Shut> {
+        let item = self.at(self.find(key)?, ITEM)?;
+        let (session, agreed) = self.session()?;
+        let answer = item.call_method("GetSecret", &(session,))?;
         let body = answer.body();
         let secret: (ObjectPath<'_>, &[u8], &[u8], &str) = body.deserialize()?;
-        let mut seed = Zeroizing::new([0; 32]);
-        if secret.2.len() != seed.len() {
-            return Err(Shut::Failed);
-        }
-        seed.copy_from_slice(secret.2);
-        Ok(Seed::new(seed))
+        let seed = agreed.open(secret.1, secret.2);
+        // What somebody else put there is no key of this device's.
+        seed.filter(|seed| seed.key() == *key).ok_or(Shut::Failed)
     }
 
-    /// Keeps `seed` as `which`, in the place of the one there was.
-    fn store(&self, which: Which, seed: &Seed) -> Result<(), Shut> {
-        let collection = self.default()?.ok_or(Shut::Locked)?;
-        if self.is_locked(&collection)? {
+    fn stores(&self, seed: &Seed) -> Result<(), Shut> {
+        let ring = self.default()?.ok_or(Shut::Locked)?;
+        if self.is_locked()? {
             return Err(Shut::Locked);
         }
+        let label = "CYFR: the key of this device";
         let properties = HashMap::from([
-            (
-                "org.freedesktop.Secret.Item.Label",
-                Value::from(which.label()),
-            ),
+            ("org.freedesktop.Secret.Item.Label", Value::from(label)),
             (
                 "org.freedesktop.Secret.Item.Attributes",
-                Value::from(which.attributes()),
+                Value::from(named(Some(&seed.key()))),
             ),
         ]);
-        let none: &[u8] = &[];
+        let (session, agreed) = self.session()?;
+        let (with, sealed) = agreed.seal(seed);
         let secret = (
-            self.session()?,
-            none,
-            seed.bytes().as_slice(),
+            session,
+            with.as_slice(),
+            sealed.as_slice(),
             "application/octet-stream",
         );
         let made: (OwnedObjectPath, OwnedObjectPath) = self
-            .at(&collection, COLLECTION)?
+            .at(ring, COLLECTION)?
             .call("CreateItem", &(properties, secret, true))?;
-        let (item, _) = made;
-        if item.as_str() == NOWHERE {
-            return Err(Shut::Locked);
+        if made.0.as_str() != NOWHERE {
+            return Ok(());
         }
-        // Another keyring, which was the default one before, may have one too.
-        for other in self.find(which)?.iter().filter(|it| **it != item) {
-            self.drops(other)?;
-        }
-        Ok(())
+        // It wants its person asked: to open it, or, where it is open, for
+        // every item, and that is no keyring for this.
+        Err(if self.is_locked()? {
+            Shut::Locked
+        } else {
+            Shut::Failed
+        })
     }
 
-    fn delete(&self, which: Which) -> Result<(), Shut> {
-        self.find(which)?.iter().try_for_each(|it| self.drops(it))
+    fn deletes(&self, key: &PublicKey) -> Result<(), Shut> {
+        self.drops(&self.find(key)?)
     }
 
     fn drops(&self, item: &OwnedObjectPath) -> Result<(), Shut> {
@@ -365,34 +394,53 @@ impl Ring {
         }
     }
 
+    /// Deletes every key of the app's but `own`.
+    fn sweeps(&self, own: Option<&PublicKey>) -> Result<(), Shut> {
+        let (all, _) = self.search(&named(None))?;
+        let kept = own.map(|own| self.search(&named(Some(own)))).transpose()?;
+        let is_kept = |item: &&OwnedObjectPath| {
+            let mut kept = kept.iter().flat_map(|(open, _)| open);
+            kept.any(|it| it == *item)
+        };
+        let mut left = all.iter().filter(|item| !is_kept(item));
+        left.try_for_each(|item| self.drops(item))
+    }
+
     /// Has its person asked, and waits for as long as they take.
-    fn opens(&self) -> Result<(), Shut> {
-        let mut signals = signals(&self.0, SERVICE, ROOT)?;
-        let (_, locked) = self.search(Which::Own)?;
+    fn opens(&self, own: Option<&PublicKey>) -> Result<(), Shut> {
+        let mut signals = signals(&self.0, &[SERVICE])?;
+        let keeper = self.at(SERVICE.under, KEEPER)?;
+        let (_, locked) = self.search(&named(own))?;
         let prompt = match self.default()? {
             None => {
-                let label = ("org.freedesktop.Secret.Collection.Label", "Default keyring");
-                let properties = HashMap::from([(label.0, Value::from(label.1))]);
-                let made: (OwnedObjectPath, OwnedObjectPath) = self
-                    .at(ROOT, KEEPER)?
-                    .call("CreateCollection", &(properties, "default"))?;
+                let label = "org.freedesktop.Secret.Collection.Label";
+                let properties = HashMap::from([(label, Value::from("Default keyring"))]);
+                let made: (OwnedObjectPath, OwnedObjectPath) =
+                    keeper.call("CreateCollection", &(properties, "default"))?;
                 made.1
             }
-            Some(collection) => {
+            Some(ring) => {
                 let what = if locked.is_empty() {
-                    vec![collection]
+                    vec![ring]
                 } else {
                     locked
                 };
                 let opened: (Vec<OwnedObjectPath>, OwnedObjectPath) =
-                    self.at(ROOT, KEEPER)?.call("Unlock", &(what,))?;
+                    keeper.call("Unlock", &(what,))?;
                 opened.1
             }
         };
         if prompt.as_str() != NOWHERE {
             let () = self.at(&prompt, PROMPT)?.call("Prompt", &("",))?;
-            signals.find(|it| is(it, "Completed", &prompt) || is_of_service(it));
+            signals.find(|it| it.is_another() || it.says("Completed", &prompt));
         }
         Ok(())
     }
+}
+
+/// What an item is found by: as the app's, and as this key's.
+fn named(key: Option<&PublicKey>) -> HashMap<&'static str, String> {
+    let app = ("application", "run.cyfr.app".to_owned());
+    let key = key.map(|key| ("key", b64::encode_url(&key.0)));
+    [app].into_iter().chain(key).collect()
 }

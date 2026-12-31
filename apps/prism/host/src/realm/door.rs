@@ -233,6 +233,26 @@ impl Homes {
         })
     }
 
+    /// Nobody the system trusts vouches for who answers at a home: `socket`
+    /// does not open for that, or where it is none, the page is not to be had.
+    pub fn untrusted(&mut self, home: &Home, socket: Option<Socket>, now: Now) -> Vec<Act> {
+        let Some(socket) = socket else {
+            return self.at_the_door(home, now, |channel, _| channel.untrusted(now.steady));
+        };
+        if !self.is_last(home, socket) {
+            return Vec::new();
+        }
+        match socket.line {
+            Line::Device => self.untrusted(home, None, now),
+            Line::Sync => {
+                let mut acts = self.with(home, now, |sync| sync.closed(now.steady));
+                let door = channel::Out::Door(Door::Untrusted);
+                acts.extend(self.at_the_door(home, now, |_, _| vec![door]));
+                acts
+            }
+        }
+    }
+
     /// Whether the ticket of this number came to a session.
     pub fn redeemed(&mut self, home: &Home, number: u64, came: bool, now: Now) -> Vec<Act> {
         let is_last = self

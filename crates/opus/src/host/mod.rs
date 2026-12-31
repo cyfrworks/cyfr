@@ -416,9 +416,9 @@ struct Asker<'a, 't, 'x> {
 /// Asks Sanctum about one guarded call and writes down what its number has
 /// come to. What a card would show of an attempt that holds a credential is
 /// what the teller has looked at, or Sanctum is not asked. A run that nobody
-/// is there to answer for ends here: its card is left for its person in the
-/// very transaction that ends it, and whatever began the tree it is of ends
-/// with it, since nothing of it goes on without the answer.
+/// is there to answer for ends here: a card waits for its person from the very
+/// transaction that ends it, or did before, and whatever began the tree it is of
+/// ends with it, since nothing of it goes on without the answer.
 fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Verdict, Unasked> {
     let Guarded {
         ask_no,
@@ -455,7 +455,12 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         facts,
         until: by.until,
     };
-    let (state, verdict) = match cards.check(tx, line)? {
+    let checked = if run.origin.is_watched() {
+        cards.check(tx, line)
+    } else {
+        cards.check_unwatched(tx, line)
+    };
+    let (state, verdict) = match checked? {
         Checked::Allowed(allowed) => (Asked::Allowed(None), Verdict::Allowed(allowed)),
         Checked::Asked(card) => (Asked::Open(card), Verdict::Asked(card)),
         // Nobody said no to it, so nothing is written down: whoever asks
@@ -471,7 +476,6 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         let told = rows::Told::State("parked", Some(card));
         rows::tell(rows, run.id, &told)?;
         if !run.origin.is_watched() {
-            cards.leave(tx, card)?;
             settle(rows, run.id, &RunEnd::Lapsed, Ending::HERE)?;
             settle(rows, run.root, &RunEnd::Lapsed, Ending::HERE)?;
         }

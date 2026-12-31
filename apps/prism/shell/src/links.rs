@@ -23,7 +23,7 @@ impl Early {
     /// Before the program has begun, with the link it was started with.
     pub(crate) fn new() -> Self {
         Self(Mutex::new(Some(
-            of(std::env::args_os()).into_iter().collect(),
+            Start::of(std::env::args_os()).link.into_iter().collect(),
         )))
     }
 
@@ -38,6 +38,16 @@ impl Early {
         None
     }
 
+    /// Keeps `link`, or has `then` done with it where the host has begun.
+    ///
+    /// Whoever tells of a link waits for nothing that is done about it. On
+    /// Linux that is a thread the answers of the bus come by, and the keyring
+    /// is asked over the bus. On the others it is the one that draws.
+    fn tells(&self, link: Option<String>, then: impl FnOnce(Option<String>) + Send + 'static) {
+        let link = link.and_then(|link| self.keep(link));
+        tauri::async_runtime::spawn_blocking(move || then(link));
+    }
+
     /// The host is there, and is told of each from now on.
     pub(crate) fn begin(&self) -> Vec<String> {
         let mut early = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -45,11 +55,32 @@ impl Early {
     }
 }
 
-/// The one argument in `arguments`, which begin with the program's own name.
-fn of(arguments: impl IntoIterator<Item = OsString>) -> Option<String> {
-    let mut arguments = arguments.into_iter().skip(1);
-    let link = arguments.next()?.into_string().ok()?;
-    arguments.next().is_none().then_some(link)
+/// What a start of the program was given.
+struct Start {
+    /// The one argument, beside a press.
+    link: Option<String>,
+    /// What lets a window come to the front, where an argument has to carry
+    /// it: on Linux (`crate::press`).
+    #[cfg(not(target_os = "macos"))]
+    press: Option<String>,
+}
+
+impl Start {
+    /// The start by `arguments`, which begin with the program's own name.
+    fn of(arguments: impl IntoIterator<Item = OsString>) -> Self {
+        let arguments: Vec<OsString> = arguments.into_iter().skip(1).collect();
+        #[cfg(target_os = "linux")]
+        let (arguments, press) = crate::press::apart(arguments);
+        let one = <[OsString; 1]>::try_from(arguments).ok();
+        let link = one.and_then(|[link]| link.into_string().ok());
+        Self {
+            link,
+            #[cfg(target_os = "linux")]
+            press,
+            #[cfg(windows)]
+            press: None,
+        }
+    }
 }
 
 /// Has a second start hand its argument to the program that runs, and end
@@ -57,36 +88,35 @@ fn of(arguments: impl IntoIterator<Item = OsString>) -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn one_program() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_single_instance::init(|app, arguments, _| {
-        came(app, of(arguments.into_iter().map(OsString::from)));
+        let start = Start::of(arguments.into_iter().map(OsString::from));
+        came(app, start.link, start.press);
     })
 }
 
 /// The system handed over `link`, or started the program again without one.
-/// Its person is on their way back here, whatever it says.
-///
-/// Whoever tells it waits for nothing that is done about it. On Linux that is
-/// a thread the answers of the bus come by, and the keyring is asked over the
-/// bus. On the others it is the one that draws.
-pub(crate) fn came(app: &AppHandle, link: Option<String>) {
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let link = link.and_then(|link| app.state::<Early>().keep(link));
-        if let Some(shell) = app.try_state::<Shell>() {
+/// Its person is on their way back here by a press, and is met there before
+/// anything is done about it. What no press is behind stays where it is.
+pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>) {
+    let told = app.clone();
+    app.state::<Early>().tells(link, move |link| {
+        if let Some(shell) = told.try_state::<Shell>() {
+            windows::front(&told, press);
             if let Some(link) = link {
                 shell.with(|homes, now| homes.returned(&link, now));
             }
-            windows::front(&app);
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
     fn a_link_is_the_one_argument_there_is() {
-        let of = |arguments: &[&str]| of(arguments.iter().map(OsString::from));
+        let of = |arguments: &[&str]| Start::of(arguments.iter().map(OsString::from)).link;
         assert_eq!(of(&[]), None);
         assert_eq!(of(&["prism"]), None);
         let link = "run.cyfr.app:/oauth?state=n.a&code=b";
@@ -94,12 +124,28 @@ mod tests {
         assert_eq!(of(&["prism", link, "--more"]), None);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_press_stands_beside_a_link_or_alone() {
+        let of = |arguments: &[&str]| {
+            let start = Start::of(arguments.iter().map(OsString::from));
+            (start.link, start.press)
+        };
+        let text = |it: &str| Some(it.to_owned());
+        let link = "run.cyfr.app:/account/none?attempt=a";
+        assert_eq!(of(&["prism", link, "--press=a"]), (text(link), text("a")));
+        assert_eq!(of(&["prism", "--press=a"]), (None, text("a")));
+        assert_eq!(of(&["prism", link]), (text(link), None));
+        assert_eq!(of(&["prism", link, link, "--press=a"]), (None, text("a")));
+    }
+
     /// The program goes on where an argument is no text.
     #[cfg(unix)]
     #[test]
     fn an_argument_that_is_no_text_is_none() {
         use std::os::unix::ffi::OsStringExt as _;
-        assert_eq!(of(["prism".into(), OsString::from_vec(vec![0xff])]), None);
+        let start = Start::of(["prism".into(), OsString::from_vec(vec![0xff])]);
+        assert_eq!(start.link, None);
     }
 
     #[test]
@@ -109,6 +155,29 @@ mod tests {
         assert_eq!(early.begin(), ["a"]);
         assert_eq!(early.keep("b".to_owned()).as_deref(), Some("b"));
         assert_eq!(early.begin(), Vec::<String>::new());
+    }
+
+    /// What is done about a link may ask the keyring, whose answer comes by the
+    /// very thread that told of the link.
+    #[test]
+    fn whoever_tells_of_a_link_waits_for_nothing() {
+        let early = Early(Mutex::new(None));
+        let (answers, answer) = std::sync::mpsc::channel();
+        let (ends, end) = std::sync::mpsc::channel();
+        early.tells(Some("a".to_owned()), move |link| {
+            let answered = answer.recv_timeout(Duration::from_secs(5)).is_ok();
+            ends.send((link, answered)).unwrap();
+        });
+        answers.send(()).unwrap();
+        assert_eq!(end.recv(), Ok((Some("a".to_owned()), true)));
+    }
+
+    /// One that comes before the host is kept by the time that is told.
+    #[test]
+    fn an_early_link_is_there_as_the_host_begins() {
+        let early = Early(Mutex::new(Some(Vec::new())));
+        early.tells(Some("a".to_owned()), |_| {});
+        assert_eq!(early.begin(), ["a"]);
     }
 
     /// A Mac hands over what it has read as an address, and that is still the

@@ -9,6 +9,7 @@
 //! It is the one crate of the client with `unsafe` code. Each such call
 //! stands by itself, and says why it is sound.
 
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -17,8 +18,8 @@ use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
 
-#[cfg(not(target_os = "linux"))]
-mod absent;
+#[cfg(any(target_os = "macos", windows, test))]
+mod sealed;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 #[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
 #[cfg_attr(windows, path = "windows/mod.rs")]
@@ -43,17 +44,57 @@ pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     system::open(folder, clock)
 }
 
+/// Gives the file at `from` the name `to` on the same disk, where nothing has
+/// it, in one step: it is there whole, or what is there stays. Some disks
+/// have no such step, and there it is linked under its name instead, which
+/// replaces nothing either. On one that has no links, its name is taken
+/// first.
+pub fn publish(from: &Path, to: &Path) -> io::Result<()> {
+    match system::move_new(from, to) {
+        Err(why) if why.kind() != ErrorKind::AlreadyExists => {}
+        moved => return moved,
+    }
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            // It is there by now, whatever becomes of its first name.
+            let _ = std::fs::remove_file(from);
+            Ok(())
+        }
+        Err(why)
+            if why
+                .raw_os_error()
+                .is_some_and(|it| system::NO_LINKS.contains(&it)) =>
+        {
+            take(from, to)
+        }
+        Err(why) => Err(why),
+    }
+}
+
+/// Takes the name `to` with an empty file, which nothing does over another's,
+/// and has the one at `from` replace that at once. Where it cannot, the empty
+/// one goes again.
+fn take(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::File::create_new(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
+}
+
+#[cfg(windows)]
+pub use system::front;
+
 /// Puts plain text on the clipboard. On Linux that is the window toolkit's,
 /// which the program has.
 #[cfg(not(target_os = "linux"))]
-pub fn copy(text: &str) -> std::io::Result<()> {
+pub fn copy(text: &str) -> io::Result<()> {
     system::copy(text)
 }
 
 /// Marks the file at `path` as one that came from elsewhere, so that the
 /// system asks its person before it is run. Linux has no such mark.
 #[cfg(not(target_os = "linux"))]
-pub fn came_from_elsewhere(path: &Path) -> std::io::Result<()> {
+pub fn came_from_elsewhere(path: &Path) -> io::Result<()> {
     system::came_from_elsewhere(path)
 }
 
@@ -109,5 +150,45 @@ mod tests {
             let pasted = String::from_utf8(pasted).unwrap().replace("\r\n", "\n");
             assert_eq!(pasted, text);
         }
+    }
+}
+
+#[cfg(test)]
+mod publishing {
+    use std::fs;
+
+    #[test]
+    fn a_file_is_published_over_nothing() {
+        let folder = std::env::temp_dir().join(format!("cyfr-publish-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (from, to) = (folder.join("from"), folder.join("to é"));
+        fs::write(&from, "one").unwrap();
+        super::publish(&from, &to).unwrap();
+        assert!(!from.exists());
+        fs::write(&from, "two").unwrap();
+        let refused = super::publish(&from, &to).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "one");
+        assert_eq!(fs::read_to_string(&from).unwrap(), "two");
+        // A Mac keeps files of its own beside these on some disks.
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// As on a disk that has neither the one step nor links.
+    #[test]
+    fn a_name_that_is_taken_first_is_no_others_and_is_given_back() {
+        let folder = std::env::temp_dir().join(format!("cyfr-take-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (from, to) = (folder.join("from"), folder.join("to"));
+        assert!(super::take(&from, &to).is_err());
+        assert!(!to.exists(), "the empty one is gone again");
+        fs::write(&from, "one").unwrap();
+        super::take(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "one");
+        fs::write(&from, "two").unwrap();
+        let refused = super::take(&from, &to).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "one");
+        let _ = fs::remove_dir_all(&folder);
     }
 }

@@ -63,6 +63,15 @@ pub struct Post {
     pub confirmation: Option<CardId>,
 }
 
+/// It notices a line that died without a close. Where nothing came over the
+/// device's channel for `sync::SILENCE_MS`, it asks the home whether it is
+/// there, and closes the channel where nothing comes for `channel::STEP_MS`
+/// after that: before the home takes the device for gone, and its session with
+/// it. On `/sync` the home asks, and the host listens.
+///
+/// Whoever answers at a home and is not vouched for by anybody the system
+/// trusts is told nothing. `Homes::untrusted` is told of that, in the place of
+/// the page or of the socket that there is not.
 pub trait Transport: Send + Sync {
     /// Reads the page on which the home names its people's directory
     /// (`prima::device::login`). `Homes::looked` is told.
@@ -77,10 +86,11 @@ pub trait Transport: Send + Sync {
     /// `number`.
     fn redeem(&self, home: &Home, number: u64, ticket: &str);
     fn post(&self, home: &Home, post: &Post);
-    /// Gives a post up: its answer is not waited for.
+    /// Gives a post up: its answer is not waited for, and its connection goes
+    /// with it.
     fn abort(&self, home: &Home, errand: Errand);
     /// Drops all there is of the home, its session with it, once what was sent
-    /// is on its way.
+    /// is on its way. A ticket that is on its way brings no session any more.
     fn leave(&self, home: &Home);
 }
 

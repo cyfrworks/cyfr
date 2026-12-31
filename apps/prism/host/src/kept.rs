@@ -7,11 +7,13 @@
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
-//! none.
+//! none. What a home calls this device is kept with the key it was given to:
+//! by another key the device is a new one there.
 //!
 //! It is one record, read whole or not at all.
 
 use prima::device::Id;
+use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
@@ -27,6 +29,13 @@ const VERSION: u64 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unread;
 
+/// What a home calls the device that has this key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Client {
+    pub id: Id,
+    pub key: Digest,
+}
+
 /// A home the device is enrolled at, or asks to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptHome {
@@ -35,13 +44,20 @@ pub struct KeptHome {
     pub home: Home,
     /// As its person named it.
     pub name: String,
-    /// What the home calls this device. None before it has let it in.
-    pub client: Option<Id>,
+    /// None before the home has let the device in.
+    pub client: Option<Client>,
 }
 
 impl KeptHome {
     fn is_of(&self, account: &Identifier, home: &Home) -> bool {
         self.account == *account && self.home == *home
+    }
+
+    /// What the home calls the device by its key of now. None where it has not
+    /// let that one in.
+    pub fn client_by(&self, key: Option<Digest>) -> Option<&Id> {
+        let client = self.client.as_ref()?;
+        (key == Some(client.key)).then_some(&client.id)
     }
 
     fn to_json(&self) -> Value {
@@ -54,21 +70,30 @@ impl KeptHome {
             ("name".to_owned(), self.name.as_str().into()),
         ]);
         if let Some(client) = &self.client {
-            members.insert("client".to_owned(), client.as_str().into());
+            let id = client.id.as_str();
+            members.insert("client".to_owned(), id.into());
+            members.insert("key".to_owned(), client.key.to_string().as_str().into());
         }
         Value::Object(members)
     }
 
     fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "home")?;
-        fields.only("home", &["account", "home", "name"], &["client"])?;
+        fields.only("home", &["account", "home", "name"], &["client", "key"])?;
+        let id = fields.may("client", |it| Id::parse(it.as_text()?))?;
+        let key = fields.may("key", |it| Digest::parse(it.as_text()?).ok())?;
+        let client = match (id, key) {
+            (Some(id), Some(key)) => Some(Client { id, key }),
+            (None, None) => None,
+            (_, _) => return Err(Unfit("client")),
+        };
         Ok(Self {
             account: fields.need("account", |it| Identifier::parse(it.as_text()?))?,
             home: fields.need("home", |it| Home::parse(it.as_text()?))?,
             name: fields
                 .need("name", |it| text(it, MAX_NAME_CHARS))?
                 .to_owned(),
-            client: fields.may("client", |it| Id::parse(it.as_text()?))?,
+            client,
         })
     }
 }
@@ -151,14 +176,15 @@ impl Kept {
         self.homes.iter().any(|it| it.is_of(account, home))
     }
 
-    /// What the home calls this device, where it has let it in.
-    pub fn client(&self, account: &Identifier, home: &Home) -> Option<&Id> {
+    /// Whether the home has let in the device of this key.
+    pub fn is_in(&self, account: &Identifier, home: &Home, key: Option<Digest>) -> bool {
         let mut homes = self.homes.iter();
-        homes.find(|it| it.is_of(account, home))?.client.as_ref()
+        let kept = homes.find(|it| it.is_of(account, home));
+        kept.is_some_and(|it| it.client_by(key).is_some())
     }
 
     /// Keeps a home, with what it calls this device now.
-    pub fn put(&mut self, account: Identifier, home: &Home, name: &str, client: Option<Id>) {
+    pub fn put(&mut self, account: Identifier, home: &Home, name: &str, client: Option<Client>) {
         match self.of(&account, home) {
             Some(kept) => kept.client = client,
             None => self.homes.push(KeptHome {
@@ -206,7 +232,7 @@ mod tests {
             },
             "shown": "https://alice.example",
             "homes": [
-                {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1"},
+                {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest},
                 {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},
                 // The same home, added by somebody else before.
                 {"account": BOB, "home": "http://localhost:4000", "name": "Bob’s"},
@@ -271,6 +297,10 @@ mod tests {
             (
                 "a home that calls this device by no id",
                 changed(&|it| it["homes"][0]["client"] = "".into()),
+            ),
+            (
+                "one that calls no key of it by an id",
+                changed(&|it| drop(it["homes"][0].as_object_mut().unwrap().remove("key"))),
             ),
         ];
         for (why, json) in refused {

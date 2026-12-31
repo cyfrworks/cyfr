@@ -78,7 +78,7 @@ pub fn name_path(account: &str) -> String {
 
 /// A name as a registry gives one: 1 to 39 of `a-z` and `0-9`, with single
 /// hyphens between them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name(String);
 
 impl Name {

@@ -84,30 +84,35 @@ fn a_change_of_the_homes() {
 
 #[test]
 fn a_step_of_a_sign_in_is_one_its_page_offers() {
-    let start = SignInPage::Start;
-    let failed = SignInPage::Failed {
+    let alice = AccountFace {
+        id: "per_1".into(),
+        name: Some("alice".into()),
+    };
+    let start = |account| SignInPage::Start { account };
+    let failed = |account| SignInPage::Failed {
         why: "expired".into(),
+        account,
     };
     let waiting = SignInPage::Waiting {
         name: "Laptop".into(),
         code: "96aa".into(),
     };
     let confirm = SignInPage::ConfirmAccount {
-        account: AccountFace {
-            id: "per_1".into(),
-            name: "alice".into(),
-        },
+        account: alice.clone(),
     };
     let acts = [
         json!({"start": {}}),
+        json!({"another": {}}),
         json!({"cancel": {}}),
         json!({"confirm": {}}),
     ];
     for (step, offers) in [
-        (start, [true, false, false]),
-        (failed, [true, false, false]),
-        (waiting, [false, true, false]),
-        (confirm, [false, true, true]),
+        (start(None), [true, false, false, false]),
+        (start(Some(alice.clone())), [true, true, false, false]),
+        (failed(None), [true, false, false, false]),
+        (failed(Some(alice)), [true, true, false, false]),
+        (waiting, [false, false, true, false]),
+        (confirm, [false, false, true, true]),
     ] {
         let page = Page::SignIn(step.clone());
         for (act, offered) in acts.iter().zip(offers) {
@@ -115,7 +120,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
             assert_eq!(taken.is_ok(), offered, "{step:?}: {act}");
         }
     }
-    let written = serde_json::to_value(Page::SignIn(SignInPage::Start)).unwrap();
+    let written = serde_json::to_value(Page::SignIn(start(None))).unwrap();
     assert_eq!(written, json!({"page": "sign_in", "step": "start"}));
 }
 
@@ -127,7 +132,7 @@ fn a_form_and_what_is_at_work_send_nothing() {
         entry: None,
         done: None,
     }));
-    for (page, name) in [(form, "form"), (Page::Works { lost: false }, "works")] {
+    for (page, name) in [(form, "form"), (Page::Works, "works")] {
         for sent in [json!({"page": name}), json!({"page": name, "act": {}})] {
             assert_eq!(submit(&page, &sent).err(), Some(Unfit("page")), "{sent}");
         }

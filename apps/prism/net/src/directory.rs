@@ -15,7 +15,7 @@ use prism_host::prima::identity::directory::{
 };
 use prism_host::prima::identity::grammar::Address;
 use prism_host::prima::json::Value;
-use prism_host::signin::Directory;
+use prism_host::signin::{Called, Directory};
 
 use crate::http::{Answer, As, Bounds, Way};
 
@@ -41,11 +41,11 @@ impl Service {
         let request = request.ok_or(Unread::Unreachable)?;
         let within = WITHIN;
         let answer = self.way.asks(request, Bounds { bytes, within }).await;
-        answer.ok_or(Unread::Unreachable)
+        answer.map_err(|_| Unread::Unreachable)
     }
 
-    /// Every entry of `account`'s log. An account the directory has none of
-    /// has no entry.
+    /// Every entry of `account`'s log. One the directory has none of cannot be
+    /// read: it is asked for accounts alone that there are.
     async fn log(&self, account: &str) -> Result<Vec<Value>, Unread> {
         let home = self.directory.home();
         let below = &self.directory.as_str()[home.as_str().len()..];
@@ -56,7 +56,6 @@ impl Service {
             let page = match answer.status {
                 StatusCode::OK => Page::read(&answer.body, account, from),
                 StatusCode::GONE if is_closed(&answer.body) => return Err(Unread::Closed),
-                StatusCode::NOT_FOUND if from == 0 => return Ok(all),
                 _ => None,
             };
             let page = page.ok_or(Unread::Unreachable)?;
@@ -72,31 +71,26 @@ impl Service {
         Err(Unread::Unreachable)
     }
 
-    /// What `account` is called: the name it holds, or its own ID where it
-    /// holds none.
-    async fn handle(&self, account: &str) -> Result<String, Unread> {
-        let answer = self.asks(&name_path(account), MAX_NAME_BYTES).await?;
-        let name = match answer.status {
+    /// What `account` is called.
+    async fn handle(&self, account: &str) -> Called {
+        let Ok(answer) = self.asks(&name_path(account), MAX_NAME_BYTES).await else {
+            return Called::Unread;
+        };
+        match answer.status {
             StatusCode::OK => {
                 let name = Name::read(&answer.body, account, &self.way.place.host);
-                name.map(Name::into_text)
+                name.map_or(Called::Unread, |it| Called::Held(it.into_text()))
             }
-            StatusCode::NOT_FOUND if is_nameless(&answer.body) => Some(account.to_owned()),
-            _ => None,
-        };
-        name.ok_or(Unread::Unreachable)
+            StatusCode::NOT_FOUND if is_nameless(&answer.body) => Called::Nothing,
+            _ => Called::Unread,
+        }
     }
 
     pub(crate) async fn reads(&self, account: &Identifier) -> Directory {
         let account = account.to_string();
         let reads = async {
             let log = self.log(&account).await?;
-            // An account there is none of is called nothing.
-            let handle = if log.is_empty() {
-                String::new()
-            } else {
-                self.handle(&account).await?
-            };
+            let handle = self.handle(&account).await;
             Ok(Directory::Answered { log, handle })
         };
         match reads.await {

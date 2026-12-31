@@ -11,15 +11,17 @@ use hyper::header::{
     SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_PROTOCOL, SEC_WEBSOCKET_VERSION, UPGRADE,
 };
 use hyper::{Method, StatusCode};
+use prism_host::channel::STEP_MS;
 use prism_host::outside::{Draw, SystemDraw};
 use prism_host::prima::b64;
 use prism_host::prima::websocket::{Closed, Incoming, Kind, Reader, accept_of, frame};
+use prism_host::sync::SILENCE_MS;
 use prism_host::sync::frame::MAX_FRAME_BYTES;
 use prism_host::transport::Line;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::dial::Stream;
+use crate::dial::{Stream, Unmet};
 use crate::http::{As, Io, MAX_HEAD_BYTES, Way};
 
 /// How long a home may take to answer that it is a socket.
@@ -32,9 +34,11 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(20);
 const LEFT_WITHIN: Duration = Duration::from_secs(2);
 
 /// How long the device's channel may be quiet before the home is asked
-/// whether it is there, and how long it then has to say so. `/sync` is asked
-/// by its home, and the host listens for that.
-const QUIET: Duration = Duration::from_secs(10);
+/// whether it is there (`Transport`).
+const QUIET: Duration = Duration::from_millis(SILENCE_MS);
+
+/// How long the home then has to say so.
+const ANSWERED_WITHIN: Duration = Duration::from_millis(STEP_MS);
 
 /// The most one read takes.
 const READ_BYTES: usize = 16 * 1024;
@@ -79,20 +83,20 @@ pub(crate) enum Came {
 pub(crate) struct Open {
     stream: Stream,
     reader: Reader,
-    /// When something came last. None for a line whose home asks.
+    /// When something came last, or the home was asked since. None for a line
+    /// whose home asks.
     heard: Option<Instant>,
     /// Whether the home was asked since whether it is there.
     is_asked: bool,
 }
 
 impl Open {
-    /// Opens `line` at the home `way` leads to, or none where it is not
-    /// opened: whatever else is answered is nobody's to follow.
-    pub(crate) async fn over(way: &Way, line: Line) -> Option<Self> {
+    /// Opens `line` at the home `way` leads to. Whatever else is answered is
+    /// nobody's to follow.
+    pub(crate) async fn over(way: &Way, line: Line) -> Result<Self, Unmet> {
         let stream = way.dials().await?;
-        timeout(OPENS_WITHIN, Self::asks(way, line, stream))
-            .await
-            .ok()?
+        let opened = timeout(OPENS_WITHIN, Self::asks(way, line, stream)).await;
+        opened.ok().flatten().ok_or(Unmet::Silent)
     }
 
     async fn asks(way: &Way, line: Line, stream: Stream) -> Option<Self> {
@@ -208,8 +212,13 @@ impl Open {
             }
             let mut bytes = [0; READ_BYTES];
             let quiet = async {
+                let within = if self.is_asked {
+                    ANSWERED_WITHIN
+                } else {
+                    QUIET
+                };
                 match self.heard {
-                    Some(heard) => sleep_until(heard + QUIET).await,
+                    Some(heard) => sleep_until(heard + within).await,
                     None => std::future::pending().await,
                 }
             };

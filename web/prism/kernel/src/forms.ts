@@ -12,7 +12,7 @@ import { type Home, readList } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
-import { AT_WORK, type Asked, DONE_ELSEWHERE, OVER, type Outcome, cardOf, unreadable } from "./outcome.ts";
+import { AT_WORK, type Asked, DONE_ELSEWHERE, NOT_COPIED, OVER, type Outcome, cardOf, unreadable } from "./outcome.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
@@ -183,12 +183,12 @@ export interface Host {
   alone(): void;
   /** A form is shown, now: who is signed in is read anew for it. */
   shown(): void;
-  /** Writes text to the clipboard, within the press that asked for it. */
-  copy(text: string): Promise<void>;
+  /** Writes text to the clipboard, within the press that asked for it, or says why it did not. */
+  copy(text: string): Promise<Outcome>;
   /** Something was done here for its person that nothing was signed for: the application may show what was there before. */
   changed(): void;
   /** Signs its person out of their account on this computer, where the account is the app's own. */
-  signOut?(): void;
+  signOut?(): Promise<Outcome>;
   /** Its person is done with the form that stands there, which stands until `goes`. Where there is none to hear it, a form goes by itself. */
   leaves?(): void;
 }
@@ -201,7 +201,7 @@ export class Forms extends FormDialog {
   /** Says that something was done here that nothing was signed for. */
   readonly changed: () => void;
   /** Signs out of the account on this computer, where that is for the forms to do. */
-  readonly signOut: (() => void) | undefined;
+  readonly signOut: (() => Promise<Outcome>) | undefined;
   readonly #host: Host;
 
   constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
@@ -600,7 +600,7 @@ export class Forms extends FormDialog {
     return ["Copy", () => {
       const form = this.open;
       const says = (said: string) => void (form !== undefined && this.open === form && (this.status.textContent = said));
-      void this.#host.copy(text).then(() => says("Copied."), () => says(`This ${this.home.shownIn} did not let that be copied. Select it and copy it.`));
+      void this.#host.copy(text).then((came) => says(!("refusal" in came) ? "Copied." : came.refusal.reason === NOT_COPIED ? `${came.refusal.message} Select it and copy it.` : came.refusal.message));
     }];
   }
 
