@@ -10,6 +10,7 @@ use prima::{Reason, Refusal};
 use serde_json::{Value as Json, json};
 
 use super::*;
+use crate::kept::Unread;
 use crate::keys::Presence as _;
 use crate::outside::{Clock as _, Millis};
 use crate::signin::{ATTEMPT_MS, Directory};
@@ -2039,6 +2040,25 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
 /// Rule 7: whatever the account's log lists and whatever a caller holds, no
 /// home is dialed and nothing is signed before its person says who they are.
 #[test]
+fn whoever_is_signed_out_since_nothing_kept_reads_is_told_so() {
+    let watch = Arc::new(FakeLockWatch::unlocked());
+    let holder = Arc::new(FakeHolder::empty(watch.clone()));
+    let mut app = App::new();
+    let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+    app.homes = homes_of(keys, SignIn::new(holder, directory(), None));
+    let now = app.now();
+    let acts = app.homes.begin(Err(Unread), None, now);
+    app.done(acts);
+    assert_eq!(
+        app.shown["page"],
+        json!({"page": "sign_in", "step": "failed", "why": "unread"})
+    );
+    // They sign in as anybody does.
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.shown["page"]["step"], "waiting");
+}
+
+#[test]
 fn a_person_who_is_signed_out_reaches_no_home() {
     let watch = Arc::new(FakeLockWatch::unlocked());
     let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
@@ -2058,7 +2078,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.homes.keys().key(), None);
 
     // The whole of a sign-in, on the page the host itself presents.
-    let acts = app.homes.begin(None, None, now);
+    let acts = app.homes.begin(Ok(None), None, now);
     app.done(acts);
     assert_eq!(
         app.shown["page"],
@@ -2203,7 +2223,7 @@ fn an_attempt_expires_by_the_date() {
     let sign_in = SignIn::new(holder, directory(), None);
     app.homes = homes_of(keys, sign_in);
     let now = app.now();
-    let acts = app.homes.begin(None, None, now);
+    let acts = app.homes.begin(Ok(None), None, now);
     app.done(acts);
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     app.pass(GUARD_MS);
@@ -2396,7 +2416,7 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     // On a cold start nobody has asked.
     let mut app = App::new();
     let now = app.now();
-    let acts = app.homes.begin(None, Some(&link), now);
+    let acts = app.homes.begin(Ok(None), Some(&link), now);
     app.done(acts);
     assert_eq!(app.shown["page"], not_finished);
 }
@@ -2470,7 +2490,7 @@ fn a_program_that_shows_nothing_ends() {
         let sign_in = SignIn::new(holder, directory(), None);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
-        let acts = app.homes.begin(None, None, now);
+        let acts = app.homes.begin(Ok(None), None, now);
         app.done(acts);
         app
     };

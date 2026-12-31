@@ -9,13 +9,18 @@ use prism_host::signin::Act;
 use super::open;
 use crate::Shell;
 
+/// Where the account pages are.
+pub(crate) const PAGES: &str = "https://cyfr.run";
+
 pub(crate) fn carry(shell: &Shell, act: Act) {
     match act {
         Act::Open(address) => open::address(shell, &address.0),
         Act::Read(account) => shell.network().read(&account),
-        // No key store here makes a key, so nothing comes to be kept.
-        Act::Keep(_) | Act::Forget | Act::Remember(_) | Act::SignedIn(_) => {}
-        // The host presents it.
-        Act::Show(_) => {}
+        Act::Keep(pending) => shell.store().keep(|kept| kept.pending = Some(pending)),
+        Act::Forget => shell.store().keep(|kept| kept.pending = None),
+        Act::Remember(account) => shell.store().keep(|kept| kept.account = Some(account)),
+        // `Remember` said what is kept of it, and the host presents what is
+        // to be shown.
+        Act::SignedIn(_) | Act::Show(_) => {}
     }
 }

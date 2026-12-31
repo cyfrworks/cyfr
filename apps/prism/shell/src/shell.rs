@@ -14,14 +14,16 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
+use prism_host::kept::Unread;
 use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::prima::GateRejection;
+use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Pending, SignIn};
+use prism_host::signin::{Account, Pending, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -32,8 +34,8 @@ use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
 use crate::rest::{account, copy, grants, homes, open, pick, save};
-use crate::store::Kept;
-use crate::{links, menu, windows};
+use crate::store::Store;
+use crate::{computer, links, menu, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -86,6 +88,7 @@ pub struct Shell {
     /// The page that is open in the system's own window for it.
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
+    store: Store,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -111,7 +114,8 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        kept: &Kept,
+        store: Store,
+        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -126,17 +130,17 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, kept.directory.clone(), kept.account.clone());
+        let directory = Address::parse(account::PAGES).expect("an address");
+        let sign_in = SignIn::new(holder, directory.clone(), account);
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let program = Arc::new(Told(app.clone()));
-        let network = Network::new(program, kept.directory.clone(), runtime);
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
             Arc::new(SystemDraw),
             keys,
             sign_in,
-            &kept.device,
+            &computer::name(),
             DESK_CACHE_BYTES,
         );
         Self {
@@ -146,6 +150,7 @@ impl Shell {
             sessions,
             session: Mutex::default(),
             network,
+            store,
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -165,6 +170,10 @@ impl Shell {
 
     pub(crate) fn network(&self) -> &Network {
         &self.network
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
     }
 
     /// Opens an address of the host's own in the system's own window for it,
@@ -188,7 +197,7 @@ impl Shell {
         true
     }
 
-    pub(crate) fn begin(&self, pending: Option<Pending>) {
+    pub(crate) fn begin(&self, pending: Result<Option<Pending>, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {

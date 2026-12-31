@@ -39,6 +39,7 @@ const FAILED: Record<Failure, string> = {
   no_key: "This computer could not make or keep a key for you.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app cannot tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
+  unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
 };
 
 /** How a home stands, in words. */
