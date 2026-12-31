@@ -18,7 +18,7 @@ import type { Home } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
-import type { Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
+import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
 
 /** What is said while the system asks whether its person is there. */
 const PRESENCE = "Your computer asks whether it is you.";
@@ -37,6 +37,7 @@ const FAILED: Record<Failure, string> = {
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
   no_key: "This computer could not make or keep a key for you.",
+  other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
   unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
 };
 
@@ -180,15 +181,21 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       say(mine, { ...request, id } as Request);
     });
 
+  /** A key of the page `mine` that sends `submit`, and says in its form why the host would not. */
+  const goes = (mine: Presented, form: FormDialog, label: string, submit: Submission) =>
+    guard.button(label, () => mine.taken || void sends(mine, submit).then((outcome) => void ("refusal" in outcome && (form.status.textContent = outcome.refusal.message))));
+
   function signIn(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "sign_in" }>): void {
     const act = (act: Extract<Submission, { page: "sign_in" }>["act"]) => sends(mine, { page: "sign_in", act });
     // Whoever leaves a sign-in that is under way calls it off.
     if (page.step === "waiting" || page.step === "confirm_account") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
+    /** The account this app has, and what begins with another. */
+    const held = (its: AccountFace | undefined) => (its ? [el("p", { class: "account" }, account(its.id, its.name)), goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } })] : []);
     switch (page.step) {
       case "start":
-        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", [], () => act({ start: {} }), { sends: "Sign in", closes: "Close" });
+        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page.account), () => act({ start: {} }), { sends: "Sign in", closes: "Close" });
       case "failed":
-        return void form.ask("You are not signed in", FAILED[page.why], [], () => act({ start: {} }), { sends: "Try again", closes: "Close" });
+        return void form.ask("You are not signed in", FAILED[page.why], held(page.account), () => act({ start: {} }), { sends: "Try again", closes: "Close" });
       case "waiting":
         return void form.ask("Go on in your browser", "Its page shows the same name and the same code as here. Go on there only if both are the same.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
       case "confirm_account":
@@ -215,8 +222,8 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const [is, of] = Object.entries(note ?? {})[0] ?? [];
       const [said, may] = NOTES[is ?? ""] ?? [];
       const says = (of as { says?: string } | undefined)?.says;
-      const goes = (label: string, act: Act) => guard.button(label, () => mine.taken || void does(act).then((outcome) => void ("refusal" in outcome && (form.status.textContent = outcome.refusal.message))));
-      const opens = may === "browser" ? goes("Open in browser", { browse: { home } }) : may === "again" ? goes("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : goes("Open", { show: { home } });
+      const key = (label: string, act: Act) => goes(mine, form, label, { page: "homes", act });
+      const opens = may === "browser" ? key("Open in browser", { browse: { home } }) : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : key("Open", { show: { home } });
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
         el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),

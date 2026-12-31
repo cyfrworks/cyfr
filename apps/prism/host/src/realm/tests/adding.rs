@@ -10,6 +10,8 @@ use prima::identity::grammar::Address;
 use super::*;
 use crate::channel::Door;
 use crate::kept::KeptHome;
+use crate::keys::Holder;
+use crate::signin::Attempt;
 use crate::testkit::Lets;
 
 const CAROL: &str = "https://carol.example";
@@ -73,6 +75,31 @@ impl App {
         let now = self.now();
         let acts = self.homes.closed(&origin(name), socket, Some(&why), now);
         self.done(acts);
+    }
+
+    /// The person begins on the page by `act`, and signs in to the account of
+    /// `log` in their browser, which puts the key there that is offered.
+    fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+        self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
+        let id = self.homes.sign_in.attempt().unwrap();
+        let attempt = Attempt { id, expires_at: 0 };
+        let key = self.holder.create_pending(&attempt).unwrap();
+        log.add(key);
+        let (account, now) = (log.account(), self.now());
+        let link = format!(
+            "run.cyfr.app:/account/done?attempt={}&account={account}&kid={}",
+            id.encoded(),
+            key.kid()
+        );
+        let mut acts = self.homes.returned(&link, now);
+        let directory = Directory::Answered {
+            log: log.values(),
+            handle: handle.to_owned(),
+        };
+        acts.extend(self.homes.account_read(&account, &directory, now));
+        self.done(acts);
+        self.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
+        assert!(self.homes.is_signed_in());
     }
 
     /// The process ends, and another starts with what was kept.
@@ -379,6 +406,41 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
 }
 
 #[test]
+fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let (mut alices, mut bobs) = (FakeLog::new(1), FakeLog::new(2));
+    let face = json!({"id": alices.account().to_string(), "name": "alice"});
+    assert_eq!(app.shown["page"]["account"], face);
+    // Whoever thinks better of it is where they were.
+    app.submits(&json!({"page": "sign_in", "act": {"another": {}}}));
+    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+    assert_eq!(app.shown["page"]["account"], face);
+    let account = |app: &App| app.kept.as_ref().unwrap().account.clone().unwrap();
+    assert_eq!(account(&app).identifier, alices.account());
+
+    app.signs_in("another", &mut bobs, "bob");
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(account(&app).identifier, bobs.account());
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    let carols = app.carol().texts.len();
+
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["account"]["name"], "bob");
+    assert_eq!(app.carol().texts.len(), carols, "nobody went there");
+    // The key is a new one, by which the home knows its person again.
+    app.signs_in("another", &mut alices, "alice");
+    assert!(app.homes.at(&origin("carol")).is_some());
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+}
+
+#[test]
 fn a_device_that_its_account_lists_no_more_keeps_nothing() {
     let mut app = App::asks_to_add(Lets::In);
     app.homes.kept.account = app.homes.sign_in.account().cloned();
@@ -391,7 +453,7 @@ fn a_device_that_its_account_lists_no_more_keeps_nothing() {
     let mut acts = Vec::new();
     let now = app.now();
     app.homes.check_account(now, &mut acts);
-    acts.extend(app.homes.account_read(&read, now));
+    acts.extend(app.homes.account_read(&log.account(), &read, now));
     app.done(acts);
     assert_eq!(app.shown["page"]["page"], "sign_in");
     assert_eq!(app.keeps(), []);

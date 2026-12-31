@@ -193,6 +193,11 @@ pub enum Failure {
     Unreachable,
     /// The device could not make a key, or keep one.
     NoKey,
+    /// The person signed in to another account than the one that was asked
+    /// for.
+    OtherAccount,
+    /// What was kept here does not read, so nobody knows who was signed in.
+    Unread,
 }
 
 /// What the person is shown of it.
@@ -390,6 +395,36 @@ impl SignIn {
                 return Vec::new();
             }
         }
+        let account = self.account.as_ref().map(|it| it.identifier);
+        self.begins(account, written, draw, now)
+    }
+
+    /// The person begins, and it is not for the account this app has: their
+    /// browser says for which. Until the key is on another one the app stays
+    /// that account's.
+    pub fn start_another(&mut self, written: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+        let mut acts = Vec::new();
+        match &self.phase {
+            Phase::Idle if !self.is_signed_in() => {}
+            // The key of an attempt before is asked after no more.
+            Phase::Reading { .. } => acts = self.destroys(),
+            Phase::Idle | Phase::Waiting(_) | Phase::Confirming { .. } | Phase::Checking { .. } => {
+                return acts;
+            }
+        }
+        self.phase = Phase::Idle;
+        acts.extend(self.begins(None, written, draw, now));
+        acts
+    }
+
+    /// Offers a new key to `account`, or to whichever the person picks.
+    fn begins(
+        &mut self,
+        account: Option<Identifier>,
+        written: &str,
+        draw: &dyn Draw,
+        now: Wall,
+    ) -> Vec<Act> {
         let attempt = Attempt {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
@@ -400,7 +435,7 @@ impl SignIn {
         let pending = Pending {
             attempt,
             kid: key.kid(),
-            account: self.account.as_ref().map(|it| it.identifier),
+            account,
         };
         let name = device_name(written);
         let code = code_of(&pending.kid);
@@ -437,9 +472,9 @@ impl SignIn {
         ]
     }
 
-    /// A link came back. One that is not of the open attempt, in its time,
-    /// for a key this device offered or holds and for this app's account,
-    /// changes nothing.
+    /// A link came back. One that is not of the open attempt, in its time and
+    /// for a key this device offered or holds, changes nothing. One for
+    /// another account than was asked for ends the attempt.
     pub fn returned(&mut self, back: &Return, now: Wall) -> Vec<Act> {
         let Phase::Waiting(pending) = &self.phase else {
             return Vec::new();
@@ -454,9 +489,11 @@ impl SignIn {
                 kid,
             } => {
                 let is_ours = *kid == pending.kid || Some(*kid) == self.known_kid();
-                let is_the_account = pending.account.is_none_or(|it| it == *account);
-                if !is_open(attempt) || !is_ours || !is_the_account {
+                if !is_open(attempt) || !is_ours {
                     return Vec::new();
+                }
+                if pending.account.is_some_and(|it| it != *account) {
+                    return self.ends(Step::Failed(Failure::OtherAccount), now);
                 }
                 let pending = Pending {
                     account: Some(*account),
@@ -590,8 +627,25 @@ impl SignIn {
         }
     }
 
-    /// The log came, or it did not.
-    pub fn read(&mut self, directory: &Directory, now: Wall) -> Vec<Act> {
+    /// Whose log is read now.
+    fn asks_of(&self) -> Option<Identifier> {
+        match &self.phase {
+            Phase::Reading {
+                pending,
+                again: None,
+                ..
+            } => pending.account,
+            Phase::Checking { again: None, .. } => self.account.as_ref().map(|it| it.identifier),
+            _ => None,
+        }
+    }
+
+    /// The log of `account` came, or it did not. One that nobody waits for
+    /// any more says nothing.
+    pub fn read(&mut self, account: &Identifier, directory: &Directory, now: Wall) -> Vec<Act> {
+        if self.asks_of() != Some(*account) {
+            return Vec::new();
+        }
         if let Phase::Checking { again: None, wait } = self.phase {
             return self.checked(directory, wait, now);
         }
@@ -606,14 +660,11 @@ impl SignIn {
         };
         let (pending, wait) = (pending.clone(), *wait);
         let confirms = *confirms && now < pending.attempt.expires_at;
-        let Some(account) = pending.account else {
-            return Vec::new();
-        };
-        let held = self.account.as_ref().filter(|it| it.identifier == account);
+        let held = self.account.as_ref().filter(|it| it.identifier == *account);
         let seen = held.map(|it| (it.seq, it.head));
         let found = reconcile(
             directory,
-            &account,
+            account,
             seen,
             &pending.kid,
             self.known_kid().as_ref(),
@@ -663,7 +714,7 @@ impl SignIn {
         // Which account the key is of is known from here, and that signs
         // nobody in.
         let account = Account {
-            identifier: account,
+            identifier: *account,
             handle: handle.clone(),
             seq: state.seq,
             head: state.head,

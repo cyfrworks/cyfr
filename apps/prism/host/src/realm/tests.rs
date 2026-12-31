@@ -1375,7 +1375,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
             handle: "alice".to_owned(),
         };
         let now = app.now();
-        let acts = app.homes.account_read(&directory, now);
+        let acts = app.homes.account_read(&log.account(), &directory, now);
         app.done(acts);
     };
     let mut log = FakeLog::new(1);
@@ -1544,7 +1544,8 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.done(acts);
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start"})
+        json!({"page": "sign_in", "step": "start",
+            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
@@ -1564,7 +1565,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
         log: log.values(),
         handle: "alice".to_owned(),
     };
-    let acts = app.homes.account_read(&directory, now);
+    let acts = app.homes.account_read(&log.account(), &directory, now);
     app.done(acts);
     assert_eq!(app.did(), ["forget", "remember false"]);
     assert_eq!(
@@ -1649,7 +1650,8 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     );
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start"})
+        json!({"page": "sign_in", "step": "start",
+            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     assert_eq!(app.homes.keys().key(), None);
     let now = app.now();
@@ -1664,11 +1666,12 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     let now = app.now();
     let mut acts = Vec::new();
     app.homes.check_account(now, &mut acts);
+    let log = FakeLog::new(1);
     let directory = Directory::Answered {
-        log: FakeLog::new(1).values(),
+        log: log.values(),
         handle: "alice".to_owned(),
     };
-    acts.extend(app.homes.account_read(&directory, now));
+    acts.extend(app.homes.account_read(&log.account(), &directory, now));
     app.done(acts);
     assert_eq!(app.did(), ["read", "destroy 1"]);
     assert_eq!(app.holder.holds(), Holds::Nothing);

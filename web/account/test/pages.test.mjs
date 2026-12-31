@@ -716,7 +716,7 @@ describe("/account/device and /account/devices", () => {
       prepare()
       own.prompts.length = 0
       const [section, said, went] = await own.press("match")
-      assert.deepEqual([section, said, went], [["ask"], `The CYFR app belongs to ${whose}. Use a passkey of that account.`, []], name)
+      assert.deepEqual([section, said, went], [["ask"], `The CYFR app belongs to ${whose}. Use a passkey of that account, or choose “Use another account” in the app.`, []], name)
       assert.deepEqual([own.prompts.length, own.env.wire.posts, (await own.keys()).length], [1, [], 1], name)
     }
     const page = await openedByApp((account) => asks(offered, {account}))

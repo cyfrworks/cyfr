@@ -732,7 +732,7 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::SignIn(SignInPage::Start);
+    let page = || Page::SignIn(SignInPage::Start { account: None });
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -832,7 +832,7 @@ fn a_dismissed_card_comes_back_and_a_dismissed_page_is_closed() {
     );
     assert_ne!(desk.token, token);
     let mut desk = Desk::new();
-    desk.page(Page::SignIn(SignInPage::Start));
+    desk.page(Page::SignIn(SignInPage::Start { account: None }));
     let token = desk.token.clone();
     let heard = desk.respond(json!({"t": "closed", "token": token}));
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -933,7 +933,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 #[test]
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     let before = desk.token.clone();
@@ -1070,7 +1070,7 @@ fn what_is_at_work_outlasts_its_window() {
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1105,7 +1105,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));

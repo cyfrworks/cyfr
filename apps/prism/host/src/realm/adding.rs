@@ -294,7 +294,7 @@ impl Homes {
     }
 
     /// The page that lists the homes, where one is open.
-    fn switcher_page(&self) -> Option<u64> {
+    pub(super) fn switcher_page(&self) -> Option<u64> {
         self.surface.page(|page| matches!(page, Page::Homes { .. }))
     }
 

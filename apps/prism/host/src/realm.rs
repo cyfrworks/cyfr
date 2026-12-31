@@ -44,12 +44,12 @@ use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
 use crate::refusals::{Fault, refused};
-use crate::signin::SignIn;
+use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
-use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Page, SignInPage, Submit};
+use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Line, Net, Post};
@@ -391,7 +391,7 @@ pub struct Homes {
     adding: Option<Adding>,
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
-    step: SignInPage,
+    step: Step,
     /// Whether the person closed the last page of the host's own that there
     /// was, and did not send anything from it.
     dismissed: bool,
@@ -460,7 +460,7 @@ impl Homes {
             sign_in_page: None,
             kept: Kept::default(),
             adding: None,
-            step: SignInPage::Start,
+            step: Step::Start,
             dismissed: false,
             device: device.to_owned(),
             grants: Grants::default(),
@@ -1303,7 +1303,7 @@ impl Homes {
                 acts.push(Act::Visit(home));
                 self.show_rows(now, acts);
             }
-            Submit::SignIn(act) => self.sign_in_step(act, now, acts),
+            Submit::SignIn(act) => self.signs_in(act, now, acts),
         }
     }
 

@@ -103,7 +103,9 @@ fn page_of(json: &Json) -> Page {
             }),
         },
         "sign_in" => Page::SignIn(match text(&json["step"]) {
-            "start" => SignInPage::Start,
+            "start" => SignInPage::Start {
+                account: json.get("account").map(account),
+            },
             "waiting" => SignInPage::Waiting {
                 name: string(&json["name"]),
                 code: string(&json["code"]),
@@ -113,6 +115,7 @@ fn page_of(json: &Json) -> Page {
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                account: json.get("account").map(account),
             },
             other => panic!("{other}"),
         }),
@@ -168,6 +171,7 @@ fn submit_json(submit: &Submit) -> Json {
         }}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
+            SignInAct::Another => json!({"another": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
             SignInAct::Confirm => json!({"confirm": {}}),
         }}),
