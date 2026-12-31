@@ -262,17 +262,21 @@ await proof(async (keep) => {
     for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) });
   };
   const bar = () => page.call(KERNEL, () => [document.activeElement.textContent, ...[...document.querySelectorAll("header aside button")].map((made) => Number(getComputedStyle(made).opacity) === 1)]);
-  const isBack = () => page.waitFor(APP, "the application with the focus", () => document.hasFocus());
+  const isBack = () => page.waitFor(APP, "the focus where it was", () => document.hasFocus() && document.activeElement === document.querySelector(".code button"));
   const asksCopy = async () => {
-    await isBack();
-    await page.call(APP, () => document.querySelector(".code button").click());
+    await page.waitFor(APP, "the application with the focus", () => document.hasFocus());
+    await page.call(APP, () => {
+      const copies = document.querySelector(".code button");
+      copies.focus();
+      copies.click();
+    });
     await barred("Copy const a = 1;");
   };
   await asksCopy();
   // Cancel has the focus and is itself; Copy is dimmed until a press of it is taken.
   assert.deepEqual(await bar(), ["Cancel", true, false]);
   await keyed("Escape", 27);
-  await page.waitFor(KERNEL, "the question taken back", () => document.querySelector("header aside").hidden);
+  await isBack();
   await asksCopy();
   await page.waitFor(KERNEL, "Copy as itself", () => Number(getComputedStyle([...document.querySelectorAll("header aside button")].at(-1)).opacity) === 1);
   await keyed("Tab", 9);
@@ -280,7 +284,7 @@ await proof(async (keep) => {
   await keyed("Enter", 13);
   await isBack();
   assert.equal(await page.waitFor(KERNEL, "the copy", () => globalThis.copied), "const a = 1;");
-  step("the question in the bar is answered by the keys alone, Escape takes it back, what its press does nothing to yet is dimmed, and the application has the focus again");
+  step("the question in the bar is answered by the keys alone, Escape takes it back, what its press does nothing to yet is dimmed, and what had the focus has it again");
   await page.call(KERNEL, () => void delete globalThis.copied);
   await page.call(APP, () => document.querySelector(".code button").click());
   await barred("Copy const a = 1;");
