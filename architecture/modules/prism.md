@@ -36,7 +36,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 | Property | Value |
 |---|---|
-| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(every package but the `.dmg`, mobile targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(`.msi`, mobile packages and targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
 | Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
@@ -327,7 +327,7 @@ A return link brings the person back from the system browser. It is delivered by
 | Android | A Custom Tab | `onNewIntent` of the single-task activity | The launch intent, matched against the kept attempt | The activity resumes with no link; the host offers Cancel |
 | Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires |
 
-On Windows the `.msi` registers the scheme; on Linux the package's desktop entry does.
+On Windows the `.msi` registers the scheme; on Linux the package's desktop entry does. A package is told it by `apps/prism/package/links.json`, which a test holds to the host's own.
 
 ### 4.4 The host's `/sync` and catalog agreement
 
@@ -757,15 +757,24 @@ The renderer holds on every engine in §2:
 
 ### 4.15 Packaging, update, storage, and local homes
 
-*(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
+*(The packages for Windows and handhelds, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
-**How a package is made.** `desktop.yml`, started by hand, builds `web/prism` once, on Linux, and hands every system's app that one build by its digest *(embedding it: Not built yet)*. It makes a package in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
+**How a package is made.** `desktop.yml`, started by hand, builds `web/prism` once, on Linux, and hands every system's app that one build by its digest *(embedding it: Not built yet)*. It makes a package in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: each package is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
 
-| Platform *(updates, and every package but macOS's: Not built yet)* | Package and signing | Update |
+**Linux.** Three jobs like those make a `.deb` and an `.rpm` for each processor, amd64 and arm64. No job has a key, since neither package is signed: whoever fetches one holds it to the release's `checksums.txt`. The second makes both with the systems' own tools (`package/linux/package.sh`). A package repository of CYFR's own, by which the system updates the app and checks who made it, is *(Not built yet)*.
+
+- **For whom.** Ubuntu 24.04, Debian 13, and Fedora 40, or later. The program is compiled on Ubuntu 24.04, and the `.deb` asks for the libraries it is linked with in the versions it uses, so a system without them refuses the package when it is installed, not the app when it is opened.
+- **What they ask for.** WebKitGTK 4.1 and what else the program is linked with; `bubblewrap` and `xdg-dbus-proxy`, which the engine's sandbox is made with *(the program does not ask the engine for it: Not built yet)*; and `desktop-file-utils`, by which the system learns that the app opens the links of its scheme.
+- **What they bring.** The program `/usr/bin/prism`, its icon, and a desktop entry that registers the scheme of §4.3. A pre-release sorts before the release it precedes. The `.deb` adds an AppArmor profile, which is loaded as it is installed and unloaded as it is removed.
+- **Removal** leaves nothing outside the person's own folders, where the app's data stays until they delete it.
+
+`package/linux/check.sh` holds each package to this on Ubuntu 24.04 and 26.04, Debian 13, and Fedora, on both processors: it installs the package, opens the app by a link of the scheme, looks from outside at the sandbox around the page's process, and removes it.
+
+| Platform *(updates, and the packages for Windows, iOS, and Android: Not built yet)* | Package and signing | Update |
 |---|---|---|
 | macOS | Developer ID-signed, notarized `.dmg` | The host's updater, verifying the release signature against a key in the binary |
 | Windows | Authenticode-signed `.msi` | The host's updater, the same check |
-| Linux | `.deb` and `.rpm` from CYFR's signed repository | The system package manager |
+| Linux | `.deb` and `.rpm`, unsigned, on the release's page | The person installs the newer package over the older one. The app says that there is one, names the CYFRs that are too old for it, and shows the command |
 | iOS | App Store and TestFlight | The store |
 | Android | Play (`.aab`) and a signed `.apk` | The store, or the signed `.apk` |
 
