@@ -739,10 +739,12 @@ def check_tokens(wf):
 
 # --- the desktop app ---
 
-# Which key the app trusts for its updates and which systems it is made for, and
-# how long what a later job reads is there.
+# Which key the app trusts for its updates and which systems it is made for, how
+# long what a later job reads is there, and what the name of one that is no
+# release's ends in.
 DESKTOP_ENV = {"CARGO_INCREMENTAL": 0, "CARGO_TERM_COLOR": "never",
-               "FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && 30 || 1 }}"}
+               "FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && 30 || 1 }}",
+               "A_TEST": "${{ !inputs.release && '-test' || '' }}"}
 KEPT = "${{ env.KEPT_DAYS }}"
 DESKTOP = {
     "name": "Desktop app",
@@ -778,7 +780,7 @@ DESKTOP_JOBS = {
             {"env": {name: HANDED[name] for name in APPLE},
              "run": "set -euo pipefail\nread -r image < <(python3 -I scripts/release/app.py names macos-arm64)\n"
                     'apps/prism/package/mac/package.sh CYFR.app.tar "package/$image"\n'},
-            handed_on("package", "cyfr-macos-arm64", "package/*")]},
+            handed_on("package", "cyfr-macos-arm64${{ env.A_TEST }}", "package/*")]},
     "mac-check": {
         "needs": "mac-sign", "runs-on": "macos-26", "steps": [
             BARE_CHECKOUT, by_number("${{ needs.mac-sign.outputs.package }}", "package"),
@@ -794,7 +796,7 @@ DESKTOP_JOBS = {
                 "linux-package.outputs.amd64", "linux-package.outputs.arm64")), "app"),
             {"run": 'set -euo pipefail\npython3 -I scripts/release/app.py packed app\n'
                     'python3 -I scripts/release/app.py note app | tee -a "$GITHUB_STEP_SUMMARY"\n'},
-            handed_on("packages", "packages", "app/*")]},
+            handed_on("packages", "packages${{ env.A_TEST }}", "app/*")]},
 }
 # Each of the others: what it needs, whose systems it is made for, and what in
 # its steps has to be so, once and without a condition.
@@ -870,7 +872,9 @@ def check_desktop(desktop, workflows):
                 return f"{what} reads or writes a cache"
             if uses.startswith("actions/upload-artifact") and step["with"].get("retention-days") != KEPT:
                 return f"{what} keeps what it uploads for {step['with'].get('retention-days')!r}, not {KEPT}"
-            if {"FOR_RELEASE", "KEPT_DAYS"} & set(step.get("env") or {}):
+            if uses.startswith("actions/upload-artifact") and re.match("cyfr-|packages", step["with"]["name"]) and not step["with"]["name"].endswith("${{ env.A_TEST }}"):
+                return f"{what} does not say in its name when it is a test's"
+            if {"FOR_RELEASE", "KEPT_DAYS", "A_TEST"} & set(step.get("env") or {}):
                 return f"{what} says for itself whether it is a release's"
     # The two jobs that are held above read what they are to. Nothing else does.
     for path, text, _ in secrets_in(desktop):
@@ -3049,6 +3053,9 @@ DESKTOP_MUTANTS = [
     ("packages that nothing holds to what a release has", desktop_step("packages", "app.py packed", lambda s, steps: steps.remove(s))),
     ("something else handed on", desktop_step("packages", "upload-artifact", lambda s, _: s["with"].update(path="other/*"))),
     ("the number of something else handed on", in_desktop(lambda d: d["jobs"]["packages"]["outputs"].update(packages="${{ needs.mac-sign.outputs.package }}"))),
+    *[(f"a test's package of {job} by a release's name", desktop_step(job, "upload-artifact", lambda s, _: s["with"].update(name=s["with"]["name"].replace("${{ env.A_TEST }}", ""))))
+      for job in ("mac-sign", "windows-sign", "linux-package", "packages")],
+    ("every package called a release's", in_desktop(lambda d: d["env"].update(A_TEST=""))),
     ("a package gone when a job is run again", desktop_step("linux-package", "upload-artifact", lambda s, _: s["with"].update({"retention-days": 1}))),
     # A release is held up by no system that it leaves out.
     ("a system made that is left out", in_desktop(lambda d: d["jobs"]["windows-compile"].pop("if"))),
