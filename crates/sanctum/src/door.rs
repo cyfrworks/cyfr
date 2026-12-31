@@ -21,7 +21,7 @@ use crate::gate::NOWHERE;
 use crate::ops::DoorAllowAnswer;
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
-use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
+use crate::rows::{AthanorRow, AthanorState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
 use crate::{Admitted, Core, Repeat, deck, entropy, shared_threads, standings};
 
@@ -226,9 +226,8 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     people::end_all(core, tx, id)?;
     shared_threads::unseat_everywhere(core, tx, id)?;
     if let Some(mut athanor) = rows.athanor_of(id)? {
-        for mut card in rows.cards_waiting(athanor.id)? {
-            card.state = CardState::Withdrawn;
-            deck::close(&rows, &mut card)?;
+        for card in rows.cards_waiting(athanor.id)? {
+            deck::withdrawn(&rows, card, now)?;
         }
         standings::suspend_all(core, tx, athanor.id, standings::PERSON_DENIED)?;
         rows.drop_answers_signed(athanor.id)?;

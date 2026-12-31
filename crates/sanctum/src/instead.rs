@@ -264,21 +264,7 @@ fn acts(mut acting: Vec<(String, Goes)>) -> Vec<Was> {
 /// `was` with as many of its items as there is room for, and how many more it
 /// has.
 fn in_room(was: Was) -> Also {
-    let (all, mut room, mut shown) = (was.items.len(), ROOM_FOR_ACTING, Vec::new());
-    for item in was.items {
-        let item = shortened(&inert(&item), MAX_VALUE_CHARS);
-        let length = item.chars().count();
-        // One line is the count's.
-        if length > room || shown.len() + 1 == MAX_ITEMS {
-            break;
-        }
-        room -= length;
-        shown.push(item);
-    }
-    let more = all - shown.len();
-    if more > 0 {
-        shown.push(format!("{more} more"));
-    }
+    let mut shown = deck::in_room(&was.items, ROOM_FOR_ACTING);
     let value = match shown.len() {
         1 => Detail::Text(shown.remove(0)),
         _ => Detail::List(shown),

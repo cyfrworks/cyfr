@@ -18,7 +18,7 @@ use prima::{Actor, AthanorId, EntryRef, Refusal, RunId, ScopeId, TurnId};
 use serde::{Deserialize, Serialize};
 
 use crate::cards::{Withdrawal, sessions_of};
-use crate::rows::{CardRow, CardState};
+use crate::rows::CardRow;
 use crate::tables::{RowsMut, SanctumTables};
 use crate::{Core, Entered, Reactions, Sanctum, deck, vault};
 
@@ -172,9 +172,8 @@ impl Consumer for EntryChanges {
         };
         let rows = self.0.rows_mut(tx);
         let asked = |row: &CardRow| row.manifest.is_some_and(|it| over.contains(&it));
-        for mut row in rows.cards_waiting(athanor)?.into_iter().filter(asked) {
-            row.state = CardState::Withdrawn;
-            deck::close(&rows, &mut row)?;
+        for row in rows.cards_waiting(athanor)?.into_iter().filter(asked) {
+            deck::withdrawn(&rows, row, tx.now().0)?;
         }
         for manifest in &over {
             rows.drop_answers_to(athanor, manifest)?;

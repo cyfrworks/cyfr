@@ -696,6 +696,52 @@ async fn an_answer_for_good_withdraws_no_card_of_a_credential_that_was_replaced(
     assert!(is_allowed(&home.checks(line(6)).await));
 }
 
+/// A card whose time is over has expired, whatever would have withdrawn it since:
+/// its run that ended, or the credential it asked about that did. Before that it is
+/// withdrawn.
+#[tokio::test]
+async fn a_card_whose_time_is_over_has_expired_whatever_ends_it() {
+    for is_late in [true, false] {
+        for of_a_credential in [true, false] {
+            let (home, me) = home_that_asks().await;
+            let kind = if of_a_credential {
+                credential("openai")
+            } else {
+                drops()
+            };
+            let line = Line {
+                until: Some(home.sanctum.store().now().0 + MINUTE_MS),
+                ..asks(&me, 1, "code", kind)
+            };
+            let by = line.by;
+            let card = asked_card(home.checks(line).await);
+            let mut stream = home.cards(&me).await;
+            assert_eq!(stream.next().await.unwrap().data.state, CardState::Open);
+            home.clock.advance_ms(MINUTE_MS - u64::from(!is_late));
+            if of_a_credential {
+                answer(home.revoke(&me, KEY).await);
+            } else {
+                let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+                let ends = store.write(Lane::Normal, move |tx| {
+                    cards.withdraw(tx, by, Withdrawal::AskerEnded)
+                });
+                ends.await.unwrap();
+            }
+            let (state, said) = if is_late {
+                (CardState::Expired, "This card has expired.")
+            } else {
+                (CardState::Withdrawn, "This card was withdrawn.")
+            };
+            let ended = tokio::time::timeout(std::time::Duration::from_secs(30), stream.next());
+            let ended = ended.await.expect("its end is told").unwrap().data;
+            assert_eq!(ended.state, state);
+            let args = json!({ "card": card, "revision": 0, "verdict": "allow_once" });
+            let late = home.settle(&me, raw(args)).await.unwrap_err();
+            assert_eq!(late.refusal().message, said);
+        }
+    }
+}
+
 /// What a schedule, a webhook or a feed began is asked about by what that is
 /// called, and when: its person was not there. Its title is what somebody wrote,
 /// and no chat is told it.

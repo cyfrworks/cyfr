@@ -19,7 +19,7 @@ use prima::{
 use crate::Core;
 use crate::called;
 use crate::cards::{Fact, Line, LineKind};
-use crate::deck::{self, NOT_A_LINE};
+use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
 use crate::rows::{AnswerRow, CardRow, CardState, SharedThreadRow, ThreadState};
@@ -317,8 +317,15 @@ fn place(rows: &Rows<'_, '_>, thread: SharedThreadId, reader: PersonId) -> Resul
     })
 }
 
-/// What `reader` allows for good on the card of `widening`, whole: it is read
-/// again in a list of what they allowed, with no card around it. `who` says it.
+/// How many characters of what is drawn on an answer for good names.
+const ROOM_FOR_SOURCES: usize = 1_024;
+
+/// What `reader` allows for good on the card of `widening`, said by `who`. It is
+/// read again in a list of what they allowed, with no card around it, and is
+/// whole whatever the threads are called: when it ends stands first, and of what
+/// is drawn on as much is named as there is room for and the rest counted. The
+/// answer is for all of it. It ends as somebody is seated there, whoever that is,
+/// and not as somebody leaves.
 pub(crate) fn for_good(
     rows: &Rows<'_, '_>,
     widening: &Widening,
@@ -326,17 +333,21 @@ pub(crate) fn for_good(
     who: &str,
 ) -> Result<String, Refusal> {
     let there = place(rows, widening.thread, reader)?;
-    let mut from = Vec::new();
+    let there = deck::shortened(&deck::inert(&there), MAX_VALUE_CHARS);
+    let (mut own, mut threads) = (Vec::new(), Vec::new());
     for scope in widening.sources.iter() {
-        from.push(match scope {
-            ScopeId::Shared(thread) => place(rows, *thread, reader)?,
-            ScopeId::Athanor(athanor) if is_of(rows, *athanor, reader)? => format!("your {OWN}"),
-            ScopeId::Athanor(_) => format!("somebody else's {OWN}"),
-        });
+        match scope {
+            ScopeId::Shared(thread) => threads.push(place(rows, *thread, reader)?),
+            ScopeId::Athanor(athanor) if is_of(rows, *athanor, reader)? => {
+                own.push(format!("your {OWN}"));
+            }
+            ScopeId::Athanor(_) => own.push(format!("somebody else's {OWN}")),
+        }
     }
+    own.append(&mut threads);
+    let from = deck::in_room(&own, ROOM_FOR_SOURCES).join("; ");
     Ok(format!(
-        "Whatever {who} says in {there}, drawn from {}, for as long as the same people read there",
-        from.join(" and from ")
+        "Whatever {who} says there until somebody joins. There: {there}. Drawn from: {from}."
     ))
 }
 

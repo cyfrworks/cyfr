@@ -63,6 +63,18 @@ pub async fn known(sanctum: &Sanctum, callers: &[&Caller]) {
     written.await.expect("the people are written");
 }
 
+/// Has `thread`, which somebody sits in, be called `title`.
+pub async fn titles(sanctum: &Sanctum, thread: SharedThreadId, title: &str) {
+    let (core, title) = (sanctum.core.clone(), title.to_owned());
+    let written = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let rows = core.rows_mut(tx);
+        let mut row = rows.thread(thread)?.expect("somebody sits there");
+        row.title = title;
+        rows.set_thread(&row).map_err(Refusal::from)
+    });
+    written.await.expect("the title is written");
+}
+
 /// `people`, whom the home knows, sit in `thread` and nobody else does. It is
 /// another audience once anyone sits there who did not.
 pub async fn sits(sanctum: &Sanctum, thread: SharedThreadId, people: &[PersonId]) {

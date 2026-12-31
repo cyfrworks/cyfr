@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 
 use arca::{AthanorRead, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{CardFact, Credential, Platform};
-use prima::confirm::{Detail, Preview, Record, Reference};
+use prima::confirm::{Detail, MAX_ITEMS, Preview, Record, Reference};
 use prima::dest::{self, Destination, Method, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::{self, Address, Home};
@@ -740,7 +740,7 @@ pub(crate) fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kep
 
 /// Ends the waiting of `row` at `now`, since what it asks about is not to be
 /// had by it any more: it is withdrawn, or has expired already.
-fn withdrawn(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
+pub(crate) fn withdrawn(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
     let mut row = current(rows, row, now)?;
     if waits(&row) {
         row.state = CardState::Withdrawn;
@@ -2216,7 +2216,7 @@ fn withdraw_answered(
     given: &[AnswerRow],
     now: u64,
 ) -> Result<(), Refusal> {
-    for mut row in rows.cards_waiting(answered.athanor)? {
+    for row in rows.cards_waiting(answered.athanor)? {
         let same = row.id != answered.id && row.manifest == answered.manifest;
         let is_theirs = same && asker_is_over(&row);
         let Some(asked) = row.line.as_deref().filter(|_| is_theirs) else {
@@ -2233,8 +2233,7 @@ fn withdraw_answered(
             is_refused |= answer.is_some_and(|it| it.denies(now));
         }
         if !is_refused {
-            row.state = CardState::Withdrawn;
-            close(rows, &mut row)?;
+            withdrawn(rows, row, now)?;
         }
     }
     Ok(())
@@ -2342,10 +2341,9 @@ fn drops(
             rows.drop_answer(&answer)?;
         }
     }
-    for mut row in rows.cards_waiting(athanor)? {
+    for row in rows.cards_waiting(athanor)? {
         if row.line.as_deref().is_some_and(&is_of_it) {
-            row.state = CardState::Withdrawn;
-            close(rows, &mut row)?;
+            withdrawn(rows, row, rows.now())?;
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
@@ -2603,6 +2601,28 @@ pub(crate) fn shortened(text: &str, most: usize) -> String {
     }
     let kept = text.chars().take(most.saturating_sub(1));
     kept.chain(['…']).collect()
+}
+
+/// As many of `items`, each without what nobody would see in it, as `room`
+/// characters hold, and how many more there are. One of them at the least is
+/// among them where each may be as long as a line of a card and `room` is more.
+pub(crate) fn in_room(items: &[String], mut room: usize) -> Vec<String> {
+    let mut shown = Vec::new();
+    for item in items {
+        let item = shortened(&inert(item), MAX_VALUE_CHARS);
+        let length = item.chars().count();
+        // One line is the count's.
+        if length > room || shown.len() + 1 == MAX_ITEMS {
+            break;
+        }
+        room -= length;
+        shown.push(item);
+    }
+    let more = items.len() - shown.len();
+    if more > 0 {
+        shown.push(format!("{more} more"));
+    }
+    shown
 }
 
 /// What a card of `line` shows, held to what a card may show: who asks,
@@ -3817,17 +3837,21 @@ pub(crate) fn withdraw(
         Withdrawal::Superseded => true,
     };
     let raised = rows.cards_waiting(athanor.id)?;
-    for mut row in raised.into_iter().filter(|row| its(row) && ends(row)) {
-        row.state = CardState::Withdrawn;
-        close(&rows, &mut row)?;
+    for row in raised.into_iter().filter(|row| its(row) && ends(row)) {
+        withdrawn(&rows, row, tx.now().0)?;
     }
     Ok(())
 }
 
 /// Ends the cards that wait for leave to use `entry`, whoever they ask. It is
-/// no more, and nobody said no: whoever asked asks again, and is told that.
+/// no more, and nobody said no: whoever asked asks again, and is told that. One
+/// whose time is over has expired instead.
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
-    for mut row in rows.cards_waiting_for(entry)? {
+    for row in rows.cards_waiting_for(entry)? {
+        let mut row = current(rows, row, rows.now())?;
+        if !waits(&row) {
+            continue;
+        }
         row.state = CardState::Withdrawn;
         let settled = CardSettled {
             card: row.id,
