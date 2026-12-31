@@ -154,6 +154,11 @@ func TestAHomeIsNotTakenFromANodeThatHasItOpen(t *testing.T) {
 	isAs(t, b.root, later)
 	b.starts()
 	earlier()
+	// It says so by itself as well, which this node would ask it anew by, if it heard that later.
+	eventually(t, "that it lacks the home is said, and heard", func() bool {
+		yet, err := b.rows.Misses()
+		return err == nil && !yet && !slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.HasSuffix(key, "/"+missing) })
+	}, a, b)
 	backA()
 	next := a.asked(home)
 	a.says(next.ID, "says that it does not have the home")
