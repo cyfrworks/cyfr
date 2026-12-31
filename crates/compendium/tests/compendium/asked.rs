@@ -2059,6 +2059,10 @@ async fn nothing_that_was_allowed_before_switches_an_entry_on_again() {
         let home = Turned::new().await;
         let writes = |at: u64| json!({ "entry": "r:local.kept", "at": at, "path": "a", "content": { "text": "a" } });
         let of_source = home.asked("source.write", &writes(0)).await;
+        // Whoever is asked is told that code they have not read runs nowhere yet.
+        let (_, said, _) = home.shown(of_source).await;
+        let nothing_runs = "Nothing runs by this. Read it under Entries before you let it be used.";
+        assert_eq!(said.as_deref(), Some(nothing_runs));
         home.says(of_source, "allow_always").await.unwrap();
         let of_other = home
             .asked("entry.activate", &activates("r:local.other:1.1.0"))

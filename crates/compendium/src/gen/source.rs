@@ -91,7 +91,9 @@ pub mod source {
                 "{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"content\":{\"description\":\"Content\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"text\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"text\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"base64\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"base64\"],\"type\":\"object\"}]},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"remove\":{\"description\":\"Remove\",\"type\":\"boolean\"}},\"required\":[\"at\",\"entry\",\"path\"],\"type\":\"object\"}",
             ),
             title: "Write this source",
-            sentence: None,
+            sentence: Some(
+                "Nothing runs by this. Read it under Entries before you let it be used.",
+            ),
         };
         type Args = SourceWriteArgs;
         type Answer = SourceWriteAnswer;

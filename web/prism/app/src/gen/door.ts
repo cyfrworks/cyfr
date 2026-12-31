@@ -113,7 +113,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {},
-      "title": "People"
+      "title": "Looked at who is here"
     }
   },
   "door.promote": {
@@ -122,7 +122,7 @@ export const operations = {
       "labels": {
         "account": "Account"
       },
-      "sentence": "They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",
+      "sentence": "They can let people in and remove them, you among them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",
       "title": "Make an administrator"
     }
   }

@@ -6135,6 +6135,8 @@ test("a source is built as the version its manifest names, and the page says how
 
   rowOf(made, "src/lib.rs").button("Edit").click();
   await turns();
+  // Whoever writes it themselves is told what is still to do, and not what the person of a turn is asked to look at.
+  for (const title of ["Edit src/lib.rs", "New file"]) assert.equal(form(made, title)?.classed("quiet")[0]?.textContent, "Nothing runs by this until you build it and use that version.", title);
   areaOf(made).value = "what I wrote";
   const last = () => made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Last build") as Page;
   const wait = async () => {
