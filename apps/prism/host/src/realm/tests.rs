@@ -759,6 +759,39 @@ fn a_page_that_is_loaded_anew_goes_on_and_hears_nothing_of_the_one_before_it() {
     assert_eq!(app.told()[0]["msg"]["ok"], json!({"copied": {}}));
 }
 
+/// A call that waited for its home and never left is not one of which nobody
+/// knows: as its session ends the application is told that the session is over,
+/// and that the answer was lost only of what was on its way.
+#[test]
+fn a_call_that_never_left_is_not_uncertain_as_its_session_ends() {
+    let mut app = App::live();
+    app.app(&op(1, "message.send"));
+    app.loses("alice");
+    // The home is out of reach: these wait in the host, whatever kind they are.
+    app.app(&op(2, "message.send"));
+    app.app(&op(3, "thread.stop"));
+    app.told.clear();
+    app.finds("alice", ACT, 2);
+    let told = app.told();
+    let said = |id: u64| -> Vec<(&Json, &Json)> {
+        told.iter()
+            .filter(|it| it["epoch"] == 1 && it["msg"]["id"] == id)
+            .map(|it| {
+                let refusal = &it["msg"]["refusal"];
+                (&refusal["class"], &refusal["reason"])
+            })
+            .collect()
+    };
+    assert_eq!(said(1), [(&json!("uncertain"), &json!("uncertain"))]);
+    for never_left in [2, 3] {
+        assert_eq!(said(never_left), [(&json!("stale"), &json!("epoch_over"))]);
+    }
+    // Each is told before the application hears of the next session.
+    let home = told.iter().rposition(|it| it["t"] == "home").unwrap();
+    assert!(told[home + 1..].iter().all(|it| it["msg"]["id"].is_null()));
+    assert_eq!(told[home]["home"]["epoch"], 2);
+}
+
 #[test]
 fn another_session_is_another_epoch() {
     let mut app = App::live();

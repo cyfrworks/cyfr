@@ -868,7 +868,7 @@ impl Homes {
                 call,
                 may_be_done,
                 once,
-            } => self.outlasts(at, to, call, (may_be_done, once)),
+            } => self.outlasts(at, to, call, (may_be_done, once), acts),
             sync::Out::Item { to, seq, data } => self.item(home, to, (seq, &data), now, acts),
             sync::Out::End { to, reason } => self.ended(home, to, &reason, now, acts),
             // It is told with the home, once everything has ended.
@@ -1081,15 +1081,37 @@ impl Homes {
     // (`GateRejection::says_nothing`), and it is asked again after a while.
 
     /// The session ended before `call` was answered: it is kept, unless it only
-    /// reads.
-    fn outlasts(&mut self, at: usize, to: Owner, call: Call, (may_be_done, once): (bool, bool)) {
+    /// reads or is the application's and signed for by nobody. Of those the
+    /// application is told: that the session is over where the call never
+    /// left, whatever kind it is, since nothing of it was done.
+    fn outlasts(
+        &mut self,
+        at: usize,
+        to: Owner,
+        call: Call,
+        (may_be_done, once): (bool, bool),
+        acts: &mut Vec<Act>,
+    ) {
         let operation = self.catalog.operation(&call.op);
+        let is_signed = operation.is_some_and(|it| it.signed);
+        if let Owner::App(id) = to
+            && !is_signed
+        {
+            let home = self.homes[at].home.clone();
+            // One that was on its way is told with all else that is open, as
+            // the session ends: nobody knows what became of it.
+            if !may_be_done && let Some(realm) = self.realm_of(&home) {
+                realm.calls.remove(&id);
+                let told = realm.bridge.refuse(id, Fault::EpochOver);
+                realm.says(told, acts);
+            }
+            return;
+        }
         let enrolled = &mut self.homes[at];
         let mut of: Of = match to {
-            // The application was told that nobody knows what became of it, and
-            // goes by that. What is signed for may have raised a card.
-            Owner::App(_) if operation.is_some_and(|it| it.signed) => By::Past.into(),
-            Owner::App(_) => return,
+            // What is signed for may have raised a card: the application is
+            // told that nobody knows what became of it, and goes by that.
+            Owner::App(_) => By::Past.into(),
             Owner::Host(number) => match enrolled.errands.remove(&number) {
                 Some((Errands::Again(of), _)) => Of {
                     by: of.by.after(),
