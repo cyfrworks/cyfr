@@ -87,7 +87,11 @@ mod tests {
 
     #[test]
     fn one_window_is_open_at_a_time() {
-        let asker = |generation, id| Asker::App { generation, id };
+        let asker = |generation, id| Asker::App {
+            generation,
+            load: 0,
+            id,
+        };
         let open = Open::default();
         assert!(open.take(asker(1, 1)));
         assert!(!open.take(asker(1, 2)));

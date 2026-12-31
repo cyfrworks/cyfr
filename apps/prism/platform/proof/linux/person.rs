@@ -102,7 +102,7 @@ fn sign_in_request() -> SignInRequest {
         return_to: Address::parse("https://alice.example/sign-in").unwrap(),
         purpose: Purpose::SignIn,
     };
-    SignInRequest::read(&request.to_json(), &home, 0).unwrap()
+    SignInRequest::of(request, &home).unwrap()
 }
 
 pub fn attempt() -> Attempt {

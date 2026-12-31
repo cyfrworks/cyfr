@@ -18,7 +18,7 @@ export type Showing = { token: string; seq: number; home: HomeFace | null };
 export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key";
+export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "unread";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";

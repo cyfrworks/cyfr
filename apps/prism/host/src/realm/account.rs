@@ -12,6 +12,7 @@ use prima::identity::grammar::Home;
 
 use super::{Act, Homes};
 use crate::bridge::FormEnd;
+use crate::kept::Unread;
 use crate::links::{Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::Now;
@@ -46,10 +47,23 @@ impl Homes {
     }
 
     /// The process started, with the record `kept` of a pending key and the
-    /// link it was started with. Whoever is signed out is asked to sign in.
-    pub fn begin(&mut self, kept: Option<Pending>, link: Option<&str>, now: Now) -> Vec<Act> {
+    /// link it was started with. Whoever is signed out is asked to sign in,
+    /// and told so where that is because nothing that was kept reads.
+    pub fn begin(
+        &mut self,
+        kept: Result<Option<Pending>, Unread>,
+        link: Option<&str>,
+        now: Now,
+    ) -> Vec<Act> {
+        if kept.is_err() {
+            self.step = SignInPage::Failed {
+                why: "unread".to_owned(),
+            };
+        }
         let mut acts = Vec::new();
-        let done = self.sign_in.started(kept, link, now.wall);
+        let done = self
+            .sign_in
+            .started(kept.unwrap_or_default(), link, now.wall);
         self.signed(done, now, &mut acts);
         self.check_account(now, &mut acts);
         self.ask_to_sign_in(now, &mut acts);

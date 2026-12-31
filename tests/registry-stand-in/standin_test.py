@@ -265,7 +265,7 @@ def registry_checks():
 PAGE_NAMES = [
     ("new", "new.html", "text/html; charset=utf-8"),
     ("sign", "sign.html", "text/html; charset=utf-8"),
-    ("add", "add.html", "text/html; charset=utf-8"),
+    ("device", "device.html", "text/html; charset=utf-8"),
     ("recover", "recover.html", "text/html; charset=utf-8"),
     ("devices", "devices.html", "text/html; charset=utf-8"),
     ("publishing", "publishing.html", "text/html; charset=utf-8"),

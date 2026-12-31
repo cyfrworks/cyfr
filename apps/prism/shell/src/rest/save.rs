@@ -209,7 +209,11 @@ mod tests {
 
     #[test]
     fn a_place_is_of_whoever_was_asked() {
-        let asker = |id| Asker::App { generation: 1, id };
+        let asker = |id| Asker::App {
+            generation: 1,
+            load: 0,
+            id,
+        };
         let said = Said::default();
         said.keep(asker(1), Place::now(PathBuf::from("a")));
         assert!(said.take(asker(2)).is_none());
