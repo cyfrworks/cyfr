@@ -565,7 +565,7 @@ await proof(async (keep) => {
     throw why;
   };
   await isolated().catch(said);
-  const copy = keep(await planting({ "hostile-dep": HOSTILE_PACKAGE }));
+  const copy = keep(await planting({ "hostile-dep": HOSTILE_PACKAGE }, page.folder));
   await copy.build("app/src/main.ts", 'import "hostile-dep";', true);
   home = keep(await stubHome({ dist: copy.dist }));
   await hostile().catch(said);

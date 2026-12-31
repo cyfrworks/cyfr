@@ -9,12 +9,16 @@
 // own, so every frame is reached by the page it shows, never by its place.
 
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CallArgumentsError } from "./call-arguments.ts";
 
 const CHROME = process.env.CHROME ?? "google-chrome";
+/** What starts each browser, and ends it once whoever asked for it lets go of it or is gone. */
+const KEEPER = fileURLToPath(new URL("./keeper.mjs", import.meta.url));
 const WAIT_MS = 15_000;
 /** The most a browser takes to open, whatever of that it takes it for: the first on a cold machine reads all of its program from the disk. */
 const OPEN_MS = 60_000;
@@ -40,14 +44,11 @@ export function within(waited, what, most = WAIT_MS) {
   return Promise.race([waited, never]).finally(() => clearTimeout(late));
 }
 
-/** What ends each browser that is open, so that a proof cut short leaves none. */
-const open = new Set();
-
 /**
  * Runs a proof: `run(keep)` to its end, to what it throws, to `deadline` ms or
  * to a signal, whichever comes first. Then everything it gave to `keep` is
- * closed, last first, and every browser ended, and the process exits saying
- * how it went. Nothing a proof started outlasts it.
+ * closed, last first, and the process exits saying how it went. A browser that
+ * is still open then is gone with the process.
  */
 export async function proof(run, deadline = 180_000) {
   const kept = [];
@@ -62,7 +63,6 @@ export async function proof(run, deadline = 180_000) {
           }
         });
       }
-      await Promise.all([...open].map((ends) => ends().catch(() => {})));
       process.exit(status);
     })());
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => void end(130));
@@ -78,52 +78,36 @@ export async function proof(run, deadline = 180_000) {
   await end(failed ? 1 : 0);
 }
 
-/** A display of its own for a browser's windows, where this machine has Xvfb: its name, and what ends it. Nothing where it has none, and the windows open on the display there is. */
-async function display() {
-  const server = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1600x1200x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
-  const number = await new Promise((resolve) => {
-    server.once("error", () => resolve(undefined));
-    server.once("exit", () => resolve(undefined));
-    server.stdio[3].once("data", (said) => resolve(String(said).trim()));
-  });
-  return number === undefined ? undefined : { name: `:${number}`, end: () => void server.kill() };
-}
-
 /**
  * Opens a browser with one page, started with `flags` beside its own. One
  * that does not open leaves nothing behind, and is told of by whether it still
  * ran and by what it wrote last, which no page had a part in yet. With
  * `windows` its windows are real ones, of which one has the focus at a time: a
- * headless browser's never take it from each other.
+ * headless browser's never take it from each other. All that it writes is in
+ * its `folder`, which is gone with it: a proof's own files may be there too.
  */
 export async function browser({ flags = [], windows = false } = {}) {
-  const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
-  const shown = windows ? await display() : undefined;
-  const chrome = spawn(CHROME, [...(windows ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
-    stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, ...(shown ? { DISPLAY: shown.name } : {}) },
-  });
+  const folder = join(tmpdir(), `prism-proof-${randomBytes(4).toString("hex")}`);
+  const profile = join(folder, "profile");
+  const args = [...(windows ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"];
+  const keeper = spawn(process.execPath, [KEEPER, folder, windows ? "windows" : "headless", CHROME, ...args], { stdio: ["pipe", "ignore", "pipe"], detached: true });
   let wrote = "";
-  chrome.stderr.setEncoding("utf8").on("data", (piece) => (wrote = (wrote + piece).slice(-WRITTEN)));
-  const exited = new Promise((resolve) => chrome.once("exit", (code, signal) => resolve(signal ?? `exit ${code}`)).once("error", ({ message }) => resolve(message))).finally(() => shown?.end());
+  keeper.stderr.setEncoding("utf8").on("data", (piece) => (wrote = (wrote + piece).slice(-WRITTEN)));
+  const exited = new Promise((resolve) => keeper.once("close", resolve));
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {
     late = setTimeout(() => reject(new Error(`the browser runs, and did not open in ${OPEN_MS} ms`)), OPEN_MS);
-    void exited.then((how) => reject(new Error(`the browser ended as it started: ${how}`)));
+    void exited.then(() => reject(new Error("the browser ended as it started")));
   }).finally(() => (over = true));
-  /** Ends the browser, whether or not it ends when it is asked to, and drops its profile. */
+  /** Lets go of the browser, and resolves once it and its folder are gone. */
   async function ends() {
-    open.delete(ends);
-    chrome.kill();
-    const stays = setTimeout(() => chrome.kill("SIGKILL"), 5_000);
+    keeper.stdin.destroy();
     await exited;
-    clearTimeout(stays);
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-  open.add(ends);
   try {
-    return await Promise.race([opened(profile, () => over).then((address) => driven(address, anew, ends)), fails]);
+    const page = await Promise.race([opened(profile, () => over).then((address) => driven(address, anew, ends)), fails]);
+    return Object.assign(page, { folder });
   } catch (why) {
     await ends();
     throw new Error(`${why.message}; it wrote last:\n${wrote.trim() || "nothing"}`, { cause: why });
