@@ -18,6 +18,7 @@ use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
 use crate::called::quoted;
+use crate::cards::FactKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
@@ -262,7 +263,7 @@ fn facts(groups: &[Group]) -> Vec<ShownFact> {
             label: group.label.to_owned(),
             value,
             untrusted: group.untrusted,
-            private: false,
+            kind: FactKind::Plain,
         }));
     }
     facts

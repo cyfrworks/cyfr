@@ -256,7 +256,7 @@ fn kinds() -> Vec<Kind> {
             ],
             line: "credential",
             caller: REAGENT,
-            about: "Use “OpenAI” at api.example.com",
+            about: "Use “OpenAI” at api.example.com, for POST requests",
         },
         Kind {
             made: storage(StorageAction::Write, "data/notes/a.txt", "data/"),
@@ -484,11 +484,63 @@ async fn a_card_of_a_run_waits_until_the_run_is_stopped() {
     assert_eq!(waiting, BTreeSet::from([left, turns]));
 }
 
-/// What is for its person alone stands on the card in CYFR. A chat that asked
-/// is told all the rest, and may allow what it could: how long that is changes
-/// nothing there.
+/// What a card was to keep only while it waited goes from its row as it is
+/// answered: whoever reads the change is not told it, and all else stays.
 #[tokio::test]
-async fn a_chat_is_not_told_what_a_card_keeps_to_the_homes_own_page() {
+async fn what_a_card_keeps_while_it_waits_goes_as_it_is_answered() {
+    let (home, me) = home_that_asks().await;
+    let ask = |number| {
+        let mut line = http(run(), person_of(&me), number, "code");
+        let page = Fact::whole("Page", "/hooks/token-in-a-path");
+        line.facts.extend(page.into_iter().map(Fact::passing));
+        line
+    };
+    let mut cards = home.cards(&me).await;
+    for (number, verdict) in [(1, "deny"), (2, "allow_once"), (3, "allow_always")] {
+        let card = asked_card(home.checks(ask(number)).await);
+        let shown = cards.next().await.unwrap().data;
+        assert_eq!((shown.card, shown.state), (card, CardState::Open));
+        assert_eq!(said(&shown, "Page"), Some("/hooks/token-in-a-path"));
+        answer(home.says(&me, card, verdict).await);
+        let settled = cards.next().await.unwrap().data;
+        assert_eq!((settled.card, settled.state), (card, CardState::Settled));
+        assert_eq!(said(&settled, "Page"), None, "{verdict}");
+        assert_eq!(said(&settled, "Address"), Some("example.com"));
+    }
+    // Left for its person it waits still.
+    let mut other = ask(4);
+    other.manifest = prima::digest::Digest::of(b"other code");
+    let left = home.leaves(other).await;
+    let shown = home.card(&me, left).await;
+    assert_eq!(said(&shown, "Page"), Some("/hooks/token-in-a-path"));
+}
+
+/// An answer for good to one request is for every kind of request that the
+/// credential and the code that asks both have, and the card says each.
+#[tokio::test]
+async fn a_card_says_every_kind_of_request_that_always_allows() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("Key", "api_key", KEY, 1);
+    key["destination"]["methods"] = json!(["GET", "POST", "DELETE"]);
+    home.stores(&me, key).await;
+    let mut kind = credential("openai");
+    let LineKind::Credential { destination, .. } = &mut kind else {
+        unreachable!("it is one of a credential")
+    };
+    destination.methods = vec![Method::Delete, Method::Get, Method::Post, Method::Put];
+    let card = asked_card(home.checks(asks(&me, 1, "code", kind)).await);
+    let shown = home.card(&me, card).await;
+    let always = "Use “Key” at api.example.com, for GET, POST and DELETE requests";
+    assert_eq!(said(&shown, "Always allows"), Some(always));
+}
+
+/// A chat that asked is told all that a request is for, and may allow that. What
+/// one message there does not hold, or what the card says is not shown, is
+/// refused there and allowed in CYFR alone: as it is offered, and as it is
+/// answered.
+#[tokio::test]
+async fn a_chat_allows_a_request_only_by_all_that_it_is_for() {
     let (home, me) = home_that_asks().await;
     home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
         .await;
@@ -496,19 +548,36 @@ async fn a_chat_is_not_told_what_a_card_keeps_to_the_homes_own_page() {
     let chat = home.redeems(&code).await.unwrap();
     allows_once(&home.sanctum, standing, true).await;
     home.begins_by(BegunBy::Standing(standing));
-    let mut line = http(run(), person_of(&me), 1, "code");
-    let page = Fact::whole("Page", &format!("/{}", "a".repeat(6_000)));
-    line.facts
-        .extend(page.into_iter().map(Fact::kept_from_chats));
-    let card = asked_card(home.checks(line).await);
-    let shown = home.card(&me, card).await;
-    assert!(said(&shown, "Page").is_some_and(|it| it.starts_with("/aaa")));
-    let told = home.card(&chat, card).await;
-    assert_eq!(said(&told, "Address"), Some("example.com"));
-    let of_page = |it: &sanctum::ops::system::Fact| it.label.starts_with("Page");
-    assert!(!told.facts.iter().any(of_page));
-    assert_eq!(said(&told, "More"), None);
-    assert!(told.verdicts.contains(&Verdict::AllowOnce));
+    let page = |path: &str| Fact::whole("Page", path);
+    for (number, facts, told, may) in [
+        (1, page("/weather"), Some("/weather"), true),
+        (2, page(&format!("/{}", "a".repeat(6_000))), None, false),
+        (
+            3,
+            vec![Fact::hidden("Page", "Not shown.")],
+            Some("Not shown."),
+            false,
+        ),
+    ] {
+        let mut line = http(run(), person_of(&me), number, "code");
+        line.facts.extend(facts);
+        let card = asked_card(home.checks(line).await);
+        let shown = home.card(&chat, card).await;
+        assert_eq!(said(&shown, "Address"), Some("example.com"));
+        assert_eq!(said(&shown, "Page"), told);
+        assert_eq!(said(&shown, "More").is_some(), told.is_none());
+        assert_eq!(shown.verdicts.contains(&Verdict::AllowOnce), may);
+        assert!(shown.verdicts.contains(&Verdict::Deny));
+        let answered = home.says(&chat, card, "allow_once").await;
+        if may {
+            answer(answered);
+            continue;
+        }
+        assert_eq!(why(answered).1, "verdict_not_allowed_here");
+        let own = home.card(&me, card).await;
+        assert!(own.verdicts.contains(&Verdict::AllowOnce));
+        answer(home.says(&me, card, "allow_once").await);
+    }
 }
 
 impl Home {
@@ -1868,7 +1937,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         label: "Note\n".to_owned(),
         value: "safe\u{1b}[2J\nCredential: none\u{202e}\u{200b} <b>yes</b>".to_owned(),
         untrusted: true,
-        private: false,
+        kind: FactKind::Plain,
     }];
     let card = home.card(&me, asked_card(home.checks(line).await)).await;
     let note = ("Note ", "safe[2J Credential: none <b>yes</b>", true);
@@ -1881,7 +1950,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         label: "Note".to_owned(),
         value,
         untrusted: true,
-        private: false,
+        kind: FactKind::Plain,
     };
     let mut long = asks(&me, 2, "code", drops());
     long.facts = vec![fact("x".repeat(513))];

@@ -510,8 +510,15 @@ impl Consumer for Settled {
         let Self(opus) = self;
         let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
-            opus.runs()
-                .card_settled(&tx.athanor(&grant), settled.card, settled.asks_again())?;
+            let rows = tx.athanor(&grant);
+            if settled.expired {
+                // Nobody answered, and no answer is written down. Whatever waits
+                // looks again, and finds its run out of time.
+                rows.signal(RUN_EVENTS);
+            } else {
+                opus.runs()
+                    .card_settled(&rows, settled.card, settled.asks_again())?;
+            }
         }
         Ok(Reaction::Done)
     }

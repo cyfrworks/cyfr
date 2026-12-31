@@ -27,9 +27,10 @@ use prima::{
     ThreadId,
 };
 use sanctum::asking::{About, Doing};
-use sanctum::cards::Fact;
+use sanctum::cards::{Fact, spelled};
 use sanctum::{CallKey, StandingLive};
 
+use crate::card::{MAX_LINE_CHARS, cut};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::ports::RunReaders;
@@ -641,6 +642,23 @@ pub(crate) fn place(
 ) -> String {
     match readers.called(rows, thread) {
         Ok(Some(called)) => titled(&called, thread),
+        Ok(None) | Err(_) => thread.to_string(),
+    }
+}
+
+/// The same as a confirmation says it, whose record holds nothing that nobody
+/// would see: that is spelled out, and the id stands whole behind it.
+pub(crate) fn place_shown(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    thread: ThreadId,
+) -> String {
+    match readers.called(rows, thread) {
+        Ok(Some(called)) => {
+            let called = spelled(&json::write(&called.as_str().into()));
+            let which = format!(" ({thread})");
+            format!("{}{which}", cut(&called, MAX_LINE_CHARS - which.len()))
+        }
         Ok(None) | Err(_) => thread.to_string(),
     }
 }

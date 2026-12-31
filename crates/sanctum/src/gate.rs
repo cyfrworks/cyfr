@@ -15,7 +15,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
+    Bound, Bounded, CameTo, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
@@ -1497,7 +1497,7 @@ impl Gate {
         if O::DECL.fresh.is_some() && !is_used && signs {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
-            if O::DECL.fresh == Some(Fresh::ProgramDefinition) {
+            if deck::is_judged(O::DECL) {
                 met.defining = Some(Arc::new(asked.0.clone()));
             }
             judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;

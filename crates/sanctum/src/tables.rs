@@ -216,7 +216,7 @@ arca::statements! { SanctumTables;
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
     ADD_CARD = insert sanctum_cards (card_id, athanor_id, kind, asker, number, digest, manifest, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq);
-    SET_CARD = update sanctum_cards set "entry = :entry, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
+    SET_CARD = update sanctum_cards set "entry = :entry, shown = :shown, revision = :revision, state = :state, verdict = :verdict, deadline = :deadline, seq = :seq" where "card_id = :card_id";
 
     ANSWER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND line = :line";
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
@@ -2520,7 +2520,7 @@ impl RowsMut<'_, '_> {
     pub(crate) fn set_card(&self, row: &CardRow) -> Kept<()> {
         self.replaces(self.card(row.id)?, row)?;
         let names = [
-            "card_id", "entry", "revision", "state", "verdict", "deadline", "seq",
+            "card_id", "entry", "shown", "revision", "state", "verdict", "deadline", "seq",
         ];
         self.run(SET_CARD, card(row).only(&names))
     }

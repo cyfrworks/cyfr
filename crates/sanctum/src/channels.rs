@@ -369,18 +369,47 @@ fn is_fit(chats: &Chats, platform: Platform, with: Credential, token: &EntryRow)
     needs.is_some_and(|needs| unmet(needs, with, token).is_none())
 }
 
-/// Whether `bridged` goes by a token that stands where `token` does, and
-/// `token` is fit for each use it has of that.
-pub(crate) fn goes_by(chats: &Chats, bridged: &Bridged, token: &EntryRow) -> bool {
+/// Whether `entry` is in use, and what somebody signs with.
+pub(crate) fn signs(entry: &EntryRow) -> bool {
+    entry.live() && entry.kind == CredentialKind::Signing
+}
+
+/// Whether the chat `bridged`, whose platform signs with `signer` if it signs,
+/// has all that it goes by once `stands` is what its entry holds. None for one
+/// that has no use for that.
+pub(crate) fn goes_with(
+    chats: &Chats,
+    rows: &Rows<'_, '_>,
+    (bridged, signer): (&Bridged, Option<EntryId>),
+    stands: &EntryRow,
+) -> Result<Option<bool>, Refusal> {
     let uses = [
-        (Some(bridged.bot), Credential::Bot),
-        (bridged.opener, Credential::Opener),
+        (Some(bridged.bot), Some(Credential::Bot)),
+        (bridged.opener, Some(Credential::Opener)),
+        (signer, None),
     ];
-    let mut uses = uses
-        .into_iter()
-        .filter(|(named, _)| *named == Some(token.id))
-        .peekable();
-    uses.peek().is_some() && uses.all(|(_, with)| is_fit(chats, bridged.platform, with, token))
+    if !uses.iter().any(|(named, _)| *named == Some(stands.id)) {
+        return Ok(None);
+    }
+    for (named, with) in uses {
+        let Some(named) = named else {
+            continue;
+        };
+        let there = if named == stands.id {
+            Some(stands.clone())
+        } else {
+            let own = |it: &EntryRow| it.athanor == stands.athanor;
+            rows.entry(named)?.filter(own)
+        };
+        let serves = there.is_some_and(|it| match with {
+            Some(with) => is_fit(chats, bridged.platform, with, &it),
+            None => signs(&it),
+        });
+        if !serves {
+            return Ok(Some(false));
+        }
+    }
+    Ok(Some(true))
 }
 
 /// The token `with` that `athanor`'s chat `bridged` goes by, if it is one its

@@ -22,7 +22,7 @@ use prima::task::{BoxFuture, Token};
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::Attach;
-use sanctum::cards::{Allowed, Fact, LineKind, To};
+use sanctum::cards::{Allowed, Fact, FactKind, LineKind, To};
 use tokio::time::Instant;
 
 use super::shown::Stopped;
@@ -176,25 +176,36 @@ pub(super) fn fact(label: &str, value: &str, untrusted: bool) -> Fact {
         label: label.to_owned(),
         value: value.to_owned(),
         untrusted,
-        private: false,
+        kind: FactKind::Plain,
     }
+}
+
+/// Where `url` goes, as the card of a request says it: its host, with what is
+/// asked there over and at which port where that is not the usual one.
+fn address(url: &Url) -> Fact {
+    let is_usual = url.scheme == "https" && url.port == 443;
+    let said = if is_usual {
+        url.host.clone()
+    } else {
+        url.origin()
+    };
+    fact("Address", &said, true)
 }
 
 /// Which page of its host `url` is, as the card of a request says it: the path,
 /// whole, and that something stands behind its `?`, never what. Of one that
-/// `holds` a credential of the run's that is said in its place. A path may be
-/// its person's own affair, and is told to no chat.
+/// `holds` a credential of the run's that is said in its place. A path can hold
+/// what must not be written down for good, and stands there while the card waits.
 fn page(url: &Url, holds: bool) -> Vec<Fact> {
     let label = match url.query() {
         None | Some("") => "Page",
         Some(_) => "Page, without what stands behind its ?",
     };
-    let facts = if holds {
-        vec![Fact::said(label, "Not shown: it holds a credential.")]
-    } else {
-        Fact::whole(label, url.path())
-    };
-    facts.into_iter().map(Fact::kept_from_chats).collect()
+    if holds {
+        return vec![Fact::hidden(label, "Not shown: it holds a credential.")];
+    }
+    let path = Fact::whole(label, url.path());
+    path.into_iter().map(Fact::passing).collect()
 }
 
 /// Where an account's provider is dialed as its tokens are renewed: where a
@@ -324,7 +335,7 @@ impl Opus {
                     astray(&live, &at, &runnable)?;
                     return answered(Answer::refused(why));
                 }
-                let mut facts = vec![fact("Address", &asked.host, true)];
+                let mut facts = vec![address(&asked)];
                 facts.extend(page(&asked, holds));
                 let mut written = vec![written.clone()];
                 written.extend((!holds).then(|| asked.path().to_owned()));
@@ -519,12 +530,12 @@ impl Opus {
             let mut facts = vec![
                 fact("Needed as", &need.name, false),
                 fact("Sent as", placement.as_str(), false),
-                fact("Address", &asked.host, true),
+                address(&asked),
             ];
             // A page that holds a credential goes on no card, and this one is
             // refused for it: what is attached goes in its own place.
             facts.extend(page(&asked, false));
-            facts.push(Fact::said("Kind of request", verb.word()).kept_from_chats());
+            facts.push(Fact::said("Kind of request", verb.word()));
             let guarded = Guarded {
                 ask_no,
                 digest,

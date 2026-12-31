@@ -1082,6 +1082,7 @@ pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: 
         card,
         allowed,
         gone,
+        expired: false,
     };
     owes(sanctum, athanor_of(person), said).await;
 }
@@ -1094,6 +1095,7 @@ pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) 
         card,
         allowed,
         gone,
+        expired: false,
     };
     owes(sanctum, athanor_kept(sanctum, person).await, said).await;
 }

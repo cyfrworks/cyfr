@@ -52,7 +52,7 @@ fn asks(said: &Said, number: u64, widening: Widening) -> Line {
             label: "Words".to_owned(),
             value: WORDS.to_owned(),
             untrusted: true,
-            private: false,
+            kind: FactKind::Plain,
         }],
         until: None,
     }

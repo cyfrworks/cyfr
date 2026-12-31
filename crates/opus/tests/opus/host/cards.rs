@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use opus::{Aloud, Spoken};
 use prima::digest::Digest;
 use prima::{Generation, SharedThreadId};
-use sanctum::cards::Fact;
+use sanctum::cards::{Fact, FactKind};
 use sanctum::testing::sits;
 
 use super::children::guest;
@@ -134,6 +134,8 @@ async fn the_card_of_a_request_says_which_page_it_is_for() {
     let hidden = "Not shown: it holds a credential.".to_owned();
     for (target, label, said) in [
         ("/".to_owned(), "Page", vec!["/".to_owned()]),
+        (":443/a".to_owned(), "Page", vec!["/a".to_owned()]),
+        (":8443/a".to_owned(), "Page", vec!["/a".to_owned()]),
         ("/a/b?".to_owned(), "Page", vec!["/a/b".to_owned()]),
         (
             "/a/b?city=Paris".to_owned(),
@@ -161,7 +163,13 @@ async fn the_card_of_a_request_says_which_page_it_is_for() {
             .await
             .facts;
         let host = facts.iter().position(|it| it.label == "Address").unwrap();
-        assert_eq!(facts[host].value, "api.service.test");
+        let elsewhere = "https://api.service.test:8443";
+        let named = if target.starts_with(":8443") {
+            elsewhere
+        } else {
+            "api.service.test"
+        };
+        assert_eq!(facts[host].value, named);
         let page = facts[host + 1..].iter();
         let page = page.take_while(|it| it.label != "Always allows");
         let page: Vec<_> = page
@@ -348,7 +356,7 @@ async fn a_credential_is_not_said_where_others_read() {
             label: label.to_owned(),
             value,
             untrusted: true,
-            private: false,
+            kind: FactKind::Plain,
         };
         let aloud = Aloud {
             run: shown.run,

@@ -262,6 +262,45 @@ async fn a_card_of_a_run_says_when_the_run_is_stopped() {
     assert_eq!(card.deadline, Some(started.assignment.deadline));
 }
 
+/// A card that ran out was answered by nobody. What waits at it is told that
+/// there is no answer, and never a no: as the card expires, and however late it
+/// asks.
+#[tokio::test]
+async fn a_card_that_ran_out_is_nobodys_no() {
+    use sanctum::ops::{SystemCards, SystemHandlers};
+    let (home, mut worker, _) = live().await;
+    let behind = crate::support::now_ms() - home.clock.now().0;
+    home.clock.advance_ms(behind);
+    // That is longer than a session lasts.
+    let browser = crate::support::signed_in(&home.sanctum).await.0;
+    let run = home.start_as(&browser, None, ASKER, "api#go", json!({}));
+    let run = run.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, answer("{}"));
+    drop(runner.call(Callback::QuestionAsk, &drops(1, "users")).await);
+    let every = serde_json::value::to_raw_value(&json!({})).unwrap();
+    let every = sanctum::RawSubject(every.into());
+    let shown = home.sanctum.gate().open::<SystemCards>(&browser, every);
+    let shown = SystemHandlers::cards(&*home.sanctum, shown.await.unwrap(), None);
+    let mut shown = shown.await.unwrap();
+    assert_eq!(json!(shown.next().await.unwrap().data.state), json!("open"));
+    let none = r#"{"answer":{"none":"unavailable"}}"#;
+    let wait = r#"{"ask_no":1,"max_wait_ms":2000}"#;
+    let left = started.assignment.deadline - home.clock.now().0;
+    let (waited, expired) = tokio::join!(runner.call(Callback::QuestionWait, wait), async {
+        home.clock.advance_ms(left);
+        shown.next().await.unwrap().data
+    });
+    assert_eq!(json!(expired.state), json!("expired"));
+    assert_eq!(waited, answer(none));
+    // Asked again it is told the same, and its run goes on until it is stopped.
+    let again = runner.call(Callback::QuestionWait, wait).await;
+    assert_eq!(again, answer(none));
+    let state = home.run(run).await.unwrap().state;
+    assert!(matches!(state, RunState::Parked(_)), "{state:?}");
+}
+
 #[tokio::test]
 async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     let (home, mut worker, browser) = live().await;

@@ -1470,10 +1470,8 @@ async fn a_replaced_signing_secret_names_the_webhooks_it_signs_for() {
         }
         put
     };
-    let (on, stops) = (
-        "Goes on with the new one",
-        "Stops until you set it up again",
-    );
+    let on = "Webhooks and chats that go on with it";
+    let stops = "Webhooks and chats that stop until you set them up again";
     let named = format!("Webhook “Issues” ({paused}), Webhook “Pushes” ({pushes})");
     let says = async |card| {
         let facts = home.card(&me, card).await.facts;
@@ -1497,6 +1495,31 @@ async fn a_replaced_signing_secret_names_the_webhooks_it_signs_for() {
     answer(home.signs(&me, &alice(), again).await);
     home.seals();
     answer(home.put(&me, with(again, stores("signing"))).await);
+
+    // However many there are it can be replaced: as many as there is room for
+    // are named, and the rest are counted.
+    for number in 0..80 {
+        webhook(&format!("Hook {number}"), KEY).await;
+    }
+    let mut third = stores("signing");
+    third["revision"] = json!(3);
+    let card = asked(home.put(&me, raw(third.clone())).await);
+    let facts = home.card(&me, card).await.facts;
+    let said = facts.iter().filter(|fact| fact.label == on);
+    let said: Vec<_> = said.map(|fact| fact.value.as_str()).collect();
+    let said = said.join(", ");
+    let (named, more) = said.rsplit_once(", ").unwrap();
+    let named = named.split("), ").count();
+    assert!(named > 20, "{said}");
+    assert_eq!(more, format!("{} more", 83 - named));
+    // It is for every one of them, also for one it only counted.
+    answer(home.signs(&me, &alice(), card).await);
+    webhook("Late", KEY).await;
+    let again = asked(home.put(&me, with(card, third.clone())).await);
+    assert_ne!(again, card);
+    answer(home.signs(&me, &alice(), again).await);
+    home.seals();
+    answer(home.put(&me, with(again, third)).await);
 }
 
 #[tokio::test]

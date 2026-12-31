@@ -112,7 +112,8 @@ impl Url {
     }
 
     /// Its scheme, host and port, with nothing of what is asked there: a path
-    /// and a query can hold what must not be written down.
+    /// and a query can hold what must not be written down. A query never is, and
+    /// a path only on the card that asks about it, for as long as that waits.
     pub(crate) fn origin(&self) -> String {
         let port = if self.default_port() {
             String::new()
