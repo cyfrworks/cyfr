@@ -97,9 +97,18 @@ impl Desk {
         }
     }
 
-    /// With `card` of alice's presented.
+    /// With `card` of alice's presented. One to sign is of a call made in
+    /// this app: begun elsewhere it would wait to be taken up.
     fn showing(card: Card) -> Self {
         let mut desk = Self::new();
+        if card.is_signed() {
+            let now = desk.now();
+            assert!(
+                desk.surface
+                    .own(&home("alice"), card.id, false, now)
+                    .is_empty()
+            );
+        }
         assert_eq!(desk.card("alice", card), ["shown"]);
         desk
     }
@@ -582,7 +591,10 @@ fn a_presence_that_comes_as_the_device_locks_signs_nothing() {
 fn a_card_is_signed_for_the_home_that_asks_alone() {
     // Alice's record, on a card of bob's home.
     let mut desk = Desk::new();
-    desk.card("bob", confirmation(1));
+    assert!(desk.card("bob", confirmation(1)).is_empty());
+    let now = desk.now();
+    let acts = desk.surface.resume(now);
+    assert_eq!(desk.heard(acts), ["shown"]);
     desk.arm();
     assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
     assert!(desk.prompts.is_empty());
@@ -1307,7 +1319,8 @@ fn the_document_is_told_what_the_port_says() {
     let now = desk.now();
     let card = confirmation(1);
     let whole: Json = serde_json::from_str(card.whole().as_str()).unwrap();
-    let acts = desk.surface.card(place("alice"), card, now);
+    assert!(desk.surface.card(place("alice"), card, now).is_empty());
+    let acts = desk.surface.resume(now);
     let [Act::Create(instance)] = acts[..] else {
         panic!("{acts:?}");
     };
