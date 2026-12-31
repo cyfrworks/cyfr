@@ -73,9 +73,9 @@ const NEWCOMER = "New to CYFR? You get your account there first: an @name of you
 /** What the letters behind an account's name are, where its person is asked whether it is theirs: so it is "this" account, which the account's pages call "your" to whoever has just made it. Of an account that holds no name, nothing is said of one. */
 const idSaid = ({ id, name }: AccountFace): string => `${quoted(idEnd(id))} is the end of this account’s ID.${name === undefined ? "" : " Its @name can change, the ID never does."}`;
 /** What a list with no CYFR in it says: what one is and that this app needs one, and the two ways to one. */
-const NO_CYFR_YET = "A CYFR is a workspace for working with AI. It runs on a computer of your own, or of somebody who invites you. This app only opens CYFRs, so you need one first.";
+const NO_CYFR_YET = "A CYFR is a workspace for working with AI. It runs on your own computer, or on the computer of someone who invites you. This app only opens CYFRs, so you need one first.";
 const INVITED = "Were you invited to one? Paste the link you were given.";
-const OWN = "Do you want one of your own? On the computer where it is to live, install the “cyfr” command and run “cyfr up”. Paste the link it prints. Your browser shows how.";
+const OWN = "Do you want one of your own? On the computer where it is to live, install the “cyfr” command and run “cyfr up”. Paste the link it prints. The button opens the guide in your browser.";
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 /** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */

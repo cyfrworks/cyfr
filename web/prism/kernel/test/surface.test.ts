@@ -376,9 +376,9 @@ test("whoever has no CYFR yet is told what one is, that they need one, and the t
   const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
   const token = shows({ t: "page", page: none.page }, null);
   const said = form().textContent;
-  assert.match(said, /A CYFR is a workspace for working with AI\. It runs on a computer of your own, or of somebody who invites you\. This app only opens CYFRs, so you need one first\./);
+  assert.match(said, /A CYFR is a workspace for working with AI\. It runs on your own computer, or on the computer of someone who invites you\. This app only opens CYFRs, so you need one first\./);
   assert.match(said, /Were you invited to one\? Paste the link you were given\./);
-  assert.match(said, /Do you want one of your own\? On the computer where it is to live, install the “cyfr” command and run “cyfr up”\. Paste the link it prints\. Your browser shows how\./);
+  assert.match(said, /Do you want one of your own\? On the computer where it is to live, install the “cyfr” command and run “cyfr up”\. Paste the link it prints\. The button opens the guide in your browser\./);
   // What the field asks for is said as one pastes it: a link of this computer's begins otherwise than one of another's.
   assert.equal(form().querySelectorAll("input")[0]?.getAttribute("placeholder"), "Paste it here");
   assert.match(said, /A link to it, or its address/);
