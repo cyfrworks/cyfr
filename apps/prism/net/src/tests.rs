@@ -7,6 +7,7 @@
 )]
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,7 +37,7 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use super::*;
-use crate::dial::Stream;
+use crate::dial::{Stream, first, in_turn};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -640,6 +641,14 @@ async fn a_page_names_a_directory_or_is_no_homes() {
         house.says_next(Says::Bytes(said.clone()));
         assert_eq!(directory_of(&way).await, came, "{said:.30}");
     }
+    // One that does not say how long it is ends with its connection, and is
+    // read no further than one that does.
+    let page = r#"<html data-account-directory="https://account.example">"#;
+    for (more, came) in [(0, Some(Ok(directory()))), (PAGE.bytes, None)] {
+        let long = format!("HTTP/1.1 200 OK\r\n\r\n{page}{}", " ".repeat(more));
+        house.says_next(Says::Last(long));
+        assert_eq!(directory_of(&way).await, came, "{more}");
+    }
 }
 
 // ----- Sockets.
@@ -762,6 +771,27 @@ async fn a_home_over_tls_is_who_it_says_or_is_told_nothing() {
     let way = way_to(&other.home, trust);
     assert_eq!(directory_of(&way).await, None);
     assert_eq!((house.asked().len(), other.asked().len()), (before, 0));
+}
+
+/// An address that leads nowhere holds up nothing, whichever is first.
+#[tokio::test]
+async fn a_place_is_reached_by_the_address_that_answers() {
+    let at = |text: &str| text.parse::<SocketAddr>().unwrap();
+    let (four, six) = (at("192.0.2.1:9"), at("[2001:db8::1]:9"));
+    let other = at("192.0.2.2:9");
+    assert_eq!(in_turn(vec![six, four, other]), [six, four, other]);
+    assert_eq!(in_turn(vec![four, other, six]), [four, six, other]);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let there = listener.local_addr().unwrap();
+    for addresses in [vec![four, other, there], vec![there, four], vec![there]] {
+        let began = Instant::now();
+        let stream = first(addresses).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), there);
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+    drop(listener);
+    assert!(first(vec![there]).await.is_err());
+    assert!(first(Vec::new()).await.is_err());
 }
 
 #[test]

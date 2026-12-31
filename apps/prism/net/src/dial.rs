@@ -104,7 +104,7 @@ impl Place {
 }
 
 /// The addresses of both families in turn, as each has them.
-fn in_turn(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+pub(crate) fn in_turn(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
     let first_is_v6 = addresses.first().is_some_and(SocketAddr::is_ipv6);
     let (one, other): (Vec<_>, Vec<_>) = addresses
         .into_iter()
@@ -123,7 +123,7 @@ fn in_turn(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
 /// The first connection there is to one of `addresses`. Each is tried beside
 /// the ones before it once they have not answered at once: an address that
 /// leads nowhere holds up nothing.
-async fn first(addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
+pub(crate) async fn first(addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
     let mut left = in_turn(addresses).into_iter();
     let mut tries: Vec<BoxFuture<'static, io::Result<TcpStream>>> = Vec::new();
     loop {
@@ -157,9 +157,10 @@ async fn first(addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
             }
         });
         tokio::select! {
-            Some(stream) = answers => return Ok(stream),
+            came = answers => if let Some(stream) = came {
+                return Ok(stream);
+            },
             () = next => {}
-            else => {}
         }
     }
 }
