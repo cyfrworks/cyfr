@@ -106,22 +106,25 @@ await proof(async (keep) => {
   const note = (id, x, y, more) => ({ ...node(id, { note: { text: id } }, { rect: { x, y, w: 200, h: 200 }, by: { person: ME, through: "hand" }, ...more }), made: 1, changed: 1 });
   const { page: board } = await opens([
     note("glue", 0, 0), note("plans", 232, 0),
-    { ...node("tray", { box: { title: "Tray" } }, { rect: { x: 0, y: 260, w: 224, h: 260 } }), made: 1, changed: 1 }, note("nails", 12, 50, { inside: "tray" }), note("saw", 240, 260),
-    note("brush", 520, 0), note("paint", 752, 0),
+    { ...node("tray", { box: { title: "Tray" } }, { rect: { x: 0, y: 260, w: 224, h: 260 } }), made: 1, changed: 1 }, note("nails", 12, 50, { inside: "tray" }), note("wood", 240, 260),
+    ...[["a_box", { box: { title: "Shed" } }], ["a_text", { markdown: { text: "What we have." } }], ["a_table", { table: { columns: [{ key: "what", label: "What" }], rows: [{ key: "saw", cells: ["Saw"] }] } }]].flatMap(([id, is], nth) => [
+      { ...node(id, is, { rect: { x: 520 + nth * 340, y: 0, w: 300, h: 300 } }), made: 1, changed: 1 }, { ...note(`on_${id}`, 610 + nth * 340, 90), rect: { x: 610 + nth * 340, y: 90, w: 120, h: 80 } },
+    ]),
   ]);
   const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note")].map((note) => note.dataset.node).sort());
-  await until("the notes", async () => (await noted()).length === 6);
+  await until("the notes", async () => (await noted()).length === 7);
   const frame = await board.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
   const middle = (selector) => board.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
-  /** The mouse goes to each of these places, and presses at the last, with Shift held or not. */
-  const presses = async (places, modifiers = 0) => {
+  /** The mouse goes to each of these places, and presses at the last. */
+  const presses = async (places) => {
     for (const { x, y } of places) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + x, y: frame.y + y });
     const at = places.at(-1);
-    for (const type of ["mousePressed", "mouseReleased"]) await board.devtools("Input.dispatchMouseEvent", { type, x: frame.x + at.x, y: frame.y + at.y, button: "left", clickCount: 1, modifiers });
+    for (const type of ["mousePressed", "mouseReleased"]) await board.devtools("Input.dispatchMouseEvent", { type, x: frame.x + at.x, y: frame.y + at.y, button: "left", clickCount: 1 });
   };
-  const picks = async (...ids) => {
-    for (const [nth, id] of ids.entries()) await presses([await middle(`[data-node="${id}"] > .cv-content`)], nth > 0 ? 8 : 0);
-    await until(`${ids} picked out`, async () => JSON.stringify(await board.call(APP, () => [...document.querySelectorAll(".cv-picked")].map((made) => made.dataset.node).sort())) === JSON.stringify(ids.toSorted()));
+  const picked = () => board.call(APP, () => document.querySelector(".cv-picked")?.dataset.node);
+  const picks = async (id) => {
+    await presses([await middle(`[data-node="${id}"] > .cv-content`)]);
+    await until(`${id} picked out`, async () => (await picked()) === id);
   };
   /** Presses *Remove* in the line above `id`, which lies above `next`, by way of `over`, and holds that `id` goes and nothing else. */
   const removes = async (id, next, over) => {
@@ -137,13 +140,17 @@ await proof(async (keep) => {
   await removes("glue", "plans", fromBelow);
   step("Remove takes away the note that is picked out, though they come to it over the one beside it");
   await picks("nails");
-  await removes("nails", "saw", fromBelow);
+  await removes("nails", "wood", fromBelow);
   step("and so it does of a note in a box, over the one beside the box");
-  // Of two on one level the later lies over the other, which is the right one here.
-  await picks("brush", "paint");
-  const brush = await middle('[data-node="brush"] > .cv-content');
-  await removes("brush", "paint", ({ y }) => [brush, { x: brush.x, y: y + 12 }, { x: brush.x, y }]);
-  step("and of one of two that are picked out side by side, by the line above that one");
+  // A note lies on something large: to come to it the mouse goes over that first.
+  for (const [under, what] of [["a_box", "a box"], ["a_text", "a text"], ["a_table", "a table"]]) {
+    const on = `on_${under}`;
+    const { x, y } = await middle(`[data-node="${under}"]`);
+    const to = await middle(`[data-node="${on}"]`);
+    await presses([{ x, y: y + 80 }, { x: to.x, y: to.y + 60 }, { x: to.x, y: to.y + 40 }, to]);
+    await until(`the note on ${what} picked out`, async () => (await picked()) === on);
+  }
+  step("a note that lies on a box, on a text or on a table is picked out by the mouse, which comes to it over that");
 
   for (const { troubles } of [page, board]) assert.deepEqual(troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
