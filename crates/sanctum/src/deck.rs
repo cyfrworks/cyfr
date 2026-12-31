@@ -1615,14 +1615,19 @@ impl Offer {
     }
 
     /// Its place among others for the manifest's `need`, the least first: of
+    /// Whether its person said that it is used first. Another owner's word for
+    /// one they share is none of theirs.
+    fn is_first(&self) -> bool {
+        self.share.is_none() && self.entry.preferred
+    }
+
     /// the provider the manifest names, its person's default, their own
     /// before one shared with them, and then by its name.
     fn rank(&self, need: &str) -> (bool, bool, bool, String, EntryId) {
         let shared = self.share.is_some();
         (
             !self.is_at(need),
-            // Another owner's default is none of theirs.
-            shared || !self.entry.preferred,
+            !self.is_first(),
             shared,
             self.entry.name.to_lowercase(),
             self.entry.id,
@@ -2026,10 +2031,13 @@ enum Standing {
 
 /// What the standing answers to `line` decide of `ways` to answer it. One
 /// that denies wins over any that allows, and of those that allow the one of
-/// the best way does. An allow whose time is up, and one whose credential is
-/// no longer as it was when it was given, never holds again: it is dropped,
-/// and the call is asked anew. So is an allow to what is asked about each
-/// time.
+/// the best way does. A credential that its person said is used first, and that
+/// comes before the one an answer allows, has them asked about it: it is the
+/// first of the ways then. One that comes before only by its provider or its
+/// name changes nothing of what was answered. An allow whose time is up, and
+/// one whose credential is no longer as it was when it was given, never holds
+/// again: it is dropped, and the call is asked anew. So is an allow to what is
+/// asked about each time.
 fn standing(
     catalog: &Catalog,
     rows: &RowsMut<'_, '_>,
@@ -2082,10 +2090,16 @@ fn standing(
             allowed = allowed.or(Some(at));
         }
     }
-    Ok(match allowed {
-        Some(at) => Standing::Allowed(Box::new(ways.swap_remove(at))),
-        None => Standing::Silent(ways),
-    })
+    let Some(at) = allowed else {
+        return Ok(Standing::Silent(ways));
+    };
+    let is_first = |way: &Way| way.offer.as_ref().is_some_and(Offer::is_first);
+    if let Some(first) = ways.iter().take(at).position(is_first) {
+        let first = ways.remove(first);
+        ways.insert(0, first);
+        return Ok(Standing::Silent(ways));
+    }
+    Ok(Standing::Allowed(Box::new(ways.swap_remove(at))))
 }
 
 /// Every line of `action` that covers `path`.

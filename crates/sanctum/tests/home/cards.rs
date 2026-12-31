@@ -1227,6 +1227,95 @@ async fn a_card_offers_the_credential_that_fits_best() {
     assert_eq!(said(&card, "Not used, and would fit"), None);
 }
 
+/// Whoever has one credential used first is asked about that one, though they
+/// always allowed another that fits: nothing goes out with either until they
+/// say so. What they allowed stands beside it, and is used again once the first
+/// is first no more.
+#[tokio::test]
+async fn one_that_is_used_first_is_asked_about_before_one_that_is_always_allowed() {
+    let home = home();
+    let me = home.alice().await;
+    let person = person_of(&me);
+    let mut number = 0;
+    let mut line = || {
+        number += 1;
+        asks(&me, number, "code", credential("openai"))
+    };
+    let key = CredentialKind::ApiKey;
+    home.stores(&me, a_key("Allowed", "api_key", KEY, 1)).await;
+    home.asked_and(&me, line(), "allow_always").await;
+    home.stores(&me, a_key("First", "api_key", OTHER, 1)).await;
+    // One that the manifest names comes before both, and is not asked about.
+    home.stores(&me, a_key("Named", "api_key", THIRD, 1)).await;
+    makes(&home.sanctum, id(THIRD), key, Some("openai"), false).await;
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+
+    let first = |is_first| json!({ "entry": OTHER, "default": is_first });
+    answer(home.update(&me, first(true)).await);
+    let asked = line();
+    let card = asked_card(home.checks(asked.clone()).await);
+    let shown = home.card(&me, card).await;
+    assert_eq!(said(&shown, "Credential"), Some("First"));
+    let others = Some("“Named”, “Allowed”");
+    assert_eq!(said(&shown, "Not used, and would fit"), others);
+    // No is no to the call, and not a yes to the other one.
+    answer(home.says(&me, card, "deny").await);
+    assert_eq!(refused(home.checks(asked).await), "line_denied");
+    // Allowed once it goes out with that one, and the next is asked about.
+    let asked = line();
+    home.asked_and(&me, asked.clone(), "allow_once").await;
+    let permission = allowed(home.checks(asked).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
+    asked_card(home.checks(line()).await);
+    assert_eq!(answers_kept(&home.sanctum, person).await, 1);
+
+    answer(home.update(&me, first(false)).await);
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    // Always allowed too, it is the one that is used.
+    answer(home.update(&me, first(true)).await);
+    home.asked_and(&me, line(), "allow_always").await;
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
+    assert_eq!(answers_kept(&home.sanctum, person).await, 2);
+}
+
+/// Somebody else's word for what they share is not its reader's: what they
+/// always allowed of their own goes on.
+#[tokio::test]
+async fn what_another_uses_first_and_shares_is_asked_about_no_sooner() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let line = |number| asks(&him, number, "code", credential("openai"));
+    let his = a_key("His", "api_key", OTHER, 1);
+    let card = asked(home.put(&him, raw(his.clone())).await);
+    answer(home.signs(&him, &bob(), card).await);
+    home.seals();
+    answer(home.put(&him, with(card, his)).await);
+    home.asked_and(&him, line(1), "allow_always").await;
+    let mut hers = a_key("Hers", "api_key", KEY, 1);
+    hers["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, hers).await;
+    let kind = CredentialKind::ApiKey;
+    makes(&home.sanctum, id(KEY), kind, Some("openai"), true).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let permission = allowed(home.checks(line(2)).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
+}
+
+    // A no for good to the first is a no to the call, whatever else is allowed.
+    let stands = home.stands(&me).await;
+    let of_first = stands.iter().find(|it| {
+        let about = it["about"].as_str().unwrap();
+        about.contains("First")
+    });
+    denies(&home.sanctum, id_of(of_first.unwrap()), None).await;
+    assert_eq!(refused(home.checks(line()).await), "line_denied");
+
 /// What was allowed for good is of the credential as it stood: narrowed,
 /// replaced or revoked, it is asked about again, and the answer is gone. An
 /// account whose tokens were renewed is as it was, and one that was authorized
@@ -1267,6 +1356,12 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
         .await;
     let permission = allowed(home.checks(line()).await);
     assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    // Nor does it come first by the provider the manifest names.
+    let key = CredentialKind::ApiKey;
+    makes(&home.sanctum, id(OTHER), key, Some("openai"), false).await;
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    makes(&home.sanctum, id(OTHER), key, None, false).await;
     // Revoked, only the other is asked about.
     revokes(&home.sanctum, id(KEY)).await;
     let card = asked_card(home.checks(line()).await);
