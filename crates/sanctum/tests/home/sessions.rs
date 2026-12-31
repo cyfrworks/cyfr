@@ -1198,6 +1198,42 @@ async fn what_waits_to_be_unlocked_ends_with_a_decision_or_not_at_all() {
     assert!(home.redeems_ticket(&ticket, ORIGIN).await.is_err());
 }
 
+/// A lock ends the session and not what its person began in it. A card is of
+/// them and of the very call, so that is signed for in the next session and
+/// made again in any after, and is done once. The desktop app carries it over
+/// on that ground (`apps/prism/host`, `realm/tests/carried.rs`).
+#[tokio::test]
+async fn a_call_is_signed_for_in_one_session_and_made_again_in_the_next() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let let_in = home.lets_device_in(&me, &alice).await;
+    let device = device_of(&let_in);
+    let args = a_key("OpenAI", "api_key", KEY, 1);
+    let one = home.unlocks(&device, &alice).await;
+    let card = asked(home.put(&one.caller, keyed("k", args.clone())).await);
+    answer(home.lock(&device, &one.lock).await);
+
+    let two = home.unlocks(&device, &alice).await;
+    let shown = home.waiting(&two.caller).await;
+    assert_eq!(shown.iter().map(|it| it.card).collect::<Vec<_>>(), [card]);
+    let again = asked(home.put(&two.caller, keyed("k", args.clone())).await);
+    assert_eq!(again, card, "and no other is raised for it");
+    answer(home.signs_by_device(&two.caller, &alice, card).await);
+    answer(home.lock(&device, &two.lock).await);
+
+    let signed = || RawCall {
+        idem: Some("k".to_owned()),
+        ..with(card, args.clone())
+    };
+    let three = home.unlocks(&device, &alice).await;
+    home.seals();
+    let stored = answer(home.put(&three.caller, signed()).await);
+    answer(home.lock(&device, &three.lock).await);
+    let four = home.unlocks(&device, &alice).await;
+    assert_eq!(answer(home.put(&four.caller, signed()).await), stored);
+}
+
 /// A change that was signed for and done is told the same under its key with
 /// no room as with some: nothing is written to say so.
 #[tokio::test]

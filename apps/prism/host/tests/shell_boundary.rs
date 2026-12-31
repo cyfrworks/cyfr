@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
+use prism_host::links::SCHEME;
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -141,12 +142,8 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
         .cloned()
         .collect();
     assert_eq!(build, set(["frontendDist"]));
-    assert!(
-        !config["build"]["frontendDist"]
-            .as_str()
-            .unwrap()
-            .contains(':')
-    );
+    let documents = "../../../web/prism/native";
+    assert_eq!(config["build"]["frontendDist"], documents);
     // Of the plugins one reads the configuration: the updater, and of that
     // only whose signature it takes, where from, and how it installs.
     let members = |of: Option<&Value>| -> BTreeSet<String> {
@@ -157,6 +154,15 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
     let updater = members(config.pointer("/plugins/updater"));
     let may = ["endpoints", "pubkey", "requireSignedVersion", "windows"];
     assert!(updater.is_subset(&set(may)), "{updater:?}");
+}
+
+/// A package has the system hand the app the links the host reads, and those
+/// of no other scheme.
+#[test]
+fn a_package_registers_the_hosts_scheme() {
+    let links = json_of("../package/links.json");
+    let registered = json!({"plugins": {"deep-link": {"desktop": {"schemes": [SCHEME]}}}});
+    assert_eq!(links, registered);
 }
 
 #[test]
@@ -175,10 +181,9 @@ fn a_document_reaches_the_host_alone() {
         "base-uri": "'none'",
     });
     assert_eq!(config["app"]["security"]["csp"], policy);
-    let documents = [MAIN, SYSTEM].map(|label| document_of(label).unwrap());
-    assert!(documents.iter().all(|it| names("documents").contains(*it)));
     // The system document's own is narrower, and both hold there.
-    let system = text(&shell("documents").join(document_of(SYSTEM).unwrap()));
+    let system = document_of(SYSTEM).unwrap();
+    let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
         "default-src 'none'; script-src 'self'; style-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
@@ -298,9 +303,8 @@ fn each_crate_is_built_of_what_was_reviewed() {
             &[
                 "ed25519-dalek +zeroize",
                 "getrandom",
-                "hpke +aes +alloc +nistp",
                 "p256 +ecdsa",
-                "prima +default",
+                "prima +default +websocket",
                 "semver +std",
                 "serde +default +derive",
                 "serde_json +default +raw_value",
@@ -331,14 +335,24 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "platform",
             "dependencies",
             LINUX,
-            &["zbus +blocking-api +tokio"],
+            &[
+                "aes +zeroize",
+                "cbc +block-padding +zeroize",
+                "crypto-bigint",
+                "hkdf",
+                "rustix +process +std",
+                "sha2",
+                "zbus +blocking-api +tokio",
+            ],
         ),
         (
             "platform",
             "dependencies",
             "cfg(windows)",
             &[
+                "webview2-com",
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
+                 +Win32_Storage_FileSystem \
                  +Win32_System_DataExchange +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
@@ -365,7 +379,12 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "zeroize +alloc",
             ],
         ),
-        ("shell", "dependencies", LINUX, &["gtk"]),
+        (
+            "shell",
+            "dependencies",
+            LINUX,
+            &["gtk", "tauri-runtime-wry"],
+        ),
         (
             "shell",
             "build-dependencies",
@@ -584,19 +603,99 @@ fn the_shell_carries_out_what_the_host_decides() {
     // Peer connections and the system's dialogs are gone before a document
     // runs, in every frame, and it can put none of them back.
     assert!(windows.contains(".initialization_script_for_all_frames(DOCUMENT_START)"));
-    for (name, value) in [
-        ("RTCPeerConnection", "undefined"),
-        ("webkitRTCPeerConnection", "undefined"),
-        ("alert", "() => undefined"),
-        ("confirm", "() => false"),
-        ("prompt", "() => null"),
+    for (of, name, value) in [
+        ("globalThis", "RTCPeerConnection", "undefined"),
+        ("globalThis", "webkitRTCPeerConnection", "undefined"),
+        ("globalThis", "alert", "() => undefined"),
+        ("globalThis", "confirm", "() => false"),
+        ("globalThis", "prompt", "() => null"),
+        ("globalThis", "print", "() => undefined"),
+        ("Document.prototype", "execCommand", "() => false"),
+        ("globalThis", "EyeDropper", "undefined"),
+        ("globalThis", "PresentationRequest", "undefined"),
+        ("globalThis", "documentPictureInPicture", "undefined"),
+        ("globalThis", "showDirectoryPicker", "undefined"),
+        ("globalThis", "showOpenFilePicker", "undefined"),
+        ("globalThis", "showSaveFilePicker", "undefined"),
+        ("HTMLInputElement.prototype", "showPicker", "undefined"),
+        ("Element.prototype", "requestFullscreen", "undefined"),
+        ("Element.prototype", "requestPointerLock", "undefined"),
+        ("Element.prototype", "webkitRequestFullScreen", "undefined"),
+        ("Element.prototype", "webkitRequestFullscreen", "undefined"),
+        ("HTMLMediaElement.prototype", "remote", "undefined"),
+        (
+            "HTMLMediaElement.prototype",
+            "webkitShowPlaybackTargetPicker",
+            "undefined",
+        ),
+        (
+            "HTMLVideoElement.prototype",
+            "requestPictureInPicture",
+            "undefined",
+        ),
+        (
+            "HTMLVideoElement.prototype",
+            "webkitEnterFullScreen",
+            "undefined",
+        ),
+        (
+            "HTMLVideoElement.prototype",
+            "webkitEnterFullscreen",
+            "undefined",
+        ),
+        (
+            "HTMLVideoElement.prototype",
+            "webkitSetPresentationMode",
+            "undefined",
+        ),
+        ("Navigator.prototype", "bluetooth", "undefined"),
+        ("Navigator.prototype", "credentials", "undefined"),
+        ("Navigator.prototype", "hid", "undefined"),
+        ("Navigator.prototype", "mediaDevices", "undefined"),
+        ("Navigator.prototype", "serial", "undefined"),
+        ("Navigator.prototype", "share", "undefined"),
+        ("Navigator.prototype", "usb", "undefined"),
     ] {
         assert!(
-            DOCUMENT_START.contains(&format!("[\"{name}\", {value}]")),
+            DOCUMENT_START.contains(&format!("[{of}, \"{name}\", {value}]")),
             "{name}"
         );
     }
     assert!(DOCUMENT_START.contains("writable: false, configurable: false"));
+    // What an engine asks leave for is refused in both, and nobody is asked.
+    assert!(windows.contains(".on_permission_request(|_, _| PermissionResponse::Deny)"));
+    // Each engine is told before the page is left open. What of it shows on a
+    // Mac or on Windows, `shell/tests/wall` tries there.
+    assert!(windows.contains("let is_told = refuse::every_window(&window);"));
+    let platform = |file: &str| text(&shell("../platform").join(file));
+    for (told, words) in [
+        (
+            source("refuse.rs"),
+            &[
+                "\"enter-fullscreen\"",
+                "\"print\"",
+                "\"run-color-chooser\"",
+                "\"run-file-chooser\"",
+            ][..],
+        ),
+        (
+            platform("swift/Refuse.swift"),
+            &[
+                "isElementFullscreenEnabled = false",
+                "false, forKey: \"allowsPictureInPictureMediaPlayback\"",
+            ],
+        ),
+        (
+            platform("src/windows/refuse.rs"),
+            &[
+                "SetAreDefaultScriptDialogsEnabled(false)",
+                "wait_with_pump(told?)??",
+            ],
+        ),
+        (windows.clone(), &[".proxy_url("]),
+    ] {
+        assert!(words.iter().all(|it| told.contains(it)), "{words:?}");
+    }
     // Every WebView is private, and has a folder of its own where one counts.
     assert!(windows.contains(".incognito(true)"));
     let folders = windows

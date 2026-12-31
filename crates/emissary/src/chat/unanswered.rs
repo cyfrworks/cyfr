@@ -3,12 +3,15 @@
 
 //! Why a person's Aqua gave no answer, for a chat: in the very words Prism
 //! has for each reason of `thread.yaml` (`web/prism/app/src/unanswered.ts`).
+//! Where Prism says one thing to whoever runs the CYFR and another to a
+//! guest, a chat has words of its own that hold for both: it cannot tell
+//! which of them reads it, nor what is shared with them.
 
 /// What a chat is told of the reason `why`, if it is one there is.
 pub(super) fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "There was no key here for its model. Add one from the model’s provider, then ask again. A key somebody shares with you works once the model’s address is the one it is for."
+            "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. One that is shared with you works once the model’s address is the one it is for. Then ask again."
         }
         "key_elsewhere" => {
             "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
@@ -88,7 +91,9 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// A chat and a screen say the same, of every reason there is.
+    /// A chat and a screen say the same, of every reason there is but those
+    /// the screen says by who reads it: there a chat says neither, and what
+    /// it says is its own.
     #[test]
     fn every_reason_is_said_as_prism_says_it() {
         let catalog = include_str!("../../../../contracts/catalog/thread.yaml");
@@ -99,10 +104,22 @@ mod tests {
             .filter_map(|line| line.trim().strip_prefix("- "))
             .collect();
         assert!(reasons.len() > 15, "{reasons:?}");
+        let mut own = Vec::new();
         for why in reasons {
             let says = says(why).unwrap_or_else(|| panic!("{why} is said nowhere"));
-            let there = format!("  {why}: {{ says: \"{says}\"");
-            assert!(prism.contains(&there), "{why}: {says}");
+            let begins = format!("  {why}: {{ says: \"");
+            let entry = prism.lines().find(|line| line.starts_with(&begins));
+            let entry = entry.unwrap_or_else(|| panic!("{why} has no entry"));
+            let said = &entry[begins.len()..];
+            let Some((runs, guest)) = said.split_once("\", guest: \"") else {
+                assert!(said.starts_with(&format!("{says}\"")), "{why}: {says}");
+                continue;
+            };
+            let (guest, _) = guest.split_once("\", ").unwrap();
+            assert!(says != runs && says != guest, "{why}: {says}");
+            own.push((why, says));
         }
+        let key = "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
+        assert_eq!(own, [("key_missing", key)]);
     }
 }

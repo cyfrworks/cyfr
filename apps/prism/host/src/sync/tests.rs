@@ -41,6 +41,15 @@ fn call(op: &str) -> Call {
     }
 }
 
+/// One that names the card its person signed for it.
+fn signed(op: &str) -> Call {
+    let card = CardId::parse("card_01a09fee-045b-770b-b745-a62792bb8701").unwrap();
+    Call {
+        confirmation: Some(card),
+        ..call(op)
+    }
+}
+
 fn reading(stream: &str, credit: u32) -> Reading {
     Reading {
         stream: stream.to_owned(),
@@ -352,7 +361,9 @@ fn a_reconnect_repeats_and_resumes() {
     sync.text(r#"{"t":"ev","id":1,"seq":3,"data":{}}"#, 1);
     sync.text(r#"{"t":"ev","id":2,"seq":7,"data":{}}"#, 1);
     sync.call(Owner::App(2), call("message.send"));
-    sync.call(Owner::Host(3), call("vault.authorize"));
+    sync.call(Owner::Host(3), call("invitation.create"));
+    // What is signed for the home does once by itself.
+    sync.call(Owner::Host(4), signed("channel.create"));
     let out = reopened(&mut sync, 100);
     // One that is made once is over, and is never made again.
     let [
@@ -371,9 +382,10 @@ fn a_reconnect_repeats_and_resumes() {
         .iter()
         .map(|it| serde_json::from_str(it).unwrap())
         .collect();
-    let [cards, message, events] = &frames[..] else {
+    let [cards, asks, message, events] = &frames[..] else {
         panic!("{frames:?}");
     };
+    assert_eq!(asks["op"], "channel.create");
     assert_eq!(
         (&cards["stream"], &cards["cursor"]),
         (&json!("system.cards"), &json!(3))
@@ -439,12 +451,83 @@ fn another_session_ends_all_of_the_one_before() {
             reason: SESSION.to_owned()
         }
     );
-    assert!(
-        matches!(&out[2], Out::Answer { to: Owner::App(2), answer: Err(why) }
-        if why.class() == Class::Uncertain)
+    assert_eq!(
+        out[2],
+        Out::Unanswered {
+            to: Owner::App(2),
+            call: call("message.send"),
+            may_be_done: true,
+            once: false,
+        }
     );
     assert_eq!(out[0], Out::SessionChanged);
     assert_eq!(sent(&out), []);
+}
+
+/// Whoever asked is told of each call whether it may have been done, which one
+/// that only asks for its card was not, and whether it can be made again.
+#[test]
+fn a_session_that_ends_says_what_may_have_been_done() {
+    let mut sync = sync();
+    // Whether the home does something for it, and whether it is made once.
+    let calls = [
+        (call("invitation.create"), true, true),
+        (signed("channel.pair"), true, false),
+        (call("channel.pair"), false, false),
+        (signed("vault.put"), true, false),
+        (call("message.send"), true, false),
+    ];
+    let ends = |sync: &mut Sync, was_sent: bool| {
+        for (nth, (call, ..)) in (1..).zip(&calls) {
+            sync.call(Owner::Host(nth), call.clone());
+        }
+        let out = sync.stop(State::Lost).into_iter();
+        let said: Vec<_> = out
+            .filter(|it| matches!(it, Out::Unanswered { .. } | Out::Answer { .. }))
+            .collect();
+        let expected: Vec<_> = (1..)
+            .zip(&calls)
+            .map(|(nth, (call, does, once))| Out::Unanswered {
+                to: Owner::Host(nth),
+                call: call.clone(),
+                may_be_done: was_sent && *does,
+                once: *once,
+            })
+            .collect();
+        assert_eq!(said, expected);
+    };
+    // Nobody is there yet, and nothing is sent.
+    ends(&mut sync, false);
+    live(&mut sync);
+    ends(&mut sync, true);
+}
+
+/// A call that is taken back is not sent, by this line or the next, and whether
+/// it was before is known though that line fell.
+#[test]
+fn a_call_that_is_taken_back_is_never_sent_after() {
+    let calls = |out: &[Out]| sent(out).iter().filter(|(kind, _)| kind == "call").count();
+    let (one, other) = (Owner::Host(1), Owner::Host(2));
+    let mut sync = sync();
+    live(&mut sync);
+    // It is on its way, and waits for nobody then.
+    sync.call(one, signed("vault.put"));
+    assert!(sync.take_back(one));
+    assert!(!sync.take_back(one), "nobody has it any more");
+    // One is made as the line is there, and one as it is not.
+    sync.call(one, signed("vault.put"));
+    sync.closed(100);
+    sync.call(other, signed("channel.pair"));
+    assert!(sync.may_be_done(one) && !sync.may_be_done(other));
+    assert!(sync.take_back(one));
+    assert!(!sync.take_back(other));
+    let due = sync.due().unwrap();
+    sync.tick(due);
+    sync.opened(due);
+    assert_eq!(calls(&sync.text(&ready(), due)), 0);
+    // One that only asked for its card did nothing.
+    sync.call(one, call("vault.put"));
+    assert!(!sync.take_back(one));
 }
 
 #[test]
@@ -488,19 +571,69 @@ fn a_call_past_a_frame_goes_over_http() {
     let [Out::Post { number, .. }] = out[..] else {
         panic!("{out:?}");
     };
-    // The socket is lost, and the answer at the door is none of it.
-    assert!(
-        !sync
-            .closed(1)
-            .iter()
-            .any(|out| matches!(out, Out::Answer { .. }))
-    );
     let out = sync.posted(number, None);
     assert!(
         matches!(&out[..], [Out::Answer { to: Owner::App(2), answer: Err(why) }]
         if why.class() == Class::Uncertain)
     );
     assert!(sync.posted(number, None).is_empty());
+}
+
+/// The connection a post went by may lead nowhere without saying so, and what
+/// says that is `/sync`: a home that is lost is lost at both doors.
+#[test]
+fn a_post_is_given_up_with_its_home() {
+    let large = |op: &str| Call {
+        args: raw(&json!({"body": "a".repeat(MAX_FRAME_BYTES)})),
+        ..call(op)
+    };
+    let mut sync = sync();
+    live(&mut sync);
+    let posted = |out: &[Out]| match out {
+        [Out::Post { number, call }] => (*number, call.idem.clone()),
+        other => panic!("{other:?}"),
+    };
+    let (again, idem) = posted(&sync.call(Owner::App(1), large("message.send")));
+    let (once, _) = posted(&sync.call(Owner::App(2), large("invitation.create")));
+    let out = sync.closed(1);
+    let given_up = [again, once].map(|number| Out::GiveUp { number });
+    assert_eq!(out[..2], given_up);
+    // What is made once is over, and the other is made again as it was.
+    let answers = |out: &[Out]| -> Vec<Owner> {
+        let answers = out.iter().filter_map(|it| match it {
+            Out::Answer { to, answer } => {
+                assert_eq!(answer.as_ref().unwrap_err().class(), Class::Uncertain);
+                Some(*to)
+            }
+            _ => None,
+        });
+        answers.collect()
+    };
+    assert_eq!(answers(&out), [Owner::App(2)]);
+    let due = sync.due().unwrap();
+    assert_eq!(sync.tick(due), [Out::Dial]);
+    sync.opened(due);
+    let out = sync.text(&ready(), due);
+    let posts: Vec<_> = out
+        .iter()
+        .filter(|it| matches!(it, Out::Post { .. }))
+        .collect();
+    assert_eq!(posted(&[posts[0].clone()]), (again, idem));
+    assert_eq!(posts.len(), 1);
+    // What the session asked goes with the session.
+    let out = sync.stop(State::SignedOut);
+    assert!(out.contains(&Out::GiveUp { number: again }), "{out:?}");
+    let is_unanswered = |it: &Out| {
+        matches!(
+            it,
+            Out::Unanswered {
+                to: Owner::App(1),
+                ..
+            }
+        )
+    };
+    assert!(out.iter().any(is_unanswered), "{out:?}");
+    assert!(sync.posted(again, None).is_empty());
 }
 
 #[test]
@@ -582,12 +715,12 @@ fn a_revoke_ends_the_session_and_dials_no_more() {
         out,
         [
             Out::Close,
-            Out::Revoked("ended".to_owned()),
+            Out::Revoked,
             Out::End {
                 to: Owner::App(1),
                 reason: SESSION.to_owned()
             },
-            Out::State(State::SignedOut),
+            Out::State(State::Lost),
         ]
     );
     assert_eq!((sync.due(), sync.session()), (None, None));
@@ -595,10 +728,7 @@ fn a_revoke_ends_the_session_and_dials_no_more() {
     // To a home that names no session, this host has none.
     sync.start(3);
     let nobody = json!({"t": "ready", "activation": ACT, "catalog": CATALOG_DIGEST}).to_string();
-    assert!(
-        sync.text(&nobody, 3)
-            .contains(&Out::Revoked("no_session".to_owned()))
-    );
+    assert!(sync.text(&nobody, 3).contains(&Out::Revoked));
 }
 
 #[test]

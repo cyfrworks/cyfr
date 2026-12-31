@@ -46,6 +46,8 @@ interface Asked {
   /** The home answers it once: sent, it is never sent again. */
   once: boolean;
   sent: boolean;
+  /** It was sent, over this socket or one that fell, or at the HTTP door: it may have been done. */
+  left: boolean;
 }
 
 interface Stream {
@@ -136,13 +138,13 @@ export class Sync {
     }
   }
 
-  /** Ends what the session began. */
+  /** Ends what the session began. Of a call that was on its way nobody knows what became of it. One that never left was not done: its session is over. */
   #end(reason: string): void {
     this.#session = undefined;
     this.#over(reason);
-    for (const [id, { done }] of [...this.#calls]) {
+    for (const [id, { done, left }] of [...this.#calls]) {
       this.#calls.delete(id);
-      done({ refusal: refused("unauthenticated", reason, "The session this was asked in is over.") });
+      done({ refusal: left ? fault("uncertain") : refused("unauthenticated", reason, "The session this was asked in is over.") });
     }
   }
 
@@ -152,7 +154,7 @@ export class Sync {
     if (this.#stopped) return Promise.resolve({ refusal: refused("unauthenticated", "no_session", "You are signed out.") });
     if (!sendable(call)) return Promise.resolve({ refusal: fault("unsendable") });
     return new Promise((done) => {
-      this.#calls.set(call.id, { call, text: may("http", op) ? undefined : written(call), done, once, own, sent: false });
+      this.#calls.set(call.id, { call, text: may("http", op) ? undefined : written(call), done, once, own, sent: false, left: false });
       this.#pump();
     });
   }
@@ -253,7 +255,7 @@ export class Sync {
     let room = 8 - [...this.#calls.values()].filter(({ sent, text }) => sent && text).length;
     for (const own of [true, false]) for (const [id, asked] of this.#calls) {
       if (asked.sent || asked.own !== own || (asked.text && room === 0)) continue;
-      asked.sent = true;
+      [asked.sent, asked.left] = [true, true];
       if (asked.text) {
         this.#socket?.send(asked.text);
         room--;

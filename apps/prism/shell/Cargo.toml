@@ -31,7 +31,14 @@ zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk.workspace = true
+tauri-runtime-wry.workspace = true
 
 [build-dependencies]
 prism-host.workspace = true
 tauri-build.workspace = true
+
+# Windows are made on a process' first thread, which a test of Rust's own
+# harness never is.
+[[test]]
+name = "wall"
+harness = false

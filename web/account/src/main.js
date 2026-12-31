@@ -16,9 +16,9 @@ import * as sign from "./pages/sign.js"
 
 const PAGES = {new: created, sign, device, recover, devices, publishing}
 
-function storage() {
+function storage(kind) {
   try {
-    return window.localStorage
+    return window[kind]
   } catch (_error) {
     return null
   }
@@ -29,7 +29,8 @@ const env = {
   location: window.location,
   passkeys: passkeys(navigator.credentials, window.location.hostname),
   fetch: (url, init) => window.fetch(url, init),
-  storage: storage(),
+  storage: storage("localStorage"),
+  tab: storage("sessionStorage"),
   now: () => Date.now(),
   random: (size) => crypto.getRandomValues(new Uint8Array(size)),
   navigate: (url) => window.location.replace(url),

@@ -309,6 +309,40 @@ async fn an_opening_waits_so_long_for_its_teller_whatever_it_does_in_between() {
     }
 }
 
+/// Whoever reads why a home ended learns which it was and for how long: the
+/// one is mended by a machine that does less, the other by its disk.
+#[test]
+fn a_home_that_lost_its_lease_says_how() {
+    let held = Duration::from_millis(16_900);
+    let unrenewed = |why| LeaseLost::Unrenewed { held, why };
+    for (lost, says) in [
+        (LeaseLost::Taken, "another opening's"),
+        (
+            LeaseLost::StoodStill { held },
+            "did nothing for 16 s, and a home is given up after 14: it was paused",
+        ),
+        (
+            unrenewed(None),
+            "not written for 16 s, and a home is given up after 14: the disk, or a change before this one, came to no end",
+        ),
+        (
+            unrenewed(Some(StoreError::Unavailable)),
+            "after 14: the store could not be written",
+        ),
+        (LeaseLost::GaveUp, "panicked, and once more"),
+        (
+            LeaseLost::Unreleased {
+                why: StoreError::Unavailable,
+            },
+            "was closed, and its file could not be told so: the store could not be written",
+        ),
+    ] {
+        let stop = Stop::from(lost);
+        assert_eq!(stop.code(), 70);
+        assert!(stop.to_string().contains(says), "{stop}");
+    }
+}
+
 /// Every way a home ends by itself, by the name `host_control.json` gives it.
 /// One that ends cleanly is in `tests/cyfrd/ends.rs` with the others.
 fn stop(end: &str) -> Option<Stop> {
@@ -317,12 +351,14 @@ fn stop(end: &str) -> Option<Stop> {
     let refusal = |class| Refusal::new(class, prima::Reason::new("why"), "No.");
     let because = String::new;
     Some(match end {
-        "lease_lost" | "stalled" | "panicked" => Stop::Faulted(because()),
+        "lease_lost" => LeaseLost::Taken.into(),
+        "stalled" | "panicked" => Stop::Faulted(because()),
         "corrupt" => OpenError::Failed(arca::StoreError::Corrupt {
             statement: "leases",
         })
         .into(),
         "held" => OpenError::Held.into(),
+        "late" => OpenError::Late.into(),
         "teller_absent" => teller(refusal(Class::Unavailable)),
         "teller_silent" => teller(refusal(Class::Timeout)),
         "listener_taken" => Stop::Unavailable(because()),
@@ -749,7 +785,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 
     let [mine, _] = both;
     let blobs = store.blobs(Arc::new(NoQuota));
-    let root = shipped.join("entries/local/s/cyfr/1.2.3");
+    let root = shipped.join("entries/local/s/cyfr/1.2.4");
     let (mut folders, mut kept) = (vec![root.join("skills")], 0);
     while let Some(within) = folders.pop() {
         for item in std::fs::read_dir(within).unwrap() {
@@ -793,7 +829,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 /// How often the scroll that ships is in use in the home in `folder`, and
 /// whether `mine` is told all that it was, and this release's soul.
 fn has_scroll_and_is_told(folder: &Folder, mine: prima::AthanorId) -> (usize, bool) {
-    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.3'";
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.4'";
     let told = [
         "name = 'ada' AND text = 'You count twice.'",
         "name = 'rules' AND text = 'Be kind.'",

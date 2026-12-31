@@ -32,7 +32,7 @@
 # with Playwright's library installed from tests/browser/package-lock.json
 # once for each lockfile and nothing fetched at test time but that; the
 # container shares this host's network and reaches every server on
-# loopback.
+# loopback, and is told of none of its interfaces (`playwright_run`).
 #
 # A proof that asks the server for its part mid-run does it through its
 # output directory (`ask-<id>.json` written by the proof, answered
@@ -399,6 +399,13 @@ browser_node_modules() {
 # authority, it is mounted at /authority and every browser of the
 # container trusts it; WebKit then trusts it alone.
 #
+# A browser on the host's network would hear from the kernel of every interface
+# there, and Chromium ends each connection it is making as an address comes or
+# goes (ERR_NETWORK_CHANGED): as any container's does that begins or ends on the
+# machine, whoever's it is. The container may open no socket to hear that by
+# (seccomp.json), and Chromium goes on as one that is online. That profile stands
+# in the place of Docker's own, so the container has no capability and gets none.
+#
 # The container shares no IPC namespace with the host. Chromium and
 # Firefox keep their shared memory in /dev/shm, whose 64 MB Docker default
 # is too small for them, so the container has 1 GB of its own.
@@ -422,6 +429,7 @@ playwright_run() {
   docker run --rm ${PROOF_RUN_PREFIX:+--name "${PROOF_RUN_PREFIX}cyfr-playwright-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} \
     ${HEAVY_CHECK_CPUS:+--cpuset-cpus "$HEAVY_CHECK_CPUS"} \
     --network host --shm-size=1g \
+    --cap-drop ALL --security-opt no-new-privileges --security-opt "seccomp=$BROWSER_HOME/seccomp.json" \
     -u "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$ROOT/tests:/tests:ro" -v "$ROOT/web/account:/tmp/web/account:ro" -v "$OUT:/out" \
     -v "$modules/node_modules:/node_modules:ro" \

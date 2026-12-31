@@ -15,16 +15,8 @@ export function tauriTransport(): Transport | undefined {
 
 /** A native host: one command to post with, and one channel to hear on. */
 export function nativeTransport(host: Native): Transport {
-  // A command is admitted asynchronously. Wait for admission before sending
-  // the next message so the host sees request numbers in the order assigned.
-  let sent = Promise.resolve();
   return {
-    post: (message) => {
-      const admitted = sent.then(async () => { await host.invoke("bridge_post", { message: JSON.stringify(message) }); });
-      // The caller receives the command's rejection as Tauri gave it. The next post can proceed.
-      sent = admitted.catch(() => {});
-      return admitted;
-    },
+    post: (message) => host.invoke("bridge_post", { message: JSON.stringify(message) }).then(() => {}),
     listen: (heard) => {
       const channel = host.channel((message) => heard(message instanceof ArrayBuffer ? carried(new Uint8Array(message)) : ArrayBuffer.isView(message) ? carried(new Uint8Array(message.buffer, message.byteOffset, message.byteLength)) : message));
       return host.invoke("bridge_listen", { channel }).then(() => {});

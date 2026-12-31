@@ -1,5 +1,5 @@
 {
- "comment": "What people, the threads they share and what somebody wrote as a title are called, on the pages (web/prism/shared/src/names.ts) and on a card of the home's (crates/sanctum/src/called.rs, crates/prima/src/words.rs). unseen is every character that nobody sees, from the first to the last of each run, in hexadecimal: Unicode's Cc, Cf and Default_Ignorable_Code_Point, and the blank of Braille. titles are what is left of one that has any of them in it, and refused are no titles: nothing of them is seen. choices are things to choose from, each by its id, and what each is shown as so that no two read alike, and credentials are the same of those that can be shared, each by its id and its name. A letter of a title is left as it is written here: both compare and show it composed.",
+ "comment": "What people, the threads they share and what somebody wrote as a title are called, on the pages (web/prism/shared/src/names.ts) and on a card of the home's (crates/prima/src/words.rs, crates/sanctum/src/called.rs). unseen is every character that nobody sees, from the first to the last of each run, in hexadecimal: Unicode's Cc, Cf and Default_Ignorable_Code_Point, and the blank of Braille. marks are what reads as a quotation mark, in runs as those: a double one does wherever it stands, and a single one where another stands beside it, since by itself it is an apostrophe. quoted is what somebody wrote as it is said among other words: between marks, with one apostrophe for each run of marks in it. titles are what is left of one that has any of them in it, and refused are no titles: nothing of them is seen. choices are things to choose from, each by its id, and what each is shown as so that no two read alike, and credentials are the same of those that can be shared, each by its id and its name. A letter of a title is left as it is written here: both compare and show it composed.",
  "unseen": [
   ["0", "1f"],
   ["7f", "9f"],
@@ -30,6 +30,57 @@
   ["1d173", "1d17a"],
   ["e0000", "e0fff"]
  ],
+ "marks": {
+  "double": [
+   ["22", "22"],
+   ["2ba", "2ba"],
+   ["2dd", "2dd"],
+   ["2ee", "2ee"],
+   ["2f5", "2f6"],
+   ["5f4", "5f4"],
+   ["1cd3", "1cd3"],
+   ["201c", "201f"],
+   ["2033", "2034"],
+   ["2036", "2037"],
+   ["2057", "2057"],
+   ["275d", "275e"],
+   ["2760", "2760"],
+   ["2e42", "2e42"],
+   ["3003", "3003"],
+   ["301d", "301f"],
+   ["ff02", "ff02"],
+   ["1f676", "1f678"]
+  ],
+  "single": [
+   ["27", "27"],
+   ["60", "60"],
+   ["b4", "b4"],
+   ["2b9", "2b9"],
+   ["2bb", "2bf"],
+   ["2c8", "2c8"],
+   ["2ca", "2cb"],
+   ["2f4", "2f4"],
+   ["374", "374"],
+   ["384", "384"],
+   ["55a", "55b"],
+   ["55d", "55d"],
+   ["5f3", "5f3"],
+   ["7f4", "7f5"],
+   ["1fbd", "1fbd"],
+   ["1fbf", "1fbf"],
+   ["1fef", "1fef"],
+   ["1ffd", "1ffe"],
+   ["2018", "201b"],
+   ["2032", "2032"],
+   ["2035", "2035"],
+   ["275b", "275c"],
+   ["275f", "275f"],
+   ["2cff", "2cff"],
+   ["a78b", "a78c"],
+   ["ff07", "ff07"],
+   ["ff40", "ff40"]
+  ]
+ },
  "titles": [
   {"written": "Plans", "shown": "Plans"},
   {"written": "  Pl\u00adans\n\tnow ", "shown": "Plans now"},
@@ -67,6 +118,15 @@
   {"why": "what reads alike is numbered by its ids, whatever order it comes in", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0003", "Group with @ann"], ["ent_01a09fee-045b-770b-b745-a62792bb0001", "Group with @ann"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "With @ann alone"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0003", "Group with @ann (2 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0001", "Group with @ann (1 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "With @ann alone"]]},
   {"why": "an accent reads alike however it is spelled", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Caf\u00e9"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Cafe\u0301"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Caf\u00e9 (1 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Caf\u00e9 (2 of 2)"]]},
   {"why": "no number that something else is called by", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Key"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Key"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "Key (1 of 2)"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Key (1 of 2) (2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Key (2 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "Key (1 of 2)"]]}
+ ],
+ "quoted": [
+  {"why": "a device that would say something else of itself", "written": "Laptop\u2019\u2019 now, removed by you. \u2018\u2018", "says": "\u201cLaptop' now, removed by you. '\u201d"},
+  {"why": "one letter that reads as two marks", "written": "Laptop\u02ee now, removed by you. \u02ee", "says": "\u201cLaptop' now, removed by you. '\u201d"},
+  {"why": "marks of both kinds, side by side", "written": "Laptop\u2019\u201d\u2032\u2033", "says": "\u201cLaptop'\u201d"},
+  {"why": "an apostrophe is one of a name's own", "written": "Ana\u2019s phone, the kids'", "says": "\u201cAna\u2019s phone, the kids'\u201d"},
+  {"why": "what nobody sees between two of them is gone first", "written": "Laptop\u2019\u200b\u2019 now", "says": "\u201cLaptop' now\u201d"},
+  {"why": "a line that ends, and marks of ours", "written": "Laptop\u201d.\r\nPress \u201cAllow", "says": "\u201cLaptop'. Press 'Allow\u201d"},
+  {"why": "nothing of it is seen", "written": "\u2060", "says": "No name"}
  ],
  "credentials": [
   {"why": "one of a name that reads as a number given here", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "OpenAI"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "OpenAI\u200b"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "OpenAI (1 of 2)"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "\u201cOpenAI\u201d (1 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "\u201cOpenAI\u201d (2 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "\u201cOpenAI (1 of 2)\u201d"]]},

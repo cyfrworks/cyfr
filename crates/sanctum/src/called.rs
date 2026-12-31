@@ -10,11 +10,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
-use prima::words::{time, titled};
+use prima::identity::directory::Name;
+use prima::words::{self, MOST_QUOTED_CHARS, between_marks, time, titled};
 use prima::{PersonId, SharedThreadId};
 
-use crate::deck::shortened;
-use crate::names::Name;
 use crate::rows::{EntryRow, Kept, ThreadKind, ThreadState};
 use crate::shares::shareable;
 use crate::tables::Rows;
@@ -24,10 +23,6 @@ const TAIL: usize = 4;
 /// How many of those who sit somewhere one line names before it counts the
 /// rest.
 const FEW: usize = 3;
-/// The most of a title or a name that is said between marks, and compared, with a sign where it goes on:
-/// as much as somebody may write, some of which takes more once it is composed.
-const MOST_QUOTED_CHARS: usize = 120;
-
 /// `words` as whoever reads them sees them: a letter looks the same however its
 /// accent is spelled.
 fn composed(words: &str) -> String {
@@ -92,29 +87,25 @@ fn whom(id: &str, name: Option<&str>, alike: &[String]) -> String {
     }
 }
 
-/// `text` as it stands between marks, with none of them in it, so that whatever
-/// somebody wrote there is taken for no words of this home's, and as far as a
-/// card has room for it. None where nothing of it is seen.
-fn within_marks(text: &str) -> Option<String> {
-    let text = shortened(&composed(&titled(text)?), MOST_QUOTED_CHARS);
-    Some(text.replace(['“', '”', '„', '‟', '"'], "'"))
-}
-
 /// What whoever reads is called themselves.
 const YOU: &str = "You";
 
-/// What a credential is called whose name nobody sees.
-const NO_NAME: &str = "No name";
-
 /// The `name` of a credential as a card says it by itself.
 pub(crate) fn name(name: &str) -> String {
-    titled(name).map_or_else(|| NO_NAME.to_owned(), |name| composed(&name))
+    titled(name).map_or_else(|| words::NO_NAME.to_owned(), |name| composed(&name))
 }
 
 /// The same among other words: whatever it is, it is taken for none of them, nor
 /// for where the credential goes.
 pub(crate) fn quoted(name: &str) -> String {
-    within_marks(name).map_or_else(|| NO_NAME.to_owned(), |name| format!("“{name}”"))
+    let name = titled(name).map(|name| composed(&name));
+    words::quoted(&name.unwrap_or_default())
+}
+
+/// The `title` of a thread as it is said and compared, between marks. None
+/// where nothing of it is seen.
+fn title(title: &str) -> Option<String> {
+    between_marks(&composed(&titled(title)?), MOST_QUOTED_CHARS)
 }
 
 /// What a thread is called whose others are `all`, the first of them called
@@ -132,7 +123,7 @@ fn sitting(kind: ThreadKind, few: &[String], all: usize, title: Option<&str>) ->
     };
     match title {
         None => sits,
-        Some(title) => format!("{sits}: “{title}”"),
+        Some(title) => format!("{sits}: {title}"),
     }
 }
 
@@ -230,12 +221,7 @@ fn sits(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<Optio
     let others = rows.seats(id)?.into_iter().map(|seat| seat.person);
     let others: Vec<_> = others.filter(|other| *other != reader).collect();
     let few = others.iter().take(FEW).copied().collect();
-    Ok(Some((
-        row.kind,
-        within_marks(&row.title),
-        few,
-        others.len(),
-    )))
+    Ok(Some((row.kind, title(&row.title), few, others.len())))
 }
 
 /// What the thread `id` is called to `reader`, who sits there. Those of theirs
@@ -331,7 +317,7 @@ mod tests {
                 _ => ThreadKind::Group,
             };
             let all = case["seated"].as_u64().unwrap() as usize - 1;
-            let title = case["title"].as_str().and_then(within_marks);
+            let title = case["title"].as_str().and_then(title);
             let says = sitting(kind, &few, all, title.as_deref());
             assert_eq!(says, text(&case["says"]), "{case}");
         }
@@ -348,9 +334,13 @@ mod tests {
             let shown = pairs(&case["shown"]).into_iter().collect();
             assert_eq!(apart(&pairs(&case["all"])), shown, "{case}");
         }
+        for case in vectors.cases("quoted") {
+            let says = quoted(text(&case["written"]));
+            assert_eq!(says, text(&case["says"]), "{case}");
+        }
         vectors.assert_sections(
-            &["choices", "credentials", "people", "threads"],
-            &["refused", "titles", "unseen"],
+            &["choices", "credentials", "people", "quoted", "threads"],
+            &["marks", "refused", "titles", "unseen"],
         );
     }
 }

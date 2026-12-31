@@ -128,14 +128,14 @@ fn each_message_is_taken() {
         }
     };
     for (name, form) in [
-        ("secret_form", Form::Secret(None)),
+        ("secret_form", Form::Secret),
         ("pair_form", Form::Pair),
         ("share_form", Form::Share),
         ("security", Form::Security),
-        ("homes", Form::Homes),
     ] {
-        assert_eq!(act(host(0, name)), HostAct::Form(form));
+        assert_eq!(act(host(0, name)), HostAct::Form(form, None));
     }
+    assert_eq!(act(host(0, "homes")), HostAct::Homes);
     let with = |name: &str, arg: Json| {
         let mut msg = host(0, name);
         msg["arg"] = arg;
@@ -356,6 +356,44 @@ fn numbers_rise_and_the_rest_name_one_that_is_open() {
     assert_eq!(bridge.reply(8, &Reply::Form(FormEnd::Done)), None);
 }
 
+/// The list of homes is the host's own: it is asked for whatever became of
+/// the session, and counts in none where none is there.
+#[test]
+fn the_list_of_homes_is_asked_for_in_no_session() {
+    let mut bridge = Bridge::new(Catalog::GENERATED);
+    let opens = |id| {
+        let act = HostAct::Homes;
+        Ok(Some(FromApp::Host { id, act }))
+    };
+    // Before the first session there is, by an application that has asked for
+    // other things and keeps them for it.
+    assert_eq!(said(&mut bridge, &host(9, "homes")), opens(9));
+    assert_eq!(
+        fault(said(&mut bridge, &host(9, "homes"))),
+        Fault::NumberReused
+    );
+    assert_eq!(
+        fault(said(&mut bridge, &host(10, "security"))),
+        Fault::EpochOver
+    );
+    let done = json_of(&bridge.reply(9, &Reply::Form(FormEnd::Closed)).unwrap());
+    assert_eq!(
+        done,
+        json!({"epoch": 0, "msg": {"t": "ret", "id": 9, "ok": {"state": "closed"}}})
+    );
+    bridge.enable();
+    said(&mut bridge, &op(1, "message.send")).unwrap();
+    // And once the session is over, or was never agreed on.
+    bridge.raise(1);
+    for (id, why) in [(12, Fault::EpochOver), (13, Fault::CatalogMismatch)] {
+        bridge.shut(why);
+        assert_eq!(said(&mut bridge, &host(id, "homes")), opens(id));
+        assert_eq!(fault(said(&mut bridge, &op(id, "message.send"))), why);
+    }
+    let of_another = json!({"epoch": 0, "msg": host(14, "homes")}).to_string();
+    assert_eq!(fault(bridge.receive(&of_another)), Fault::EpochOver);
+}
+
 #[test]
 fn a_message_of_another_epoch_does_nothing() {
     let mut bridge = Bridge::new(Catalog::GENERATED);
@@ -493,14 +531,19 @@ fn what_is_told_is_in_the_envelope() {
     };
     let mut home = json!({"t": "home", "home": {"origin": "https://alice.example",
         "name": "Alice", "epoch": 1, "activation": "", "state": "lost"}});
-    assert_eq!(json_of(&bridge.home(&says, None, None)), home);
+    assert_eq!(json_of(&bridge.home(&says, Beside::default())), home);
     home["draft"] = "Hel".into();
-    assert_eq!(json_of(&bridge.home(&says, Some("Hel"), None)), home);
+    let mut beside = Beside {
+        draft: Some("Hel"),
+        ..Beside::default()
+    };
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
     home["page"] = "settings.registries".into();
-    assert_eq!(
-        json_of(&bridge.home(&says, Some("Hel"), PageName::parse("settings.registries"))),
-        home
-    );
+    beside.page = PageName::parse("settings.registries");
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
+    home["signed"] = true.into();
+    beside.signed = true;
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
     let state = json!({"t": "sys_state", "open": true, "waiting": 2});
     assert_eq!(json_of(&Bridge::sys_state(true, 2)), state);
 }
@@ -512,7 +555,6 @@ fn bytes_go_beside_the_answer_that_names_them() {
     said(&mut bridge, &asset(2)).unwrap();
     let file = |name: &str, bytes: &[u8]| Picked {
         name: name.to_owned(),
-        media: "text/plain".to_owned(),
         bytes: bytes.to_vec(),
     };
     let picked = Reply::Picked(vec![file("a", b"one"), file("b", b""), file("c", b"three")]);
@@ -551,6 +593,45 @@ fn bytes_go_beside_the_answer_that_names_them() {
     assert_eq!(payload.bytes, b"png");
     let ok = json!({"media": "png", "size": 3, "bytes": {"$bytes": [0, 3]}});
     assert_eq!(json_of(&payload)["msg"]["ok"], ok);
+}
+
+#[test]
+fn a_picked_file_has_the_type_that_a_browser_gives_it_by_its_ending() {
+    for (name, media) in [
+        ("cat.png", "image/png"),
+        ("CAT.PNG", "image/png"),
+        ("cat.jpg", "image/jpeg"),
+        ("cat.jpeg", "image/jpeg"),
+        ("cat.gif", "image/gif"),
+        ("cat.webp", "image/webp"),
+        ("notes.txt", "text/plain"),
+        ("notes.md", "text/markdown"),
+        ("a.b.pdf", "application/pdf"),
+        ("site.tar.gz", "application/gzip"),
+        (".png", "image/png"),
+        // Of these a browser says nothing.
+        ("png", ""),
+        ("cat.png.", ""),
+        ("cat.png ", ""),
+        ("cat.heic", ""),
+        ("notes", ""),
+        ("", ""),
+    ] {
+        let mut bridge = bridge();
+        said(&mut bridge, &host(1, "homes")).unwrap();
+        // Whatever is in it: the type is what its name says.
+        let file = Picked {
+            name: name.to_owned(),
+            bytes: b"any".to_vec(),
+        };
+        let payload = bridge.reply(1, &Reply::Picked(vec![file])).unwrap();
+        let picked = &json_of(&payload)["msg"]["ok"]["picked"][0];
+        assert_eq!(picked["media"], media, "{name:?}");
+    }
+    // Each ending is there once, in the letters it is looked for in.
+    let endings: Vec<&str> = TYPES.iter().map(|(ending, _)| *ending).collect();
+    assert!(endings.is_sorted_by(|one, next| one < next));
+    assert!(endings.iter().all(|it| *it == it.to_ascii_lowercase()));
 }
 
 #[test]

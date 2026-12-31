@@ -134,7 +134,10 @@ pub(crate) struct Taken {
 impl From<LeaseLost> for OpenError {
     fn from(why: LeaseLost) -> Self {
         match why {
-            LeaseLost::RanOut => Self::Held,
+            LeaseLost::Taken => Self::Held,
+            LeaseLost::StoodStill { .. } | LeaseLost::Unrenewed { .. } => Self::Late,
+            LeaseLost::GaveUp => Self::Failed(StoreError::Internal),
+            LeaseLost::Unreleased { why } => Self::Failed(why),
             LeaseLost::Claimed => Self::Elsewhere,
             LeaseLost::Unshipped => Self::Unreached,
         }
@@ -730,8 +733,11 @@ fn held(
         // renewed is so from a time at which it was held.
         let in_time = || {
             let now = here(&*terms.machine, false);
-            let held = lease.held_by(claim, now.boot_ms);
-            held.then_some(now).ok_or(OpenError::Held)
+            match lease.held_by(claim, now.boot_ms) {
+                true => Ok(now),
+                false if lease.is_of(claim) => Err(OpenError::Late),
+                false => Err(OpenError::Held),
+            }
         };
         in_time()?;
         step(db)?;
@@ -892,6 +898,7 @@ fn given(
         lease: LeaseKeeper {
             store: store.clone(),
             until,
+            gave_up: parts.ended.clone(),
         },
         store,
         cap: SecurityCap::of(parts.opening),
@@ -1026,7 +1033,7 @@ mod tests {
                 done.unwrap();
                 assert_eq!(after.until(), before.until() + passes);
             } else {
-                assert!(matches!(done, Err(Fault::Home(OpenError::Held))));
+                assert!(matches!(done, Err(Fault::Home(OpenError::Late))));
                 assert_eq!(after, before, "{passes}");
             }
         }
@@ -1116,7 +1123,7 @@ mod tests {
                 break;
             }
             undone += 1;
-            assert!(matches!(done, Err(Fault::Home(OpenError::Held))), "at {at}");
+            assert!(matches!(done, Err(Fault::Home(OpenError::Late))), "at {at}");
             assert_eq!(after, before, "at {at}");
         }
         // Before the step, after it, and before it is kept.
@@ -1145,7 +1152,7 @@ mod tests {
                     opening.lease.release().await.unwrap();
                 }
                 Err(why) => {
-                    assert_eq!(why, OpenError::Held, "at {at}");
+                    assert_eq!(why, OpenError::Late, "at {at}");
                     lost += 1;
                 }
             }
@@ -1191,7 +1198,7 @@ mod tests {
                 opening.lease.release().await.unwrap();
                 continue;
             }
-            assert_eq!(came.err(), Some(OpenError::Held), "after {passes} ms");
+            assert_eq!(came.err(), Some(OpenError::Late), "after {passes} ms");
             let next = next.unwrap_or_else(|| {
                 // Nothing of it is left: its lock is let go of, so whoever is
                 // next has the home at once, before that lease has run out.

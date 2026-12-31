@@ -12,6 +12,7 @@ use std::sync::Arc;
 use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
+use prima::words::quoted;
 use prima::{Class, EntryRef, Operation, Reason, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -403,13 +404,13 @@ fn unbound(wrong: &Wrong, labels: &[(&str, &str)]) -> Refusal {
         other => other,
     };
     let label = labels.iter().find(|(name, _)| *name == argument);
-    let called = label.map_or(argument, |(_, label)| label);
+    let called = quoted(label.map_or(argument, |(_, label)| label));
     let shown = rest.chars().filter(|c| !c.is_control());
     let inside: String = shown.take(PLACE_CHARS).collect();
     let says = match (argument, wrong.why) {
-        ("name", Why::Name) => format!("“{called}” takes {NAMES}"),
-        (_, why) if inside.is_empty() => format!("“{called}”: {}.", why.said().1),
-        (_, why) => format!("“{called}”, at {inside}: {}.", why.said().1),
+        ("name", Why::Name) => format!("{called} takes {NAMES}"),
+        (_, why) if inside.is_empty() => format!("{called}: {}.", why.said().1),
+        (_, why) => format!("{called}, at {inside}: {}.", why.said().1),
     };
     Refusal {
         message: format!("The feed was not set. {says}").into(),

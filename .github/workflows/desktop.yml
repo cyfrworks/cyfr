@@ -3,9 +3,11 @@
 
 name: Desktop app
 
-# Prism's desktop app as a person is given it, for the system it is for. It is
-# started by hand and makes no release: its package is kept with the run for a
-# day, where whoever is signed in to GitHub can fetch it.
+# Prism's desktop app as a person is given it, for each system it is for.
+# release.yml calls it for a release's, and release-rehearsal.yml and whoever
+# starts it by hand for what is none: that app trusts the test key for its
+# updates (scripts/release/app.py). A package is kept with its run, where
+# whoever is signed in to GitHub can fetch it.
 #
 # What the app shows is built once, and handed to every system's compile. A
 # package is then made in three jobs, each on a machine of its own. The first
@@ -13,21 +15,63 @@ name: Desktop app
 # has no secret, and hands on the unsigned app alone. The second has the signing
 # secrets: it takes that app by its digest, runs nothing of it, and gives them
 # to Apple's own tools. The third has neither, and holds the package to what a
-# person's machine asks of it.
+# person's machine asks of it. For Windows there is no secret: the second signs
+# with a certificate it makes, which the third alone trusts, and a release's with
+# none. Nor is there for Linux, whose packages are not signed.
+#
+# A release's is made for the systems that apps/prism/package/released.json lets
+# in, so none that is left out stops it, and any other for every system. The
+# third machine and whoever takes the packages after it ask for them by the
+# number GitHub gave each as it was handed on: a name would be given again to
+# what another job of the run puts in its place.
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: Whether it is a release's
+        type: boolean
+        default: false
+    secrets:
+      APPLE_CERTIFICATE:
+        required: true
+      APPLE_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_SIGNING_IDENTITY:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
+      APPLE_API_KEY:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER:
+        required: true
+    outputs:
+      packages:
+        description: The number of the artifact that has every package
+        value: ${{ jobs.packages.outputs.packages }}
 
 permissions:
   contents: read
 
+# By the name of the workflow that calls it, so that none ends another's.
 concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.release }}
 
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
+  # Which key the app trusts for its updates, and for which systems it is made
+  # (scripts/release/app.py).
+  FOR_RELEASE: ${{ inputs.release || false }}
+  # What a later job of a release reads is there for as long as GitHub lets a
+  # run's failed jobs be run again.
+  KEPT_DAYS: ${{ inputs.release && 30 || 1 }}
+  # What whoever fetches one sees first: that it is no release's.
+  A_TEST: ${{ !inputs.release && '-test' || '' }}
 
 jobs:
   # Once, for every system: one app is in each package. It has no secret.
@@ -37,10 +81,19 @@ jobs:
     timeout-minutes: 10
     outputs:
       sha256: ${{ steps.web.outputs.sha256 }}
+      macos: ${{ steps.systems.outputs.macos }}
+      windows: ${{ steps.systems.outputs.windows }}
+      linux: ${{ steps.systems.outputs.linux }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Set the systems it is made for
+        id: systems
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release/app.py systems | tee -a "$GITHUB_OUTPUT"
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -56,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           npm run build --prefix web/prism
-          tar -cf web.tar -C web/prism dist
+          tar -cf web.tar -C web/prism native
           sha256=$(shasum -a 256 web.tar)
           echo "sha256=${sha256%% *}" >>"$GITHUB_OUTPUT"
 
@@ -66,11 +119,12 @@ jobs:
           name: web
           path: web.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ env.KEPT_DAYS }}
 
   mac-compile:
     name: The app for macOS, compiled
     needs: web
+    if: needs.web.outputs.macos != '[]'
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-26
     timeout-minutes: 45
@@ -118,7 +172,7 @@ jobs:
           name: unsigned-macos-arm64
           path: CYFR.app.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ env.KEPT_DAYS }}
 
   mac-sign:
     name: Its package, signed and notarised
@@ -130,6 +184,8 @@ jobs:
     runs-on: macos-26
     # Apple's notary is asked twice, and mostly answers in minutes.
     timeout-minutes: 70
+    outputs:
+      package: ${{ steps.package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,16 +211,17 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          version=$(scripts/release/version.sh)
-          apps/prism/package/mac/package.sh CYFR.app.tar "package/CYFR-$version-macos-arm64.dmg"
+          read -r image < <(python3 -I scripts/release/app.py names macos-arm64)
+          apps/prism/package/mac/package.sh CYFR.app.tar "package/$image"
 
       - name: Set the package aside with the run
+        id: package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cyfr-macos-arm64
-          path: package/*.dmg
+          name: cyfr-macos-arm64${{ env.A_TEST }}
+          path: package/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: ${{ env.KEPT_DAYS }}
 
   mac-check:
     name: The package, as a person's Mac takes it
@@ -179,14 +236,444 @@ jobs:
       - name: Set out the package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cyfr-macos-arm64
+          artifact-ids: ${{ needs.mac-sign.outputs.package }}
           path: package
+          merge-multiple: true
 
       - name: Check it, and that it opens
         env:
           # Public: it stands in every signature.
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          apps/prism/package/mac/check.sh package/*.dmg "$TEAM"
+          apps/prism/package/mac/check.sh package/*.dmg "$APPLE_TEAM_ID"
           shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"
+
+  windows-compile:
+    name: The app for Windows, compiled (${{ matrix.architecture }})
+    needs: web
+    if: needs.web.outputs.windows != '[]'
+    runs-on: &windows-machine ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: &windows
+        architecture: ${{ fromJSON(needs.web.outputs.windows) }}
+    defaults: &bash
+      run:
+        shell: bash
+    outputs:
+      x64: ${{ steps.program.outputs.x64 }}
+      arm64: ${{ steps.program.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        uses: ./.github/actions/rust
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up what the app is packed by
+        run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+
+      - name: Set out what the app shows
+        uses: ./.github/actions/prism-web
+        with:
+          sha256: ${{ needs.web.outputs.sha256 }}
+
+      - name: Compile the app
+        run: apps/prism/package/tauri.sh build --no-bundle -- --locked
+
+      - name: Set the program's digest
+        id: program
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          sha256=$(sha256sum <apps/prism/target/release/prism.exe)
+          echo "$ARCHITECTURE=${sha256%% *}" >>"$GITHUB_OUTPUT"
+
+      - name: Set the program aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows-${{ matrix.architecture }}
+          path: apps/prism/target/release/prism.exe
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}
+
+      # For the check alone, of what an update goes over: it has no signature.
+      - name: Compile an installer that says it is of an older version
+        run: apps/prism/package/tauri.sh bundle --bundles nsis --config '{"version":"0.0.1"}'
+
+      - name: Set that installer aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: older-windows-${{ matrix.architecture }}
+          path: apps/prism/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}
+
+  windows-sign:
+    name: Its installer, signed (${{ matrix.architecture }})
+    needs: [web, windows-compile]
+    runs-on: *windows-machine
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: *windows
+    defaults: *bash
+    outputs:
+      signer: ${{ steps.signer.outputs.signer }}
+      x64: ${{ steps.signer.outputs.x64 }}
+      arm64: ${{ steps.signer.outputs.arm64 }}
+      package-x64: ${{ matrix.architecture == 'x64' && steps.handed.outputs.artifact-id || '' }}
+      package-arm64: ${{ matrix.architecture == 'arm64' && steps.handed.outputs.artifact-id || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Tauri asks Cargo what the workspace holds.
+      - name: Set up the Rust release rust-toolchain.toml names
+        uses: ./.github/actions/rust
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up what the app is packed by
+        run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+
+      - name: Set out the program
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-windows-${{ matrix.architecture }}
+          path: apps/prism/target/release
+
+      - name: Check that it is the one that was compiled
+        env:
+          SHA256: ${{ needs.windows-compile.outputs[matrix.architecture] }}
+        run: |
+          set -euo pipefail
+          cd apps/prism/target/release
+          sha256sum -c <<<"$SHA256  prism.exe"
+
+      # Who signs is this step's to say: the signer's name, and how Tauri signs as
+      # them. It is a certificate made here, which only the job below trusts, and
+      # for a release nobody, since CYFR has no certificate of its own.
+      - name: Set up who signs
+        id: signer
+        shell: pwsh
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }
+          $signer = "CN=A trial of the signing of CYFR"
+          $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject $signer -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
+          $signing = @{ certificateThumbprint = $made.Thumbprint } | ConvertTo-Json -Compress
+          "signer=$signer", "signing=$signing", "$env:ARCHITECTURE=$($made.Thumbprint)" >> $env:GITHUB_OUTPUT
+
+      - name: Set up its installer
+        env:
+          SIGNING: ${{ steps.signer.outputs.signing }}
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")
+          installer=$(apps/prism/package/windows/package.sh)
+          mkdir package
+          mv "$installer" "package/$name"
+
+      - name: Set the installer aside with the run
+        id: handed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cyfr-windows-${{ matrix.architecture }}${{ env.A_TEST }}
+          path: package/*
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}
+
+  windows-check:
+    name: The installer, as a person's Windows takes it (${{ matrix.architecture }})
+    needs: [web, windows-sign]
+    runs-on: *windows-machine
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: *windows
+    defaults: *bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set out the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.windows-sign.outputs[format('package-{0}', matrix.architecture)] }}
+          path: package
+          merge-multiple: true
+
+      - name: Set out the older one
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: older-windows-${{ matrix.architecture }}
+          path: older
+
+      - name: Have this Windows trust the certificate of the trial
+        if: needs.windows-sign.outputs.signer != 'nobody'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ needs.windows-sign.outputs[matrix.architecture] }}
+        run: |
+          $signer = (Get-AuthenticodeSignature (Get-Item package/*.exe)).SignerCertificate
+          if ($signer.Thumbprint -ne $env:CERTIFICATE) { throw "the installer is signed by another certificate" }
+          Export-Certificate -Cert $signer -FilePath trial.cer | Out-Null
+          Import-Certificate trial.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+
+      - name: Check it, installed, updated and removed
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          SIGNER: ${{ needs.windows-sign.outputs.signer }}
+        run: |
+          set -euo pipefail
+          version=$(scripts/release/version.sh)
+          here=apps/prism/package/windows
+          # In a file, since Windows starts nothing as another person by a line of
+          # more than 1024 characters.
+          python3 -I scripts/release/app.py trusts >trusts
+          pwsh "$here/as-person.ps1" "$here/check.ps1" package/*.exe "$SIGNER" \
+            "$version" "$ARCHITECTURE" older/*.exe trusts
+          sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
+
+  linux-compile:
+    name: The app for Linux, compiled (${{ matrix.arch }})
+    needs: web
+    if: needs.web.outputs.linux != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
+    # The oldest Ubuntu the app is for: what is linked here runs on what is
+    # newer, and not the other way round.
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 45
+    outputs:
+      amd64: ${{ steps.program.outputs.amd64 }}
+      arm64: ${{ steps.program.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        uses: ./.github/actions/rust
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up what the app is packed by
+        run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+
+      - name: Set up the WebView library the app is linked with
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+      - name: Set out what the app shows
+        uses: ./.github/actions/prism-web
+        with:
+          sha256: ${{ needs.web.outputs.sha256 }}
+
+      - name: Compile the app
+        run: apps/prism/package/tauri.sh build --no-bundle -- --locked
+
+      - name: Set the program's digest
+        id: program
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sha256=$(sha256sum apps/prism/target/release/prism)
+          echo "$ARCH=${sha256%% *}" >>"$GITHUB_OUTPUT"
+
+      - name: Set the program aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-linux-${{ matrix.arch }}
+          path: apps/prism/target/release/prism
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}
+
+  linux-package:
+    name: Its packages (${{ matrix.arch }})
+    needs: [web, linux-compile]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 15
+    outputs:
+      amd64: ${{ matrix.arch == 'amd64' && steps.handed.outputs.artifact-id || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The packages ask for what is installed here, in its versions.
+      - name: Set up what the app is linked with, and what packs it
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends dpkg-dev rpm "${packages[@]}"
+
+      - name: Set out the program
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program-linux-${{ matrix.arch }}
+
+      - name: Check that it is the one that was compiled
+        env:
+          SHA256: ${{ needs.linux-compile.outputs[matrix.arch] }}
+        run: sha256sum -c <<<"$SHA256  prism"
+
+      - name: Set up its packages
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          { read -r deb; read -r rpm; } < <(python3 -I scripts/release/app.py names "linux-$ARCH")
+          apps/prism/package/linux/package.sh prism "packages/$deb" "packages/$rpm"
+
+      - name: Set the packages aside with the run
+        id: handed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cyfr-linux-${{ matrix.arch }}${{ env.A_TEST }}
+          path: packages/*
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}
+
+  linux-check:
+    name: A package on ${{ matrix.system }} (${{ matrix.arch }})
+    needs: [web, linux-package]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [Ubuntu 24.04, Ubuntu 26.04, Debian 13, Fedora 45]
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
+        include:
+          - system: Ubuntu 24.04
+            runner: ubuntu-24.04
+            package: deb
+          - system: Ubuntu 26.04
+            runner: ubuntu-26.04
+            package: deb
+          # GitHub has no machine of these, so each is a container on one of
+          # Ubuntu's. It is held to nothing, so that the engine's sandbox in it
+          # meets what it would on a machine of that system.
+          - system: Debian 13
+            runner: ubuntu-26.04
+            image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+            package: deb
+          - system: Fedora 45
+            runner: ubuntu-26.04
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+            package: rpm
+    runs-on: ${{ matrix.runner }}${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set out the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux-package.outputs[matrix.arch] }}
+          path: packages
+          merge-multiple: true
+
+      - name: Check it, and that it opens
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          set -euo pipefail
+          trusts=$(python3 -I scripts/release/app.py trusts)
+          check=(apps/prism/package/linux/check.sh packages/*."$PACKAGE" "$trusts")
+          if [ -z "$IMAGE" ]; then
+            sudo "${check[@]}"
+          else
+            # Neither system keeps user namespaces from a program, as the
+            # kernel of this one does.
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            docker run --rm --init --privileged --volume "$PWD:/cyfr:ro" --workdir /cyfr "$IMAGE" "${check[@]}"
+          fi
+          sha256sum packages/*."$PACKAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  packages:
+    name: What a release has of it
+    needs: [web, mac-sign, mac-check, windows-sign, windows-check, linux-package, linux-check]
+    # Each system that was made has passed its check, by the check's own word:
+    # one that is cut off by its bound has not failed. A branch's app for macOS
+    # is not signed, so there it is not whole.
+    if: >-
+      !cancelled() &&
+      (needs.web.outputs.macos == '[]' || needs.mac-check.result == 'success') &&
+      (needs.web.outputs.windows == '[]' || needs.windows-check.result == 'success') &&
+      (needs.web.outputs.linux == '[]' || needs.linux-check.result == 'success') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      packages: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Of a number that is there no more, this only warns: the next step
+      # refuses what is not whole.
+      - name: Set out every system's packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: >-
+            ${{ needs.mac-sign.outputs.package }},
+            ${{ needs.windows-sign.outputs.package-x64 }},
+            ${{ needs.windows-sign.outputs.package-arm64 }},
+            ${{ needs.linux-package.outputs.amd64 }},
+            ${{ needs.linux-package.outputs.arm64 }}
+          path: app
+          merge-multiple: true
+
+      - name: Check that they are what a release has
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release/app.py packed app
+          python3 -I scripts/release/app.py note app | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Set them aside with the run
+        id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages${{ env.A_TEST }}
+          path: app/*
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}

@@ -32,7 +32,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces.", "Add a registry, then look through what it has under Entries. As long as you choose none, the default ones are used."],
   usage: ["Usage", "Memory use over the last 30 days, measured in GB hours.", "What runs for you holds memory while it goes on. One gigabyte held for one hour is one GB hour."],
   people: ["People", "Manage access to this CYFR and review outstanding invitations.", (ground) => `Open ${security(ground)} to invite someone, who stands under Invitations until they come. Whoever was removed is let back in beside their name.`],
-  home: ["This CYFR", "How you stand here, and what was decided on your behalf.", "Decisions are what this CYFR did, refused or asked you first. Its limits hold for everyone here; an administrator sees and sets them."],
+  home: ["This CYFR", "How you stand here, and what was asked of this CYFR as you.", "Decisions are what this CYFR did, refused or asked you first. Its limits hold for everyone here; an administrator sees and sets them."],
 };
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],

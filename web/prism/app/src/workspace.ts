@@ -12,7 +12,7 @@ import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
-import { Kernel } from "./kernel.ts";
+import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
 import { People } from "./people.ts";
@@ -20,8 +20,9 @@ import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
-import { why } from "./thread.ts";
+import { forgets, why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
+import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
 const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
@@ -50,11 +51,22 @@ const STANDING: Record<Home["state"], string> = {
   live: "Live",
   lost: "Out of reach",
   locked: "Locked",
+  key_locked: "Keyring locked",
   mismatch: "Not compatible",
-  signed_out: "Signed out",
+  signed_out: "Not let in",
+};
+
+/** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
+const HELD_UP: Partial<Record<Home["state"], string>> = {
+  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
+  locked: "This computer is locked. Unlock it to go on.",
+  key_locked: KEYRING_LOCKED,
+  signed_out: "This CYFR does not let this computer in. “Your CYFRs” says why.",
 };
 
 export function workspace(transport: Transport): void {
+  /** Empty, and there to be heard, for as long as nothing holds it up. */
+  const heldUp = el("p", { class: "held-up", role: "status" });
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
   const homeName = el("small", { class: "home-name" });
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
@@ -62,6 +74,8 @@ export function workspace(transport: Transport): void {
   let live = false;
   /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
   let hasBar = true;
+  /** The home's address, once the host has said it. */
+  let origin = "";
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
   /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
@@ -95,6 +109,7 @@ export function workspace(transport: Transport): void {
         shown?.handed?.();
       }
       session = home.epoch;
+      origin = home.origin;
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -102,7 +117,12 @@ export function workspace(transport: Transport): void {
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
+      heldUp.textContent = HELD_UP[home.state] ?? "";
+      // What was read is shown no more once the home began again, or lets this computer in no more.
+      if (restarted || home.state === "signed_out") forgets(kernel);
       appearance.reach(live, restarted);
+      // What its person sent and is not said yet goes now, or waits and says so.
+      drafts.reach(live, restarted);
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
@@ -110,7 +130,6 @@ export function workspace(transport: Transport): void {
       // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
       if (!live && wasLive) threads.lost();
       if (live && !wasLive && people.me) threads.back();
-      if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
@@ -137,12 +156,12 @@ export function workspace(transport: Transport): void {
         if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
         pressed = undefined;
       }
-      const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
   const appearance = new Appearance(kernel);
-  const drafts = new Drafts(kernel);
+  const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
@@ -167,6 +186,7 @@ export function workspace(transport: Transport): void {
     get bar() {
       return hasBar;
     },
+    elsewhere: () => (hasBar || !origin ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
@@ -186,7 +206,8 @@ export function workspace(transport: Transport): void {
   // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and at the foot what is always there.
   const opens = (way: HTMLElement, asked: Promise<unknown>) => {
     pressed = way;
-    asked.catch(says);
+    // A session that ends or begins meanwhile leaves it unanswered. What became of a page of its own is the host's to say.
+    asked.catch((error) => void ((error instanceof Refused && error.refusal.class === "uncertain") || says(error)));
   };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
   const hosts = ([["Security", "security"], ["Your CYFRs", "homes"]] as const).map(([label, act]) => {
@@ -194,9 +215,12 @@ export function workspace(transport: Transport): void {
     element.replaceChildren(symbol(act), label);
     return element;
   });
+  const [security] = hosts as [HTMLElement, HTMLElement];
   const own = el("nav", { class: "host-ways", "aria-label": "CYFR app", hidden: "" }, ...hosts);
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
   const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail, own);
+  // What nobody presses before it is known who is there: all but the list of homes, which is no home's.
+  const pressable = [listed, threads.element, waits, rail, security];
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
@@ -246,7 +270,11 @@ export function workspace(transport: Transport): void {
   function ways(): void {
     own.hidden = hasBar;
     waits.hidden = hasBar || cardsWait === 0;
-    waits.replaceChildren(symbol("waiting"), cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`);
+    // Its number stands apart from its words, which a low strip leaves out.
+    const [count, says] = [`${cardsWait}`, cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`];
+    waits.replaceChildren(symbol("waiting"), el("span", {}, count, el("span", {}, says.slice(count.length))));
+    // Its sentence is its name whatever of it is drawn, to whoever hears the page and to whoever points at it.
+    for (const name of ["aria-label", "title"]) waits.setAttribute(name, says);
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */
@@ -408,15 +436,15 @@ export function workspace(transport: Transport): void {
     } finally {
       beginning = false;
     }
-    strip.inert = false;
+    for (const part of pressable) part.inert = false;
     go(first);
     threads.follow();
     void people.refresh();
   }
 
   turns();
-  strip.inert = true;
-  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
+  for (const part of pressable) part.inert = true;
+  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main);
   void begin();
 }
 

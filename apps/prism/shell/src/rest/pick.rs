@@ -95,7 +95,6 @@ fn files(paths: &[PathBuf]) -> io::Result<Option<Vec<Picked>>> {
         let name = path.file_name().unwrap_or_default();
         picked.push(Picked {
             name: name.to_string_lossy().into_owned(),
-            media: String::new(),
             bytes,
         });
     }
@@ -116,30 +115,14 @@ fn size(path: &Path) -> io::Result<usize> {
 mod tests {
     use prism_host::bridge::MAX_PICKED;
 
+    use super::super::testing::Folder;
     use super::*;
 
-    /// A folder of its own for one test, gone with it.
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("cyfr-{name}-{}", std::process::id()));
-            fs::create_dir_all(&folder).unwrap();
-            Self(folder)
-        }
-
-        /// A file of `size` bytes, which takes no room on the disk.
-        fn file(&self, name: &str, size: u64) -> PathBuf {
-            let path = self.0.join(name);
-            File::create(&path).unwrap().set_len(size).unwrap();
-            path
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    /// A file of `size` bytes, which takes no room on the disk.
+    fn file(folder: &Folder, name: &str, size: u64) -> PathBuf {
+        let path = folder.0.join(name);
+        File::create(&path).unwrap().set_len(size).unwrap();
+        path
     }
 
     #[test]
@@ -147,7 +130,7 @@ mod tests {
         let folder = Folder::new("picked");
         let path = folder.0.join("Zoë's notes.txt");
         fs::write(&path, b"two\r\nlines\0").unwrap();
-        let empty = folder.file("empty", 0);
+        let empty = file(&folder, "empty", 0);
         let picked = files(&[path, empty]).unwrap().unwrap();
         let read: Vec<(&str, &[u8])> = picked.iter().map(|it| (&*it.name, &*it.bytes)).collect();
         assert_eq!(
@@ -160,8 +143,8 @@ mod tests {
     fn no_more_is_read_than_one_pick_hands_over() {
         let folder = Folder::new("bounds");
         let most = MAX_PICKED_BYTES as u64;
-        let whole = folder.file("whole", most);
-        let more = folder.file("more", most + 1);
+        let whole = file(&folder, "whole", most);
+        let more = file(&folder, "more", most + 1);
         let read = |paths: &[&PathBuf]| {
             let paths: Vec<PathBuf> = paths.iter().map(|it| (*it).clone()).collect();
             files(&paths).unwrap().map(|picked| picked.len())
@@ -169,7 +152,7 @@ mod tests {
         assert_eq!(read(&[&whole; 3]), Some(3));
         assert_eq!(read(&[&whole; 4]), None);
         assert_eq!(read(&[&more]), None);
-        let one = folder.file("one", 1);
+        let one = file(&folder, "one", 1);
         assert_eq!(read(&[&one; MAX_PICKED]), Some(MAX_PICKED));
         assert_eq!(read(&[&one; MAX_PICKED + 1]), None);
     }

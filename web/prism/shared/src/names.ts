@@ -38,7 +38,9 @@ function tail(id: string, others: string[]): string {
 }
 
 /** An account as a host says who is signed in: by the name it holds, where it holds one, and always by the end of its id, which tells apart two that are called the same and two that are called nothing, unless their ids end alike. */
-export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(…${letters(person).slice(-LINE)})`;
+export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(${idEnd(person)})`;
+/** The end of an account's id, as `account` writes it. */
+export const idEnd = (person: string): string => `…${letters(person).slice(-LINE)}`;
 
 /** What `person` is called among everyone `names` has. Whoever reads it is `mine`, and is taken for nobody else. */
 export function called(person: string, names: Names, mine?: string): string {
@@ -69,17 +71,24 @@ export const titled = (title: string | undefined): string | undefined => (title 
 
 /** The most characters of what somebody wrote that are said between marks, and compared, with a sign where it goes on: a card of the home's has room for no more. */
 const MOST_QUOTED = 120;
-/** `text` between marks, with none of them in it: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
-const withinMarks = (text: string | undefined): string | undefined => {
+/** What reads as two marks, or more, wherever it stands: ours, those of other hands and scripts, and primes. */
+const DOUBLE = String.raw`\u{22}\u{2ba}\u{2dd}\u{2ee}\u{2f5}-\u{2f6}\u{5f4}\u{1cd3}\u{201c}-\u{201f}\u{2033}-\u{2034}\u{2036}-\u{2037}\u{2057}\u{275d}-\u{275e}\u{2760}\u{2e42}\u{3003}\u{301d}-\u{301f}\u{ff02}\u{1f676}-\u{1f678}`;
+/** What reads as one mark by itself, as an apostrophe is in a name, and as ours where it stands beside another. */
+const SINGLE = String.raw`\u{27}\u{60}\u{b4}\u{2b9}\u{2bb}-\u{2bf}\u{2c8}\u{2ca}-\u{2cb}\u{2f4}\u{374}\u{384}\u{55a}-\u{55b}\u{55d}\u{5f3}\u{7f4}-\u{7f5}\u{1fbd}\u{1fbf}\u{1fef}\u{1ffd}-\u{1ffe}\u{2018}-\u{201b}\u{2032}\u{2035}\u{275b}-\u{275c}\u{275f}\u{2cff}\u{a78b}-\u{a78c}\u{ff07}\u{ff40}`;
+const MARKS = new RegExp(`[${DOUBLE}${SINGLE}]+`, "gu");
+const APOSTROPHE = new RegExp(`^[${SINGLE}]$`, "u");
+
+/** `text` between marks, with nothing in it that reads as one of them and no more than `most` characters: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
+const withinMarks = (text: string | undefined, most = MOST_QUOTED): string | undefined => {
   const seen = titled(text);
   if (seen === undefined) return undefined;
   const all = [...seen];
-  const said = all.length <= MOST_QUOTED ? seen : `${all.slice(0, MOST_QUOTED - 1).join("")}…`;
-  return `“${said.replace(/[“”„‟"]/g, "'")}”`;
+  const said = all.length <= most ? seen : `${all.slice(0, most - 1).join("")}…`;
+  return `“${said.replace(MARKS, (run) => (APOSTROPHE.test(run) ? run : "'"))}”`;
 };
 
-/** What a credential is called among other words: whatever its name is, it is taken for none of them, nor for where the credential goes. By itself, in a field or a row, a name stands as it is. */
-export const quoted = (name: string): string => withinMarks(name) ?? "No name";
+/** What somebody else wrote as it is said among other words, a name or up to `most` characters of what a program said: whatever it is, it is taken for none of them, and ends no sentence. By itself, in a field or a row, it stands as it is. */
+export const quoted = (name: string, most?: number): string => withinMarks(name, most) ?? "No name";
 
 /** When `id` was given, in milliseconds: it is a UUIDv7, whose first 48 bits are that time. */
 export const givenAt = (id: string): number => parseInt(letters(id).slice(0, 12), 16);
@@ -142,3 +151,6 @@ export function apart(choices: readonly Choice[], own: readonly string[] = [], s
 
 /** `credentials`, each by its id and its name, as they are called among other words: by their names between marks, with a number behind them where another reads alike. */
 export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]));
+
+/** What both rings say where the app is locked because this computer's keyring is, and not the computer. */
+export const KEYRING_LOCKED = "This computer’s keyring is locked. Unlock it to go on.";

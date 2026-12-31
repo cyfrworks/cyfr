@@ -12,7 +12,8 @@ import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
-import {refusedPasskey} from "../view.js"
+import {deviceNames} from "../device_names.js"
+import {$, refusedPasskey} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
@@ -44,14 +45,26 @@ export async function pickedPasskey(env, challenge) {
 }
 
 /**
- * The account a passkey proves: a discoverable assertion over a challenge
- * drawn for it alone, whose user handle names the account, then its log,
- * which must list that passkey, and the assertion verified by the key
- * listed. An assertion that does not verify is `not_proven`.
+ * An assertion over `challenge` by the passkey a page here has just made
+ * (`made`, its account's `identifier` and `key`), that one alone and for that
+ * account, or, with none, by whichever the person picks.
  */
-export async function namedByPasskey(env, dir) {
+export async function answeredBy(env, challenge, made = null) {
+  if (!made) return pickedPasskey(env, challenge)
+  const answer = await env.passkeys.assert({challenge, allow: [unb64(made.key.credential_id, 1, 1023)]})
+  return {...answer, identifier: made.identifier}
+}
+
+/**
+ * The account a passkey proves: an assertion over a challenge drawn for it
+ * alone (`answeredBy`), whose user handle names the account where the person
+ * picked it, then its log, which must list that passkey, and the assertion
+ * verified by the key listed. An assertion that does not verify is
+ * `not_proven`.
+ */
+export async function namedByPasskey(env, dir, made = null) {
   const asked = env.random(32)
-  const picked = await pickedPasskey(env, asked)
+  const picked = await answeredBy(env, asked, made)
   if (!picked.identifier) refuse("no_account")
   const {state, entries} = await dir.read(picked.identifier)
   const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))
@@ -94,6 +107,19 @@ export async function shownName(place, identifier) {
   return found.error === "handle_not_found" ? identifier : refuse(found.error)
 }
 
+/** The end of an account's identifier, by which people tell two accounts apart: as the CYFR app writes it (`account`, web/prism/shared/src/names.ts). */
+const tail = (identifier) => `…${identifier.slice(-8)}`
+
+/**
+ * Say who a person is by now, in the element `<id>-name`: what their account is
+ * `called` (`shownName`) and the end of its identifier, which `<id>-tail` has
+ * again, beside the words that say what it is.
+ */
+export function showAccount(doc, id, {identifier, called}) {
+  $(doc, `${id}-name`).textContent = called === identifier ? `(${tail(identifier)})` : `${called} (${tail(identifier)})`
+  $(doc, `${id}-tail`).textContent = tail(identifier)
+}
+
 /**
  * A new passkey for the account `identifier`, shown as `name`
  * (`shownName`): the `add_key` fields it is listed by, for the page's own
@@ -128,6 +154,31 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
   return dir.read(identifier)
 }
 
+/**
+ * The taking of the key `kid` off the session's account, by an entry its
+ * passkey signs, on the log as it is at the press: which must still list the
+ * passkey. May be called again until it resolves, to the log read last: an
+ * entry whose outcome is unknown is kept, and sent again unchanged. A key that
+ * the log lists no more is asked nothing about.
+ */
+export function removing(env, place, session, kid) {
+  let kept = null
+  return async () => {
+    const retry = kept !== null
+    if (!retry) {
+      const read = await place.directory.read(session.identifier)
+      const lists = (own) => read.state.keys.some((key) => key.kid === own)
+      if (!lists(session.passkey.kid)) refuse("unknown_passkey")
+      if (!lists(kid)) return read
+      kept = await signedByPasskey(env, session, next(read.state, "remove_key", {kid}, {at: env.now(), signer: session.passkey.kid}))
+    }
+    const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
+    kept = null
+    deviceNames(env.storage).listed(read.state)
+    return read
+  }
+}
+
 /** How each of `items` is called, in their order: its `text`, ended with its `code` where another's reads alike. */
 export const toldApart = (items, text, code) =>
   items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
@@ -144,13 +195,15 @@ function addedAt(entries) {
 
 /**
  * The keys an account's log lists, each with the `label` the pages list it
- * by (`keyLabel`); `current` is the kid of the passkey in use, where one
- * is. Keys whose labels read alike end them with their short codes.
+ * by (`keyLabel`) and, of a device that this browser put there, the
+ * `name` it called itself by then (`names`); `current` is the kid of the passkey in use,
+ * where one is. Keys whose labels read alike end them with their short codes.
  */
-export function listing({state, entries}, current = null) {
+export function listing({state, entries}, names, current = null) {
   const added = addedAt(entries)
+  const called = names.listed(state)
   const keys = state.keys.map(({kid, kind}) => {
-    const key = {kid, kind, ...added.get(kid), current: kid === current}
+    const key = {kid, kind, name: called.get(kid), ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
   const labels = toldApart(keys, ({label}) => label, ({kid}) => grouped(shortCode(kid)))

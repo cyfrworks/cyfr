@@ -13,25 +13,55 @@
 compile_error!("on a handheld the system surface is a view of the platform's own, not a window");
 
 mod commands;
+mod computer;
+#[cfg(target_os = "linux")]
+mod contexts;
 mod links;
-mod menu;
+pub mod menu;
+#[cfg(target_os = "linux")]
+mod press;
+mod refuse;
 mod rest;
+#[cfg(target_os = "linux")]
+mod sandbox;
 mod shell;
 mod store;
 mod update;
-mod windows;
+pub mod windows;
 
 use std::sync::Arc;
 
 use prism_host::outside::{Clock, SystemClock};
-use tauri::{Manager as _, RunEvent, WindowEvent};
+use tauri::{Manager as _, RunEvent};
 
 use shell::Shell;
+use store::Store;
 
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    let app = tauri::Builder::default()
+    #[cfg(target_os = "linux")]
+    {
+        // The witness is started as this program is, and goes no further.
+        sandbox::begin();
+        press::begin();
+        if !press::is_given() {
+            windows::starts_unasked();
+        }
+    }
+    let context = tauri::generate_context!();
+    let installs = update::installs(&context);
+    let app = tauri::Builder::default().manage(links::Early::new());
+    // A Mac starts a program once by itself.
+    #[cfg(not(target_os = "macos"))]
+    let app = app.plugin(links::one_program());
+    let app = match installs {
+        Some(_) => app.plugin(tauri_plugin_updater::Builder::new().build()),
+        None => app,
+    };
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|webview| windows::ended(&webview.window()));
+    let app = app
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
             commands::bridge_listen,
@@ -40,18 +70,38 @@ pub fn run() {
             commands::system_submit,
             commands::system_answer,
             commands::system_closed,
+            commands::system_call,
         ])
-        .setup(|app| {
+        .on_menu_event(|app, event| menu::pressed(app, &event))
+        .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            {
+                app.wry_plugin(contexts::Contexts);
+                app.manage(sandbox::Sandbox::watched());
+            }
+            app.manage(menu::Waiting::default());
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu::bar(app.handle())?)?;
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
-            let kept = store::read();
-            rest::dialog::begin(app.handle())?;
-            app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
-            app.state::<Shell>().begin(kept.pending);
+            let (store, kept) = Store::open(folder);
+            let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
+            rest::begin(app.handle())?;
+            app.manage(Shell::new(
+                app.handle().clone(),
+                clock,
+                platform,
+                store,
+                account,
+            ));
+            app.state::<Shell>().begin(kept);
+            if let Some(by) = installs {
+                update::watch(app.handle().clone(), by);
+            }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the program can be started");
     app.run(|app, event| match event {
         // The framework ends a program that has no window. This one has none
@@ -59,12 +109,13 @@ pub fn run() {
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
         }
-        // By now the window's label is free for the next.
-        RunEvent::WindowEvent {
-            label,
-            event: WindowEvent::Destroyed,
-            ..
-        } => app.state::<Shell>().destroyed(&label),
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                links::came(app, Some(url.into()), None);
+            }
+        }
+        RunEvent::WindowEvent { label, event, .. } => windows::happened(app, &label, &event),
         _ => {}
     });
 }

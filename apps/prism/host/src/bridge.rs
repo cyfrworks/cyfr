@@ -30,6 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
+use crate::system::form::Form;
 use crate::wire::{Fields, Raw, Text, Unfit, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
@@ -63,17 +64,6 @@ pub const MAX_OPEN_STREAMS: usize = 60;
 pub const MAX_WAITING: usize = 128;
 /// The most bytes the arguments of what is open come to.
 pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
-
-/// A page of the host's own that the application may ask for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Form {
-    /// For a new credential, or for what the one it names holds instead.
-    Secret(Option<EntryId>),
-    Pair,
-    Share,
-    Security,
-    Homes,
-}
 
 /// What a person saves: a file of theirs in the home, or one attached to a
 /// message. It names nothing on the device.
@@ -127,7 +117,11 @@ impl PageName {
 /// What the application asks of the host itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
-    Form(Form),
+    /// A form of CYFR's own, and the credential a secret is entered for in the
+    /// place of what it holds.
+    Form(Form, Option<EntryId>),
+    /// The homes, to show another or to add one.
+    Homes,
     /// To ask again the cards that were set aside.
     Cards,
     OpenLink(Page),
@@ -177,6 +171,15 @@ pub enum FromApp {
     },
 }
 
+impl Message {
+    /// Whether it asks for the list of homes, which is the host's own and of
+    /// no session.
+    fn is_hosts(&self) -> bool {
+        let homes = HostAct::Homes;
+        matches!(self, Self::Host { act, .. } if *act == homes)
+    }
+}
+
 /// Why a message is not taken, and how the application learns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
@@ -219,8 +222,88 @@ impl Payload {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picked {
     pub name: String,
-    pub media: String,
     pub bytes: Vec<u8>,
+}
+
+/// What a file is by the ending of its name, for each ending that Chrome knows
+/// by itself on every system. It is a hint, as a browser's is: whoever shows a
+/// file goes by what is in it.
+const TYPES: &[(&str, &str)] = &[
+    ("apng", "image/apng"),
+    ("avif", "image/avif"),
+    ("bmp", "image/bmp"),
+    ("css", "text/css"),
+    ("csv", "text/csv"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("eml", "message/rfc822"),
+    ("epub", "application/epub+zip"),
+    ("flac", "audio/flac"),
+    ("gif", "image/gif"),
+    ("gz", "application/gzip"),
+    ("htm", "text/html"),
+    ("html", "text/html"),
+    ("ico", "image/x-icon"),
+    ("ics", "text/calendar"),
+    ("jfif", "image/jpeg"),
+    ("jpe", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("jpg", "image/jpeg"),
+    ("js", "text/javascript"),
+    ("json", "application/json"),
+    ("m4a", "audio/x-m4a"),
+    ("m4v", "video/mp4"),
+    ("md", "text/markdown"),
+    ("mjs", "text/javascript"),
+    ("mkv", "video/matroska"),
+    ("mp3", "audio/mpeg"),
+    ("mp4", "video/mp4"),
+    ("mpeg", "video/mpeg"),
+    ("mpg", "video/mpeg"),
+    ("oga", "audio/ogg"),
+    ("ogg", "audio/ogg"),
+    ("ogv", "video/ogg"),
+    ("opus", "audio/ogg"),
+    ("pdf", "application/pdf"),
+    ("png", "image/png"),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("rtf", "application/rtf"),
+    ("sh", "text/x-sh"),
+    ("svg", "image/svg+xml"),
+    ("tar", "application/x-tar"),
+    ("text", "text/plain"),
+    ("tgz", "application/gzip"),
+    ("tif", "image/tiff"),
+    ("tiff", "image/tiff"),
+    ("txt", "text/plain"),
+    ("wasm", "application/wasm"),
+    ("wav", "audio/wav"),
+    ("weba", "audio/webm"),
+    ("webm", "video/webm"),
+    ("webp", "image/webp"),
+    ("xhtml", "application/xhtml+xml"),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("xml", "text/xml"),
+    ("zip", "application/zip"),
+];
+
+/// The type of a file called `name`, or nothing where its ending tells none, as
+/// a browser says it.
+fn type_of(name: &str) -> &'static str {
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    let known = TYPES.iter().find(|(it, _)| ending.eq_ignore_ascii_case(it));
+    known.map_or("", |(_, media)| media)
 }
 
 /// How a page the application asked for ended.
@@ -254,6 +337,14 @@ pub struct HomeSays<'a> {
     /// None until the home first named one.
     pub activation: Option<Activation>,
     pub state: State,
+}
+
+/// What the application is told beside its home.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Beside<'a> {
+    pub draft: Option<&'a str>,
+    pub page: Option<PageName>,
+    pub signed: bool,
 }
 
 /// What is said to the application under one epoch.
@@ -361,12 +452,9 @@ impl Bridge {
     /// What the realm's home is now, whenever anything of it changes. The
     /// first word alone carries what the host held for the application: a
     /// draft, and the page its person was on.
-    pub fn home(
-        &self,
-        home: &HomeSays<'_>,
-        draft: Option<&str>,
-        page: Option<PageName>,
-    ) -> Payload {
+    /// `signed` is said of any word: something was changed at the home by its
+    /// person, and not by the application.
+    pub fn home(&self, home: &HomeSays<'_>, beside: Beside<'_>) -> Payload {
         let mut said = json!({"t": "home", "home": {
             "origin": home.origin,
             "name": home.name,
@@ -374,11 +462,14 @@ impl Bridge {
             "activation": home.activation.map(|it| it.to_string()).unwrap_or_default(),
             "state": home.state.name(),
         }});
-        if let Some(draft) = draft {
+        if let Some(draft) = beside.draft {
             said["draft"] = draft.into();
         }
-        if let Some(page) = page {
+        if let Some(page) = beside.page {
             said["page"] = page.name().into();
+        }
+        if beside.signed {
+            said["signed"] = true.into();
         }
         Payload {
             json: said.to_string(),
@@ -433,7 +524,7 @@ impl Bridge {
             Reply::Picked(files) => {
                 let mut picked = Vec::new();
                 for file in files {
-                    picked.push(json!({"name": file.name, "media": file.media,
+                    picked.push(json!({"name": file.name, "media": type_of(&file.name),
                         "size": file.bytes.len(), "bytes": put(&file.bytes)}));
                 }
                 json!({"picked": picked})
@@ -471,14 +562,16 @@ impl Bridge {
 
     /// Takes one message, or none of one that names nothing that is open.
     pub fn receive(&mut self, message: &str) -> Result<Option<FromApp>, Refused> {
-        if let Some(why) = self.shut {
+        let said = envelope_of(message).map(|(epoch, msg)| (epoch, Message::read(&msg)));
+        let is_hosts = matches!(&said, Ok((_, Ok(message))) if message.is_hosts());
+        if let Some(why) = self.shut.filter(|_| !is_hosts) {
             return Err(Refused::Message(why));
         }
-        let (epoch, msg) = envelope_of(message).map_err(Refused::Message)?;
+        let (epoch, read) = said.map_err(Refused::Message)?;
         if epoch != self.epoch {
             return Err(Refused::Message(Fault::EpochOver));
         }
-        let read = Message::read(&msg).map_err(|_| Refused::Message(Fault::Malformed))?;
+        let read = read.map_err(|_| Refused::Message(Fault::Malformed))?;
         let (id, request, bytes) = match &read {
             Message::Unsub { id } if self.is(*id, Request::Stream) => {
                 self.open.remove(id);
@@ -504,10 +597,20 @@ impl Bridge {
             Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
             Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits, 0),
         };
-        if self.last.is_some_and(|last| id <= last) {
+        // One that is taken while no session is there counts in none: what the
+        // application keeps for its first has lower numbers, and comes after.
+        let is_counted = self.shut.is_none();
+        let is_reused = if is_counted {
+            self.last.is_some_and(|last| id <= last)
+        } else {
+            self.open.contains_key(&id)
+        };
+        if is_reused {
             return Err(Refused::Message(Fault::NumberReused));
         }
-        self.last = Some(id);
+        if is_counted {
+            self.last = Some(id);
+        }
         let has_room = self.has_room(request, bytes);
         self.open.insert(id, (request, bytes));
         if !has_room {
@@ -756,17 +859,17 @@ impl HostAct {
             "secret_form" => {
                 let entry = arg.map(|it| it.as_text().and_then(|it| EntryId::parse(it).ok()));
                 let entry = entry.map(|it| it.ok_or(unfit)).transpose()?;
-                return Ok(Self::Form(Form::Secret(entry)));
+                return Ok(Self::Form(Form::Secret, entry));
             }
             "pair_form" => Some(Form::Pair),
             "share_form" => Some(Form::Share),
             "security" => Some(Form::Security),
-            "homes" => Some(Form::Homes),
             _ => None,
         };
         let bare = match act {
+            "homes" => Some(Self::Homes),
             "cards" => Some(Self::Cards),
-            _ => form.map(Self::Form),
+            _ => form.map(|form| Self::Form(form, None)),
         };
         if let Some(bare) = bare {
             return arg.is_none().then_some(bare).ok_or(unfit);

@@ -13,6 +13,7 @@ import { type Credential, destinationOf, documentOf, newEntry, readIntake, seale
 import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { canonical } from "../src/jcs.ts";
+import { copied } from "../src/outcome.ts";
 import { refused } from "../src/wire/rejection.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { type FakeDocument, type FakeElement, FakeStore, type Json, LENT, LENT_IN, fakeDocument, hand, opensShare, send, settle, unguarded, until, watchedBy, wired, known } from "./fakes.ts";
@@ -228,7 +229,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -357,7 +358,7 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [[fixtureId("ent", 1), "Bot", "chat"], [fixtureId("ent", 2), "App token", "chat"], [fixtureId("ent", 3), "App secret", "signing"], [fixtureId("ent", 4), "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: fixtureId("ent", 5), name: "Old secret", kind: "signing", state: "revoked" });
@@ -411,7 +412,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -453,7 +454,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -524,6 +525,11 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   await settle();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
   assert.equal(home.sent.length, calls + 1);
+  // One that the home did already gives its answer once: it was done, and its person starts anew for what it said.
+  forms.done({ op: "channel.create", args: { label: "Backup script" }, idem: "k" }, { refusal: { class: "conflict", reason: "already_answered", message: "This was done already.", stage: "handler" } });
+  assert.match(dialog.textContent, /That was done.*Backup script may stand in Settings → Chats already, with a token that nobody was shown\./);
+  assert.doesNotMatch(dialog.textContent, /not done/);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
   // Nor is an account's sign-in.
   forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
@@ -546,7 +552,7 @@ function forms_(clock: () => number = unguarded()) {
     if (clipboard.refuses) throw new Error("not allowed");
     clipboard.copied.push(text);
   };
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, known(new Guard(clock)), { alone() {}, shown() {}, copy, changed() {} });
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, known(new Guard(clock)), { alone() {}, shown() {}, copy: (text) => copied(copy(text)), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => send(dialog);
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
@@ -667,7 +673,7 @@ test("the form for a secret takes the application down before it is drawn, whoev
   const { sync } = wired();
   /** Whether the form was open each time the application was taken down. */
   const down: boolean[] = [];
-  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone: () => void down.push(forms.dialog.open), shown() {}, async copy() {}, changed() {} });
+  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone: () => void down.push(forms.dialog.open), shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
   // The application asks for it.
@@ -705,7 +711,7 @@ test("a form sends nothing before the kernel's line says who is signed in, and i
   fakeDocument();
   const { sync } = wired();
   const guard = new Guard(unguarded());
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, guard, { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, guard, { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const what = (globalThis.document as unknown as FakeDocument).createElement("input");
   what.value = "word";
@@ -751,6 +757,8 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   const link = `https://home.example/invite#${code}`;
   assert.deepEqual(says(), ["Send them this link", "It is shown once.", link, `${one} It works until 6 January 2027.`]);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Copy"]);
+  // It is shown this once: Return copies it, and does not close it.
+  assert.equal((globalThis.document as unknown as { activeElement: unknown }).activeElement, button("Copy"));
   // The key copies the link and nothing else, and says that it did, or that this browser would not.
   button("Copy").click();
   await settle();
@@ -1374,7 +1382,7 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
 test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
   const { forms, dialog, home, field, labels } = forms_();
   const none = { entries: { entries: [], more: false } };
-  for (const [more, says] of [[{ "vault.list": none }, /^ShareYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^ShareWhat you have and who is here could not be read\./]] as const) {
+  for (const [more, says] of [[{ "vault.list": none }, /^Share a credentialYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^Share a credentialWhat you have and who is here could not be read\./]] as const) {
     void forms.share();
     await opensShare(home, more);
     assert.match(dialog.textContent, says);
@@ -1383,7 +1391,7 @@ test("the share form says what is missing where there is nothing to choose, and 
   // With nothing but what has to be narrowed there is nothing to send, and it says what to do.
   void forms.share();
   await opensShare(home, { "vault.list": { entries: { more: false, entries: [{ entry: LENT, name: "Wide", kind: "api_key", hosts: ["a.example"], state: "live", shareable: "narrowed" }] } } });
-  assert.match(dialog.textContent, /^ShareNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
+  assert.match(dialog.textContent, /^Share a credentialNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
   assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   // Somebody alone here shares with nobody yet, and sits in no thread.
   void forms.share();

@@ -25,14 +25,14 @@ use prima::digest::Digest;
 use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
-use prima::json::Value;
 use prima::task::BoxFuture;
+use prima::words::quoted;
 use zeroize::Zeroizing;
 
 /// How the seed is kept at rest, as a home is told.
 pub use prima::device::wire::Holder as HolderKind;
 
-use crate::outside::{Draw, Millis, Steady, Wall};
+use crate::outside::{Draw, Millis, Steady};
 use crate::proof::ProofRequest;
 use crate::signin::Attempt;
 
@@ -95,6 +95,22 @@ impl Seed {
     }
 }
 
+/// More of the stack than any store's work with a seed takes.
+const STACK_BYTES: usize = 65_536;
+
+/// What `work` comes to, which is a store's with a seed. A value that is moved
+/// or set down leaves itself behind on this thread's stack, where nobody owns
+/// it any more: all that is there is overwritten as the store is done.
+pub(crate) fn leaving_no_seed<T>(work: impl FnOnce() -> T) -> T {
+    #[inline(never)]
+    fn apart<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+    let done = apart(work);
+    zeroize::zeroize_stack::<STACK_BYTES>();
+    done
+}
+
 /// Why a holder did not do what it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolderError {
@@ -117,10 +133,12 @@ pub enum HolderError {
 /// What is signed with nobody there.
 #[derive(Debug, Clone, Copy)]
 pub enum Unattended<'a> {
-    /// To connect, renew, unlock or lock.
+    /// To have a certificate, or to unlock or lock a session.
     Proof(&'a ProofRequest),
     /// To sign in at a home.
     SignIn(&'a SignInRequest),
+    /// To see whether the key opens. Nobody is shown the signature.
+    Trial,
 }
 
 impl Unattended<'_> {
@@ -129,6 +147,7 @@ impl Unattended<'_> {
         match self {
             Self::Proof(request) => request.message(),
             Self::SignIn(request) => request.0.digest().as_bytes().to_vec(),
+            Self::Trial => b"cyfr-device-key-trial".to_vec(),
         }
     }
 }
@@ -138,29 +157,27 @@ impl Unattended<'_> {
 pub struct SignInRequest(Request);
 
 impl SignInRequest {
-    /// The request `value` is, asked by `home`. One to confirm a change is
-    /// none, so no path that signs with nobody there can sign one.
-    pub fn read(value: &Value, home: &Home, now: Wall) -> Option<Self> {
-        let request = Request::read(value).ok()?;
-        let asks = request.audience == *home && now < request.expires_at;
+    /// `request`, where `home` asks it. One to confirm a change is none, so no
+    /// path that signs with nobody there can sign one.
+    pub fn of(request: Request, home: &Home) -> Option<Self> {
+        let is_its = request.audience == *home;
         match request.purpose {
-            Purpose::SignIn => asks.then_some(Self(request)),
+            Purpose::SignIn => is_its.then_some(Self(request)),
             Purpose::Confirm { .. } => None,
         }
     }
 
-    pub fn answer(&self, key: &PublicKey, signature: &Signature) -> Value {
+    pub fn answer(&self, key: &PublicKey, signature: &Signature) -> DeviceAnswer {
         answered(&self.0, key, signature)
     }
 }
 
-fn answered(request: &Request, key: &PublicKey, signature: &Signature) -> Value {
-    let answer = DeviceAnswer {
+fn answered(request: &Request, key: &PublicKey, signature: &Signature) -> DeviceAnswer {
+    DeviceAnswer {
         challenge: request.challenge,
         kid: key.kid(),
         signature: signature.0,
-    };
-    answer.to_json()
+    }
 }
 
 /// The change a card asks its person to sign: its record, and the request
@@ -199,7 +216,7 @@ impl ConfirmRecord {
 
     /// What `system.settle` carries as `signed`.
     pub fn signed(&self, key: &PublicKey, signature: &Signature) -> String {
-        fragment(&answered(&self.request, key, signature))
+        fragment(&answered(&self.request, key, signature).to_json())
     }
 }
 
@@ -230,7 +247,7 @@ impl Drop for Standing {
 pub struct CardFace {
     /// The pending decision it is asked for.
     pub decision: u64,
-    /// The card's title, for the system's own prompt.
+    /// The card's title, as its home wrote it.
     pub title: String,
     card: CardId,
     revision: u64,
@@ -254,6 +271,11 @@ impl CardFace {
             record,
             stands: standing.seen(),
         }
+    }
+
+    /// What the system's own prompt calls the card, among words of its own.
+    pub fn called(&self) -> String {
+        quoted(&self.title)
     }
 }
 
@@ -327,9 +349,19 @@ pub trait Holder: Send + Sync {
     fn adopt(&self) -> Result<(), HolderError>;
     /// Destroys the pending key, and never the device's own.
     fn destroy_pending(&self) -> Result<(), HolderError>;
-    /// Destroys the device's own key. Only its account's log listing it no
-    /// more is a reason to.
+    /// Destroys the device's own key, for its person who has the account
+    /// forgotten here. One that cannot be destroyed is the device's still, to
+    /// be destroyed again.
     fn destroy_device(&self) -> Result<(), HolderError>;
+    /// Has the device be without its own key, whether or not that can be
+    /// destroyed. Only its account's log listing it no more is a reason to.
+    fn disown_device(&self) {
+        let _ = self.destroy_device();
+    }
+    /// Has the system's own window ask the person to open what keeps the key,
+    /// where that is locked apart from the device
+    /// (`lock::DeviceState::KeyLocked`). It waits for nobody.
+    fn asks_to_open(&self) {}
     /// Signs what `lock::Keys` admits, and is called by nothing else.
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
     /// Signs `record` for the person who was there for it. `lock::Keys` has
@@ -409,16 +441,14 @@ mod tests {
     fn a_sign_in_request_is_no_confirmation() {
         let vectors = vectors("sign_in");
         let requests = vectors.section("requests");
-        let value = |name: &str| {
+        let request = |name: &str| {
             let request = requests[name]["request"].to_string();
-            prima::json::read(request.as_bytes()).unwrap()
+            Request::read(&prima::json::read(request.as_bytes()).unwrap()).unwrap()
         };
-        let sign_in = SignInRequest::read(&value("sign_in"), &home(), 1).unwrap();
-        assert_eq!(SignInRequest::read(&value("confirm"), &home(), 1), None);
+        let sign_in = SignInRequest::of(request("sign_in"), &home()).unwrap();
+        assert_eq!(SignInRequest::of(request("confirm"), &home()), None);
         let elsewhere = Home::parse("https://bob.example").unwrap();
-        assert_eq!(SignInRequest::read(&value("sign_in"), &elsewhere, 1), None);
-        let ends = sign_in.0.expires_at;
-        assert_eq!(SignInRequest::read(&value("sign_in"), &home(), ends), None);
+        assert_eq!(SignInRequest::of(request("sign_in"), &elsewhere), None);
 
         // Signed here, it is the answer the vectors pin.
         let seed = text(&vectors.section("keys")["device_1"]["seed"]);
@@ -430,7 +460,7 @@ mod tests {
         let answer = sign_in.answer(&holder.key(), &signature);
         let pinned = &vectors.section("answers")["device_sign_in"]["answer"];
         assert_eq!(
-            answer,
+            answer.to_json(),
             prima::json::read(pinned.to_string().as_bytes()).unwrap()
         );
     }

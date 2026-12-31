@@ -362,20 +362,32 @@ async function slice() {
       longer: dialog.scrollHeight > dialog.clientHeight,
       at: dialog.scrollTop,
       title: seen(dialog.querySelector("h2")),
-      approving: [...dialog.querySelectorAll("button.approve")].filter(seen).length,
+      answers: [...dialog.querySelectorAll(".answers button")].filter(seen).length,
+      unread: dialog.querySelector(".more").textContent,
       focus: document.activeElement?.textContent,
     };
   };
-  assert.deepEqual(await page.call(KERNEL, opened), { longer: true, at: 0, title: true, approving: 0, focus: "Deny" });
+  const unread = { longer: true, at: 0, title: true, answers: 4, unread: "More below. Read to the end first.", focus: "Deny" };
+  assert.deepEqual(await page.call(KERNEL, opened), unread);
   // Escape closes it and it comes straight back: it is read from where its person was, not from its end.
   for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await sleep(100);
-  assert.deepEqual(await page.call(KERNEL, opened), { longer: true, at: 0, title: true, approving: 0, focus: "Deny" });
+  assert.deepEqual(await page.call(KERNEL, opened), unread);
+  await sleep(GUARD_MS + 50);
+  // Nothing approves it before its end was before its person.
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  assert.equal(await Promise.race([long, sleep(150).then(() => "nothing")]), "nothing", "it was not read");
+  await page.call(KERNEL, () => {
+    const dialog = document.querySelector("dialog.system");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(KERNEL, "the card read", () => document.querySelector("dialog.system .more").textContent === "");
+  assert.equal((await page.call(KERNEL, opened)).answers, 4, "the answers are in view at its end as at its beginning");
   await sleep(GUARD_MS + 50);
   await page.call(KERNEL, click, "dialog.system button", "Allow once");
   assert.equal(await within(long, "the card's answer at the home"), "allow_once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
-  step("a card that is longer than its window opens at its beginning: its title is in view, no approving answer is, and nothing is scrolled to the answer that has the focus");
+  step("a card that is longer than its window opens at its beginning with its answers in view, and takes no approving one before it was read to its end");
 
   // ── a card whose time counts down ──────────────────────────
   const timed = home.raise({ kind: "line", title: "Send it in time?", verdicts: ["deny", "allow_once", "allow_always"], deadline: Date.now() + 600_000 });

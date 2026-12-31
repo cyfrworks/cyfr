@@ -22,13 +22,18 @@ import type { Model } from "./gltf3d.ts";
 import type { BlockBytes } from "./ktx2.ts";
 import type { Laid } from "./laid3d.ts";
 import { type Hit, pickOf } from "./pick.ts";
+import { Pace } from "./pace.ts";
 import { assetInterrupted } from "./port.ts";
-import { type CanvasFit, Ledger, budgetOf, drawLimit, pixelRatio, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
+import { type CanvasFit, Ledger, budgetOf, drawLimit, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
 import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Placed, Surface } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
+import { quoted } from "../../../shared/src/names.ts";
+
+/** A node as it is said among other words: by the name somebody gave it, or as `otherwise` where it has none. */
+const among = (name: string | undefined, otherwise: string): string => (name === undefined ? otherwise : quoted(name));
 
 /** Where a scene is looked at from: an orbit about a point, in metres and radians, with the field in degrees. */
 export interface Look {
@@ -101,6 +106,8 @@ export interface Viewing {
   posture(): "desk" | "hand";
   /** A press in a scene met something of `node`, at the revision that was on the screen when it was made. */
   picked(scene: NodeId, node: NodeId, pick: Pick, revision: number): void;
+  /** Opens this home in its person's browser, where that is not where they are. */
+  elsewhere?: (() => (() => void) | undefined) | undefined;
   clock?: Clock;
   /** What a host's build adds to what is drawn. */
   extensions?: Extensions;
@@ -122,8 +129,9 @@ export const POSTER_MS = 1000;
 export const POSTER_EDGE = 2048;
 /** How large a scene's last picture is of what it would be, the first of these there is room for. */
 const POSTER_PARTS = [1, 1 / 2, 1 / 4, 1 / 8];
-/** A frame longer than this, in a hand, is drawn with fewer pixels. */
-const SLOW_MS = 24;
+
+/** What is said of what is drawn too slowly, over its last picture: of this computer as it is, and nothing of what it has. */
+export const TOO_SLOW = "This computer draws it too slowly, so this is a still picture.";
 
 const loadStage: StageLoad = async (canvas, extensions, isWanted) => {
   const { Stage } = await import("./stage3d.ts");
@@ -194,6 +202,8 @@ export class Viewports {
   readonly #to: Viewing;
   readonly #clock: Clock;
   readonly #shown = new Map<NodeId, Shown>();
+  /** How its person left each scene they moved in: at a look, or at the whole of it. Any other is looked at from where it opens, as it is by now. */
+  readonly #left = new Map<NodeId, Look | "whole">();
   /** What is drawn on. Another takes its place once its context was given up. */
   #canvas = this.#surface();
   readonly #resume = button("Draw 3D again", () => this.#remake(), { class: "cv-resume", hidden: "" });
@@ -201,8 +211,12 @@ export class Viewports {
   #loading: Promise<Staging | undefined> | undefined;
   #posture: "desk" | "hand";
   #asked = false;
+  /** Something is drawn anew by the next frame, which may be asked for to see how long the last one took, and for nothing else. */
+  #wants = false;
   #last = 0;
-  #slow = false;
+  readonly #pace = new Pace();
+  /** The scene a hand turned last. */
+  #turning: NodeId | undefined;
   #sized = "";
   /** When the context was lost, each time. */
   #losses: number[] = [];
@@ -282,6 +296,7 @@ export class Viewports {
     slot.setAttribute("tabindex", "0");
     slot.append(shown.poster, shown.words, shown.note, shown.views);
     this.#shown.set(scene, shown);
+    this.#pace.anew();
     this.#stands(shown);
     this.#hands(scene, shown);
     void this.#make(scene);
@@ -292,6 +307,7 @@ export class Viewports {
     const shown = this.#shown.get(scene);
     if (!shown) return;
     this.#shown.delete(scene);
+    this.#pace.anew();
     this.#release(scene, shown);
     unsurfaced(this.ledger, shown.poster);
     for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
@@ -318,6 +334,8 @@ export class Viewports {
     const eligible = JSON.stringify([[...fit.scenes.keys()], [...fit.assets.keys()]]);
     const all = told.all || eligible !== this.#eligible;
     this.#eligible = eligible;
+    // Another scene of the same name is nothing its person moved in.
+    for (const node of told.remade) this.#left.delete(node);
     for (const [scene, shown] of this.#shown) {
       if (!this.#to.store.view(scene) || shown.evicted) continue;
       if (all || [...told.nodes].some((node) => shown.members.has(node) || this.#within(node, scene))) void this.#make(scene);
@@ -359,12 +377,21 @@ export class Viewports {
     if (this.#shown.size > 0) this.#ask();
   }
 
-  /** Looks at a scene from a place: a camera of the document, or the whole of it. */
-  look(scene: NodeId, look: Look): void {
+  /** Its person looks at a scene from a place: a camera of the document, or the whole of it, which it then stays fitted to. */
+  look(scene: NodeId, left: Look | "whole"): void {
     const shown = this.#shown.get(scene);
-    if (!shown) return;
-    shown.look = { ...look, target: { ...look.target } };
+    if (!shown?.seen) return;
+    this.#left.set(scene, left);
+    this.#looks(scene, shown, shown.seen);
     this.#ask();
+  }
+
+  /** Has a scene be looked at from where its person left it, or else from where it opens: the camera it names, or the whole of it. */
+  #looks(scene: NodeId, shown: Shown, { bookmarks, around }: Seen): void {
+    const left = this.#left.get(scene);
+    const opens = propsOf(this.#to.store.view(scene), "scene")?.opens_at;
+    const look = left === "whole" ? around : (left ?? bookmarks.find(({ node }) => node === opens)?.look ?? around);
+    shown.look = { ...look, target: { ...look.target } };
   }
 
   /** The app is hidden: nothing is drawn, and in a hand what is on the graphics card is let go after a while. */
@@ -557,6 +584,22 @@ export class Viewports {
   #uncharge(scene: NodeId, shown: Shown, what: string): void {
     this.ledger.free(scene, shown.charges.get(what) ?? 0);
     shown.charges.delete(what);
+  }
+
+  /** A scene that moves is more than this computer draws: its last picture stands, with why, and what there is to do about it. */
+  #tooSlow(scene: NodeId): void {
+    const shown = this.#shown.get(scene) as Shown;
+    shown.evicted = true;
+    shown.why = TOO_SLOW;
+    this.#rests(scene, shown);
+    const browses = this.#to.elsewhere?.();
+    shown.views.replaceChildren(
+      button("Try again", () => {
+        this.#pace.anew();
+        void this.#make(scene);
+      }),
+      ...(browses ? [button("Open in your browser", browses)] : []),
+    );
   }
 
   #within(node: NodeId, scene: NodeId): boolean {
@@ -829,8 +872,7 @@ export class Viewports {
     settles();
     // What is on the screen now is this: the document at this revision, with these nodes in it.
     shown.drawn = { making, revision: store.revision, mades: new Map(nodes.map(({ node, made: at }) => [node, at])) };
-    const opens = propsOf(view, "scene")?.opens_at;
-    shown.look ??= { ...(shown.seen.bookmarks.find(({ node }) => node === opens)?.look ?? shown.seen.around) };
+    this.#looks(scene, shown, shown.seen);
     shown.poster.hidden = true;
 
     // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
@@ -839,22 +881,27 @@ export class Viewports {
     for (const node of drawn) {
       const ready = shown.models.get(blobOf(node.node) as Blob);
       if (!ready || skipped.has(node.node)) continue;
-      const called = node.name ?? "A model";
+      const called = among(node.name, "A model");
       notes.push(...ready.model.missing.map((why) => `${called}: ${why}`));
       // An avatar is drawn as its file stands where nothing plays it.
       if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`);
       if (node.stale) notes.push(`${called} is being made anew. This is its last result.`);
     }
     delete shown.why;
-    shown.notes = [...[...skipped].map(([node, why]) => `${store.view(node)?.name ?? node} is not drawn: ${why}`), ...new Set(notes)].join(" ");
+    shown.notes = [...[...skipped].map(([node, why]) => `${among(store.view(node)?.name, node)} is not drawn: ${why}`), ...new Set(notes)].join(" ");
     this.#says(shown);
-    shown.views.replaceChildren(...[{ name: "Everything", look: shown.seen.around }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
+    shown.views.replaceChildren(...[{ name: "Everything", look: "whole" as const }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
     shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("span", { class: "cv-word" }, says)));
     this.#ask();
   }
 
   /** Asks for one frame: a scene is drawn when something of it changed, moves, or is being turned. */
   #ask(): void {
+    this.#wants = true;
+    this.#next();
+  }
+
+  #next(): void {
     if (this.#asked || this.#ended) return;
     this.#asked = true;
     (this.#to.nextFrame ?? requestAnimationFrame)((ms) => {
@@ -891,14 +938,16 @@ export class Viewports {
 
   #draw(ms: number): void {
     if (this.#ended) return;
+    const isSlow = this.#pace.frame(ms);
+    // Nothing is there to be drawn: a hand has just turned something, and may go on.
+    if (!this.#wants) return this.#pace.isTurned(ms) ? this.#next() : this.#pace.pauses();
+    this.#wants = false;
     const over = onScreen(this.#to.host);
     const regions = this.#looked(over);
     const stage = this.#stage;
-    if (!stage || this.#lost || this.#hidden) return;
+    if (!stage || this.#lost || this.#hidden) return this.#pace.pauses();
     const elapsed = this.#last === 0 ? 0 : ms - this.#last;
-    const hand = this.#to.posture() === "hand";
-    if (hand && elapsed > 0) this.#slow = elapsed > SLOW_MS;
-    const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1) * (hand && this.#slow ? 0.75 : 1);
+    const { ratio } = this.#pace;
     const sized = `${over.w}x${over.h}@${ratio}`;
     if (sized !== this.#sized) stage.resize(over.w, over.h, ratio);
     this.#sized = sized;
@@ -935,7 +984,12 @@ export class Viewports {
     }
     if (failed !== undefined) return this.#fails(failed);
     this.#last = moves ? ms : 0;
+    const isTurned = this.#pace.isTurned(ms);
+    if (isSlow) for (const { scene } of regions) if (this.#shown.get(scene)?.seen?.moves || (isTurned && scene === this.#turning)) this.#tooSlow(scene);
     if (moves) this.#ask();
+    else if (isTurned) this.#next();
+    // What is being made takes this computer's time as well, which says nothing of how quickly it draws.
+    if (!(moves || isTurned) || [...this.#shown.values()].some(({ reading, pending }) => reading || pending.size > 0)) this.#pace.pauses();
   }
 
   /** A scene takes gestures once a tap has given it the focus: one pointer turns it, two move nearer and across, and a press that did not move picks. */
@@ -950,6 +1004,9 @@ export class Viewports {
     const looks = (change: (look: Look) => Look) => {
       if (!shown.look) return;
       shown.look = change(shown.look);
+      this.#left.set(scene, shown.look);
+      this.#pace.turns();
+      this.#turning = scene;
       this.#ask();
     };
     // A finger turns a scene only once a tap has given it the focus: until then it moves the board.

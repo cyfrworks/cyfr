@@ -16,7 +16,7 @@ import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
-import { type Choice, apart, asRead } from "../../shared/src/names.ts";
+import { type Choice, apart, asRead, quoted } from "../../shared/src/names.ts";
 
 /** What a page stands on. */
 export interface Ground {
@@ -33,6 +33,8 @@ export interface Ground {
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */
   readonly bar: boolean;
+  /** What opens this home in its person's browser, where they are not in one. */
+  elsewhere(): (() => void) | undefined;
 }
 
 /** What Security is called to whoever is sent there, with where it is where that is not this page. */
@@ -1027,7 +1029,7 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
     // Fewer than were chosen are never taken for them without a word.
     wants: () => {
       const wants = choices.wants(chosen);
-      return wants === "gone" ? `Take off whoever says “${SAYS.gone}”, or choose again.` : wants;
+      return wants === "gone" ? `Take off whoever says ${quoted(SAYS.gone)}, or choose again.` : wants;
     },
     clear() {
       chosen = [];

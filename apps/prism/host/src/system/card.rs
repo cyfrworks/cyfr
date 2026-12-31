@@ -140,6 +140,11 @@ impl Card {
         !self.is_over() && !self.verdicts.is_empty()
     }
 
+    /// Whether it is answered by a signature.
+    pub fn is_signed(&self) -> bool {
+        self.verdicts.contains(&Verdict::Sign)
+    }
+
     pub(crate) fn whole(&self) -> &Raw {
         &self.whole
     }

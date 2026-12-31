@@ -7,6 +7,7 @@
 import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 import { focused, focuses } from "./dom.ts";
+import { isWithSession } from "./stopped.ts";
 
 /** An asset's bytes, whole. */
 export interface AssetBytes {
@@ -23,6 +24,11 @@ export interface Refusal {
   message: string;
   stage: string;
 }
+
+/** The classes of trouble of a home's own, which may pass: those `contracts/vectors/rejection.json` names so, which the home's `Class::is_trouble` is held to as well. */
+const TROUBLE = ["unauthenticated", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "internal"];
+/** Whether `refusal` says nothing of what became of the call, which can be made again as it was: trouble that met it before its owner had it, as that the same call is still being answered. What its owner refused is refused (`GateRejection::says_nothing`). */
+export const saysNothing = ({ class: kind, stage }: Refusal): boolean => TROUBLE.includes(kind) && stage !== "handler";
 
 export class Refused extends Error {
   readonly refusal: Refusal;
@@ -59,11 +65,11 @@ export interface Listener<Item> {
   end(reason: string, message?: string): void;
 }
 
-/** Who follows a stream past what the home replays: `reread` drops what was read, which the stream then says anew. */
+/** Who follows a stream past what the home replays, and past the session it was read in: `reread` drops what was read, which the stream then says anew. */
 export interface Follower<Item> {
   item(item: Item, seq: string): void;
   reread(): void;
-  /** It is over, and not for having fallen behind. One the home refused says why. */
+  /** It is over, and neither for having fallen behind nor with its session. One the home refused says why. */
   end(reason: string, message?: string): void;
 }
 
@@ -83,13 +89,22 @@ export class Kernel {
   #next = 1;
   readonly #asked = new Map<number, { resolve(answer: unknown): void; reject(why: Refused): void }>();
   readonly #streams = new Map<number, { on: Listener<unknown>; unspent: number }>();
+  /** What reads again whatever ended with its session, once there is another. */
+  readonly #resumes = new Set<() => void>();
   readonly #bridge: HostBridge;
   readonly #told: Told;
 
   constructor(transport: Transport, told: Told = {}) {
     this.#told = told;
     this.#bridge = new HostBridge(transport, {
-      home: (home, more) => told.home?.(home, more),
+      home: (home, more) => {
+        told.home?.(home, more);
+        if (home.state !== "live") return;
+        // Whoever was told of the home may have stopped reading.
+        const resumes = [...this.#resumes];
+        this.#resumes.clear();
+        for (const reads of resumes) reads();
+      },
       heard: (message) => this.#heard(message),
       closed: (refusal) => {
         for (const id of [...this.#asked.keys(), ...this.#streams.keys()]) this.#heard({ t: "ret", id, refusal });
@@ -97,9 +112,12 @@ export class Kernel {
     });
   }
 
-  /** Calls an operation. Rejects with `Refused` when it was not done. */
-  call<Name extends Operation>(op: Name, args: Args<Name>): Promise<Answer<Name>> {
-    return this.#ask({ t: "op", op, args, idem: crypto.randomUUID() }) as Promise<Answer<Name>>;
+  /**
+   * Calls an operation. Rejects with `Refused` when it was not done. Whoever makes the same call again after an answer
+   * that was lost gives the `key` it was made under: the home then answers as it answered the first, and does it once.
+   */
+  call<Name extends Operation>(op: Name, args: Args<Name>, key: string = crypto.randomUUID()): Promise<Answer<Name>> {
+    return this.#ask({ t: "op", op, args, idem: key }) as Promise<Answer<Name>>;
   }
 
   /** Reads a stream, after `cursor` when one is given. Returns what ends the reading. */
@@ -121,14 +139,16 @@ export class Kernel {
    * Reads a stream for as long as there is one. Fallen behind what the home
    * replays (`gap`), or where the home was started again
    * (`activation_changed`), it is read again from what the home still holds.
-   * A reader that restarts on the home announcement can opt out of retrying
-   * on `activation_changed`. Returns what ends the reading.
+   * One that ends with its session is read again in the next, and what was
+   * read stays until then: how the home stands is the workspace's to say. A
+   * reader that begins again on the home announcement resumes by itself, and
+   * is told of both. Returns what ends the reading.
    */
   follow<Name extends keyof Streams>(
     stream: Name,
     subject: Streams[Name]["subject"],
     on: Follower<Streams[Name]["item"]>,
-    { retryActivation = true } = {},
+    { resumes = true } = {},
   ): () => void {
     let stop: () => void;
     let over = false;
@@ -136,15 +156,20 @@ export class Kernel {
       stop = this.sub(stream, subject, {
         item: (item, seq) => on.item(item, seq),
         end: (reason, message) => {
-          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason, message);
-          on.reread();
-          if (!over) read();
+          if (resumes && isWithSession(reason)) return void this.#resumes.add(again);
+          if (reason !== "gap" && !(resumes && reason === "activation_changed")) return on.end(reason, message);
+          again();
         },
       });
+    };
+    const again = () => {
+      on.reread();
+      if (!over) read();
     };
     read();
     return () => {
       over = true;
+      this.#resumes.delete(again);
       stop();
     };
   }

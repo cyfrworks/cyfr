@@ -56,8 +56,12 @@ export class FakeKernel {
     return this as unknown as Kernel;
   }
 
-  async call(op: string, args: Json): Promise<unknown> {
+  /** The key each call was made under, where its caller gave one. */
+  readonly keys: (string | undefined)[] = [];
+
+  async call(op: string, args: Json, key?: string): Promise<unknown> {
     this.calls.push([op, args]);
+    this.keys.push(key);
     const why = checkedCall(op, args);
     if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];

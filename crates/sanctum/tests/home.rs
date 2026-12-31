@@ -1411,6 +1411,65 @@ async fn a_refusal_told_again_is_told_from_what_it_was_at_first() {
     assert_eq!(asks(&home, &me, None).await, refused);
 }
 
+/// Whether an answer says what became of a call is in the answer itself. The
+/// home's own trouble before its owner had the call says nothing, and whoever
+/// asked asks again; what the owner refused is refused so again, though the
+/// class be one of trouble too. The desktop app goes by that
+/// (`apps/prism/host`, `realm.rs`).
+#[tokio::test]
+async fn an_answer_says_whether_it_says_what_became_of_the_call() {
+    const LATE: Refusal = Refusal::new(Class::Unavailable, prima::Reason::new("late"), "Late.");
+    let mut home = home_in_a_file();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    let first = |_: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+        Box::pin(async { Err(LATE) })
+    };
+    let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+        unreachable!("it was not answered")
+    };
+    for _ in 0..2 {
+        let refused = gate.answer::<Probe>(&me, keyed("k1", json!({})), first, repeat);
+        let refused = refused.await.unwrap_err();
+        assert_eq!((refused.refusal(), refused.says_nothing()), (&LATE, false));
+    }
+
+    // One that was done says nothing either while its answer cannot be read, and
+    // is not refused for that. What its owner says of whoever asks is theirs.
+    let done = |_: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+        Box::pin(async { Ok(()) })
+    };
+    let done = gate.answer::<Probe>(&me, keyed("k3", json!({})), done, repeat);
+    assert!(done.await.is_ok());
+    let unread = Refusal::from(arca::StoreError::Timeout);
+    let left = Refusal::new(Class::Forbidden, prima::Reason::new("left"), "You left.");
+    for (why, step, says_nothing) in [(unread, Stage::Room, true), (left, Stage::Handler, false)] {
+        let again = move |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            Box::pin(async { Err(why) })
+        };
+        let first = |_: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was done")
+        };
+        let refused = gate.answer::<Probe>(&me, keyed("k3", json!({})), first, again);
+        let refused = refused.await.unwrap_err();
+        assert_eq!(
+            (refused.stage(), refused.says_nothing()),
+            (step, says_nothing)
+        );
+    }
+
+    // Another opening may have the home: this one can take nothing more.
+    let args = json!({ "label": "A script" });
+    let card = asked(home.creates(&me, keyed("k2", args.clone())).await);
+    let (_folder, lease) = home.file.take().unwrap();
+    lease.release().await.unwrap();
+    for raw in [keyed("k2", args.clone()), with(card, args)] {
+        let refused = home.creates(&me, raw).await.map(drop).unwrap_err();
+        assert_eq!(refused.class(), Class::NotOwner);
+        assert!(refused.says_nothing(), "{:?}", refused.stage());
+    }
+}
+
 /// What a refusal was told from is kept with it. Where that does not read by the
 /// time it is asked again, nobody knows what was answered: it is not told as
 /// one that was from nothing. One from before that was kept is told as it was.
@@ -1658,8 +1717,15 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
 
     let cancelled = asked(home.put(&me, raw(args.clone())).await);
     answer(home.says(&me, cancelled, "cancel").await);
-    let second = asked(home.put(&me, with(cancelled, args.clone())).await);
+    // A no stands for the call that names it, as often as that comes, and for
+    // no other: whoever asks anew is asked, and that card is left alone.
+    let refused = || home.put(&me, with(cancelled, args.clone()));
+    let no = at(Class::Forbidden, "card_refused", Stage::Fresh);
+    assert_eq!(why(refused().await), no);
+    let second = asked(home.put(&me, raw(args.clone())).await);
     assert_ne!(second, cancelled);
+    assert_eq!(why(refused().await), no);
+    assert_eq!(asked(home.put(&me, raw(args.clone())).await), second);
 
     // A card nobody signed in time has expired.
     // An answer that comes too late is refused, whichever it is, and is

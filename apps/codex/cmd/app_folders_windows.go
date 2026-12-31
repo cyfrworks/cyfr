@@ -7,14 +7,13 @@ package cmd
 
 import "golang.org/x/sys/windows"
 
-// programsFolder and configFolder are the folders this account's programs and
-// their settings are installed in, as Windows itself answers them: the app's
-// installer asked it too, and LOCALAPPDATA and APPDATA change nothing of
-// either. Windows is not asked whether they are there.
-func programsFolder() (string, error) { return knownFolder(windows.FOLDERID_LocalAppData) }
-
-func configFolder() (string, error) { return knownFolder(windows.FOLDERID_RoamingAppData) }
-
-func knownFolder(id *windows.KNOWNFOLDERID) (string, error) {
-	return windows.KnownFolderPath(id, windows.KF_FLAG_DONT_VERIFY)
+// localData is the folder of the data, and of the programs, that are this
+// account's on this computer alone, as Windows itself answers it: the app and
+// its installer asked it too, and LOCALAPPDATA changes nothing of it. Windows
+// is not asked whether it is there.
+func localData() (string, error) {
+	return windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_DONT_VERIFY)
 }
+
+// localCache is the same folder: Windows has no other for it.
+func localCache() (string, error) { return localData() }

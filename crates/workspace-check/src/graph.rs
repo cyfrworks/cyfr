@@ -166,6 +166,8 @@ const RULES_HAVE: [(&str, &[Given]); 2] = [
             given("ipnet", &["std"]),
             whole("serde", &["derive"]),
             whole("serde_json", &["raw_value", "unbounded_depth"]),
+            // What RFC 6455 has both ends of a WebSocket say, and nothing else.
+            given("sha1", &[]),
             given("sha2", &[]),
             given("subtle", &[]),
             given("uuid", &["std"]),

@@ -18,14 +18,13 @@
 //! names whom it is with to its owner. No other operation and no stream says a
 //! name.
 
-use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use arca::{Lane, StoreError, WriteTx};
-use prima::identity::grammar::Address;
+use prima::identity::directory::Name;
 use prima::task::{Exit, Token};
-use prima::{PersonId, Refusal, json};
+use prima::{PersonId, Refusal};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 
@@ -42,50 +41,6 @@ pub(crate) const MOST: usize = 100;
 /// How many requests in a row a registry leaves unanswered before a looking
 /// ends: one account it cannot answer of is not the registry being out.
 pub(crate) const GIVES_UP: usize = 3;
-/// The longest a name is.
-const MAX_BYTES: usize = 39;
-const PROTOCOL: &str = "cyfr-handle/v1";
-
-/// A name as a registry gives one: 1 to 39 of `a-z` and `0-9`, with single
-/// hyphens between them.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Name(String);
-
-impl Name {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let part = |part: &str| {
-            let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-            !part.is_empty() && part.bytes().all(plain)
-        };
-        let shaped = text.len() <= MAX_BYTES && text.split('-').all(part);
-        shaped.then(|| Self(text.to_owned()))
-    }
-
-    pub(crate) fn into_text(self) -> String {
-        self.0
-    }
-}
-
-impl fmt::Display for Name {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// The name `answer` says `account` holds, where it is the answer of
-/// `registry`, the one that was asked, for that account and no other
-/// (`registry_wire.json`, `answers`).
-fn name_in(answer: &[u8], account: &str, registry: &str) -> Option<Name> {
-    let value = json::read(answer).ok()?;
-    let fields = value.as_object()?;
-    let said = |field| fields.get(field).and_then(json::Value::as_text);
-    let directory = said("directory").and_then(Address::parse);
-    let its_own = said("protocol") == Some(PROTOCOL) && said("registry") == Some(registry);
-    let of_it = said("identifier") == Some(account) && directory.is_some();
-    let whole = fields.len() == 5 && its_own && of_it;
-    said("handle").filter(|_| whole).and_then(Name::parse)
-}
-
 /// When the registry was last asked anything, and what wakes whoever asks.
 /// Whose name is asked for is in the rows alone: there is one queue.
 #[derive(Default)]
@@ -143,7 +98,7 @@ async fn ask(core: &Arc<Core>, person: PersonId) -> Result<Asked, Refusal> {
     let read = match core.directory.name(&row.account).await {
         Ok(Naming::Nameless) => Some(None),
         Ok(Naming::Answer { registry, answer }) => {
-            name_in(&answer, &row.account, &registry).map(Some)
+            Name::read(&answer, &row.account, &registry).map(Some)
         }
         Err(_) => None,
     };
@@ -216,56 +171,5 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
             () = core.asking.told.notified(), if answered => {}
             () = sleep(every) => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ALICE: &str = "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690";
-
-    #[test]
-    fn a_name_is_what_a_registry_gives_one() {
-        for name in ["a", "alice", "alice-2", "0-0", &"a".repeat(39)] {
-            assert!(Name::parse(name).is_some(), "{name}");
-        }
-        let long = "a".repeat(40);
-        for none in [
-            "", "Alice", "-a", "a-", "a--b", "a b", "a.b", "@a", "é", &long,
-        ] {
-            assert!(Name::parse(none).is_none(), "{none}");
-        }
-    }
-
-    /// Every answer the vectors have, read as the answer for the one name
-    /// an account holds: the account's own pages read them so too.
-    #[test]
-    fn an_answer_is_a_name_only_as_the_asked_registrys_own_of_the_asked_account() {
-        let vectors = include_str!("../../../contracts/vectors/registry_wire.json");
-        let vectors: serde_json::Value = serde_json::from_str(vectors).unwrap();
-        let answers = vectors["answers"].as_array().unwrap();
-        assert!(answers.len() >= 16);
-        let mut names = 0;
-        for vector in answers {
-            let said = vector["name"].as_str().unwrap();
-            let bytes = vector["bytes"].as_str().unwrap().as_bytes();
-            let registry = vector["registry"].as_str().unwrap();
-            // Asked by the account, it is not held to a name that was asked.
-            let named = serde_json::from_slice::<serde_json::Value>(bytes).ok();
-            let named = named.filter(|_| {
-                vector.get("error").is_none() || said == "an answer for another handle"
-            });
-            let named = named.map(|answer| answer["handle"].as_str().unwrap().to_owned());
-            names += usize::from(named.is_some());
-            let read = name_in(bytes, ALICE, registry).map(Name::into_text);
-            assert_eq!(read, named, "{said}");
-            // The same bytes are no answer of another account, nor of
-            // another registry.
-            let other = ALICE.replace("per_6", "per_7");
-            assert_eq!(name_in(bytes, &other, registry), None, "{said}");
-            assert_eq!(name_in(bytes, ALICE, "registry.test"), None, "{said}");
-        }
-        assert_eq!(names, 3);
     }
 }

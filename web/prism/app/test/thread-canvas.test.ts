@@ -38,7 +38,7 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   await people.know();
   await people.refresh();
   kernel.calls.length = 0;
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, handed: () => undefined, posture: () => posture, bar: true };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, handed: () => undefined, posture: () => posture, bar: true, elsewhere: () => undefined };
   /** The window is made as wide as a desk's, or as narrow as a hand's. */
   const resized = (to: Posture) => {
     posture = to;
@@ -74,14 +74,14 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
 
   const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
   const readers = () => made.classed("readers")[0]?.textContent;
-  assert.equal(readers(), "Everyone here reads this");
+  assert.equal(readers(), "Everyone in this thread reads this");
   assert.match(aside.parentElement?.textContent ?? "", /Ask my Aqua alone/);
   aside.checked = true;
   aside.dispatch("change");
   assert.equal(readers(), "Only you and your Aqua read this");
   aside.checked = false;
   aside.dispatch("change");
-  assert.equal(readers(), "Everyone here reads this");
+  assert.equal(readers(), "Everyone in this thread reads this");
   const points = made.classed("pointing")[0] as Page;
   const panes = made.classed("panes")[0] as Page;
   assert.deepEqual([aside.checked, points.hidden], [false, true]);
@@ -102,7 +102,7 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
   // What is said next is said to everyone again.
   assert.equal(aside.checked, false);
-  assert.equal(readers(), "Everyone here reads this");
+  assert.equal(readers(), "Everyone in this thread reads this");
 });
 
 test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {
