@@ -277,9 +277,15 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     close(app, SYSTEM);
     press(app, MAIN);
     hand(&["key"]);
-    until("they are the page's again", || {
-        heard(app, MAIN) == r#"["pointerdown","keydown"]"#
-    });
+    if !comes(|| heard(app, MAIN) == r#"["pointerdown","keydown"]"#) {
+        let first = heard(app, MAIN);
+        press(app, MAIN);
+        sleep(NEVER);
+        let then = heard(app, MAIN);
+        panic!(
+            "the page heard {first} once CYFR's window had gone, and {then} after another press"
+        );
+    }
 }
 
 /// Before macOS 26 WebKit has no switch that takes the name from a frame whose own
@@ -685,11 +691,19 @@ fn heard(app: &AppHandle, label: &str) -> String {
 }
 
 fn until(what: &str, is: impl Fn() -> bool) {
+    assert!(comes(is), "it did not come: {what}");
+}
+
+/// Whether it is so before long.
+fn comes(is: impl Fn() -> bool) -> bool {
     let most = Instant::now() + COMES;
     while !is() {
-        assert!(Instant::now() < most, "it did not come: {what}");
+        if Instant::now() > most {
+            return false;
+        }
         sleep(Duration::from_millis(100));
     }
+    true
 }
 
 // ── the person ──────────────────────────────────────────────
@@ -711,7 +725,11 @@ fn press_with(app: &AppHandle, label: &str, button: &str) {
     };
     let x = (f64::from(at.x) / by + 60.0).round();
     let y = ((f64::from(at.y) + f64::from(size.height) / 2.0) / by).round();
-    hand(&[button, &x.to_string(), &y.to_string()]);
+    let on = hand(&[button, &x.to_string(), &y.to_string()]);
+    // Another program's window may lie there: only Windows' hand says so.
+    if !on.is_empty() {
+        eprintln!("a {button} on {}", on.trim_end());
+    }
 }
 
 /// The windows on the screen that are the program's of process `of`, or its
