@@ -4,7 +4,7 @@
 // A person's crew, and what their Aqua remembers and notes.
 
 import { words } from "../catalog.ts";
-import { button, el, sure } from "../dom.ts";
+import { button, el, focuses, sure } from "../dom.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
@@ -15,7 +15,7 @@ import { byWords } from "../../../shared/src/lists.ts";
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 
 /** What the crew calls the person's Aqua itself, and what every one of them is told. */
-const SOUL = "aqua";
+export const SOUL = "aqua";
 const RULES = "rules";
 /** What stands in the place of what nobody chose. */
 const AS_IT_COMES = "As CYFR comes with it";
@@ -248,7 +248,7 @@ export function aqua(ground: Ground, page: Page): void {
     const shows = async (pressed: HTMLButtonElement) => {
       const mine = ++looks;
       // Some browsers give a button that is pressed no focus, and so could not tell that its person went elsewhere.
-      pressed.focus();
+      focuses(pressed);
       const found = await page.does(async () => {
         const one = await look(name);
         return { one, of: isSame(one) ? await newer(one.brain) : undefined };
@@ -285,7 +285,7 @@ export function aqua(ground: Ground, page: Page): void {
         if (!isSame(now)) return again();
         const use = await draws().catch(() => undefined);
         // What was pressed is gone. Whoever went elsewhere since stays there.
-        if (document.activeElement === document.body) use?.focus();
+        if (document.activeElement === document.body) focuses(use);
       };
       const [now, then] = [thinksWith(brain), `${thinksWith(goes.brain)}, at the version in use: ${active} now, and whichever you choose later`];
       // The one that changes nothing is first at hand: a key that is held presses again.
@@ -297,7 +297,7 @@ export function aqua(ground: Ground, page: Page): void {
           el("div", { class: "acts" }, button("Go by the version in use", does), leave),
         ),
       );
-      if (isThere) leave.focus();
+      if (isThere) focuses(leave);
     };
     void draws().catch(() => {});
     return at;
