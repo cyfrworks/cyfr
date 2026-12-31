@@ -14,12 +14,16 @@ pub(crate) mod save;
 
 use prism_host::prima::{Class, GateRejection, Reason, Refusal, Stage};
 
+/// What this app, or the computer it runs on, did not do.
+fn undone(reason: &'static str, message: &'static str) -> GateRejection {
+    let refusal = Refusal::new(Class::Unavailable, Reason::new(reason), message);
+    refusal.at(Stage::Surface).into()
+}
+
 /// The answer to a page whose submission nothing here carries out.
 fn unavailable() -> GateRejection {
-    let refusal = Refusal::new(
-        Class::Unavailable,
-        Reason::new("not_in_this_app"),
+    undone(
+        "not_in_this_app",
         "This app cannot do that. Nothing was changed.",
-    );
-    refusal.at(Stage::Surface).into()
+    )
 }

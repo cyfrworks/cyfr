@@ -485,6 +485,12 @@ impl Homes {
         }
     }
 
+    /// The realm that `asker` is of.
+    fn asker_realm(&mut self, asker: Asker) -> Option<&mut Realm> {
+        let realm = self.realm_mut();
+        realm.filter(|realm| asker.is_of(realm.generation))
+    }
+
     /// The realm, where it is this home's.
     fn realm_of(&mut self, home: &Home) -> Option<&mut Realm> {
         self.realm_mut().filter(|realm| realm.home == *home)
@@ -1878,19 +1884,31 @@ impl Homes {
     }
 
     /// What the host did for a request came to.
-    pub fn replied(&mut self, asker: Asker, came: Result<Reply, Fault>) -> Vec<Act> {
+    pub fn replied(&mut self, asker: Asker, came: Result<Reply, GateRejection>) -> Vec<Act> {
         let mut acts = Vec::new();
         match came {
             Ok(reply) => self.reply(asker, &reply, &mut acts),
-            Err(fault) => self.refuse(asker, fault, &mut acts),
+            Err(refusal) => self.turned_down(asker, refusal, &mut acts),
         }
         acts
     }
 
+    fn turned_down(&mut self, asker: Asker, refusal: GateRejection, acts: &mut Vec<Act>) {
+        match asker {
+            Asker::App { id, .. } => {
+                if let Some(realm) = self.asker_realm(asker) {
+                    let ret = realm.bridge.answer(id, &Err(refusal));
+                    realm.says(ret, acts);
+                }
+            }
+            Asker::Form { page, id } => self.told(page, id, Err(refusal), acts),
+        }
+    }
+
     fn reply(&mut self, asker: Asker, reply: &Reply, acts: &mut Vec<Act>) {
         match asker {
-            Asker::App { generation, id } => {
-                if let Some(realm) = self.realm_mut().filter(|it| it.generation == generation) {
+            Asker::App { id, .. } => {
+                if let Some(realm) = self.asker_realm(asker) {
                     let ret = realm.bridge.reply(id, reply);
                     realm.says(ret, acts);
                 }
@@ -1900,15 +1918,7 @@ impl Homes {
     }
 
     fn refuse(&mut self, asker: Asker, fault: Fault, acts: &mut Vec<Act>) {
-        match asker {
-            Asker::App { generation, id } => {
-                if let Some(realm) = self.realm_mut().filter(|it| it.generation == generation) {
-                    let ret = realm.bridge.refuse(id, fault);
-                    realm.says(ret, acts);
-                }
-            }
-            Asker::Form { page, id } => self.told(page, id, Err(fault.rejection()), acts),
-        }
+        self.turned_down(asker, fault.rejection(), acts);
     }
 
     /// Tells a form what it asked came to.

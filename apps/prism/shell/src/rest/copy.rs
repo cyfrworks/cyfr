@@ -10,5 +10,5 @@ use prism_host::refusals::Fault;
 use crate::Shell;
 
 pub(crate) fn copy(shell: &Shell, asker: Asker, _text: &Text) {
-    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
+    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
 }

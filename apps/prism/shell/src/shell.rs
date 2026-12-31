@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
+use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
 use prism_host::kept::Unread;
@@ -18,7 +19,8 @@ use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
-use prism_host::realm::{Act, Homes};
+use prism_host::prima::GateRejection;
+use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, Pending, SignIn};
 use prism_host::transport::{Program, Telling};
@@ -166,12 +168,16 @@ impl Shell {
         &self.store
     }
 
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
     /// Opens an address of the host's own in the system's own window for it,
-    /// where there is one. The one before is taken away: its return is waited
+    /// where there is one, which it answers. The one before is taken away: its return is waited
     /// for no more.
-    pub(crate) fn opens(&self, address: &str) {
+    pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
-            return;
+            return false;
         };
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
@@ -184,6 +190,7 @@ impl Shell {
         if let Some(before) = held(&self.session).replace(opened) {
             before.abort();
         }
+        true
     }
 
     pub(crate) fn begin(&self, pending: Result<Option<Pending>, Unread>) {
@@ -229,6 +236,21 @@ impl Shell {
             self.changed.notify_one();
         }
         self.carry_all();
+    }
+
+    /// Does for `asker` what takes its time, off the thread that carries the
+    /// acts out, and tells the host what it came to.
+    pub(crate) fn answer(
+        &self,
+        asker: Asker,
+        work: impl FnOnce() -> Result<Reply, GateRejection> + Send + 'static,
+    ) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let came = work();
+            let shell = app.state::<Self>();
+            shell.with(|homes, _| homes.replied(asker, came));
+        });
     }
 
     /// The person quits, or there is no window to be had.

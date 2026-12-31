@@ -947,7 +947,7 @@ fn a_form_has_its_text_copied() {
     for (came, says) in [
         (Ok(Reply::Copied), "ok"),
         // It was answered, and is not again.
-        (Err(Fault::NotGranted), "none"),
+        (Err(Fault::NotGranted.rejection()), "none"),
     ] {
         let acts = app.homes.replied(Asker::Form { page, id: 1 }, came);
         app.done(acts);
