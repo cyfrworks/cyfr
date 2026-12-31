@@ -426,7 +426,20 @@ func TestALostHomeThatANodeStandsByForHoldsUpNoRestore(t *testing.T) {
 			undeclared(t, first, home, taken)
 			refuses(t, first, "standby clear", "home", "remove", home, "--yes")
 			refuses(t, first, "a restore was under way", "standby", "set", home, "--to", to)
-			does(t, first, "standby", "clear", home)
+			began := time.Now()
+			_, said, exit := types(t, first, "standby", "clear", home)
+			if exit != operator.Done {
+				t.Fatalf("it ended with %d, and said %s", exit, said)
+			}
+			// No other node is trusted before the restore is over. What is at that one is not heard of,
+			// and is waited for by nobody: the list, which says nothing of it, is not named for it.
+			if !taken && (!strings.Contains(said, "the node "+to+" is not trusted here, and nothing more is heard here of its copy") || !strings.Contains(said, "It goes by itself once that machine is back")) ||
+				strings.Contains(said, "says so here") || strings.Contains(said, "node untrust") {
+				t.Errorf("it said %s", said)
+			}
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("it took %s", took)
+			}
 			if is := standsBy(t, first).State; is != map[bool]string{false: "cleared", true: "taken"}[taken] {
 				t.Errorf("it is %s", is)
 			}
