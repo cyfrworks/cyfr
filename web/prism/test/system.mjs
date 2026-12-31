@@ -376,16 +376,16 @@ async function run(keep, pictures) {
   await opens("secret", "Add a credential");
   await fills("Name", "Mine");
   const typed = (await asked()).length;
-  const key = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   const escape = async () => {
-    await key("keyDown");
-    await key("keyUp");
+    await presses("keyDown");
+    await presses("keyUp");
     await sleep(50);
   };
   // Held for a second, and pressed twice at once: neither closes it.
-  await key("keyDown");
-  for (let nth = 0; nth < 20; nth++) await key("keyDown", true).then(() => sleep(50));
-  await key("keyUp");
+  await presses("keyDown");
+  for (let nth = 0; nth < 20; nth++) await presses("keyDown", true).then(() => sleep(50));
+  await presses("keyUp");
   await fills("Name", "2");
   await escape();
   await escape();
