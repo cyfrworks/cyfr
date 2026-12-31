@@ -15,7 +15,7 @@ import { AT_WORK, FormDialog, field, line } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
-import type { Outcome } from "./outcome.ts";
+import { type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
 import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
@@ -51,7 +51,7 @@ const STANDS: Record<HomeRow["state"], string> = {
   locked: "locked, as this computer is",
   key_locked: "your keyring is locked",
   mismatch: "of another version than this app",
-  signed_out: "signed out",
+  signed_out: "not let in",
 };
 
 /** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */
@@ -287,11 +287,17 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...keyring, ...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
+  /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
+  function works(mine: Presented, form: FormDialog, later: boolean): void {
+    const [title, sentence] = later ? ["Your CYFR cannot do this just now", "It is asked again by itself. "] : [AT_WORK, ""];
+    void form.ask(title, `${sentence}You can close this. How it ended is said once it is known.`, later ? [goes(mine, form, "Stop asking", { page: "works", act: { let_go: {} } })] : []);
+  }
+
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
-    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
@@ -360,8 +366,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (done) {
       const { op, args, title, ...came } = done;
       forms.done({ op, args, idem: "" }, came, title);
-      // There may be nothing to say of it.
-      return forms.open ? undefined : say(mine, { t: "closed" });
+      // There may be nothing to say of it. The form of what was signed for is done with then, and any other says itself how all stands now.
+      if (forms.open) return;
+      if (title !== undefined) return say(mine, { t: "closed" });
     }
     void forms.ask(READING[form], "Reading…", [], undefined, { closes: "Cancel" });
     const reading = forms.open;
@@ -387,7 +394,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const [mine, form] = begins(showing, plain, told);
     if (page.page === "sign_in") signIn(mine, form, page);
     else if (page.page === "homes") homes(mine, form, page);
-    else if (page.page === "works") void form.ask(AT_WORK, "You can close this. How it ended is said once it is known.", []);
+    else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.

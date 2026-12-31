@@ -30,7 +30,10 @@ export async function stores(desk, name, secret, said) {
     await desk.isThere();
     const [, how] = await until("how it ended", async () => /^heading: (Stored|That was not done)$/m.exec(await desk.shows()));
     const why = await desk.shows();
+    // The window that asks has the keyboard again as the system's question
+    // goes. Where it has not, a press only brings it to the front.
     await desk.presses("button", "Close");
+    await until("what says so to close by one press", async () => !new RegExp(`^heading: ${how}$`, "m").test(await desk.shows()));
     if (how === "Stored") return;
     if (!desk.isEmulated || tries === 3 || !why.includes(TOO_SLOW)) throw new Error(`${name} was not stored: ${why.slice(0, 400)}`);
     said("the emulated home was too slow for that, and its person does it again");

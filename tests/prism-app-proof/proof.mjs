@@ -81,7 +81,7 @@ async function slice() {
   said(`@${NAME} has an account, and a passkey in the browser`);
 
   // ── signing in to the app ───────────────────────────────────
-  await desk.opens();
+  await desk.starts();
   await desk.sees("Sign in to CYFR");
   await desk.picture("asks-to-sign-in");
   said("the app opens and asks its person to sign in");
@@ -118,7 +118,7 @@ async function slice() {
 
   // ── what its Aqua thinks with ───────────────────────────────
   await stores(desk, "OpenAI", KEY, said);
-  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored");
+  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so");
 
   // ── a turn, and its card ────────────────────────────────────
   await desk.types("entry", "Message", "Hello there");

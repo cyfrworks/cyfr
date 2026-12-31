@@ -376,7 +376,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
   const taken = takes((page) => page.page === "homes");
   const first = shows({ t: "page", page }, null);
   assert.match(form().textContent, /Alice https:\/\/alice\.example, connected, 2 waiting for youOpen now/);
-  assert.match(form().textContent, /Bob https:\/\/bob\.example, signed out/);
+  assert.match(form().textContent, /Bob https:\/\/bob\.example, not let in/);
   button("Open").click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: taken.get("show"), token: first });
   // One is opened at a time.
@@ -442,12 +442,44 @@ test("what the host says is over is only read, and its one key waits for the gua
   shows({ t: "page", page: { page: "notice", notice: "late", title: "Send", says: "This card has expired." } });
   assert.match(form().textContent, /Your answer was not taken.*This card has expired\..*Card.*Send/);
   assert.doesNotMatch(form().textContent, /somewhere else/);
+  // What was signed for and refused, and one whose answer was lost, which may be done.
+  const refusal = { class: "conflict", reason: "entry_taken", message: "There is one of that name.", stage: "handler" };
+  shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal } });
+  assert.match(form().textContent, /That was not done.*There is one of that name\..*Card.*Store this credential/);
+  shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal: { ...refusal, class: "uncertain", message: "The answer was lost." } } });
+  assert.match(form().textContent, /That may have been done.*The answer was lost\./);
+  // What is no yes and no no is said as it is, by one table with the forms: the version is public in the first two.
+  for (const [reason, said] of [["signature_not_published", /Published, without its signature.*It is public\./], ["signatures_full", /Published, without this signature.*It is public\./], ["call_in_progress", /Your CYFR is still doing this/], ["already_answered", /That was done/]] as const) {
+    shows({ t: "page", page: { page: "notice", notice: "undone", title: "Publish this", refusal: { class: "unavailable", reason, message: "It is public.", stage: "handler" } } });
+    assert.match(form().textContent, said);
+    assert.doesNotMatch(form().textContent, /That was not done/, reason);
+  }
   // One of no home stands under no line.
   shows({ t: "page", page: { page: "notice", notice: "not_kept" } }, null);
   assert.match(form().textContent, /was not saved.*tries again/);
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
   assert.match(form().textContent, /That account was not connected.*Connect it again under Settings, Credentials\./);
   assert.equal((form().elements[0] as FakeElement).hidden, true);
+});
+
+test("what cannot be done just now is said on one line, which its person closes, or lets go of what it is of", async () => {
+  const { shows, says, form, button, answered, labels } = surfaced();
+  const token = shows({ t: "page", page: { page: "works", later: true } });
+  assert.match(form().textContent, /Your CYFR cannot do this just now.*It is asked again by itself\. You can close this\./);
+  assert.doesNotMatch(form().textContent, /not done/);
+  assert.deepEqual(labels(), ["Stop asking", "Close"]);
+  says({ t: "arm", token });
+  button("Stop asking").click();
+  await settle();
+  assert.deepEqual(answered, [{ t: "submit", token, submit: { page: "works", act: { let_go: {} } } }]);
+  // At work it is not to be stopped, and only read.
+  const next = shows({ t: "page", page: { page: "works" } });
+  assert.match(form().textContent, /Your CYFR is doing what you asked for.*You can close this\./);
+  assert.deepEqual(labels(), ["Close"]);
+  says({ t: "arm", token: next });
+  button("Close").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "closed", token: next });
 });
 
 test("a card that stands for one its person signed says that nothing was done", () => {

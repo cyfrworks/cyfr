@@ -80,6 +80,7 @@ while IFS= read -r path; do
 done < <(files)
 
 ! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
+grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 # What a software centre reads of it.
 told=/usr/share/metainfo/run.cyfr.app.metainfo.xml
 quietly appstreamcli validate --no-net "$told" || refuse "what it tells a software centre is not well said"
@@ -89,7 +90,6 @@ quietly desktop-file-validate /usr/share/applications/run.cyfr.app.desktop || re
 if [ -d /run/systemd/system ]; then
   quietly pkaction --action-id run.cyfr.app.sign || refuse "polkit does not know what it is to ask the person"
 fi
-grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 
 # Opened by its link, on a display and a session bus of the person's own.
 link='run.cyfr.app:/account/none?attempt=package-check'

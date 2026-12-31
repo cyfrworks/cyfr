@@ -91,18 +91,24 @@ func said(_ of: AXUIElement, _ role: String) -> String {
   return its.split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
-/// The programs that have windows and go by `name`: the app, one by what it is called, or `*`, whoever else has a window on the screen, since what the system itself asks is no program's that it lists. It is asked of the windows, which say so at once: what else tells which programs run is told anew only to one that is an application.
+/// The app's processes, asked of the system each time: a program without windows of its own is not told of the ones that come and go.
+func app() -> [pid_t] {
+  let (asks, says) = (Process(), Pipe())
+  asks.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+  asks.arguments = ["-x", "prism"]
+  asks.standardOutput = says
+  try? asks.run()
+  let said = String(decoding: says.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+  asks.waitUntilExit()
+  return said.split(separator: "\n").compactMap { pid_t($0) }
+}
+
+/// Whoever goes by `name`: the app, one by what it is called, or `*`, whoever else has a window on the screen, since what the system itself asks is no program's that it lists.
 func programs(_ name: String) -> [pid_t] {
-  func owners(_ of: CGWindowListOption, _ takes: (String) -> Bool) -> Set<pid_t> {
-    let windows = CGWindowListCopyWindowInfo([of, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
-    return Set(windows.filter { takes($0["kCGWindowOwnerName"] as? String ?? "") }.compactMap { $0["kCGWindowOwnerPID"] as? pid_t })
-  }
-  let app = owners(.optionAll) { $0 == "CYFR" }
-  switch name {
-  case "prism": return app.sorted()
-  case "*": return owners(.optionOnScreenOnly) { _ in true }.subtracting(app).sorted()
-  default: return owners(.optionAll) { $0 == name }.sorted()
-  }
+  if name == "prism" { return app() }
+  let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
+  let owners = windows.filter { name == "*" || $0["kCGWindowOwnerName"] as? String == name }.compactMap { $0["kCGWindowOwnerPID"] as? pid_t }
+  return Set(owners).subtracting(app()).sorted()
 }
 
 /// Everything of `name` that is showing, each before what it holds, as it is in its window.

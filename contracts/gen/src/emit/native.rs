@@ -41,12 +41,14 @@ pub fn fragments(families: &[Family], digest: &str) -> Fragments {
     let operations = operations.into_iter().map(|op| {
         format!(
             "    Operation {{\n        name: {:?},\n        reads: {},\n        \
-             kernel_only: {},\n        http: {},\n        replay: Replay::{},\n    }},\n",
+             kernel_only: {},\n        http: {},\n        replay: Replay::{},\n        \
+             signed: {},\n    }},\n",
             op.name,
             op.effect == "read",
             op.kernel_only,
             op.is_http_alone(),
-            pascal(&op.replay)
+            pascal(&op.replay),
+            op.fresh.is_some()
         )
     });
     let streams = streams.into_iter().map(|stream| {

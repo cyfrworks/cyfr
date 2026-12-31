@@ -304,6 +304,12 @@ async function run(keep, pictures) {
     await until(`the form ${form}`, async () => (await answer(more), await call((shown) => document.querySelector("dialog[open]").innerText.includes(shown), shown)));
     await arms(token);
     await sleep(450);
+    // Where what came of a press is said stays in the window with the answers, however long the form is.
+    assert.deepEqual(await call(() => {
+      const says = document.querySelector("dialog[open] .answers .status");
+      const { top, bottom } = says.getBoundingClientRect();
+      return [says.getAttribute("role"), top >= 0 && bottom <= innerHeight];
+    }), ["status", true], form);
     await picture(`form-${form}`);
     return token;
   };
