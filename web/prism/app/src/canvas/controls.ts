@@ -13,6 +13,7 @@ import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { common, leftOf, onScreen } from "./camera.ts";
 import type { Palette } from "./colours.ts";
+import { FONT } from "./paint.ts";
 import { pointing } from "./pick.ts";
 import { type Ledger, surfaced, unsurfaced } from "./preflight.ts";
 import { type CanvasStore, type Outcome, type Seen, labelOf } from "./store.ts";
@@ -338,16 +339,54 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
     ink.setTransform(scaleX, 0, 0, scaleY, -part.x * across * scaleX, -part.y * down * scaleY);
     chartInk(ink, chart, across, down, palette);
   };
-  return { content: [chart.title !== undefined && el("h3", {}, chart.title), ground], plot: { draw }, end };
+  return { content: [chart.title !== undefined && el("h3", {}, chart.title), drawLegend(chart, palette), ground], plot: { draw }, end };
 }
 
 /** The series of a chart as they are drawn: each by its label, or its key, with the figures it has. */
 const drawnSeries = (chart: Kinds["chart"]): { label: string; values: readonly number[] }[] => (chart.series ?? []).map(({ key, label, values }) => ({ label: label ?? key, values: values ?? [] }));
 
+/** The colours of a chart's series, or of a pie's parts, by turn. */
+const SERIES = ["blue", "orange", "green", "purple", "teal", "pink", "red", "gray"];
+const inkOf = (palette: Palette, nth: number): string => palette.theme(SERIES[nth % SERIES.length] as string);
+
+/** The names of what a chart tells apart by its colours: its series where it has several, or a pie's parts, each with its figure. */
+function drawLegend(chart: Kinds["chart"], palette: Palette): HTMLElement | false {
+  const series = drawnSeries(chart);
+  const isPie = chart.drawn_as === "pie";
+  if (!isPie && series.length < 2) return false;
+  const names = series.map(({ label, values }, nth) => {
+    const mark = el("span", { class: "cv-mark" });
+    mark.style.background = inkOf(palette, nth);
+    return el("li", {}, mark, isPie && values[0] !== undefined ? `${label}: ${figure(values[0], chart.decimals, chart.unit)}` : label);
+  });
+  // Whoever does not see it reads the same in the table of its figures.
+  return el("ul", { class: "cv-legend", "aria-hidden": "true" }, ...names);
+}
+
+/** Round figures that hold `least` and `most` between them, in steps of 1, 2 or 5 of whatever size makes about `many` of them. No step is finer than the figures are. */
+function marksOf(least: number, most: number, many: number): { low: number; high: number; step: number } {
+  const rough = (most - least) / many;
+  const size = 10 ** Math.max(0, Math.floor(Math.log10(rough || 1)));
+  const step = [1, 2, 5].map((by) => by * size).find((by) => by >= rough) ?? 10 * size;
+  const low = Math.floor(least / step) * step;
+  return { low, high: Math.max(low + step, Math.ceil(most / step) * step), step };
+}
+
+/** `text` as far as `room` holds it. */
+function cutTo(ink: CanvasRenderingContext2D, text: string, room: number): string {
+  if (ink.measureText(text).width <= room) return text;
+  const letters = [...text];
+  while (letters.length > 1 && ink.measureText(`${letters.join("")}…`).width > room) letters.pop();
+  return `${letters.join("").trimEnd()}…`;
+}
+
+/** The room a chart's names take under it, and what stays free between two of them. */
+const FOOT = 22;
+const APART = 10;
+
 function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: number, height: number, palette: Palette): void {
   const series = drawnSeries(chart);
   const all = series.flatMap(({ values }) => values);
-  const colours = ["blue", "orange", "green", "purple", "teal", "pink", "red", "gray"].map((name) => palette.theme(name));
   if (all.length === 0) return;
   if (chart.drawn_as === "pie") {
     const parts = series.map(({ values }) => Math.max(0, values[0] ?? 0));
@@ -356,29 +395,67 @@ function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: n
     for (const [nth, part] of parts.entries()) {
       ink.beginPath();
       ink.moveTo(width / 2, height / 2);
-      ink.arc(width / 2, height / 2, Math.min(width, height) / 2 - 4, turn, (turn += (part / sum) * Math.PI * 2));
-      ink.fillStyle = colours[nth % colours.length] as string;
+      ink.arc(width / 2, height / 2, Math.max(0, Math.min(width, height) / 2 - 4), turn, (turn += (part / sum) * Math.PI * 2));
+      ink.fillStyle = inkOf(palette, nth);
       ink.fill();
     }
     return;
   }
-  const [least, most] = [Math.min(0, ...all), Math.max(0, ...all)];
+  const isBar = chart.drawn_as === "bar";
   const count = Math.max(1, ...series.map(({ values }) => values.length));
-  const x = (nth: number) => (count === 1 ? width / 2 : 8 + (nth * (width - 16)) / (count - 1));
-  const y = (value: number) => height - 8 - ((value - least) / (most - least || 1)) * (height - 16);
-  ink.strokeStyle = palette.theme("line");
-  ink.beginPath();
-  ink.moveTo(0, y(0));
-  ink.lineTo(width, y(0));
-  ink.stroke();
+  const names = (chart.along ?? []).slice(0, count);
+  ink.font = `12px ${FONT}`;
+  ink.lineWidth = 1;
+  const foot = names.length > 0 && height >= 4 * FOOT ? FOOT : 8;
+  const { low, high, step } = marksOf(Math.min(0, ...all), Math.max(0, ...all), Math.min(5, Math.max(1, Math.floor((height - foot) / 40))));
+  const y = (value: number) => height - foot - ((value - low) / (high - low)) * (height - foot - 8);
+
+  // The figures at the side, with no more digits than they need. They say what they are of where there is room, and are left out of a chart too narrow for them.
+  const marks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, nth) => low + nth * step);
+  let [by, digits] = [1, chart.decimals ?? 0];
+  while (digits > 0 && marks.every((mark) => (mark / by) % 10 === 0)) [by, digits] = [by * 10, digits - 1];
+  const widest = (of: string[]) => Math.max(0, ...of.map((one) => ink.measureText(one).width));
+  const said = [chart.unit, undefined].map((unit) => marks.map((mark) => figure(mark / by, digits, unit))).find((of) => widest(of) <= width / 4);
+  const left = said ? widest(said) + 8 : 0;
+  ink.textBaseline = "middle";
+  ink.textAlign = "right";
+  ink.fillStyle = palette.theme("quiet");
+  for (const [nth, mark] of marks.entries()) {
+    ink.strokeStyle = palette.theme(mark === 0 ? "gray" : "line");
+    ink.beginPath();
+    ink.moveTo(left, y(mark));
+    ink.lineTo(width, y(mark));
+    ink.stroke();
+    if (said) ink.fillText(said[nth] as string, left - 8, y(mark));
+  }
+
+  // Bars stand in the middle of a place of their own, and points from the one side to the other.
+  const [from, across] = [left + 8, Math.max(1, width - left - 16)];
+  const each = isBar ? across / count : across / Math.max(1, count - 1);
+  const x = (nth: number) => (isBar ? from + (nth + 0.5) * each : count === 1 ? from + across / 2 : from + nth * each);
+
+  // The names along the foot: all of them where they fit, or every second, third and so on, each cut to its room.
+  if (foot === FOOT) {
+    const every = Math.ceil((Math.min(widest(names), 48) + APART) / each);
+    ink.textAlign = "center";
+    for (let nth = 0, past = -APART; nth < names.length; nth += every) {
+      const name = cutTo(ink, names[nth] as string, every * each - APART);
+      const half = ink.measureText(name).width / 2;
+      const middle = Math.min(width - half, Math.max(half, x(nth)));
+      if (middle - half < past + APART) continue;
+      ink.fillText(name, middle, height - FOOT / 2 + 3);
+      past = middle + half;
+    }
+  }
+
   for (const [nth, { values }] of series.entries()) {
-    const colour = colours[nth % colours.length] as string;
+    const colour = inkOf(palette, nth);
     ink.strokeStyle = colour;
     ink.fillStyle = colour;
     ink.lineWidth = 2;
-    if (chart.drawn_as === "bar") {
-      const wide = Math.max(2, (width - 16) / count / (series.length + 1));
-      for (const [at, value] of values.entries()) ink.fillRect(8 + (at * (width - 16)) / count + nth * wide, Math.min(y(value), y(0)), wide - 1, Math.abs(y(value) - y(0)));
+    if (isBar) {
+      const wide = Math.max(2, each / (series.length + 1));
+      for (const [at, value] of values.entries()) ink.fillRect(x(at) + (nth - series.length / 2) * wide, Math.min(y(value), y(0)), wide - 1, Math.abs(y(value) - y(0)));
     } else if (chart.drawn_as === "scatter") {
       for (const [at, value] of values.entries()) {
         ink.beginPath();
@@ -479,7 +556,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   };
   const inside = el("div", { class: "cv-inside" });
   // What became of a press is said beside the control, where no rectangle is too small for it.
-  const element = el("div", { class: `cv-node cv-${kind}${tone && tone !== "plain" ? ` cv-${tone}` : ""}`, "data-node": view.node, role: "group", "aria-label": `${called(view)}, ${kindName(view)}` }, said, body, inside, status);
+  const element = el("div", { class: `cv-node cv-${kind}${tone && tone !== "plain" ? ` cv-${tone}` : ""}${view.locked ? " cv-locked" : ""}`, "data-node": view.node, role: "group", "aria-label": `${called(view)}, ${kindName(view)}` }, said, body, inside, status);
   if (kind === "note") {
     const fill = drawing.palette.of(propsOf(view, "note")?.fill, "yellow");
     body.style.background = fill;

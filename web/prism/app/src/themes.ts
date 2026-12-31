@@ -24,7 +24,7 @@ export const THEMES = [
 export type ThemeId = (typeof THEMES)[number]["id"];
 
 export const LENSES = [
-  { id: "studio", name: "Studio", kind: "2D", tagline: "The flat board: draw, move and connect." },
+  { id: "studio", name: "Studio", kind: "2D", tagline: "The flat board: add notes, and move what is there." },
   { id: "voxel", name: "Voxel World", kind: "3D", tagline: "A sunlit village where each item is a building." },
   { id: "citadel", name: "Citadel Keep", kind: "3D", tagline: "A torchlit hall where each item is a monument." },
 ] as const;

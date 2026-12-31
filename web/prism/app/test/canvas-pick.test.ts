@@ -9,12 +9,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type Bone, type BufferAttribute, type BufferGeometry, CompressedTexture, Frustum, type Intersection, Line, Matrix4, Mesh, PerspectiveCamera, Points, Raycaster, type Skeleton, SkinnedMesh, Sphere, Vector3, Vector4 } from "three";
+import { type Bone, type BufferAttribute, type BufferGeometry, CompressedTexture, DirectionalLight, Frustum, HemisphereLight, type Intersection, Line, Matrix4, Mesh, PerspectiveCamera, PointLight, Points, Raycaster, type Skeleton, SkinnedMesh, Sphere, SpotLight, Vector3, Vector4 } from "three";
 
 import type { Extensions } from "../src/canvas/extensions.ts";
 import { inspectGlb } from "../src/canvas/glb.ts";
 import { buildModel, textureOf } from "../src/canvas/gltf3d.ts";
 import { chosen, pickOf, pointing } from "../src/canvas/pick.ts";
+import { Palette } from "../src/canvas/colours.ts";
 import { DESK } from "../src/canvas/preflight.ts";
 import { buildScene, castRay } from "../src/canvas/scene3d.ts";
 import type { NodeView, Pick } from "../src/canvas/types.ts";
@@ -827,4 +828,19 @@ test("a note on a part that draws nothing stands where the part is", async () =>
   });
   const { built } = await scene([within("bracket", { model: { asset: "bracket_r4" } }), within("note", { annotation: { text: "here", about: { node: "bracket", node_index: 1 } } })], file);
   assert.deepEqual(built.labels.map(({ at }) => at().toArray()), [[4, 0, 0]]);
+});
+
+test("a light that names no colour is white in a light theme and in a dark one, and one that names a colour of the theme is of that", () => {
+  for (const palette of [new Palette(false), new Palette(true)]) {
+    const colours = (light: object) => {
+      const { scene } = buildScene({ scene: SCENE, nodes: ["sun", "sky", "point", "spot"].map((form) => within(form, { light: { form, ...light } } as NodeView["is"])), skipped: new Set(), budget: DESK, colour: (colour, otherwise) => palette.of(colour, otherwise), model: () => undefined, pictures: new Map() });
+      const found: string[] = [];
+      scene.traverse((one) => {
+        if (one instanceof DirectionalLight || one instanceof HemisphereLight || one instanceof PointLight || one instanceof SpotLight) found.push(`#${one.color.getHexString()}`);
+      });
+      return found;
+    };
+    assert.deepEqual(colours({}), Array(4).fill("#ffffff"));
+    assert.deepEqual(colours({ color: "blue" }), Array(4).fill(palette.theme("blue")));
+  }
 });

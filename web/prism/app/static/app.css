@@ -722,7 +722,10 @@ figure { margin: var(--space-2) 0 0; }
 .news { flex: none; width: 10px; height: 10px; margin-inline-start: auto; border-radius: 50%; background: var(--accent); }
 .rail .news { display: none; }
 :is(.thread-link, .thread-history):has(.news) { font-weight: 700; }
-.turn { display: flex; align-items: center; gap: var(--space-2); margin: 0 var(--space-3); background: var(--surface-subtle); color: var(--ink-secondary); font-size: 13px; }
+.turn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 var(--space-3); background: var(--surface-subtle); color: var(--ink-secondary); font-size: 13px; }
+.turn > span { flex: 1 1 12rem; min-width: 0; }
+/* The way on from there keeps its width, and goes under the words where there is no room beside them. */
+.turn > span:last-child { flex: none; max-width: 100%; }
 .brew { width: 22px; height: 22px; flex: none; overflow: visible; }
 @media (prefers-reduced-motion: no-preference) {
   .brew { --brew-ease: cubic-bezier(0.45, 0.05, 0.55, 0.95); }
@@ -805,7 +808,7 @@ figure { margin: var(--space-2) 0 0; }
 .body { max-width: calc(72rem + 2 * var(--page-gutter)); padding: var(--space-5) var(--page-gutter) var(--space-10); }
 .page-columns { display: grid; align-items: start; gap: var(--space-8) var(--space-10); grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .page-columns.split-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.part { min-width: 0; display: grid; align-content: start; gap: var(--space-2); }
+.part { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-2); }
 .part > button { justify-self: start; }
 .part > h2 { margin-block-end: var(--space-1); }
 .filter-bar { display: flex; align-items: end; flex-wrap: wrap; gap: var(--space-2); }
@@ -1065,6 +1068,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-resume { z-index: 2; }
 .cv-acts { z-index: 3; }
 .cv-plane { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+/* The words of a node are selected once it was pressed. Until then a mouse on them holds the node, as it does on the line above. */
+.cv-plane .cv-strip, .cv-plane .cv-node:not(.cv-selects, .cv-locked, .cv-form, .cv-slider, .cv-toggle, .cv-button) > .cv-content { cursor: grab; -webkit-user-select: none; user-select: none; }
 /* A home sizes a node by its words: twenty units a line, eight between its parts, sixteen around them. */
 .cv-node { position: absolute; display: flex; flex-direction: column; font-size: 14px; line-height: 20px; }
 .cv-node:is(:hover, :focus-within, .cv-picked) { z-index: 1; }
@@ -1073,7 +1078,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-content :is(h3, h4, h5, h6, p, ul, ol, pre, blockquote, table, dl) { margin: 0; }
 .cv-content h3 { font-size: 16px; line-height: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .cv-content :is(button, input:not([type="checkbox"], [type="radio"], [type="range"])) { height: 36px; padding: 0 10px; }
-.cv-inside { position: absolute; inset: 0; pointer-events: none; }
+.cv-inside { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 .cv-inside > * { pointer-events: auto; }
 .cv-card > .cv-content { overflow: hidden; }
 .cv-group > .cv-content { overflow: hidden; pointer-events: none; }
@@ -1109,21 +1114,29 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-switch[aria-checked="true"]::before { content: "● "; color: var(--accent); }
 .cv-earlier { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--status-warn); border-radius: var(--radius-md); flex: none; }
 .cv-earlier ul { padding-left: 1.2rem; }
-.cv-status { position: absolute; left: 0; top: 100%; width: max-content; max-width: max(100%, 22rem); margin: 4px 0 0; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-secondary); font-size: 12px; }
+/* What a control says once it was used stands right above it, on one line, and the line of who drew it above that. */
+.cv-status { position: absolute; left: 0; bottom: 100%; width: max-content; margin: 0 0 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-primary); font-size: 12px; line-height: 18px; z-index: 2; }
+.cv-plane .cv-node:has(> .cv-status:not(:empty)) > .cv-strip { margin-bottom: 24px; }
 .cv-status:empty { display: none; }
 .cv-moving { color: var(--accent); }
-.cv-plot { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.cv-plot { position: relative; flex: 1 1 auto; min-height: 80px; overflow: hidden; }
 .cv-plot > canvas { position: absolute; }
 .cv-read, .unseen, .pane-tools .pane-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* What each colour of a chart stands for. */
+.cv-legend { display: flex; flex: none; flex-wrap: wrap; gap: 0 14px; padding: 0; list-style: none; color: var(--ink-secondary); font-size: 12px; }
+.cv-legend li { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.cv-mark { flex: none; width: 10px; height: 10px; border-radius: 2px; }
 /* A chart there is no room to draw shows its figures in its place. */
 .cv-full { overflow: auto; }
 .cv-full > canvas { display: none; }
 .cv-full > .cv-read { position: static; width: auto; height: auto; clip-path: none; }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); color: var(--ink-secondary); }
-/* Who drew a node and who sees it stand outside what the node says. */
-.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; align-items: center; gap: 4px 10px; width: max-content; margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); white-space: nowrap; cursor: grab; touch-action: none; z-index: 2; }
+/* Who drew a node and who sees it stand outside what the node says. A line of more than one row lies under the nodes around it, until its own is looked at. */
+.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: -1; }
+/* The gap to the node belongs to what stands above it: a pointer that goes there is still on the node. */
+.cv-strip::after, .cv-status::after { content: ""; position: absolute; inset: 100% 0 auto; height: 4px; }
 .cv-strip > span + span::before { content: "· "; }
-.cv-strip button { padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
+.cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
 .cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { background: var(--accent-soft); color: var(--accent-strong); }
@@ -1153,7 +1166,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-flowing > .cv-inside { position: static; display: flex; flex-direction: column; gap: 32px; padding: 32px 8px 8px; }
 .cv-flowing > .cv-inside:empty { display: none; }
 .cv-flowing > .cv-status { position: static; }
-.cv-flowing > .cv-strip { max-width: 100%; flex-wrap: wrap; white-space: normal; cursor: default; }
+.cv-flowing > .cv-strip { max-width: 100%; }
+.cv-flowing > .cv-strip button { min-height: var(--control-height); }
 .cv-flowing > .cv-strip.cv-told { position: static; width: auto; }
 .cv-flowing.cv-scene > .cv-content { aspect-ratio: 16 / 10; }
 .cv-flowing.cv-card { border: 1px solid var(--canvas-node-border); border-radius: var(--radius-md); background: var(--canvas-node-bg); }
@@ -1184,7 +1198,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-world-slot > .cv-card { border: 0; background: none; }
 .cv-world-slot > .cv-node > .cv-inside { gap: var(--space-6); padding: var(--space-2) 0 0; }
 .cv-world-slot > .cv-picked > .cv-content { outline: none; }
-.cv-world-card .cv-world-slot > .cv-node > .cv-strip { position: static; font-size: 13px; order: 1; width: auto; margin: 0; padding: 0; opacity: 1; background: none; white-space: normal; pointer-events: auto; }
+.cv-world-card .cv-world-slot > .cv-node > .cv-strip { position: static; font-size: 13px; order: 1; width: auto; margin: 0; padding: 0; opacity: 1; background: none; pointer-events: auto; }
 /* What the card itself offers is offered once. */
 .cv-world-slot > .cv-node > .cv-strip > :is(.cv-ask, .cv-inspect-on) { display: none; }
 .cv-world-card .cv-world-slot > .cv-slider > .cv-content { padding: var(--space-2) var(--space-3); }
