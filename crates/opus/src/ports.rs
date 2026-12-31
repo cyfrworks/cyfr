@@ -268,7 +268,7 @@ impl ToolProxy for ToolTable {
 /// What a person defined here, as their rows have it, and where it may be.
 pub struct DefinitionTable {
     pub egress: EgressPolicy,
-    /// Whose threads a webhook may write in, which have names.
+    /// Whose threads a schedule or a webhook may write in, which have names.
     pub readers: Arc<dyn RunReaders>,
 }
 
@@ -281,8 +281,10 @@ impl Definitions for DefinitionTable {
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
         fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
-        triggers::may_go_on(rows, operation, args)?;
         if let Some(shown) = webhooks::shows(&*self.readers, rows, operation, args)? {
+            return Ok(shown);
+        }
+        if let Some(shown) = triggers::goes_on(&*self.readers, rows, operation, args)? {
             return Ok(shown);
         }
         let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;

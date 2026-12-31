@@ -1296,7 +1296,6 @@ fn is_confirmed(
     called.extend(lent);
     let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
     let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
-    called.extend(named);
     also.extend(needs);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
@@ -1304,7 +1303,7 @@ fn is_confirmed(
         let asked = Content {
             args: asked,
             called: &called,
-            first: defining.said.clone(),
+            first: named.iter().chain(&defining.said).cloned().collect(),
             also,
         };
         let preview = preview(home.clone(), athanor.name.clone(), decl, asked);
@@ -1411,7 +1410,7 @@ pub(crate) fn defining<'x>(
     let shown = core
         .definitions
         .shows(&owned, &decl.name, &args, &lost, &fits);
-    let Defining { first, given } = shown?;
+    let Defining { first, given, kept } = shown?;
     // The card of a webhook that starts a reagent says what it was asked with,
     // and that alone.
     if first.is_empty() && given.is_empty() {
@@ -1422,7 +1421,7 @@ pub(crate) fn defining<'x>(
         let entry = own_entry(&rows, athanor, id, |_| true)?;
         credentials.push((id, entry.as_ref().map(bound).transpose()?));
     }
-    Stands::of(first, &credentials)
+    Stands::of(first, &(credentials, kept.map(|kept| kept.to_string())))
 }
 
 /// The credentials `definition` was signed for with that it is not given any

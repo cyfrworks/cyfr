@@ -813,6 +813,8 @@ pub struct Defining {
     pub first: Vec<Also>,
     /// The credentials the thing is given by it.
     pub given: Vec<EntryId>,
+    /// What else of the thing its card holds for, and does not show.
+    pub kept: Option<Digest>,
 }
 
 /// All that a card of a change is made of.

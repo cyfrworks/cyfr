@@ -206,7 +206,7 @@ fn startable<O: Operation>(
 }
 
 /// When something starts, as a card says it.
-fn said(when: &When) -> String {
+pub(crate) fn said(when: &When) -> String {
     match when {
         When::Cron(Cron { expression, zone }) => {
             let ahead = if *zone < 0 { '-' } else { '+' };

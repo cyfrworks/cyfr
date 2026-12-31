@@ -18,7 +18,7 @@ use prima::{
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
 use crate::called::quoted;
-use crate::cards::{Also, Arguments, Called, Confirmed, Says};
+use crate::cards::{Also, Arguments, Confirmed};
 use crate::channels;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
@@ -524,7 +524,7 @@ pub(crate) fn given_back<'x>(
     basis: &Basis,
     decl: &OpDecl,
     asked: Arguments<'_>,
-) -> Result<(Called, Vec<Also>), Refusal> {
+) -> Result<(Option<Also>, Vec<Also>), Refusal> {
     const ITEM: &str = "item";
     let item = asked.get(ITEM).and_then(json::Value::as_text);
     let item = item.filter(|_| decl.fresh == Some(Fresh::RestoreReenable));
@@ -563,7 +563,7 @@ pub(crate) fn given_back<'x>(
     let needs = needs.map(|(says, name)| Also::says(name, "Does nothing without", says));
     let needs = needs.collect();
     let Some(name) = named(row)? else {
-        return Ok((Called::new(), needs));
+        return Ok((None, needs));
     };
     let mut is_one = true;
     for other in &theirs {
@@ -580,11 +580,11 @@ pub(crate) fn given_back<'x>(
     };
     let says = format!("{kind} {name}");
     let says = if is_one {
-        Says::Name(says)
+        says
     } else {
-        Says::NameAndId(says)
+        format!("{says} ({id})")
     };
-    Ok((Called::from([(ITEM, says)]), needs))
+    Ok((Some(Also::says(ITEM, "What", says)), needs))
 }
 
 impl Acting for Live {
