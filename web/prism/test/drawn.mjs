@@ -102,29 +102,48 @@ await proof(async (keep) => {
   assert.ok(all.length === 4 && all.every((within) => within >= 0), `what comes after it hangs out of sight: ${all}`);
   step("what is drawn beside it is in sight too, lit by a sky, a point and a spot that say as little");
 
-  // Notes in a row, as one after the other is put beside the last. The line above each is wider than it is, and reaches over the next.
-  const NOTES = ["Order the glue", "Bring the plans", "Call the mill"];
-  const { page: board } = await opens(NOTES.map((text, nth) => ({ ...node(`note_${nth}`, { note: { text } }, { rect: { x: nth * 232, y: 0, w: 200, h: 200 }, by: { person: ME, through: "hand" } }), made: 1, changed: 1 })));
-  const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note .cv-text")].map((note) => note.textContent).sort());
-  await board.waitFor(APP, "the notes", (many) => document.querySelectorAll(".cv-note").length === many, NOTES.length);
+  // Notes side by side, as one after the other is put beside the last. The line above each is wider than it is, and reaches over the next.
+  const note = (id, x, y, more) => ({ ...node(id, { note: { text: id } }, { rect: { x, y, w: 200, h: 200 }, by: { person: ME, through: "hand" }, ...more }), made: 1, changed: 1 });
+  const { page: board } = await opens([
+    note("glue", 0, 0), note("plans", 232, 0),
+    { ...node("tray", { box: { title: "Tray" } }, { rect: { x: 0, y: 260, w: 224, h: 260 } }), made: 1, changed: 1 }, note("nails", 12, 50, { inside: "tray" }), note("saw", 240, 260),
+    note("brush", 520, 0), note("paint", 752, 0),
+  ]);
+  const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note")].map((note) => note.dataset.node).sort());
+  await until("the notes", async () => (await noted()).length === 6);
   const frame = await board.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
-  /** Presses the middle of `selector`, which they come to from below, as from the item under it. */
-  const presses = async (selector) => {
-    const to = await board.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
-    for (const below of [48, 24, 12, 0]) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + to.x, y: frame.y + to.y + below });
-    await board.press(frame.x + to.x, frame.y + to.y);
+  const middle = (selector) => board.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
+  /** The mouse goes to each of these places, and presses at the last, with Shift held or not. */
+  const presses = async (places, modifiers = 0) => {
+    for (const { x, y } of places) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + x, y: frame.y + y });
+    const at = places.at(-1);
+    for (const type of ["mousePressed", "mouseReleased"]) await board.devtools("Input.dispatchMouseEvent", { type, x: frame.x + at.x, y: frame.y + at.y, button: "left", clickCount: 1, modifiers });
   };
-  await presses('[data-node="note_0"]');
-  await board.waitFor(APP, "the first note picked out", () => document.querySelector(".cv-picked")?.dataset.node === "note_0");
-  const beside = await board.call(APP, () => {
-    const [key, next] = [".cv-picked .cv-remove", '[data-node="note_1"]'].map((one) => document.querySelector(one).getBoundingClientRect());
-    return (key.left + key.right) / 2 > next.left;
-  });
-  assert.ok(beside, "its Remove is above the note beside it");
-  await presses(".cv-picked .cv-remove");
-  await until("one note less", async () => (await noted()).length === 2);
-  assert.deepEqual(await noted(), ["Bring the plans", "Call the mill"], "the one that was picked out is gone, and not the one beside it");
+  const picks = async (...ids) => {
+    for (const [nth, id] of ids.entries()) await presses([await middle(`[data-node="${id}"] > .cv-content`)], nth > 0 ? 8 : 0);
+    await until(`${ids} picked out`, async () => JSON.stringify(await board.call(APP, () => [...document.querySelectorAll(".cv-picked")].map((made) => made.dataset.node).sort())) === JSON.stringify(ids.toSorted()));
+  };
+  /** Presses *Remove* in the line above `id`, which lies above `next`, by way of `over`, and holds that `id` goes and nothing else. */
+  const removes = async (id, next, over) => {
+    const was = await noted();
+    const key = await middle(`[data-node="${id}"] > .cv-strip > .cv-remove`);
+    assert.ok(key.x > (await board.call(APP, (next) => document.querySelector(`[data-node="${next}"]`).getBoundingClientRect().left, next)), `the Remove of ${id} is above ${next}`);
+    await presses([...over(key), key]);
+    await until(`${id} gone`, async () => (await noted()).length < was.length);
+    assert.deepEqual(await noted(), was.filter((one) => one !== id), `${id} is gone, and nothing beside it`);
+  };
+  const fromBelow = ({ x, y }) => [48, 24, 12].map((below) => ({ x, y: y + below }));
+  await picks("glue");
+  await removes("glue", "plans", fromBelow);
   step("Remove takes away the note that is picked out, though they come to it over the one beside it");
+  await picks("nails");
+  await removes("nails", "saw", fromBelow);
+  step("and so it does of a note in a box, over the one beside the box");
+  // Of two on one level the later lies over the other, which is the right one here.
+  await picks("brush", "paint");
+  const brush = await middle('[data-node="brush"] > .cv-content');
+  await removes("brush", "paint", ({ y }) => [brush, { x: brush.x, y: y + 12 }, { x: brush.x, y }]);
+  step("and of one of two that are picked out side by side, by the line above that one");
 
   for (const { troubles } of [page, board]) assert.deepEqual(troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
