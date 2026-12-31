@@ -640,7 +640,7 @@ test("each of the settings has a picture before its name, and Security is first,
   const [first, ...areas] = made.classed("sections")[0]?.tagged("button") as Page[];
   assert.deepEqual([first?.textContent, first?.getAttribute("aria-current")], ["Security", null]);
   first?.click();
-  assert.deepEqual(asked, [first]);
+  assert.deepEqual([asked.length, asked[0] === first], [1, true]);
   assert.equal(areas.length, SECTIONS.length);
   const drawn = areas.map((area) => (area.children[0] as Page).tagged("path").map((path) => path.getAttribute("d")).join(""));
   assert.ok(areas.every((area) => (area.children[0] as Page).tagName.toLowerCase() === "svg") && drawn.every((path) => path !== ""));
