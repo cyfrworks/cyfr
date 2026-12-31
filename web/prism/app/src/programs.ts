@@ -573,7 +573,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (close === leaves) leaves();
       void list.again();
     });
-    terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    terminal.replaceChildren(el("h3", {}, program), log.element, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
     owes();
   }
   return part("Programs", list.element, changing, terminal, add);

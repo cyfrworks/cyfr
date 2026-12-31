@@ -2232,23 +2232,95 @@ test("a terminal draws what its program writes once a frame, however many pieces
     assert.equal(log.textContent, whole.slice(-200_000), line);
   }
 
-  // Whoever scrolled up is left where they read, until they are at the end again.
-  for (const [at, then] of [[4_699, 4_699], [1_200, 1_200], [4_700, 5_000]] as const) {
-    top = at;
-    log.dispatch("scroll");
-    says("more\n");
-    frame();
-    assert.equal(log.scrollTop, then);
+  view.end?.();
+});
+
+test("whoever scrolls up in a terminal is left where they read, and follows its end again once they are back, however much was written meanwhile", async (t) => {
+  let now = 1_000;
+  t.mock.method(performance, "now", () => now);
+  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
+  const back = made.classed("to-end")[0] as Page;
+  // Each line is as high as twenty, and a browser goes no further than the end.
+  let [high, top] = [5_000, 0];
+  log.clientHeight = 300;
+  Object.defineProperty(log, "scrollHeight", { get: () => high });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, high - 300)) });
+  const writes = async (lines = 1) => {
+    kernel.says("program.output", { base64: btoa("more\n".repeat(lines)) }, 1);
+    await settle();
+    high += 20 * lines;
+  };
+  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  /** Whether it follows: what is written next is in sight then. */
+  const follows = async () => {
+    await writes();
+    await writes();
+    return top >= high - 300 - 20;
+  };
+  assert.deepEqual([await follows(), back.hidden], [true, true]);
+
+  // One step up, and it stays: what is pressed stands there, and says so once more has come.
+  scrolls(top - 1);
+  assert.deepEqual([back.hidden, back.textContent], [false, "To the end"]);
+  const read = top;
+  await writes(10);
+  assert.deepEqual([top, await follows(), back.textContent], [read, false, "There is more. To the end"]);
+  back.click();
+  assert.deepEqual([back.hidden, document.activeElement, await follows()], [true, log, true]);
+
+  // By End it is there at once. A wheel, a key and a drag go where the end was as they began, and it has moved on by then.
+  const goes = async (begins: () => void) => {
+    const end = high - 300;
+    begins();
+    for (const part of [0.5, 1]) {
+      now += 60;
+      await writes(10);
+      scrolls(read - 2_000 + (end - read + 2_000) * part);
+    }
+  };
+  for (const [how, begins] of [
+    ["End", () => log.dispatch("keydown", { key: "End" })],
+    ["a wheel", () => log.dispatch("wheel", { deltaY: 100 })],
+    ["a key", () => log.dispatch("keydown", { key: "PageDown" })],
+    ["a drag", () => log.dispatch("pointerdown")],
+  ] as const) {
+    for (const [type, up] of [["wheel", { deltaY: -100 }], ["keydown", { key: "Home" }]] as const) {
+      // What goes up has its way before anything of it is seen.
+      log.dispatch(type, up);
+      assert.equal(await follows(), false, type);
+      scrolls(read - 2_000);
+      now += 5_000;
+      await writes(50);
+      if (how === "End") begins();
+      else await goes(begins);
+      assert.deepEqual([await follows(), back.hidden], [true, true], how);
+    }
   }
-  // A wheel or a key that goes up has its way before anything of it is seen.
-  for (const [type, up] of [["wheel", { deltaY: -100 }], ["keydown", { key: "PageUp" }]] as const) {
-    [top, drawn] = [4_700, 0];
-    log.dispatch("scroll");
-    log.dispatch(type, up);
-    says("more\n");
-    frame();
-    assert.equal(drawn, 0, type);
-  }
+
+  // A bar that is held at the end puts it back to one that was, and is there still. Drawn up from there, it leaves.
+  log.dispatch("pointerdown");
+  const held = top;
+  await writes(3);
+  await writes(3);
+  scrolls(held + 20);
+  assert.equal(await follows(), true);
+  scrolls(held - 10);
+  assert.equal(await follows(), false);
+  back.click();
+
+  // A wheel with Control held is the zoom, and scrolls nothing.
+  log.dispatch("wheel", { deltaY: -100, ctrlKey: true });
+  assert.deepEqual([await follows(), back.hidden], [true, true]);
+  // One that stops short of it does not follow.
+  scrolls(top - 1_000);
+  log.dispatch("wheel", { deltaY: 100 });
+  scrolls(top + 300);
+  assert.equal(await follows(), false);
   view.end?.();
 });
 
