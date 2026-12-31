@@ -11,7 +11,7 @@ use crate::Shell;
 
 pub(crate) fn carry(shell: &Shell, act: Act) {
     match act {
-        Act::Open(address) => open::address(&address.0),
+        Act::Open(address) => open::address(shell, &address.0),
         Act::Read(account) => shell.network().read(&account),
         // No key store here makes a key, so nothing comes to be kept.
         Act::Keep(_) | Act::Forget | Act::Remember(_) | Act::SignedIn(_) => {}
