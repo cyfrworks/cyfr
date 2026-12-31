@@ -469,7 +469,7 @@ func TestNoHomeIsMadeInThePlaceOfOneWhoseKeysAreLeft(t *testing.T) {
 	was := b.is().Teller.Keyring
 	back()
 	claim := string(bucket.Get(claimKey(home)))
-	if _, err := b.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), "home remove "+home) || !strings.Contains(err.Error(), "What opens it is here: `cyfr-hostd standby list`") {
+	if _, err := b.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), "home remove "+home) || !strings.Contains(err.Error(), "`cyfr-hostd standby list` or `transfer list` says what has it open here again") {
 		t.Errorf("it is told %v", err)
 	}
 	b.has(home, store.Removed, was)
@@ -550,7 +550,7 @@ func TestAHomeWhoseKeysAreElsewhereGoesForNoName(t *testing.T) {
 			claim := string(bucket.Get(claimKey(home)))
 			says := func(why string) {
 				t.Helper()
-				for _, what := range []string{"nobody had it removed", "The node " + a.key.ID() + " stands by", "standby takeover " + home + "`, typed there", "home remove " + home} {
+				for _, what := range []string{"is this node's by its claim", "standby takeover` at the node " + a.key.ID(), "Else a later backup", "node unbar " + home + "` at the node that had it before", "home remove " + home, "a removal that is not over"} {
 					if !strings.Contains(why, what) {
 						t.Errorf("it says %q, and nothing of %q", why, what)
 					}
@@ -590,5 +590,30 @@ func TestAHomeWhoseKeysAreElsewhereGoesForNoName(t *testing.T) {
 				t.Errorf("it answers %+v, and its teller had %q", is, keyring)
 			}
 		})
+	}
+}
+
+// The home's operator had it removed, and that could not go on. Another home at its name is not made before
+// it has, and the answer says so: not that nobody had it removed.
+func TestNoHomeIsMadeWhileARemovalIsNotOver(t *testing.T) {
+	t.Parallel()
+	_, a, _, home := two(t)
+	fails := new(atomic.Bool)
+	a.change = func(config *homes.Config, _ *Config) { config.Machine = cannot{config.Machine, fails} }
+	a.again()
+	a.is()
+	fails.Store(true)
+	if err := a.Node.Remove(t.Context(), home); err == nil {
+		t.Fatal("it is removed")
+	}
+	if _, err := a.Create(t.Context(), host); err == nil || strings.Contains(err.Error(), "nobody had it removed") || !strings.Contains(err.Error(), "goes on with a removal that is not over") {
+		t.Errorf("it is told %v", err)
+	}
+	fails.Store(false)
+	if err := a.Node.Remove(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Create(t.Context(), host); err != nil {
+		t.Error(err)
 	}
 }

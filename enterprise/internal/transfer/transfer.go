@@ -120,7 +120,9 @@ type Book interface {
 	Regains(ctx context.Context, home string) error
 	Passes(ctx context.Context, home, to string, opening int64) error
 	Stays(ctx context.Context, home string) error
-	// Had are the nodes that had a home before this one, by this one's own word.
+	// Came is by which move a home came to this node, and Had are the nodes that had it before this
+	// one, each by this one's own word.
+	Came(ctx context.Context, home string) (from string, opening int64, err error)
 	Had(ctx context.Context, home string) ([]string, error)
 	// Signed is what this node signed as it handed a home over last, or nothing.
 	Signed(ctx context.Context, home string) (identity.Handover, error)
@@ -780,14 +782,15 @@ func (e *Transfers) claim(ctx context.Context, row store.Transfer, least int64) 
 	return claim, nil
 }
 
-// shows is whether the claim is of the home by the very opening that something was sent of, without a word
-// of the other node's that it was that: it offers the home by that opening, or is this node's by the
-// next, as its first here. A later one says nothing of what was sent.
-func shows(claim *replica.Claim, row store.Transfer, opening int64) bool {
+// shows is whether the home is offered, or came to this node, after the very opening that something was
+// sent of, without a word of the other node's that it was that: the claim offers it by that opening, or
+// is this node's, which says beside it by which move the home came. No two moves are of one opening.
+func (e *Transfers) shows(ctx context.Context, claim *replica.Claim, row store.Transfer, opening int64) (bool, error) {
 	if claim.Owner == row.From {
-		return claim.Generation == opening
+		return claim.Generation == opening, nil
 	}
-	return claim.OfferedTo == "" && claim.Generation == opening+1
+	from, after, err := e.Book.Came(ctx, row.Home)
+	return claim.OfferedTo == "" && from == row.From && after == opening, err
 }
 
 // imports has the teller of the home have what came sealed, once the home's
@@ -816,10 +819,28 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	if sealed.mark() != handed.mark() {
 		return errTwo
 	}
-	if claim, err := e.claim(ctx, row, handed.Generation); err != nil {
+	claim, err := e.claim(ctx, row, handed.Generation)
+	if err != nil {
 		return err
-	} else if !said && !shows(claim, row, sealed.Generation) {
-		return fmt.Errorf("the other node says that the home does not come, and the home's claim, by opening %d, that it does. What was sent is of opening %d, and is not what the claim is of: it may be of an earlier transfer, or the home was open here since. A later backup of this node may have what opens it", claim.Generation, sealed.Generation)
+	}
+	is := said
+	if !said {
+		if is, err = e.shows(ctx, claim, row, sealed.Generation); err != nil {
+			return err
+		}
+	}
+	if !is && claim.Owner == e.self {
+		// It is not to be had by this, and nothing else of it is to come.
+		e.since(row, "hostd.db was put back since, and the home is this node's by its claim, which came by another move than what was sent here. A later backup of this node may have what opens it")
+		if err := e.lacks(ctx, row.Home, row.From); err != nil {
+			return err
+		}
+		next := row
+		next.State = store.TransferDone
+		return e.barred(ctx, t, next)
+	}
+	if !is {
+		return fmt.Errorf("the other node says that the home does not come, and the home's claim, by opening %d, that it does. What was sent is of opening %d, and is not what the claim offers: it is of an earlier transfer", claim.Generation, sealed.Generation)
 	}
 	generation, err := e.Homes.Import(ctx, row.Home, row.ID, sealed.Bundle)
 	if err != nil {
