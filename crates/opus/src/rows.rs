@@ -24,23 +24,24 @@ use prima::{
     AthanorId, CardId, EntryRef, Generation, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq,
     StandingId, ThreadId,
 };
+use sanctum::CardAnswer;
 
 use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
 use crate::kept;
-use sanctum::CardAnswer;
-
-use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
+use crate::runs::{
+    Answered, EXPIRED, NotAllowed, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost,
+};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
     ASKED_BY, ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS,
-    FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN,
-    LAST_LINE, LET_GO, LINE, LIVE, OPEN_BEFORE, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables,
-    PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE,
-    SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN,
-    WAITING_AT, WRITTEN,
+    FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_ASKED, LAST_EVENT,
+    LAST_GIVEN, LAST_LINE, LET_GO, LINE, LIVE, NOT_ALLOWED, OPEN_BEFORE, OPEN_UNDER, ORPHANED,
+    OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT,
+    SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE,
+    UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -990,15 +991,43 @@ pub(crate) fn end(
         RunEnd::Completed(output) => (Some(json::write(output)), answered.map(Answered::name)),
         _ => (None, None),
     };
+    // One that did what it was asked did so without it.
+    let last: Option<Asking> = if answered == Some(Answered::Ok.name()) {
+        None
+    } else {
+        rows.one(LAST_ASKED, [("run_id", Value::Text(&run))])?
+    };
+    let last = last.and_then(|it| it.0).map(NotAllowed::name);
     let ending = [
         ("ended", Value::Text(ended)),
         ("refusal", text(&refusal)),
         ("output", text(&output)),
         ("answered", answered.map_or(Value::Null, Value::Text)),
+        ("not_allowed", last.map_or(Value::Null, Value::Text)),
         ("ended_at", stored(rows.now().0)),
         ("run_id", Value::Text(&run)),
     ];
     Ok(rows.run(END_RUN, ending)?.0 > 0)
+}
+
+/// What a guarded call came to, where its person did not allow it.
+struct Asking(Option<NotAllowed>);
+
+impl Record for Asking {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.text("state").map(NotAllowed::from_name).map(Self)
+    }
+}
+
+/// Why `run` has nothing to show, where that is that its person did not allow
+/// what it asked last.
+pub(crate) fn not_allowed(
+    rows: &impl ScopedRead,
+    run: RunId,
+) -> Result<Option<NotAllowed>, StoreError> {
+    let run = run.to_string();
+    let why: Option<Asking> = rows.one(NOT_ALLOWED, [("run_id", Value::Text(&run))])?;
+    Ok(why.and_then(|it| it.0))
 }
 
 struct Unwritten(RunId, RunEnd);

@@ -175,7 +175,7 @@ impl Origin {
 
     /// Whether anyone is there to answer what a run of it asks. Of a person
     /// who began one themselves, or whose chat did, nothing here can say that
-    /// they went away: what it asks waits for as long as it may run.
+    /// they went away: what it asks waits its five minutes.
     pub(crate) const fn is_watched(self) -> bool {
         match self {
             Self::Interactive | Self::Programmatic => true,
@@ -234,6 +234,30 @@ impl RunEnd {
             Self::Lapsed => Err(LAPSED),
             Self::Uncertain => Err(NOT_KNOWN),
         }
+    }
+}
+
+/// Why a run has nothing to show whose person did not allow what it asked last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAllowed {
+    /// They said no.
+    Denied,
+    /// They did not answer in time, or could not be asked any more.
+    Unanswered,
+}
+
+impl NotAllowed {
+    /// As the call's own row has it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Denied => "no",
+            Self::Unanswered => "unanswered",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        let both = [Self::Denied, Self::Unanswered];
+        both.into_iter().find(|it| it.name() == name)
     }
 }
 
@@ -388,6 +412,20 @@ impl Runs<'_> {
         let mut moved = runnable.moved.iter();
         let moved = moved.find(|it| !it.needs.is_empty() && by_it(it));
         Ok(moved.map(|it| it.default.clone()))
+    }
+
+    /// Why `id`, which ended and returned nothing it was asked for, was not
+    /// allowed what it asked last. None where that is not why.
+    pub fn not_allowed(
+        &self,
+        rows: &impl ScopedRead,
+        id: RunId,
+    ) -> Result<Option<NotAllowed>, Refusal> {
+        match &self.opus.engine {
+            Engine::Locus => Ok(rows::not_allowed(rows, id)?),
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(script) => Ok(script.not_allowed(id)),
+        }
     }
 
     /// What it said after `after`, in order.

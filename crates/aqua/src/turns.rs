@@ -1124,8 +1124,8 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Tells the turn that waits at `card` how it was settled. One that
-    /// goes on is carried on from it, with all its time again: nobody says
-    /// how long its person may take. One that ended there, with nobody to
+    /// goes on is carried on from it, with all its time again: what its person
+    /// took is none of it. One that ended there, with nobody to
     /// ask, goes on as soon as its thread is free. A card of a turn that
     /// ended otherwise says nothing to anyone.
     ///

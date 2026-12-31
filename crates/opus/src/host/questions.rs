@@ -88,7 +88,7 @@ impl Opus {
                 moved: None,
             };
             Ok(
-                match asks(tx, &at.asker(&live, &runnable, looked), guarded)? {
+                match asks(tx, &at.asker(tx, &live, &runnable, looked)?, guarded)? {
                     Verdict::Allowed(_) => said("allowed"),
                     Verdict::Asked(_) if live.run.origin.is_watched() => pending(),
                     // Nobody is there: the run ended, and its question stays.

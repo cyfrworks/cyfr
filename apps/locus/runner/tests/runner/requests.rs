@@ -23,6 +23,7 @@ use crate::support::{
 };
 use cyfr_runner::imports::http::{RELAY_GRACE, Url, remove_dot_segments};
 use cyfr_runner::relay::{self, INITIAL_CREDIT};
+use cyfr_runner::time::Over;
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -2365,7 +2366,11 @@ fn a_run_whose_budget_ends_while_a_request_waits_for_its_answer_names_that_reque
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{op}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{op}");
+        assert_eq!(
+            outcome["error"],
+            words::timeout(Over::Own, job.timeout_ms),
+            "{op}"
+        );
         assert_eq!(outcome["abandoned"], true, "{op}");
         assert_eq!(
             outcome["uncertain"],
@@ -2419,7 +2424,7 @@ fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_
         fail[0].args,
         json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
                            "abandoned": true, "status": "failed",
-                           "error": words::timeout(job.timeout_ms),
+                           "error": words::timeout(Over::Own, job.timeout_ms),
                            "uncertain": [{"key": nonce_of(&read[0]), "op": "storage"}]}})
     );
 }
@@ -2526,7 +2531,11 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{of}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{of}");
+        assert_eq!(
+            outcome["error"],
+            words::timeout(Over::Own, job.timeout_ms),
+            "{of}"
+        );
         let sent = &service.frames_of("fetch")[0];
         let name = sent["call_id"].as_str().unwrap_or("pin_1");
         let named = if abandoned {
@@ -2688,10 +2697,9 @@ fn a_run_that_still_waits_for_its_person_at_its_deadline_failed_for_its_time() {
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{op}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        // It says how long it was at work, and not how long it waited.
-        let error = outcome["error"].as_str().expect("a sentence");
-        assert!(prima::locus::host_api::is_out_of_time(error), "{error}");
-        assert_ne!(error, words::timeout(3_000), "{op}");
+        // Its own time was not used up, and it does not say so.
+        let error = words::timeout(Over::Deadline, 2_000);
+        assert_eq!(outcome["error"], error, "{op}");
         assert_eq!(outcome["uncertain"], json!([]), "{op}");
         assert_eq!(outcome["abandoned"], false, "{op}");
     }

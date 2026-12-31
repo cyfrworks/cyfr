@@ -24,7 +24,7 @@ use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Scripted;
-use opus::{Opus, RunEnd, RunState};
+use opus::{NotAllowed, Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::task::{BoxFuture, Computing, Exit, Tasks, Token, Work};
 use prima::{
@@ -1098,10 +1098,23 @@ async fn a_run_is_waited_for_while_its_turn_goes_on_and_no_longer() {
         });
         read.await.unwrap()
     };
+    // For its hour, and nobody waits in another thread.
+    let until = async |thread: ThreadId| {
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            let rows = tx.athanor(&grant);
+            opus::ports::RunReaders::waits_until(&aqua::ports::Readers, &rows, thread)
+        });
+        read.await.unwrap()
+    };
+    let hour = arca::testkit::EPOCH.0 + 60 * 60 * 1_000;
+    assert_eq!(until(thread).await, Some(hour));
+    assert_eq!(until(ThreadId::mint(1, [9; 10])).await, None);
     // The brain's own run is over and read, and the page's is not.
     assert_eq!((waits(0).await, waits(1).await), (false, true));
     home.stop(me(), thread).await.unwrap();
     assert_eq!((waits(0).await, waits(1).await), (false, false));
+    assert_eq!(until(thread).await, None);
     assert_eq!(carried.await, Exit::Done);
 }
 
@@ -1854,6 +1867,42 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         home.carry().await;
         let read = lines([(1, "person: Hi"), (3, "Failed")]);
         assert_eq!(home.read(me(), thread).await, read, "{why:?}");
+        assert_eq!(unanswered(&home, thread).await, Some(why));
+    }
+}
+
+/// A model that was not asked, since its person did not allow that, is told apart
+/// from a provider that did not answer, whatever its reagent makes of it.
+#[tokio::test]
+async fn a_model_its_person_did_not_allow_is_not_told_as_its_provider() {
+    for (not_allowed, kind, why) in [
+        (
+            Some(NotAllowed::Denied),
+            "provider-error",
+            Unanswered::SaidNo,
+        ),
+        (
+            Some(NotAllowed::Unanswered),
+            "provider-error",
+            Unanswered::NobodyAllowed,
+        ),
+        (
+            Some(NotAllowed::Denied),
+            "authentication",
+            Unanswered::SaidNo,
+        ),
+        (None, "provider-error", Unanswered::ProviderSilent),
+    ] {
+        let home = home(Scripted::default().then(Ok(RunState::Running)));
+        let thread = home.say("k1", "Hi").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        if let Some(why) = not_allowed {
+            home.runs.was_not_allowed(why);
+        }
+        let declined = json!({ "err": { "kind": kind, "message": "No." } });
+        home.answers(0, &declined).await;
+        assert_eq!(carried.await, Exit::Done);
         assert_eq!(unanswered(&home, thread).await, Some(why));
     }
 }

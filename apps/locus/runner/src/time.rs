@@ -6,6 +6,10 @@
 //! waits (`crate::imports::ask`), its own time stands still, and so does that
 //! of the run that called it, up to the root. What runs beside it goes on.
 //!
+//! It is what a guest measures and waits by, too (`crate::imports::clock`): a
+//! deadline that a reagent sets itself does not give up on a person who has
+//! still to answer.
+//!
 //! A run is over at its assignment's `deadline` all the same, however long it
 //! waited: CYFR sets that so much later than the run's own time as it may wait
 //! at cards altogether. And it is over with the run that called it.
@@ -17,6 +21,17 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
+
+/// What a run was over by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// Its own time is used up.
+    Own,
+    /// Its `deadline`: it waited for as long as it may.
+    Deadline,
+    /// The run that called it is over.
+    Caller,
+}
 
 /// A run's own time. It has none until it `begins`.
 pub struct OwnTime {
@@ -89,20 +104,45 @@ impl OwnTime {
         kept.whole - kept.left(Instant::now())
     }
 
-    /// Ends once the run is over: its own time is, or its `deadline`'s, or that
-    /// of the run that called it.
-    pub fn over(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+    /// Ends once the run was at work for `long`, which it never is where that is
+    /// more than it has.
+    pub async fn worked_for(&self, long: Duration) {
+        let mut kept = self.kept.subscribe();
+        loop {
+            let now = *kept.borrow_and_update();
+            let Some(more) = long
+                .checked_sub(now.whole - now.left)
+                .filter(|it| !it.is_zero())
+            else {
+                return;
+            };
+            let ends = async {
+                match now.waits {
+                    0 if more <= now.left => sleep_until(now.from + more).await,
+                    _ => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = ends => return,
+                // The sender is this very time.
+                _ = kept.changed() => {}
+            }
+        }
+    }
+
+    /// Ends once the run is over, and says by what.
+    pub fn over(&self) -> Pin<Box<dyn Future<Output = Over> + Send + '_>> {
         Box::pin(async {
             let mut kept = self.kept.subscribe();
             let own = async {
                 loop {
                     let now = *kept.borrow_and_update();
-                    let ends = match now.waits {
-                        0 => now.latest.min(now.from + now.left),
-                        _ => now.latest,
-                    };
+                    let own = (now.waits == 0).then(|| now.from + now.left);
+                    let own = own.filter(|own| *own <= now.latest);
                     tokio::select! {
-                        () = sleep_until(ends) => return,
+                        () = sleep_until(own.unwrap_or(now.latest)) => {
+                            return own.map_or(Over::Deadline, |_| Over::Own);
+                        }
                         // The sender is this very time.
                         _ = kept.changed() => {}
                     }
@@ -110,8 +150,9 @@ impl OwnTime {
             };
             match &self.caller {
                 Some(caller) => tokio::select! {
-                    () = own => {}
-                    () = caller.over() => {}
+                    biased;
+                    over = own => over,
+                    _ = caller.over() => Over::Caller,
                 },
                 None => own.await,
             }
@@ -168,11 +209,11 @@ mod tests {
         time
     }
 
-    /// How long from now until `time` is over.
-    async fn left(time: &OwnTime) -> Duration {
+    /// How long from now until `time` is over, and by what.
+    async fn left(time: &OwnTime) -> (Duration, Over) {
         let now = Instant::now();
-        time.over().await;
-        now.elapsed()
+        let over = time.over().await;
+        (now.elapsed(), over)
     }
 
     #[tokio::test(start_paused = true)]
@@ -184,7 +225,7 @@ mod tests {
         assert!(timeout(270 * S, time.over()).await.is_err());
         assert_eq!(time.worked(), 10 * S);
         drop(waits);
-        assert_eq!(left(&time).await, 20 * S);
+        assert_eq!(left(&time).await, (20 * S, Over::Own));
         assert_eq!(time.worked(), 30 * S);
     }
 
@@ -199,7 +240,7 @@ mod tests {
         advance(60 * S).await;
         assert_eq!(time.worked(), Duration::ZERO);
         drop(second);
-        assert_eq!(left(&time).await, 30 * S);
+        assert_eq!(left(&time).await, (30 * S, Over::Own));
     }
 
     #[tokio::test(start_paused = true)]
@@ -215,10 +256,10 @@ mod tests {
         assert_eq!(root.worked(), Duration::ZERO);
         assert_eq!(asks.worked(), Duration::ZERO);
         assert_eq!(beside.worked(), 15 * S);
-        assert_eq!(left(&beside).await, 5 * S);
+        assert_eq!(left(&beside).await, (5 * S, Over::Own));
         drop(waits);
-        assert_eq!(left(&asks).await, 20 * S);
-        assert_eq!(left(&root).await, 10 * S);
+        assert_eq!(left(&asks).await, (20 * S, Over::Own));
+        assert_eq!(left(&root).await, (10 * S, Over::Own));
     }
 
     #[tokio::test(start_paused = true)]
@@ -227,8 +268,26 @@ mod tests {
         advance(4 * S).await;
         let called = OwnTime::called_by(&root);
         called.begins(30 * S, FAR);
-        assert_eq!(left(&called).await, 6 * S);
+        assert_eq!(left(&called).await, (6 * S, Over::Caller));
         assert_eq!(called.worked(), 6 * S);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_waited_for_by_a_runs_own_time_stands_still_with_it() {
+        let time = begun(30 * S);
+        advance(4 * S).await;
+        let waits = time.stands_still();
+        // By the clock on the wall it is long over.
+        assert!(timeout(60 * S, time.worked_for(10 * S)).await.is_err());
+        drop(waits);
+        let now = Instant::now();
+        time.worked_for(10 * S).await;
+        assert_eq!(now.elapsed(), 6 * S);
+        // What was so already is not waited for, and what it has no time for
+        // never is.
+        time.worked_for(10 * S).await;
+        assert_eq!(now.elapsed(), 6 * S);
+        assert!(timeout(60 * S, time.worked_for(31 * S)).await.is_err());
     }
 
     #[tokio::test(start_paused = true)]
@@ -237,7 +296,7 @@ mod tests {
         time.begins(30 * S, 90 * S);
         advance(10 * S).await;
         let _waits = time.stands_still();
-        assert_eq!(left(&time).await, 80 * S);
+        assert_eq!(left(&time).await, (80 * S, Over::Deadline));
         assert_eq!(time.worked(), 10 * S);
     }
 }

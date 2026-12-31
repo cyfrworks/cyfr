@@ -357,6 +357,81 @@ async fn a_run_asks_nobody_it_could_not_wait_for() {
     assert_eq!(allowed, answer(ALLOWED));
 }
 
+/// What a turn starts is over with the turn, and so nobody is asked by it in the
+/// last five minutes of that: not as the hour stood when the run began, but as it
+/// stands when it asks. What was started elsewhere goes by its own time.
+#[tokio::test]
+async fn a_run_of_a_turn_asks_nobody_the_turn_could_not_wait_for() {
+    use opus::testkit::{WaitsUntil, read_by, starts_in};
+    let (home, mut worker, _) = live().await;
+    let [mine, other] = [1, 2].map(|n| prima::ThreadId::mint(1, [n; 10]));
+    let whose = (home.me, home.athanor);
+    let now = home.clock.now().0;
+    for (thread, left, asked) in [
+        (Some(mine), sanctum::WAITS_MS, true),
+        (Some(mine), sanctum::WAITS_MS - 1, false),
+        (Some(other), 0, true),
+        (None, 0, true),
+    ] {
+        let what = (ASKER, "api#go");
+        let run = starts_in(&home.opus, whose, Origin::Interactive, what, thread);
+        run.await.unwrap();
+        let started = worker.started.recv().await.unwrap();
+        let opus = read_by(&home.opus, WaitsUntil(mine, now + left));
+        let mut runner = Runner::of(&opus, &started, "run_one");
+        assert_eq!(runner.attach(&started).await, answer("{}"));
+        let asks = runner.call(Callback::QuestionAsk, &drops(1, "users")).await;
+        let expected = if asked { r#"{"pending":true}"# } else { NOBODY };
+        assert_eq!(asks, answer(expected), "{thread:?} {left}");
+    }
+}
+
+/// A run that returned nothing it was asked for says why, where that is that
+/// its person did not allow what it asked last: what it worked with is gone
+/// before whoever waits for it may have looked.
+#[tokio::test]
+async fn a_run_says_that_its_person_did_not_allow_what_it_asked_last() {
+    use opus::NotAllowed::{Denied, Unanswered};
+    let (home, mut worker, browser) = live().await;
+    for (verdicts, why) in [
+        (&["deny"][..], Some(Denied)),
+        (&[""], Some(Unanswered)),
+        (&["allow_once"], None),
+        (&["deny", "allow_once"], None),
+        (&["allow_once", "deny"], Some(Denied)),
+        (&[], None),
+    ] {
+        let (run, mut runner) = watched(&home, &mut worker, &browser).await;
+        for (at, verdict) in (1..).zip(verdicts) {
+            drop(
+                runner
+                    .call(Callback::QuestionAsk, &drops(at, "users"))
+                    .await,
+            );
+            let card = shown(&home, &browser, run).await;
+            if verdict.is_empty() {
+                home.unanswered(card.card).await;
+            } else {
+                super::answers(&home, &browser, (card.card, card.revision), verdict).await;
+            }
+            let wait = format!(r#"{{"ask_no":{at},"max_wait_ms":20000}}"#);
+            drop(runner.call(Callback::QuestionWait, &wait).await);
+        }
+        let outcome = json!({ "outcome": {
+            "attempt": runner.attempt.attempt, "execution_id": runner.attempt.execution_id,
+            "fence": 1, "output": { "err": "No." }, "status": "completed", "uncertain": [],
+        } });
+        let outcome = outcome.to_string();
+        runner.call(Callback::Complete, &outcome).await.ok();
+        let (opus, athanor) = (home.opus.clone(), home.athanor);
+        let read = home.sanctum.store().read(move |tx| {
+            opus.runs()
+                .not_allowed(&tx.athanor(&arca::testkit::athanor(tx, athanor)), run)
+        });
+        assert_eq!(read.await.unwrap(), why, "{verdicts:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     let (home, mut worker, browser) = live().await;

@@ -595,11 +595,20 @@ impl Home {
 
     /// The person answers `card`, as whoever hears of it tells Opus.
     pub async fn settle(&self, card: CardId, allowed: bool) {
-        let (opus, athanor) = (self.opus.clone(), self.athanor);
         let answer = match allowed {
             true => sanctum::CardAnswer::AsksAgain,
             false => sanctum::CardAnswer::No,
         };
+        self.settles_as(card, answer).await;
+    }
+
+    /// Nobody answers it.
+    pub async fn unanswered(&self, card: CardId) {
+        self.settles_as(card, sanctum::CardAnswer::Nobody).await;
+    }
+
+    async fn settles_as(&self, card: CardId, answer: sanctum::CardAnswer) {
+        let (opus, athanor) = (self.opus.clone(), self.athanor);
         let settled = self.sanctum.store().write(Lane::Normal, move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
             opus.runs().card_settled(&tx.athanor(&grant), card, answer)

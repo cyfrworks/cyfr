@@ -752,13 +752,12 @@ async fn attempt(
             finished = true;
             outcome
         }
-        () = host.time().over() => {
-            let worked = host.time().worked().as_millis();
-            let worked = u64::try_from(worked).unwrap_or(u64::MAX);
+        over = host.time().over() => {
+            let why = words::timeout(over, assignment.timeout_ms);
             Run_::TimedOut(if host.unconnected().any() {
-                words::timeout_unconnected(worked)
+                words::unconnected(&why)
             } else {
-                words::timeout(worked)
+                why
             })
         }
         () = renewing => Run_::Stopped(words::LEASE_LOST.to_owned()),

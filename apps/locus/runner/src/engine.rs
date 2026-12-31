@@ -215,6 +215,7 @@ impl Engine {
         let engine = wasmtime::Engine::new(&config())?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+        crate::imports::clock::is_own_time(&mut linker)?;
         bindings::Reagent::add_to_linker::<_, HasSelf<_>>(&mut linker, |guest| guest)?;
         let ticker = engine.clone();
         std::thread::Builder::new()

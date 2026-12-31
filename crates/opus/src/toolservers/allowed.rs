@@ -18,7 +18,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
+use arca::{AthanorGrant, Lane, ScopedRead, StoreError, Tx as _, WriteTx};
 use prima::json;
 use prima::{CardId, Class, Reason, Refusal};
 use sanctum::asking;
@@ -28,6 +28,7 @@ use sanctum::{Admitted, Execution};
 use super::reach::Whose;
 use super::rows::Server;
 use crate::core::tools::{self, Declared};
+use crate::host::asked_until;
 use crate::ops::ToolserverCall;
 use crate::runs::{Ending, settle};
 use crate::tables::OpusTables;
@@ -153,7 +154,9 @@ impl Using {
                 let live = crate::rows::live(&tx.home::<OpusTables>(), run)?;
                 let run = crate::rows::run(rows, run)?.ok_or(RUN_GONE)?;
                 let runnable = run.runnable(&opus.compendium.entries(), rows)?;
-                let until = live.and_then(|live| live.deadline);
+                let deadline = live.and_then(|live| live.deadline);
+                let own = tx.read_athanor(owner);
+                let until = asked_until(&*opus.readers, &own, &run, deadline)?;
                 (attempt, runnable.code, Some(run), until)
             }
         };

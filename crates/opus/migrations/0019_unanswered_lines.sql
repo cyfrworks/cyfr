@@ -22,3 +22,8 @@ SELECT athanor_id, run_id, ask_no, digest, state, card_id, pin_id FROM opus_line
 DROP TABLE opus_lines;
 ALTER TABLE opus_lines_next RENAME TO opus_lines;
 CREATE INDEX opus_lines_at_a_card ON opus_lines (athanor_id, card_id, run_id);
+
+-- What the last guarded call of a run came to that returned nothing it was
+-- asked for, where its person did not allow that call: what a run worked with
+-- goes before whoever waits for it may have looked. It is `no` or `unanswered`.
+ALTER TABLE opus_runs ADD COLUMN not_allowed TEXT;

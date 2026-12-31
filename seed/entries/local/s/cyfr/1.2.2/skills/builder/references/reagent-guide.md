@@ -457,7 +457,7 @@ No manifest reaches a private address. Only the operator of a CYFR can name a pr
 | `max_response_size` | 5 MiB | 50 MiB |
 | `rate_limit`, as `{"requests": 100, "window": "1m"}` | 100 in 1 minute | 10,000, and a window of 30 minutes |
 
-The timeout is for the run's own work. It stands still while the run waits at a card, and while a reagent it called does, so set it for the work alone. A card is open for five minutes. All of a run's waits together are 30 minutes at the most: after that nobody is asked any more, and a guarded call fails as if nobody had answered.
+The timeout is for the run's own work. It stands still while the run waits at a card, and while a reagent it called does, so set it for the work alone. So do the clock your code measures by (`std::time::Instant`) and every wait on it, `clock.sleep` among them: a deadline of your own does not give up on the person. `SystemTime` is the real time. A card is open for five minutes. All of a run's waits together are 30 minutes at the most, and a run that somebody's Aqua started is over with its answer. Where a card could not be open for its five minutes any more, nobody is asked, and the call fails as if nobody had answered.
 
 ### `needs`
 
@@ -922,7 +922,7 @@ tool: async func(name: string, action: string, args: json) -> result<json, error
 sleep: async func(milliseconds: u64) -> result<_, error>;
 ```
 
-A run has one sleep at a time. A second is refused as `sleep_pending`. Race a sleep against another call to give that call a deadline of your own.
+A run has one sleep at a time. A second is refused as `sleep_pending`. Race a sleep against another call to give that call a deadline of your own. It goes by [your run's own time](#caps): while a person is asked, the deadline waits with you.
 
 ### The run's host budget
 

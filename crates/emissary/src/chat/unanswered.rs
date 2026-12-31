@@ -65,6 +65,9 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
         "nobody_allowed" => {
             "It needed your leave and did not have it. Ask again, and answer the card that comes."
         }
+        "said_no" => {
+            "You said no to what it needed to ask its model. Ask again, and allow it on the card that comes."
+        }
         "run_stopped" => "The run that asked its model was stopped. Ask again if you like.",
         "no_room" => {
             "The disk of this CYFR is nearly full. Delete files that are not needed, then ask again."

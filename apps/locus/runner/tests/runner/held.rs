@@ -90,7 +90,7 @@ fn a_calls_arguments_are_held_in_what_they_are_counted_by() {
 
 /// A run of `parent`'s on a runner whose service answers its calls by
 /// `script` and reads no more of the control channel, which is full.
-async fn unread(parent: &Job, script: support::Script) -> Run {
+pub(crate) async fn unread(parent: &Job, script: support::Script) -> Run {
     let (mut runner, _, _) = here(parent, script, Arc::default()).await;
     // Nothing reads the other end, and it is not closed either.
     let (write, read) = tokio::io::duplex(1);

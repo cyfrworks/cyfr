@@ -236,8 +236,10 @@ interface invoke {
 interface clock {
     use types.{error};
 
-    /// Wait so many milliseconds. A run has one sleep at a time: a second
-    /// while one is pending is refused.
+    /// Wait so many milliseconds of the run's own time, which stands still
+    /// while a question of the run, or of one it called, waits for its
+    /// person. A run has one sleep at a time: a second while one is pending
+    /// is refused.
     sleep: async func(milliseconds: u64) -> result<_, error>;
 }
 

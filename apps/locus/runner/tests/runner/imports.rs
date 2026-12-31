@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::support::{self, Job, PROBE, Reply, Service, call, standard};
 use cyfr_runner::recipient::Recipient;
+use cyfr_runner::time::Over;
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -1602,15 +1603,55 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
         waits.iter().all(|at| *at < closed),
         "a question_wait after the close: {ops:?}"
     );
-    let fail = service.calls_of("fail")[0].args["outcome"]["error"].clone();
-    let error = fail.as_str().expect("a sentence");
-    assert!(prima::locus::host_api::is_out_of_time(error), "{error}");
+    assert_eq!(
+        service.calls_of("fail")[0].args["outcome"]["error"],
+        words::timeout(Over::Deadline, 15_000)
+    );
     assert_eq!(service.exit_after_close(SOON).code(), Some(0));
 }
 
 // ============================================================================
 // cyfr:host/clock
 // ============================================================================
+
+/// What a guest waits for by WASI's monotonic clock is its run's own time: it
+/// stands still while a question of the run waits, by the clock and by each wait
+/// on it.
+#[tokio::test]
+async fn wasis_monotonic_clock_and_what_waits_on_it_stand_still_with_the_run() {
+    use cyfr_runner::imports::Guest;
+    use wasmtime::component::Resource;
+    use wasmtime_wasi::WasiView as _;
+    use wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host as _;
+    use wasmtime_wasi::p2::bindings::io::poll::Host as _;
+
+    const LONG: Duration = Duration::from_millis(100);
+    let long = u64::try_from(LONG.as_nanos()).expect("so short");
+    let parent = Job::new(PROBE, "{}");
+    let run = crate::held::unread(&parent, Box::new(standard)).await;
+    let time = run.host.time().clone();
+    time.begins(Duration::from_secs(30), Duration::from_secs(60));
+    let mut guest = Guest::new(Arc::new(run));
+    let waits = time.stands_still();
+    let now = guest.now().expect("the time");
+    let ready = [
+        guest.subscribe_duration(long).expect("a wait"),
+        guest.subscribe_instant(now + long).expect("a wait"),
+    ];
+    for pollable in &ready {
+        let one = vec![Resource::new_borrow(pollable.rep())];
+        let polled = tokio::time::timeout(3 * LONG, guest.ctx().table.poll(one)).await;
+        assert!(polled.is_err(), "it waited for no person");
+    }
+    assert_eq!(guest.now().expect("the time"), now);
+    drop(waits);
+    for pollable in &ready {
+        let one = vec![Resource::new_borrow(pollable.rep())];
+        let polled = tokio::time::timeout(SOON, guest.ctx().table.poll(one)).await;
+        assert_eq!(polled.expect("it is ready").expect("a poll"), [0]);
+    }
+    assert!(guest.now().expect("the time") >= now + long);
+}
 
 #[test]
 fn a_second_sleep_while_one_is_pending_is_refused_at_once() {
