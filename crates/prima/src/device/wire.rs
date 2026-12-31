@@ -237,7 +237,7 @@ impl Admission {
     fn read(value: &Value) -> Option<Self> {
         let members = value.as_object().filter(|members| members.len() == 1)?;
         let (name, code) = members.iter().next()?;
-        match name.as_ref() {
+        match name {
             "setup" => Self::setup(code.as_text()?),
             "invitation" => Self::invitation(code.as_text()?),
             _ => None,

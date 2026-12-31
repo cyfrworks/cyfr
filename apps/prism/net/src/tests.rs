@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use prism_host::Raw;
 use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
+use prism_host::kept::Kept;
 use prism_host::keys::PublicKey;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
@@ -345,8 +346,8 @@ struct App {
     network: OnceLock<Network>,
     clock: SystemClock,
     watch: Arc<FakeLockWatch>,
-    /// What there was to do that is nobody's here, each in a word.
-    did: Mutex<Vec<String>>,
+    /// What the next start would find.
+    kept: Mutex<Kept>,
 }
 
 /// It carries out what the host says while it holds it, so that nothing is
@@ -357,8 +358,7 @@ impl Program for App {
         for act in then(&mut homes, self.clock.now()) {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
-                Act::Door { door, .. } => held(&self.did).push(format!("{door:?}")),
-                Act::Revoked { .. } => held(&self.did).push("revoked".to_owned()),
+                Act::Keep(kept) => *held(&self.kept) = *kept,
                 _ => {}
             }
         }
@@ -387,7 +387,7 @@ impl App {
             network: OnceLock::new(),
             clock: SystemClock::start(),
             watch,
-            did: Mutex::default(),
+            kept: Mutex::default(),
         });
         let network = Network::new(app.clone(), directory(), Handle::current());
         assert!(app.network.set(network).is_ok());
@@ -448,7 +448,8 @@ async fn a_home_is_gone_to_from_its_page_to_its_cards() {
         assert_eq!(asked.header("cookie"), by, "{}", asked.line);
         assert!(house.home.as_str().ends_with(asked.header("host").unwrap()));
     }
-    assert!(held(&app.did)[0].starts_with("Admitted("));
+    let client = held(&house.device).client();
+    assert!(held(&app.kept).write().contains(client.as_str()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
