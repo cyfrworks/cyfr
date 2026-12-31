@@ -86,6 +86,10 @@ fn stays(app: &AppHandle, label: &'static str) {
     }
 }
 
+/// The room that is left for the bar a desktop draws over a window, which
+/// nobody tells before the window is there.
+const FRAME: f64 = 48.0;
+
 const TITLE: &str = "CYFR";
 /// The title while something is there that the person has not seen. It stands
 /// where others see it, and says no more.
@@ -154,8 +158,12 @@ pub(crate) fn make<R: Resource>(
     let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
     window = window.focused(!calls);
     if label == SYSTEM {
+        // No higher than its screen has room for, with the bar a desktop
+        // draws over it: what it shows scrolls then, with its answers in
+        // sight.
         window = window
             .inner_size(520.0, 640.0)
+            .prevent_overflow_with_margin(tauri::LogicalSize::new(0.0, FRAME))
             .resizable(false)
             .center();
         if let Some(main) = app.get_webview_window(MAIN) {
