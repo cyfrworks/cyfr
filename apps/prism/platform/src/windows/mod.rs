@@ -11,8 +11,10 @@ use prism_host::outside::Clock;
 
 use crate::Platform;
 
+mod ended;
 mod refuse;
 
+pub use ended::page_ends;
 pub use refuse::refuse;
 
 pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {

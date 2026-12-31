@@ -20,7 +20,7 @@ mod rest;
 mod shell;
 mod store;
 mod update;
-mod windows;
+pub mod windows;
 
 use std::sync::Arc;
 

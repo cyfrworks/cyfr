@@ -35,3 +35,9 @@ gtk.workspace = true
 [build-dependencies]
 prism-host.workspace = true
 tauri-build.workspace = true
+
+# Windows are made on a process' first thread, which a test of Rust's own
+# harness never is.
+[[test]]
+name = "wall"
+harness = false

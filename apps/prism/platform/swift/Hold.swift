@@ -3,19 +3,15 @@
 
 import AppKit
 
-// A window that takes nothing while another one asks. What AppKit has for it is
-// a sheet, which lies over whatever else belongs to the window too, and takes
-// the presses of that.
+// The program's windows take nothing while one of them asks. What AppKit has
+// for a window that takes nothing is a sheet, which lies over whatever else
+// belongs to that window too, and takes the presses of that.
 
-/// The program's own window at an address, which is compared and never
-/// followed.
-@MainActor func own(_ window: UInt) -> NSWindow? {
-  NSApplication.shared.windows.first {
-    UInt(bitPattern: Unmanaged.passUnretained($0).toOpaque()) == window
-  }
+@MainActor func address(_ window: NSWindow) -> UInt {
+  UInt(bitPattern: Unmanaged.passUnretained(window).toOpaque())
 }
 
-/// What keeps its events from the window that is held.
+/// What keeps their events from the windows that are held.
 @MainActor private var holding: Any?
 
 private let pressed: NSEvent.EventTypeMask = [
@@ -26,16 +22,27 @@ private let pressed: NSEvent.EventTypeMask = [
   .keyDown, .keyUp, .flagsChanged,
 ]
 
-/// Has the program's window at the address `window` take no pointer and no key,
-/// or take them again. One is held at a time. It is called on the main thread.
-@_cdecl("prism_window_hold")
-func windowHold(_ window: UInt, _ isHeld: Bool) {
+/// Whether the program's window `number` takes nothing while the one at the
+/// address `asking` asks: each other does, one that WebKit made for a page among
+/// them. A panel to pick or save files in is the host's own, and has to be
+/// answered before anything else can be.
+@MainActor private func isHeld(_ number: Int, _ asking: UInt) -> Bool {
+  guard let window = NSApplication.shared.window(withWindowNumber: number) else { return false }
+  return address(window) != asking && !(window is NSSavePanel)
+}
+
+/// Has every window of the program's but the one at the address `asking` take no
+/// pointer and no key, or none of them where that is 0.
+/// It is called on the main thread.
+@_cdecl("prism_windows_hold")
+func windowsHold(_ asking: UInt) {
   MainActor.assumeIsolated {
     if let held = holding { NSEvent.removeMonitor(held) }
     holding = nil
-    guard isHeld, let number = own(window)?.windowNumber else { return }
-    holding = NSEvent.addLocalMonitorForEvents(matching: pressed) {
-      $0.windowNumber == number ? nil : $0
+    guard asking != 0 else { return }
+    holding = NSEvent.addLocalMonitorForEvents(matching: pressed) { event in
+      let number = event.windowNumber
+      return MainActor.assumeIsolated { isHeld(number, asking) } ? nil : event
     }
   }
 }
