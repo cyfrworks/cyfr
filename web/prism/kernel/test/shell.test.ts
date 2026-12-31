@@ -911,6 +911,45 @@ test("cards that are set aside are counted in the bar, with when the first runs 
   kernel.end();
 });
 
+test("a card says how long it may still be answered, and so does the count once it is set aside: in seconds that count down where that is short", async (t) => {
+  let now = Date.UTC(2026, 11, 31, 9, 0);
+  t.mock.method(Date, "now", () => now);
+  const kernel = await document_();
+  const count = kernel.header.elements.at(-1) as FakeElement;
+  kernel.home.greet();
+  const time = () => kernel.system.elements.find((made) => made.getAttribute("class") === "time")?.textContent;
+  const asks = (seq: number, more: Json) => kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq, data: { ...line, revision: seq, ...more } });
+  // Time passes, and the kernel looks.
+  const passes = (ms: number) => ((now += ms), kernel.clock.advance(50));
+  const press = (label: string) => kernel.system.querySelectorAll("button").find((made) => made.textContent === label)?.click();
+  asks(1, {});
+  assert.equal(time(), undefined);
+  asks(2, { deadline: now + 121_000 });
+  assert.match(time() ?? "", /^This can be answered until (31 Dec, )?\d\d:\d\d\.$/);
+  kernel.clock.advance(GUARD_MS);
+  passes(2_000);
+  assert.equal(time(), "This can be answered for 119 more seconds.");
+  passes(90_500);
+  // Never more than there is. The count holds nothing back: a press is taken as ever.
+  assert.equal(time(), "This can be answered for 28 more seconds.");
+  press("Later");
+  assert.deepEqual([kernel.system.open, count.hidden, count.textContent], [false, false, "1 waiting, for 28 more seconds"]);
+  passes(27_000);
+  assert.equal(count.textContent, "1 waiting, for 1 more second");
+  passes(5_000);
+  assert.equal(count.textContent, "1 waiting, for a moment more");
+  // Of two, the first that runs out is counted.
+  asks(3, { card: OTHER_CARD, deadline: now + 40_000 });
+  kernel.clock.advance(GUARD_MS);
+  press("Later");
+  asks(4, { state: "expired", deadline: now });
+  asks(5, { card: fixtureId("card", 3), deadline: now + 60_000 });
+  kernel.clock.advance(GUARD_MS);
+  press("Later");
+  assert.equal(count.textContent, "2 waiting, one for 40 more seconds");
+  kernel.end();
+});
+
 test("back with a signature, the kernel says that what was signed for is done, whatever it was", async () => {
   const kernel = await comesBack({});
   const [settled] = kernel.calls();

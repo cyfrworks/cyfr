@@ -9,7 +9,7 @@ import { Bridge, mount } from "./app.ts";
 import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { type Guard, SystemLayer } from "./cards.ts";
+import { type Guard, SystemLayer, lasts } from "./cards.ts";
 import { AT_WORK, Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms, RECONNECTS } from "./forms.ts";
@@ -286,8 +286,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
-      const soon = until !== undefined ? `${count === 1 ? "," : ", one"} until ${new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
-      [aside.hidden, aside.textContent] = [count === 0, `${count} waiting${soon}`];
+      const says = `${count} waiting${until === undefined ? "" : `${count === 1 ? "," : ", one"} ${lasts(until)}`}`;
+      aside.hidden = count === 0;
+      if (aside.textContent !== says) aside.textContent = says;
     },
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
@@ -717,8 +718,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const looks = () => {
     within = asked()?.contains(document.activeElement) === true;
     if (taking(false)) back();
-    // The guard's time passes by itself.
+    // The guard's time passes by itself, and so does a card's.
     waits();
+    layer.passes();
     browser.clock.after(KEYS_MS, looks);
   };
   looks();

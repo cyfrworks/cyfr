@@ -295,6 +295,19 @@ const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss
 const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
 const said = (value: unknown) => typeof value === "string" && value !== "";
 
+/** Under how much time what is left is said in seconds, which count down. */
+const SHORT_MS = 2 * 60_000;
+/** How long something may still be answered that runs out at `deadline`, by this browser's clock: never longer than there is. */
+export function lasts(deadline: number): string {
+  const left = deadline - Date.now();
+  if (left >= SHORT_MS) {
+    const [day, at] = [new Date(deadline), new Date(deadline).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })];
+    return `until ${day.toDateString() === new Date().toDateString() ? "" : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `}${at}`;
+  }
+  const seconds = Math.floor(left / 1_000);
+  return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : "for a moment more";
+}
+
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
 
@@ -353,6 +366,8 @@ export class SystemLayer {
   #shown: Card | undefined;
   /** The cards its person set aside, for as long as this page lives: each waits, and none is shown until they are taken up again. */
   readonly #aside = new Set<string>();
+  /** How long the shown card may still be answered, where it runs out. */
+  readonly #time = el("p", { class: "time" });
   /** What the shown card is made of, its safe answer the first of its buttons. */
   #made: HTMLElement[] = [];
   /** How far down the shown card its reader is. */
@@ -457,13 +472,21 @@ export class SystemLayer {
     this.#draw();
   }
 
-  #draw(): void {
-    const first = this.#first();
-    this.#answers.state(first !== undefined, this.#waiting.size);
+  /** Says how long the card that is asked, and the first that runs out of those that were set aside, may still be answered. It is said again as time passes, and moves and holds back nothing. */
+  passes(): void {
+    const deadline = this.#first()?.deadline;
+    const says = deadline === undefined ? "" : `This can be answered ${lasts(deadline)}.`;
+    if (this.#time.textContent !== says) this.#time.textContent = says;
     // What was set aside is counted while it is known to wait: over a gap in the stream it is kept, and counted again as its card is told again.
     const aside = [...this.#aside].flatMap((card) => this.#waiting.get(card) ?? []);
     const until = aside.flatMap(({ deadline }) => deadline ?? []);
     this.#answers.later(aside.length, until.length > 0 ? Math.min(...until) : undefined);
+  }
+
+  #draw(): void {
+    const first = this.#first();
+    this.#answers.state(first !== undefined, this.#waiting.size);
+    this.passes();
     if (!first) {
       this.#shown = undefined;
       if (this.dialog.open) this.dialog.close();
@@ -498,6 +521,7 @@ export class SystemLayer {
       el("dl", {}, ...facts),
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
+      ...(first.deadline === undefined ? [] : [this.#time]),
       el("div", { class: "answers" }, ...buttons, ...later),
       this.notice,
     ];
