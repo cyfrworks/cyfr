@@ -9,16 +9,16 @@ import {doneLink, grouped, noneLink, readRequest, shortCode} from "../src/native
 import {fragment, parseFragment} from "../src/sign_in.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/native_sign_in.json", import.meta.url), "utf8"))
-const [{request: good}] = vectors.requests
+const [{request: good, at}] = vectors.requests
 
 describe("native_sign_in.json", () => {
   test("reads each request the app opens the page with, and shows the name and the code that the app shows", async () => {
-    for (const {why, origin, request, address, shown} of vectors.requests) {
+    for (const {why, origin, at, request, address, shown} of vectors.requests) {
       const [page, text] = address.split("#")
       assert.equal(page, `${origin}/account/device`, why)
       assert.deepEqual(parseFragment(text), request, why)
       assert.equal(fragment(request), text, why)
-      const read = await readRequest(parseFragment(text))
+      const read = await readRequest(parseFragment(text), at)
       assert.deepEqual(read, {
         attempt: request.attempt,
         name: request.name,
@@ -30,6 +30,14 @@ describe("native_sign_in.json", () => {
       assert.deepEqual({name: read.name, code: grouped(shortCode(read.device.kid))}, shown, why)
     }
     for (const {kid, code, shown} of vectors.codes) assert.deepEqual([shortCode(kid), grouped(code)], [code, shown])
+  })
+
+  test("reads no request that ends later than one of the app's can", async () => {
+    for (const {why, at, expires_at, read} of vectors.ends) {
+      const outcome = await readRequest({...good, expires_at}, at).then(({expiresAt}) => expiresAt, ({reason}) => reason)
+      assert.equal(outcome, read ? expires_at : "ends_too_late", why)
+    }
+    await assert.rejects(readRequest(good), {reason: "ends_too_late"}, "nor one read at no time")
   })
 
   test("writes the links that the app reads as done and as none", () => {
@@ -53,13 +61,13 @@ describe("native_sign_in.json", () => {
       known: ["", good.code, null]
     }
     for (const [field, values] of Object.entries(wrong)) {
-      for (const value of values) await assert.rejects(readRequest({...good, [field]: value}), {name: "Error", reason: "invalid_field"}, `${field}: ${JSON.stringify(value)}`)
+      for (const value of values) await assert.rejects(readRequest({...good, [field]: value}, at), {name: "Error", reason: "invalid_field"}, `${field}: ${JSON.stringify(value)}`)
       if (["account", "known"].includes(field)) continue
       const {[field]: _left, ...rest} = good
-      await assert.rejects(readRequest(rest), {reason: "missing_field", detail: {field}})
+      await assert.rejects(readRequest(rest, at), {reason: "missing_field", detail: {field}})
     }
-    await assert.rejects(readRequest({...good, return: "https://evil.example"}), {reason: "unknown_field"}, "a request names no return")
-    for (const none of [null, [], "text"]) await assert.rejects(readRequest(none), {reason: "invalid_field"})
-    for (const {why, sent} of vectors.names) assert.equal((await readRequest({...good, name: sent})).name, sent, why)
+    await assert.rejects(readRequest({...good, return: "https://evil.example"}, at), {reason: "unknown_field"}, "a request names no return")
+    for (const none of [null, [], "text"]) await assert.rejects(readRequest(none, at), {reason: "invalid_field"})
+    for (const {why, sent} of vectors.names) assert.equal((await readRequest({...good, name: sent}, at)).name, sent, why)
   })
 })

@@ -42,7 +42,7 @@ async fn a_tests_gates_count_nothing_until_a_test_says_someone_asked_too_often()
     drop(revoked.unwrap());
 
     // A gate that refuses everyone does so as it was told, however often.
-    let why = Refusal::from(arca::StoreError::Internal);
+    let why = Refusal::from(arca::StoreError::Internal).at(Stage::Room);
     let sanctum = RefuseGate(why.clone()).sanctum(Parts::default());
     for _ in 0..500 {
         let refused = asks(&sanctum, me.clone(), standing).await;

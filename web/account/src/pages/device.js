@@ -4,8 +4,11 @@
 // /account/device#<request>: the CYFR app signed in to the account of the
 // passkey the person picks. The app opens the page with a key it made and
 // shows the key's name and code; the page shows the same two, and does nothing
-// until the person says that they match, since anybody can write a link here. A
-// first assertion names the account, which is the app's own where the request
+// until the person says that they match. Anybody can write a link here, and
+// whoever follows it sees no app: so the page asks whether they see it, and has
+// them cancel where they do not, as where the two differ.
+//
+// A first assertion names the account, which is the app's own where the request
 // names one: no other's is changed. When its log already lists a key of the
 // app's as a device, the page adds nothing; otherwise it composes `add_key`,
 // which a second assertion, restricted to that passkey, signs. The key itself
@@ -13,7 +16,12 @@
 //
 // A person with no account, or no passkey here, goes on from the start to the
 // page that makes one, which carries the request (`new.js`, `recover.js`) and
-// comes back here with it.
+// comes back here with it: they compare the name and the code then, since
+// nothing but "They match" lets a device in. Whoever comes back is named, by
+// what that page left in this tab (`made.js`), and goes on with the passkey
+// they made, that one alone, unless they say that they are somebody else.
+// Nobody else is named: the page does not know who sits there. An app that has
+// an account takes no other, so nobody is offered a new @name for it.
 //
 // The app takes an answer until the request's time ends. From then on the page
 // asks for nothing and writes nothing (`sign_in_over`). The time is by this
@@ -32,21 +40,25 @@
 import {refuse} from "../encoding.js"
 import {doneLink, grouped, noneLink, readRequest, shortCode} from "../native_sign_in.js"
 import {parseFragment} from "../sign_in.js"
-import {appendOnce, deviceAdded, here, namedByPasskey, shownName} from "./common.js"
-import {$, attempt, only, say, words} from "../view.js"
+import {made} from "../made.js"
+import {appendOnce, deviceAdded, here, namedByPasskey, showAccount, shownName} from "./common.js"
+import {$, attempt, focusOn, only, say, saidOnWays, showWays, words} from "../view.js"
 
-/** The request the page was opened with: throws `no_request` where there is none, and `bad_link` for one that does not read. */
-export async function readDevice(text) {
+/** The request the page was opened with, read at `now`: throws `no_request` where there is none, `ends_too_late` for one that is none of the app's by its end, and `bad_link` for one that does not read. */
+export async function readDevice(text, now) {
   if (text === "") refuse("no_request")
   try {
-    return await readRequest(parseFragment(text))
-  } catch (_error) {
-    return refuse("bad_link")
+    return await readRequest(parseFragment(text), now)
+  } catch (error) {
+    return refuse(error.reason === "ends_too_late" ? "ends_too_late" : "bad_link")
   }
 }
 
-/** Go to this page with the app's request `text`, once the page that carried it has made the person a passkey. */
-export const goToDevice = (env, text) => env.navigate(`device#${text}`)
+/** Go to this page with the app's request `text`, which is `request`, once the page that carried it has made the person a passkey, of `account` (`made`'s `keep`). */
+export function goToDevice(env, text, request, account) {
+  made(env.tab).keep(request.attempt, account)
+  env.navigate(`device#${text}`)
+}
 
 /** Show `start-again`, the way back to the app, which begins the sign-in anew: `request` takes no answer any more. */
 export function showWayToApp(doc, request) {
@@ -59,8 +71,8 @@ export function showWayToApp(doc, request) {
 /** Whether the app takes no answer to `request` any more at `now`. */
 export const isOver = (request, now) => now >= request.expiresAt
 
-/** The adding of `request`'s device to the account of the passkey the person picks. */
-export function adding(env, place, request) {
+/** The adding of `request`'s device to the account of the passkey the person picks, or of the one just made that `own()` answers. */
+export function adding(env, place, request, own = () => null) {
   const {device, known, account: expected} = request
   // The entry that was sent and not refused, with its account.
   let kept = null
@@ -83,7 +95,7 @@ export function adding(env, place, request) {
       inTime()
       const retry = kept !== null
       if (!retry) {
-        const session = await namedByPasskey(env, place.directory)
+        const session = await namedByPasskey(env, place.directory, own())
         const account = session.identifier
         if (expected && account !== expected) refuse("other_account", {name: await shownName(place, expected).catch(() => null)})
         inTime()
@@ -97,6 +109,9 @@ export function adding(env, place, request) {
       inTime()
       return {account, kid: device.kid}
     },
+
+    /** Whether an entry was sent of which nobody knows what became: the next press sends it again, whoever is meant by then. */
+    isPending: () => kept !== null,
 
     /** Whether the entry that was sent put the key on its account: `null` where the log cannot be read. */
     async landed() {
@@ -117,6 +132,7 @@ export async function run(doc, env) {
   /** Ends at `section`, with the way back to the app. */
   const ends = (section, link) => {
     env.readdress("device")
+    made(env.tab).drop()
     const back = $(doc, "return")
     back.setAttribute("href", link)
     back.hidden = false
@@ -124,7 +140,7 @@ export async function run(doc, env) {
     back.focus()
   }
   try {
-    request = await readDevice(env.location.hash.slice(1))
+    request = await readDevice(env.location.hash.slice(1), env.now())
     if (isOver(request, env.now())) return ends("over", noneLink(request))
     place = await here(env)
   } catch (error) {
@@ -133,12 +149,36 @@ export async function run(doc, env) {
     return
   }
   const code = grouped(shortCode(request.device.kid))
+  // Whoever wrote the link wrote it: it stands here alone, under a label, and in no sentence.
   $(doc, "device-name").textContent = request.name
   $(doc, "device-code").textContent = code
   for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env.location.hash.slice(1)}`)
+  let own = made(env.tab).of(request.attempt)
+  const other = $(doc, "other-way")
+  /** Shows whose passkey is asked for next: the one just made, named, or whichever the person picks. */
+  const shows = () => {
+    if (own) showAccount(doc, "who", own)
+    $(doc, "who").hidden = !own
+    other.hidden = !own
+    const isOpen = own === null && request.account === undefined
+    showWays(doc, isOpen)
+    // Alone it would be the one thing to press for whoever wants to get on, and
+    // it lets a device in: it stands no higher than Cancel beside it then.
+    $(doc, "match").className = isOpen ? "primary" : ""
+    $(doc, "recover-way").hidden = own !== null
+  }
+  shows()
   only(doc, "ask")
 
-  const add = adding(env, place, request)
+  const add = adding(env, place, request, () => own)
+  $(doc, "other").addEventListener("click", () => {
+    made(env.tab).drop()
+    own = null
+    say(doc, "ask-error", "")
+    shows()
+    // To what is only read: an Enter that is still held presses what has the focus.
+    focusOn($(doc, "ask-title"))
+  })
   /** Ends with nobody signed in: at `section`, or, where the key is on the account or may be, where that is said. */
   const leaves = async (section) => {
     const landed = await add.landed()
@@ -155,7 +195,8 @@ export async function run(doc, env) {
         ends("added", link)
         env.navigate(link)
       } catch (error) {
-        if (error.reason !== "sign_in_over") throw error
+        if (add.isPending()) other.hidden = true
+        if (error.reason !== "sign_in_over") throw saidOnWays(doc, error)
         await leaves("over")
       }
     })

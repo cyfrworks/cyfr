@@ -525,6 +525,11 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   await settle();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
   assert.equal(home.sent.length, calls + 1);
+  // One that the home did already gives its answer once: it was done, and its person starts anew for what it said.
+  forms.done({ op: "channel.create", args: { label: "Backup script" }, idem: "k" }, { refusal: { class: "conflict", reason: "already_answered", message: "This was done already.", stage: "handler" } });
+  assert.match(dialog.textContent, /That was done.*Backup script may stand in Settings → Chats already, with a token that nobody was shown\./);
+  assert.doesNotMatch(dialog.textContent, /not done/);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
   // Nor is an account's sign-in.
   forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();

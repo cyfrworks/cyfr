@@ -1314,24 +1314,8 @@ pub(crate) fn fresh(
 /// the home's own says nothing of it, and one that waits for its person is not
 /// refused.
 fn is_refused(why: &GateRejection) -> bool {
-    match why.class() {
-        Class::InvalidArgument
-        | Class::NotFound
-        | Class::Conflict
-        | Class::Stale
-        | Class::Forbidden
-        | Class::SetupRequired => true,
-        Class::ConfirmationRequired
-        | Class::Unauthenticated
-        | Class::RateLimited
-        | Class::NotOwner
-        | Class::Unavailable
-        | Class::Corrupt
-        | Class::Timeout
-        | Class::Cancelled
-        | Class::Uncertain
-        | Class::Internal => false,
-    }
+    let class = why.class();
+    !class.is_trouble() && !matches!(class, Class::ConfirmationRequired | Class::Uncertain)
 }
 
 fn is_confirmed(

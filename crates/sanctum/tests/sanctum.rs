@@ -753,7 +753,8 @@ async fn a_refusal_is_the_one_the_test_gave() {
         Class::RateLimited,
         prima::Reason::new("slow_down"),
         "Wait a little.",
-    );
+    )
+    .at(Stage::Room);
     let sanctum = RefuseGate(refusal.clone()).sanctum(Parts::default());
     let me = testing::person(people().seated[0]);
     let admitted = sanctum.gate().admit::<ChannelPair>(&me, raw(pair())).await;

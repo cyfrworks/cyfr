@@ -1069,20 +1069,6 @@ fn a_late_answer_is_told_what_the_home_said_and_no_more() {
     assert_eq!(app.shown["card"]["revision"], 1);
 }
 
-/// A call is kept for its card in the session it was made in, and no longer.
-#[test]
-fn a_call_that_waits_for_a_card_ends_with_its_session() {
-    let mut app = App::live();
-    app.app(&op(1, "message.send"));
-    app.answers("alice", "message.send", &needs(1));
-    app.reconnects("alice", ACT, 2);
-    let mut signed = confirmation("alice", 1);
-    signed["state"] = "settled".into();
-    signed["verdict"] = "sign".into();
-    app.card("alice", &signed);
-    assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
-}
-
 /// What a form sends of a credential: it is sealed before it comes here.
 fn stores() -> Json {
     json!({"entry": "ent_01a09fee-045b-770b-b745-a62792bb8798", "revision": 1,
@@ -1445,6 +1431,67 @@ fn nothing_the_application_asks_opens_over_a_card() {
         .map(|it| it["msg"]["refusal"]["reason"].clone())
         .collect();
     assert_eq!(reasons, ["card_open"; 3]);
+}
+
+/// The strip's way to the list of homes is what somebody presses first whose
+/// home turned them away: it is the host's own page, and no session's.
+#[test]
+fn the_list_of_homes_opens_whatever_became_of_the_session() {
+    let goes: [fn(&mut App); 3] = [
+        |app| {
+            let (home, now) = (origin("alice"), app.now());
+            let at = app.homes.at(&home).unwrap();
+            let socket = app.homes.homes[at].socket(Line::Device);
+            let why = Closed {
+                code: Close::StandingEnded.code(),
+                reason: String::new(),
+            };
+            let acts = app.homes.closed(&home, socket, Some(&why), now);
+            app.done(acts);
+        },
+        |app| {
+            app.watch.enter(DeviceState::KeyLocked);
+            let now = app.now();
+            let acts = app.homes.device(DeviceState::KeyLocked, now);
+            app.done(acts);
+        },
+        |app| app.says("alice", &json!({"t": "revoke", "reason": "expired"})),
+    ];
+    for (nth, goes) in goes.into_iter().enumerate() {
+        let mut app = App::live();
+        goes(&mut app);
+        if app.homes.surface.is_open() {
+            app.closes();
+        }
+        app.told();
+        let generation = app.homes.generation;
+        for id in [1, 2] {
+            app.app(&host(id, "homes"));
+            assert_eq!(app.shown["page"]["page"], "homes", "{nth}");
+            assert!(app.shown["showing"]["home"].is_null(), "of no home");
+            assert_eq!(
+                app.posts_as(generation, 1, &host(3, "security")),
+                Err(Fault::EpochOver)
+            );
+            app.closes();
+            let told = app.told();
+            let ret = told.iter().find(|it| it["msg"]["t"] == "ret").unwrap();
+            assert_eq!(
+                (&ret["msg"]["id"], &ret["msg"]["ok"]["state"]),
+                (&json!(id), &json!("closed"))
+            );
+        }
+    }
+
+    // One that ends or begins meanwhile leaves the list where it is.
+    let mut app = App::live();
+    app.app(&host(1, "homes"));
+    app.says("alice", &json!({"t": "revoke", "reason": "expired"}));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    app.connects("alice", ACT, 2);
+    assert!(app.homes.surface.is_open());
+    app.closes();
+    assert!(!app.homes.surface.is_open());
 }
 
 #[test]
@@ -3132,6 +3179,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 }
 
 mod adding;
+mod carried;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
