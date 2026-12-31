@@ -128,6 +128,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     browser = spawn(system.chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS.split(":")[1]}`, `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
     let pictured = 0;
     const desk = {
+      /** Its homes run on processors that are emulated. */
+      isEmulated: true,
       sees: (what, of = "prism") => hand("sees", of, what),
       presses: (role, called, of = "prism") => hand("presses", of, role, called),
       types: (role, called, words) => hand("types", "prism", role, called, words),

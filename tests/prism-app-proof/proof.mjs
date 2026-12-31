@@ -25,6 +25,7 @@ import { resolve } from "node:path";
 
 import { until } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
+import { stores } from "./stores.mjs";
 import { wall } from "./wall.mjs";
 
 /** The name of the account pages, which the app is built with. */
@@ -116,16 +117,7 @@ async function slice() {
   if (!desk.isThere) return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
 
   // ── what its Aqua thinks with ───────────────────────────────
-  await desk.presses("button", "Add a credential");
-  await desk.types("entry", "Name", "OpenAI");
-  await desk.types("password text", "Secret", KEY);
-  await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
-  await desk.keys("Return");
-  await desk.sees("Store this credential");
-  await desk.answers("Sign");
-  await desk.isThere();
-  await desk.sees("Stored");
-  await desk.presses("button", "Close");
+  await stores(desk, "OpenAI", KEY, said);
   said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored");
 
   // ── a turn, and its card ────────────────────────────────────
