@@ -194,7 +194,7 @@ export interface Host {
 }
 
 export class Forms {
-  readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });
+  readonly dialog = el("dialog", { class: "form", tabindex: "-1", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });
   readonly #confirmations: Confirmations;
   /** Whether a card waits for its person: nothing is opened over one. */
   readonly asked: () => boolean;

@@ -160,6 +160,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const held = new Map<HTMLElement, EventTarget | null>();
   /** Whether something of the dialog that is open had the focus when the kernel last looked. */
   let within = false;
+  /** The control the focus was taken from for the dialog while it could not have it, and gets again once it can. */
+  let lent: (HTMLElement & { disabled?: boolean }) | undefined;
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
@@ -479,6 +481,27 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
   }
 
+  /**
+   * While a dialog of the kernel's is open, something of it has the focus.
+   * Where the control that had it is disabled, taken away or drawn anew,
+   * the dialog itself has it from that step on, before anything else is
+   * heard: a browser would leave it with the page, which reads as a frame
+   * that took it once another window has had the focus for a moment. The
+   * control has it again as soon as it can. A frame that has the focus is
+   * left to be seen.
+   */
+  function stays(): void {
+    const dialog = asked();
+    if (!dialog) return;
+    const at = document.activeElement;
+    if (lent && at === dialog && dialog.contains(lent) && !lent.disabled) return void lent.focus({ preventScroll: true });
+    const was = held.get(dialog) as typeof lent | null;
+    if (!was || was === dialog || (dialog.contains(was) && !was.disabled)) return;
+    if (at && at !== was && at !== document.body) return;
+    lent = was;
+    dialog.focus({ preventScroll: true });
+  }
+
   /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. */
   function gives(): void {
     if (!asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
@@ -611,12 +634,20 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // A card closes after the application was told how the cards stand: what waits to be handed over is, once the last of the kernel's dialogs is closed, whichever it was.
   layer.dialog.addEventListener("close", () => hand());
   for (const dialog of [layer.dialog, forms.dialog]) {
-    dialog.addEventListener("focusin", ({ target }) => void (held.set(dialog, target), (within = true)));
+    dialog.addEventListener("focusin", ({ target }) => {
+      if (target !== dialog) lent = undefined;
+      held.set(dialog, target);
+      within = true;
+    });
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
     dialog.addEventListener("close", () => {
       if (!dialog.open) held.delete(dialog);
+      lent = undefined;
+      stays();
       gives();
     });
+    // Whatever the kernel changes in its dialog is looked at in the same step, before the page hears of anything else.
+    new MutationObserver(stays).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
   }
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {

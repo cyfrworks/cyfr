@@ -167,6 +167,25 @@ async function slice() {
   await page.waitFor(KERNEL, "the window back", () => document.hasFocus());
   await sleep(200);
   assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.form .notice").hidden]), [1, true], "the application stays under the form");
+  // The field is disabled, as the kernel disables it while what was typed is sent. The dialog has the focus in that step, before the browser would leave it with the page, and the other window for a moment takes nothing down then either.
+  const lent = await page.call(KERNEL, async () => {
+    document.querySelector("dialog.form input").disabled = true;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return document.activeElement === document.querySelector("dialog.form");
+  });
+  assert.equal(lent, true, "the dialog has the focus while its field cannot");
+  await page.call(KERNEL, () => void Object.assign(heard, { left: 0, changed: 0, down: 0 }));
+  await Promise.all([page.devtools("Target.activateTarget", { targetId: other }), page.devtools("Page.bringToFront")]);
+  await page.waitFor(KERNEL, "the page told once more that its window lost the focus", () => heard.left > 0);
+  await page.waitFor(KERNEL, "the window back once more", () => document.hasFocus());
+  await sleep(200);
+  assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.form .notice").hidden]), [1, true], "the application stays under a form whose field was disabled");
+  const given = await page.call(KERNEL, async () => {
+    document.querySelector("dialog.form input").disabled = false;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return document.activeElement === document.querySelector("dialog.form input");
+  });
+  assert.equal(given, true, "the field has the focus again once it can");
   await page.devtools("Target.closeTarget", { targetId: other });
   await sleep(GUARD_MS + 100);
   await press(await spot("dialog.form button", "Cancel"));

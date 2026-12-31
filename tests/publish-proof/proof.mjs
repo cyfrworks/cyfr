@@ -75,7 +75,7 @@ const presses = (within, label) => keyOf(within, label).click();
 const GUARD_MS = 400;
 /** Closes the kernel's page that has nothing to send, once it has stood for the guard's time, as its person does who has read it. */
 async function shuts(page) {
-  await sleep(GUARD_MS);
+  await sleep(GUARD_MS + 100);
   await presses(page.locator("dialog.form[open]"), "Close");
 }
 /** Goes to a page of the application by its keys, one after another. */
