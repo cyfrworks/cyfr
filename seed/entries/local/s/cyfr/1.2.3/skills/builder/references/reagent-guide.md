@@ -239,7 +239,7 @@ build.validate {"entry": "r:local.my-thing"}
 build.compile  {"entry": "r:local.my-thing"}
 ```
 
-`build.validate` says whether the source can be built, and as which version. `build.compile` orders the build. It goes on after it is answered. When Aqua ordered it, its end is said in the thread. `entry.inspect` says how the last build stands, and with `"log": "<the build's id>"` answers what it said. When it failed, fix one thing and build again. A version that is built already is not built again, so raise `version` in the manifest for a change.
+`build.validate` says whether `cyfr-manifest.json` and the names in it are in order, and which version it makes. Only a build shows whether the code is right. `build.compile` orders the build. It goes on after it is answered. When Aqua ordered it, its end is said in the thread. `entry.inspect` says how the last build stands, and with `"log": "<the build's id>"` answers what it said. When it failed, fix one thing and build again. A version that is built already is not built again, so raise `version` in the manifest for a change.
 
 Then look at what it exports, and run it at its version:
 
