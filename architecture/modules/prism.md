@@ -233,10 +233,17 @@ type FromSystem =
 | `page` | `Page`, from the host | `Submit`, from the document |
 |---|---|---|
 | `homes` | `homes: {home, name, origin, state, note?, waiting, shown}[]`: each home's connection state, what else there is to say of it (`note`, §4.12), how many of its cards wait, and which one the application shows | `act`: `{show: {home}}`, `{add: {address}}`, `{rename: {home, name}}`, `{remove: {home}}`, `{browse: {home}}`, `{unlock: {}}`, which has what keeps the device's key asked to open where a row's state is `key_locked`, or `{guide: {}}`, which a list with no home in it offers: the host opens its own page that says how a CYFR is started, and the document names none |
+<<<<<<< ours
 | `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, or `{confirm: {}}` |
 | `form` | `form: "secret" \| "pair" \| "share" \| "security"`, `accounts`: the host of the account service, `entry?`: the credential a `secret` replaces, `done?: {op, args, title?, ok}` or `{op, args, title?, refusal}` | None: a form calls its home |
 | `works` | That what was asked for is being done or, with `later`, cannot be just now and is asked again | With `later`: `act: {let_go: {}}`. Otherwise none |
 | `notice` | `notice: "card"` with `title` and `why: "settled_elsewhere" \| "withdrawn" \| "expired"`, `notice: "late"` with `title` and `says`, the home's own words, `notice: "undone"` with `title` and `refusal`, `notice: "not_finished"`, or `notice: "not_kept"`, where what the next start is to find could not be written | None: it is only read |
+=======
+| `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed, and, to begin and when failed, `account?`: the one this app has, and `others?`: that homes of any other are kept | `act`, as the step offers it: `{start: {}}`; `{another: {}}` and `{forget: {}}` of the account there is; `{forget_others: {}}` of the others; `{cancel: {}}`; or `{confirm: {}}` |
+| `form` | `form: "secret" \| "pair" \| "share" \| "security"`, `accounts`: the host of the account service, `entry?`: the credential a `secret` replaces, `done?: {op, args, title, ok}` or `{op, args, title, refusal}` | None: a form calls its home |
+| `works` | Nothing: that what was signed for is being done | None |
+| `notice` | `notice: "card"` with `title` and `why: "settled_elsewhere" \| "withdrawn" \| "expired"`, `notice: "late"` with `title` and `says`, the home's own words, or `notice: "not_finished"` | None: it is only read |
+>>>>>>> theirs
 | `update` | `step: "asks"`, with `this` and `newer`, the two releases, `older` and `unknown`, homes by their names, and `why`, what came of it before, or null; `"fetching"` or `"installing"`, with `newer`; `"fetched"`, with `newer` and the `command` by which its person installs it | Nothing beside `page`: at `asks` to begin, at `fetched` to have the command on the clipboard. At the other two nothing is taken, and the page is only closed |
 
 | Bound | Value |

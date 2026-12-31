@@ -216,7 +216,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
   // What stands in brackets behind the name is said here, in one sentence.
-  assert.match(who, /Your browser added this computer to the account below\. If it is yours, this app uses it from now on\./);
+  assert.match(who, /This computer is on the account below\. If that is yours, this app uses it from now on\./);
   assert.match(who, /\(…593fabb5\)“…593fabb5” is the end of this account’s ID\. Its @name can change, the ID never does\./);
   assert.deepEqual(yes, of("confirm_account").get("confirm"));
   const [nameless] = await step({ step: "confirm_account", account: { id: alice.account.id } }, "This is me");
