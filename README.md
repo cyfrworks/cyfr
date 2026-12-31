@@ -205,7 +205,7 @@ Keep the app and your CYFR at the same release. If it cannot open your CYFR, it 
 
 - **macOS:** drag CYFR from **Applications** to the Trash.
 - **Windows:** **Settings → Apps → Installed apps**.
-- **Linux:** `sudo apt remove cyfr`, or `sudo dnf remove cyfr`.
+- **Linux:** in a terminal, `sudo apt remove cyfr`, or `sudo dnf remove cyfr`. Ubuntu's App Center does not list the app under **Installed apps**.
 
 ### What only some need
 
