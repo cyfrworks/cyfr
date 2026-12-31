@@ -845,7 +845,12 @@ impl Homes {
                 }
                 if let Err(refusal) = &answer {
                     if let Some(card) = refusal.card() {
-                        self.hold(home, card, By::App(id), call, refusal.clone());
+                        let held = Held {
+                            by: By::App(id),
+                            call,
+                            refusal: refusal.clone(),
+                        };
+                        self.hold(home, card, held, now, acts);
                         return;
                     }
                     let is_none = matches!(refusal.class(), Class::Forbidden | Class::NotFound);
@@ -868,10 +873,11 @@ impl Homes {
 
     /// Keeps a call until its card is over. It is of the home and the epoch
     /// it was made in, and is dropped with either.
-    fn hold(&mut self, home: &Home, card: CardId, by: By, call: Call, refusal: GateRejection) {
+    fn hold(&mut self, home: &Home, card: CardId, held: Held, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
-            let held = Held { by, call, refusal };
             self.homes[at].held.insert(card, held);
+            let shown = self.surface.own(home, card, now.steady);
+            self.surfaced(shown, now, acts);
         }
     }
 
@@ -998,7 +1004,12 @@ impl Homes {
                 match &answer {
                     // The form has ended: its card is asked next.
                     Err(refusal) if let Some(card) = refusal.card() => {
-                        self.hold(home, card, By::Form(form), call, refusal.clone());
+                        let held = Held {
+                            by: By::Form(form),
+                            call,
+                            refusal: refusal.clone(),
+                        };
+                        self.hold(home, card, held, now, acts);
                         return self.close_page(page, FormEnd::Signing, now, acts);
                     }
                     Ok(_) if form.operation(&call.op).is_some_and(|it| !it.reads) => {
@@ -1017,7 +1028,12 @@ impl Homes {
                 if let Err(refusal) = &answer
                     && let Some(card) = refusal.card()
                 {
-                    self.hold(home, card, By::Form(signed.form), call, refusal.clone());
+                    let held = Held {
+                        by: By::Form(signed.form),
+                        call,
+                        refusal: refusal.clone(),
+                    };
+                    self.hold(home, card, held, now, acts);
                     return self.close_page(signed.page, FormEnd::Signing, now, acts);
                 }
                 if answer.is_ok() {
@@ -1757,7 +1773,11 @@ impl Homes {
                 self.open(home, page, Opened::Own(Some(asker)), now, acts);
             }
             // What waits for its person is asked already, or `busy` said so.
-            HostAct::Cards => self.reply(asker, &Reply::Shown, acts),
+            HostAct::Cards => {
+                let shown = self.surface.resume(now.steady);
+                self.surfaced(shown, now, acts);
+                self.reply(asker, &Reply::Shown, acts);
+            }
             HostAct::Form(form, entry) => {
                 let page = self.form_page(form, entry, None);
                 let open = Open {

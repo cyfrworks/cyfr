@@ -220,6 +220,12 @@ impl Desk {
         self.heard(acts)
     }
 
+    /// The document says `closed` of what is presented.
+    fn closed(&mut self) -> Vec<String> {
+        let token = self.token.clone();
+        self.respond(json!({"t": "closed", "token": token}))
+    }
+
     fn verdict(&mut self, verdict: &str) -> Vec<String> {
         let token = self.token.clone();
         self.respond(json!({"t": "verdict", "token": token, "verdict": verdict}))
@@ -823,19 +829,142 @@ fn a_surface_that_is_gone_answers_nothing() {
 }
 
 #[test]
-fn a_dismissed_card_comes_back_and_a_dismissed_page_is_closed() {
-    let mut desk = Desk::showing(line(1));
-    let token = desk.token.clone();
-    assert_eq!(
-        desk.respond(json!({"t": "closed", "token": token})),
-        ["shown"]
-    );
-    assert_ne!(desk.token, token);
+fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
     desk.page(Page::SignIn(SignInPage::Start));
-    let token = desk.token.clone();
-    let heard = desk.respond(json!({"t": "closed", "token": token}));
+    let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
+}
+
+/// The home and the title of the card that is presented.
+fn asked(desk: &Desk) -> Option<(&str, &str)> {
+    let item = &desk.surface.shown.as_ref()?.item;
+    let name = item.place.as_ref()?.face.name.as_str();
+    Some((name, item.card()?.title.as_str()))
+}
+
+#[test]
+fn a_card_that_is_set_aside_waits_until_it_is_taken_up_again() {
+    let mut desk = Desk::showing(line(1));
+    assert!(desk.card("bob", line(2)).is_empty());
+    // It is said as an answer is: once the card has stood.
+    assert!(desk.closed().is_empty());
+    desk.arm();
+    assert_eq!(desk.closed(), ["closed answered", "shown"]);
+    assert_eq!(asked(&desk), Some(("bob", "Card 2")));
+    // It waits as before, and is counted among what does.
+    assert_eq!(
+        (desk.surface.waiting(&home("alice")), desk.surface.aside()),
+        (1, 1)
+    );
+    desk.arm();
+    assert_eq!(desk.closed(), ["closed answered", "destroyed"]);
+    // Nothing is asked now, and a page opens.
+    assert_eq!(desk.surface.busy(), None);
+    let now = desk.now();
+    let (page, acts) = desk
+        .surface
+        .open_page(place("alice"), security(), now)
+        .unwrap();
+    assert_eq!(desk.heard(acts), ["shown"]);
+    let acts = desk.surface.close(page, now);
+    assert_eq!(desk.heard(acts), ["closed answered", "destroyed"]);
+    // One that comes anew is asked as it comes, whatever was set aside.
+    assert_eq!(desk.card("bob", line(3)), ["shown"]);
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(desk.settled(3, Ok(())), ["closed answered", "destroyed"]);
+    // Taken up again, they are asked in the order they were set aside in.
+    let acts = desk.surface.resume(now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    assert_eq!(
+        (asked(&desk), desk.surface.aside()),
+        (Some(("alice", "Card 1")), 0)
+    );
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(desk.settled(1, Ok(())), ["closed answered", "shown"]);
+    assert_eq!(asked(&desk), Some(("bob", "Card 2")));
+}
+
+#[test]
+fn a_card_that_is_set_aside_is_so_until_it_is_over() {
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    assert_eq!(desk.closed(), ["closed answered", "destroyed"]);
+    // What it became is set aside as it was.
+    assert!(
+        desk.card("alice", card_of(1, json!({"revision": 1})))
+            .is_empty()
+    );
+    assert_eq!(desk.surface.aside(), 1);
+    // Its home ends it, and nothing is said of it here.
+    let settled = card_of(
+        1,
+        json!({"revision": 1, "state": "settled", "verdicts": []}),
+    );
+    assert!(desk.card("alice", settled).is_empty());
+    assert_eq!(
+        (desk.surface.waiting(&home("alice")), desk.surface.aside()),
+        (0, 0)
+    );
+    // So does the end of its home's session.
+    assert_eq!(desk.card("alice", line(2)), ["shown"]);
+    desk.arm();
+    desk.closed();
+    let now = desk.now();
+    assert!(desk.surface.over(&home("alice"), now).is_empty());
+    assert_eq!(desk.surface.aside(), 0);
+    assert_eq!(desk.card("alice", line(2)), ["shown"]);
+}
+
+#[test]
+fn a_card_this_app_waits_for_is_not_set_aside() {
+    let own = |told: &ToSystem| {
+        let told: Json = serde_json::from_str(&told.write()).unwrap();
+        told.get("own").cloned()
+    };
+    let mut desk = Desk::new();
+    let now = desk.now();
+    // The call came to wait before its card was here.
+    assert!(desk.surface.own(&home("alice"), card_id(1), now).is_empty());
+    let acts = desk.surface.card(place("alice"), line(1), now);
+    let [Act::Create(_)] = &acts[..] else {
+        panic!("a surface is made: {acts:?}");
+    };
+    desk.heard(acts);
+    desk.arm();
+    assert!(desk.closed().is_empty());
+    assert_eq!(asked(&desk), Some(("alice", "Card 1")));
+    // Another home's card of that number is its own.
+    assert!(desk.card("bob", line(1)).is_empty());
+    desk.verdict("deny");
+    let acts = desk.surface.settled(card_id(1), Ok(()), desk.now());
+    let [_, _, Act::Open(true), Act::Tell(told)] = &acts[..] else {
+        panic!("the next card is shown: {acts:?}");
+    };
+    assert_eq!(own(told), None);
+    desk.heard(acts);
+    // A call comes to wait for a card that is presented: it is so anew, and
+    // says that it cannot be set aside.
+    desk.arm();
+    let acts = desk.surface.own(&home("bob"), card_id(1), desk.now());
+    let [Act::Tell(ToSystem::Close { .. }), Act::Tell(told)] = &acts[..] else {
+        panic!("it is presented anew: {acts:?}");
+    };
+    assert_eq!(own(told), Some(true.into()));
+    assert!(
+        desk.surface
+            .own(&home("bob"), card_id(1), desk.now())
+            .is_empty()
+    );
+    // And for one that was set aside: it is asked again.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.closed();
+    let acts = desk.surface.own(&home("alice"), card_id(1), desk.now());
+    assert_eq!(desk.heard(acts), ["shown"]);
+    assert_eq!(desk.surface.aside(), 0);
 }
 
 #[test]

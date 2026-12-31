@@ -90,7 +90,11 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       if (now) now.given = true;
       say(now, { t: "verdict", verdict });
     },
-    later() {},
+    // Setting a card aside answers nothing: the host keeps it, and its home hears nothing of it.
+    later() {
+      if (now) now.given = true;
+      say(now, { t: "closed" });
+    },
   });
   const asking = new Asking(guard, [asked.dialog], () => undefined, () => {});
   document.body.append(asked.dialog);
@@ -276,7 +280,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     tell(message) {
       if (message.t === "card") {
         begins(message.showing, () => undefined);
-        return asked.show(message.card, { again: false, aside: false });
+        return asked.show(message.card, { again: false, aside: !message.own });
       }
       if (message.t === "page") return shows(message.showing, message.page);
       if (message.t === "ask") {

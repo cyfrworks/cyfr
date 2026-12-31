@@ -92,6 +92,9 @@ pub enum ToSystem {
         /// The stored record, unchanged.
         #[serde(serialize_with = "whole")]
         card: Card,
+        /// A call made in this app waits for it: it cannot be set aside.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        own: bool,
     },
     Page {
         showing: Showing,
@@ -139,7 +142,7 @@ pub enum ToSystem {
 impl fmt::Debug for ToSystem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Card { showing, card } => write!(f, "{showing:?} of {}", card.id),
+            Self::Card { showing, card, .. } => write!(f, "{showing:?} of {}", card.id),
             Self::Page { showing, .. } => write!(f, "{showing:?} of a page"),
             Self::Ask { showing, ask, .. } => write!(f, "{showing:?} of {ask:?}"),
             Self::Arm { .. } => f.write_str("arm"),
@@ -181,6 +184,7 @@ pub enum FromSystem {
         token: String,
         yes: bool,
     },
+    /// Its person is done with a page or a question, or sets a card aside.
     Closed {
         token: String,
     },
