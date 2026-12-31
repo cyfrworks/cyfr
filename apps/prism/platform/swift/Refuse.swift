@@ -32,25 +32,60 @@ import WebKit
 /// computer by its number, which macOS sends by no proxy.
 private let nowhere = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
 
+/// WebKit's own names for what no page of the program's gets of it. A name that
+/// is taken away by a script is there again in a frame whose document has not
+/// come, or is kept out: WebKit runs none in what stands there until then.
+private let refused: Set<String> = [
+  "ContactPickerAPIEnabled", "DigitalCredentialsEnabled", "MediaDevicesEnabled", peers,
+  "PictureInPictureAPIEnabled", "PointerLockEnabled", "RemotePlaybackEnabled",
+  "ScreenCaptureEnabled", "SelectShowPickerEnabled", "WebAuthenticationEnabled",
+  "WebShareEnabled", "WirelessPlaybackTargetAPIEnabled",
+]
+
+/// The one that goes round the content policy and the proxy both.
+private let peers = "PeerConnectionEnabled"
+
+/// Turns each of them off, and says whether `peers` was among them. An older
+/// WebKit has not all of the others.
+@MainActor private func turnOff(in preferences: WKPreferences) -> Bool {
+  let lists = NSSelectorFromString("_features")
+  let sets = NSSelectorFromString("_setEnabled:forFeature:")
+  let kind = WKPreferences.self as AnyObject
+  guard kind.responds(to: lists), preferences.responds(to: sets) else { return false }
+  let features = kind.perform(lists)?.takeUnretainedValue() as? [NSObject] ?? []
+  typealias Sets = @convention(c) (WKPreferences, Selector, ObjCBool, NSObject) -> Void
+  let set = unsafeBitCast(preferences.method(for: sets), to: Sets.self)
+  var isRefused = false
+  for feature in features {
+    guard let name = feature.value(forKey: "key") as? String, refused.contains(name) else { continue }
+    set(preferences, sets, false, feature)
+    isRefused = isRefused || name == peers
+  }
+  return isRefused
+}
+
 /// Has the web view in the program's window at the address `window` open
 /// nothing beside its page, take its page out of that window for no fullscreen
-/// and no picture in a picture, and reach no network. It is called on the main
-/// thread.
+/// and no picture in a picture, and reach no network. Says whether it does. It is
+/// called on the main thread.
 @_cdecl("prism_window_refuse")
-func windowRefuse(_ window: UInt) {
+func windowRefuse(_ window: UInt) -> Bool {
   MainActor.assumeIsolated {
     let its = NSApplication.shared.windows.first { address($0) == window }
+    var isTold = false
     var views = [its?.contentView].compactMap { $0 }
     while let view = views.popLast() {
       views += view.subviews
       guard let view = view as? WKWebView else { continue }
       view.uiDelegate = refusing
       let preferences = view.configuration.preferences
+      isTold = turnOff(in: preferences)
       preferences.isElementFullscreenEnabled = false
       preferences.setValue(false, forKey: "allowsPictureInPictureMediaPlayback")
       view.configuration.websiteDataStore.proxyConfigurations = [
         ProxyConfiguration(httpCONNECTProxy: nowhere)
       ]
     }
+    return isTold
   }
 }

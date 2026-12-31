@@ -179,7 +179,6 @@ static class Hand
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint window, StringBuilder text, int most);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(nint window, StringBuilder text, int most);
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint window, int what, out int value, int size);
     struct Rect { public int Left, Top, Right, Bottom; }
 
@@ -309,21 +308,18 @@ static class Hand
         picture.Save(file);
     }
 
-    /// At the lock: puts its picture away, and types the password. What it finds and leaves there is pictured beside FILE.
+    /// At the lock: a key puts its picture away, and is taken out again where the password's field had it already. Where that does not open it, what the lock says is pictured beside FILE.
     static void Opens(string file)
     {
-        Pictured(file + "-1.png");
-        Key(0x1B);
-        Thread.Sleep(1000);
         Key(0x20);
-        Thread.Sleep(2000);
-        Pictured(file + "-2.png");
+        Thread.Sleep(3000);
+        Key(0x08);
+        Key(0x08);
         Writes(File.ReadAllText(file).Trim());
         Thread.Sleep(300);
-        Pictured(file + "-3.png");
         Key(0x0D);
         Thread.Sleep(3000);
-        Pictured(file + "-4.png");
+        if (IsLocked()) Pictured(file + ".png");
     }
 
     // ── one thing after another ───────────────────────────────
@@ -342,7 +338,6 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
-            case "goes": foreach (var it in Process.GetProcessesByName(rest[0])) if (it.MainWindowHandle != 0) SetForegroundWindow(it.MainWindowHandle); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "picture": Pictured(rest[0]); break;

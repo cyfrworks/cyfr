@@ -3,10 +3,12 @@
 #
 # Checks the installer a person installs CYFR with, as that person, who is no
 # administrator (as-person.ps1):
-#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER
+#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER TRUSTS
 #
 # INSTALLER, the app and its uninstaller are signed by the certificate SIGNER
-# names, which this Windows trusts, and timestamped. CYFR installs, opens,
+# names, which this Windows trusts, and timestamped, or none is signed where
+# SIGNER is nobody. The app trusts the key in the file TRUSTS for its updates
+# (scripts/release/app.py). CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
 # older version, it updates and keeps what the app wrote, and OLDER does not
 # go over it. Nothing of it is anybody else's, and what is left behind after
@@ -18,7 +20,8 @@ param(
   [Parameter(Mandatory)][string]$Signer,
   [Parameter(Mandatory)][string]$Version,
   [Parameter(Mandatory)][ValidateSet("X64", "Arm64")][string]$Architecture,
-  [Parameter(Mandatory)][string]$Older
+  [Parameter(Mandatory)][string]$Older,
+  [Parameter(Mandatory)][string]$Trusts
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -47,6 +50,10 @@ $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Env
 
 function Signed($file) {
   $signature = Get-AuthenticodeSignature -LiteralPath $file
+  if ($Signer -eq "nobody") {
+    if ($signature.Status -ne "NotSigned") { throw "$file is signed, and was to be by nobody" }
+    return
+  }
   if ($signature.Status -ne "Valid") { throw "$file is not signed: $($signature.StatusMessage)" }
   if ($signature.SignerCertificate.Subject -ne $Signer) { throw "$file is signed by $($signature.SignerCertificate.Subject)" }
   if (-not $signature.TimeStamperCertificate) { throw "$file has no timestamp" }
@@ -148,6 +155,7 @@ if ($machine -ne @{ X64 = 0x8664; Arm64 = 0xaa64 }[$Architecture]) { throw ("the
 $text = [Text.Encoding]::Latin1.GetString($bytes)
 if ($text -match "(?i)(vcruntime|msvcp)\d+[a-z0-9_]*\.dll") { throw "the app needs $($Matches[0])" }
 if ($text -match "[A-Z]:\\(a|Users)\\[ -~]{0,60}") { throw "the app names a path of the machine it was compiled on: $($Matches[0])" }
+if (-not $text.Contains((Get-Content -LiteralPath $Trusts -Raw).Trim())) { throw "the app trusts another key for its updates" }
 $says = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
 if ($says -ne $Version) { throw "the app says it is $says" }
 $command = (Get-Item "$scheme\shell\open\command").GetValue("")
