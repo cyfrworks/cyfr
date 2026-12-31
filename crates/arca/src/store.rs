@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 #[cfg(feature = "testkit")]
 use std::sync::{Mutex, PoisonError};
@@ -24,7 +24,7 @@ use crate::engine::{Engine, Heads, Machine, Watch};
 use crate::error::StoreError;
 use crate::event::Head;
 use crate::holding;
-use crate::lease::Claim;
+use crate::lease::{Claim, LEASE_MS, MARGIN_MS};
 use crate::open::{self, Terms};
 use crate::plan::Plans;
 use crate::queue::{Queue, Refused, Slot};
@@ -671,10 +671,23 @@ impl Store {
 }
 
 /// Why the home is an opening's no more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeaseLost {
-    /// Another opening holds the home, or this one could not renew in time.
-    RanOut,
+    /// Another opening has the home's file.
+    Taken,
+    /// Nobody asked for the lease to be renewed until its time was over: this
+    /// process did nothing for as long as `held`, or the machine slept.
+    StoodStill { held: Duration },
+    /// It was asked for in time, and the file was not written in time. `held`
+    /// is how long that is since it last was, and `why` is what the last try
+    /// failed with, or none where none was answered.
+    Unrenewed {
+        held: Duration,
+        why: Option<StoreError>,
+    },
+    /// This opening gave the home up: a statement panicked, and once more
+    /// soon after.
+    GaveUp,
     /// Another node has the home: its claim is not as this opening wrote it.
     Claimed,
     /// Object storage did not have what was committed in time, or this
@@ -688,6 +701,8 @@ pub struct LeaseKeeper {
     /// When this opening takes the home for lost, by the machine's clock:
     /// a second before the lease runs out.
     pub(crate) until: u64,
+    /// Whether this opening gave the home up by itself.
+    pub(crate) gave_up: Arc<AtomicBool>,
 }
 
 impl LeaseKeeper {
@@ -698,10 +713,10 @@ impl LeaseKeeper {
     /// take it for lost, though the writer be busy still or the disk full.
     /// It never renews after that: neither goes back.
     pub async fn renew(&mut self) -> Result<(), LeaseLost> {
+        // Read before the row is written, so that the time it takes to write it
+        // is time already spent.
+        let (mut asked, mut why) = (self.in_time()?, None);
         loop {
-            // Read before the row is written, so that the time it takes to
-            // write it is time already spent.
-            let asked = self.in_time()?;
             let renew = move |engine: &Engine| engine.renew(asked);
             let mut renewing = pin!(self.store.ask(Slot::Lease, false, renew));
             let renewed = loop {
@@ -709,7 +724,7 @@ impl LeaseKeeper {
                 // clock is read again and again.
                 match within(renewing.as_mut(), self.tick()).await {
                     Some(renewed) => break renewed,
-                    None => self.in_time()?,
+                    None => self.is_awaited(why.as_ref())?,
                 };
             };
             match renewed {
@@ -718,10 +733,23 @@ impl LeaseKeeper {
                     // Whoever asked may come back to it long after.
                     return self.in_time().map(drop);
                 }
-                Err(StoreError::NotOwner) => return Err(self.why()),
-                Err(_) => self.tick().await,
+                Err(StoreError::NotOwner) => {
+                    return Err(self.why(self.is_awaited(why.as_ref())));
+                }
+                Err(failed) => why = Some(failed),
             }
+            self.tick().await;
+            asked = self.is_awaited(why.as_ref())?;
         }
+    }
+
+    /// The time, while a renewal that was asked for in time still would be
+    /// one. `why` is what the last try failed with.
+    fn is_awaited(&self, why: Option<&StoreError>) -> Result<u64, LeaseLost> {
+        self.in_time().map_err(|lost| match lost {
+            LeaseLost::StoodStill { .. } => self.is_unwritten(why.cloned()),
+            lost => lost,
+        })
     }
 
     /// Waits a while, and not past the time to take the home for lost.
@@ -740,14 +768,32 @@ impl LeaseKeeper {
         if now < self.until {
             Ok(now)
         } else {
-            Err(LeaseLost::RanOut)
+            Err(LeaseLost::StoodStill { held: self.held() })
         }
     }
 
-    fn why(&self) -> LeaseLost {
-        let replica = self.store.0.replica.as_ref();
-        let claimed = replica.map_or(Ok(()), |it| it.holds());
-        claimed.err().unwrap_or(LeaseLost::RanOut)
+    fn is_unwritten(&self, why: Option<StoreError>) -> LeaseLost {
+        LeaseLost::Unrenewed {
+            held: self.held(),
+            why,
+        }
+    }
+
+    /// How long it is since the lease was last asked for, and got.
+    fn held(&self) -> Duration {
+        let since = self.until.saturating_sub(LEASE_MS - MARGIN_MS);
+        let now = self.store.0.machine.boot_ms();
+        Duration::from_millis(now.saturating_sub(since))
+    }
+
+    /// Why the store takes the home for this opening's no more, which is or is
+    /// not `in_time` still.
+    fn why(&self, in_time: Result<u64, LeaseLost>) -> LeaseLost {
+        if self.gave_up.load(Ordering::SeqCst) {
+            LeaseLost::GaveUp
+        } else {
+            in_time.err().unwrap_or(LeaseLost::Taken)
+        }
     }
 
     /// Lets the home go: the next opening need not wait. It answers once
@@ -759,7 +805,10 @@ impl LeaseKeeper {
     /// opening of this node sends it.
     pub async fn release(self) -> Result<(), LeaseLost> {
         let release = self.store.ask(Lane::Control, false, Engine::release);
-        let mut released = release.await.map_err(|_| self.why());
+        let mut released = release.await.map_err(|failed| match failed {
+            StoreError::NotOwner => self.why(self.in_time()),
+            failed => self.is_unwritten(Some(failed)),
+        });
         if let Some(replica) = &self.store.0.replica
             && released.is_ok()
         {

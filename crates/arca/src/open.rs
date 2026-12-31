@@ -134,7 +134,10 @@ pub(crate) struct Taken {
 impl From<LeaseLost> for OpenError {
     fn from(why: LeaseLost) -> Self {
         match why {
-            LeaseLost::RanOut => Self::Held,
+            LeaseLost::Taken
+            | LeaseLost::StoodStill { .. }
+            | LeaseLost::Unrenewed { .. }
+            | LeaseLost::GaveUp => Self::Held,
             LeaseLost::Claimed => Self::Elsewhere,
             LeaseLost::Unshipped => Self::Unreached,
         }
@@ -892,6 +895,7 @@ fn given(
         lease: LeaseKeeper {
             store: store.clone(),
             until,
+            gave_up: parts.ended.clone(),
         },
         store,
         cap: SecurityCap::of(parts.opening),
