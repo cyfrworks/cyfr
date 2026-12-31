@@ -59,10 +59,11 @@ esac
 tree=$("$root/scripts/release/version.sh")
 [ "$version" = "${tree/-/\~}" ] || refuse "the package is of $version, and the tree of $tree"
 
-# What the system has by the app's names, but for its logs and the package
-# manager's own books.
+# What the system has by the app's names where a package's scripts write, but
+# for its logs and the package manager's own books. What the package itself
+# brings is in its list.
 traces() {
-  find /etc /opt /run /srv /usr /var -xdev \( -path /var/log -o -path /var/lib/dpkg -o -path /var/lib/dnf \) -prune -o \
+  find /etc /run /var -xdev \( -path /var/log -o -path /var/lib/dpkg -o -path /var/lib/dnf \) -prune -o \
     \( -iname '*cyfr*' -o -name '*prism*' \) -print | sort
 }
 useradd --create-home "$person"
@@ -72,6 +73,7 @@ install || refuse "it does not install"
 while IFS= read -r path; do
   # A folder may be the system's own, and is that package's to answer for.
   [ -f "$path" ] || continue
+  echo "$path" >>"$work/brought"
   [ "$(stat -c %U:%G "$path")" = root:root ] || refuse "$path is not root's"
   [ -z "$(find "$path" -perm /7022)" ] || refuse "$path has the mode $(stat -c %a "$path")"
 done < <(files)
@@ -129,6 +131,9 @@ done
 ! process prism >/dev/null || fails "the app does not end when it is asked to"
 
 remove || refuse "it does not remove"
+while IFS= read -r path; do
+  [ ! -e "$path" ] || refuse "it leaves $path behind"
+done <"$work/brought"
 traces >"$work/after"
 diff "$work/before" "$work/after" >&2 || refuse "it leaves that behind"
 ! grep -qs '^run.cyfr.app ' /sys/kernel/security/apparmor/profiles || refuse "its AppArmor profile is still loaded"
