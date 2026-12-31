@@ -477,8 +477,8 @@ fn decide(
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(match moved {
                 Some(Moved { default, host, .. }) => unconnected(&format!(
-                    "{} It goes to {host} because you changed {default}: keep a credential for \
-                     that host, or go back to what the reagent ships with.",
+                    "{} It goes to {host} because you changed {default}. You can also go back to \
+                     what the reagent ships with.",
                     why.message
                 )),
                 None => unconnected(&why.message),

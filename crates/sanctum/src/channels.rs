@@ -8,6 +8,7 @@
 //! second calls as anyone does, by that token and nothing else, and is the
 //! same chat to the Gate: it reaches its person's Aqua and no more.
 
+use std::fmt::Display;
 use std::sync::Arc;
 
 use arca::{Head, Lane, WriteTx};
@@ -254,11 +255,7 @@ fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusa
     let (known, lacking): (Vec<_>, Vec<_>) = hosts.iter().partition(is_held);
     // Where each host is one it may go to, it is how it goes there.
     let hosts = if lacking.is_empty() { known } else { lacking };
-    let at = |host: &HostPattern| match port {
-        443 => host.to_string(),
-        port => format!("{host}:{port}"),
-    };
-    let hosts: Vec<_> = hosts.into_iter().map(at).collect();
+    let hosts: Vec<_> = hosts.into_iter().map(|host| at(host, *port)).collect();
     let methods: Vec<_> = methods.iter().map(Method::word).collect();
     let below = paths
         .first()
@@ -354,6 +351,15 @@ fn unmet<'n>(needs: &'n [Need], with: Credential, token: &EntryRow) -> Option<&'
     };
     let mut needs = needs.iter().filter(|need| need.with == with);
     needs.find(|need| !goes_so(need))
+}
+
+/// `host` as a person reads where something is sent: with its port where that is
+/// not the usual one.
+pub(crate) fn at(host: &impl Display, port: u16) -> String {
+    match port {
+        443 => host.to_string(),
+        port => format!("{host}:{port}"),
+    }
 }
 
 /// The token `with` that `athanor`'s chat `bridged` goes by, if it is one its

@@ -2729,11 +2729,18 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         let why = match &line.kind {
             // Nobody was asked, since they have none. What would fit is said,
             // and nothing of what they have: it may be code that is told.
-            LineKind::Credential { placement, .. } if asked.is_none() => Refusal {
+            LineKind::Credential {
+                destination,
+                placement,
+                to,
+                ..
+            } if asked.is_none() => Refusal {
                 message: format!(
-                    "{} It needs one that is sent as {placement}. Add one under Credentials in \
-                     Settings, or replace yours there.",
-                    NO_CREDENTIAL.message
+                    "{} It needs one for {} at {}, sent as {placement}. Add one under Credentials \
+                     in Settings, or replace yours there.",
+                    NO_CREDENTIAL.message,
+                    to.method.word(),
+                    channels::at(&to.host, destination.port),
                 )
                 .into(),
                 ..NO_CREDENTIAL
