@@ -6,12 +6,13 @@
 //! its return. A key is none of it (`prism-platform`).
 
 use prism_host::keys::PublicKey;
+use prism_host::prima::identity::grammar::Address;
 use prism_host::signin::{Account, Pending};
 
 /// What a process before this one kept.
 pub(crate) struct Kept {
-    /// Where the account pages are.
-    pub(crate) origin: String,
+    /// The directory the account is of.
+    pub(crate) directory: Address,
     /// What this device is called.
     pub(crate) device: String,
     pub(crate) account: Option<Account>,
@@ -22,7 +23,7 @@ pub(crate) struct Kept {
 
 pub(crate) fn read() -> Kept {
     Kept {
-        origin: "https://cyfr.run".to_owned(),
+        directory: Address::parse("https://cyfr.run").expect("an address"),
         device: "This computer".to_owned(),
         account: None,
         known: None,

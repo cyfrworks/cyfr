@@ -15,7 +15,6 @@ use crate::links::Return;
 use crate::oauth::{Authorizing, Returned, Unopenable};
 use crate::outside::Now;
 use crate::signin::{self, Directory, Failure, Pending, Step};
-use crate::sync::Sync;
 use crate::system::page::{Page, SignInAct, SignInPage};
 
 /// What a step is on the page. A failure is said by its name: the page has
@@ -50,6 +49,7 @@ impl Homes {
         let mut acts = Vec::new();
         let done = self.sign_in.started(kept, link, now.wall);
         self.signed(done, now, &mut acts);
+        self.check_account(now, &mut acts);
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
         // its process.
@@ -158,12 +158,23 @@ impl Homes {
         acts
     }
 
-    /// The account's log came, or it did not.
+    /// The account's log came, or it did not. One that lists this device no
+    /// more signs its person out.
     pub fn account_read(&mut self, directory: &Directory, now: Now) -> Vec<Act> {
-        let mut acts = Vec::new();
+        let was_in = self.is_signed_in();
         let done = self.sign_in.read(directory, now.wall);
+        if was_in && !self.is_signed_in() {
+            return self.signed_out(done, now);
+        }
+        let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
         acts
+    }
+
+    /// Has the account's log read, for whether it still lists this device.
+    pub(super) fn check_account(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let done = self.sign_in.check();
+        self.signed(done, now, acts);
     }
 
     /// `home` answered `vault.authorize`: the provider's page is opened, and
@@ -191,18 +202,11 @@ impl Homes {
         self.signed_out(done, now)
     }
 
-    /// The account's log lists this device no more.
-    pub fn removed(&mut self, now: Now) -> Vec<Act> {
-        let done = self.sign_in.removed();
-        self.signed_out(done, now)
-    }
-
     fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         self.keys.follow(&self.sign_in);
         for home in self.origins() {
-            self.session_over(&home, now, &mut acts);
-            acts.extend(self.with(&home, now, Sync::stop));
+            self.leave_home(&home, now, &mut acts);
         }
         self.homes.clear();
         self.leave(None, now, &mut acts);

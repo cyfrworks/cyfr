@@ -133,6 +133,32 @@ impl Tries {
     }
 }
 
+/// How long until a home that was lost is gone to again: twice as long each
+/// time, until one held.
+#[derive(Debug, Default)]
+pub(crate) struct Retry(u32);
+
+impl Retry {
+    const FIRST_MS: Millis = 250;
+    const LAST_MS: Millis = 8_000;
+
+    /// Between half the wait and all of it: hosts a home dropped together do
+    /// not all come back at once.
+    pub(crate) fn next(&mut self, draw: &dyn Draw) -> Millis {
+        let wait = (Self::FIRST_MS << self.0).min(Self::LAST_MS);
+        if wait < Self::LAST_MS {
+            self.0 += 1;
+        }
+        let [drawn] = draw.bytes::<1>();
+        wait / 2 + wait * Millis::from(drawn) / (2 * 255)
+    }
+
+    /// The last one held.
+    pub(crate) fn reset(&mut self) {
+        self.0 = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +181,25 @@ mod tests {
         assert_eq!(tries.again(100), None);
         tries.reset();
         assert_eq!(tries.again(0), Some(250));
+    }
+
+    #[test]
+    fn a_home_is_gone_to_again_after_longer_each_time() {
+        struct Draws(u8);
+        impl Draw for Draws {
+            fn fill(&self, bytes: &mut [u8]) {
+                bytes.fill(self.0);
+            }
+        }
+        for (drawn, waits) in [
+            (0, [125, 250, 500, 1_000, 2_000, 4_000, 4_000]),
+            (255, [250, 500, 1_000, 2_000, 4_000, 8_000, 8_000]),
+        ] {
+            let mut retry = Retry::default();
+            assert_eq!([(); 7].map(|()| retry.next(&Draws(drawn))), waits);
+            retry.reset();
+            assert_eq!(retry.next(&Draws(drawn)), waits[0]);
+        }
     }
 
     #[test]

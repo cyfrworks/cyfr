@@ -30,7 +30,7 @@ use prima::{Activation, CardId, SessionId};
 use semver::Version;
 
 use crate::catalog::Catalog;
-use crate::outside::{Draw, Millis, Steady};
+use crate::outside::{Draw, Millis, Retry, Steady};
 use crate::refusals::Fault;
 use crate::release::is_one;
 use crate::wire::{Raw, Text};
@@ -48,9 +48,6 @@ pub const SILENCE_MS: Millis = 10_000;
 
 /// The most credit a stream has at once.
 pub const MAX_CREDIT: u32 = 1_024;
-
-const FIRST_RETRY_MS: Millis = 250;
-const LAST_RETRY_MS: Millis = 8_000;
 
 /// Reasons of an end that are the host's own.
 pub const SESSION: &str = "session";
@@ -150,8 +147,9 @@ pub enum Out {
     Agreed,
     /// The two are on different catalogs.
     Mismatch(Older),
-    /// The session is over, or there is none. What it began ends next.
-    Revoked(String),
+    /// The session is over, or there is none. What it began ends next, and
+    /// the home is dialed again once it is started under another.
+    Revoked,
 }
 
 struct Asked {
@@ -192,7 +190,7 @@ pub struct Sync {
     next: u64,
     calls: BTreeMap<u64, Asked>,
     streams: BTreeMap<u64, Stream>,
-    retry: Millis,
+    retry: Retry,
 }
 
 impl Sync {
@@ -208,7 +206,7 @@ impl Sync {
             next: 1,
             calls: BTreeMap::new(),
             streams: BTreeMap::new(),
-            retry: FIRST_RETRY_MS,
+            retry: Retry::default(),
         }
     }
 
@@ -246,11 +244,12 @@ impl Sync {
         }
     }
 
-    /// Ends the connection and everything asked over it.
-    pub fn stop(&mut self) -> Vec<Out> {
+    /// Ends the connection and everything asked over it. The home stands as
+    /// `state` from then on.
+    pub fn stop(&mut self, state: State) -> Vec<Out> {
         let mut out = self.hang_up();
         self.over(&mut out);
-        self.enter(State::SignedOut, &mut out);
+        self.enter(state, &mut out);
         out
     }
 
@@ -316,15 +315,11 @@ impl Sync {
         if let Link::Open { agreed, .. } = self.link {
             // Only a connection that held is a reason to come back quickly.
             if agreed.is_some_and(|agreed| now >= agreed + SILENCE_MS) {
-                self.retry = FIRST_RETRY_MS;
+                self.retry.reset();
             }
         }
-        // Between half the wait and all of it: hosts a home dropped
-        // together do not all come back at once.
-        let [drawn] = self.draw.bytes::<1>();
-        let wait = self.retry / 2 + self.retry * Millis::from(drawn) / (2 * 255);
+        let wait = self.retry.next(&*self.draw);
         self.link = Link::Waiting { until: now + wait };
-        self.retry = (self.retry * 2).min(LAST_RETRY_MS);
         self.unanswered(&mut out);
         self.enter(State::Lost, &mut out);
         out
@@ -556,7 +551,7 @@ impl Sync {
         let agreed = agreed.is_some();
         match FromHome::read(text) {
             Some(FromHome::Ready(ready)) => self.ready(ready, now),
-            Some(FromHome::Revoke { reason }) => self.revoked(reason),
+            Some(FromHome::Revoke { .. }) => self.revoked(),
             Some(FromHome::Ping) => vec![Out::Send(Text(ToHome::Pong {}.write()))],
             Some(FromHome::Ev { id, seq, data }) if agreed => self.item(id, seq, data),
             Some(FromHome::End { id, reason }) if agreed => {
@@ -606,7 +601,7 @@ impl Sync {
         }
         // A home names no session to whoever has none here.
         let Some(session) = ready.session else {
-            return self.revoked("no_session".to_owned());
+            return self.revoked();
         };
         // One that names no release is not whole, and is passed over.
         if ready.release.is_none() {
@@ -689,11 +684,11 @@ impl Sync {
         out
     }
 
-    fn revoked(&mut self, reason: String) -> Vec<Out> {
+    fn revoked(&mut self) -> Vec<Out> {
         let mut out = self.hang_up();
-        out.push(Out::Revoked(reason));
+        out.push(Out::Revoked);
         self.over(&mut out);
-        self.enter(State::SignedOut, &mut out);
+        self.enter(State::Lost, &mut out);
         out
     }
 }

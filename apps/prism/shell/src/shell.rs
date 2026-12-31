@@ -109,7 +109,12 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone(), kept.known);
+        let sign_in = SignIn::new(
+            holder,
+            kept.directory.clone(),
+            kept.account.clone(),
+            kept.known,
+        );
         let network = Network::new(Arc::new(Told(app.clone())));
         let homes = Homes::new(
             Catalog::GENERATED,
@@ -251,7 +256,8 @@ impl Shell {
             Act::Provider(page) => grants::provider(self, &page),
             Act::NotFinished => grants::not_finished(self),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
+            Act::Door { home, door } => homes::door(self, &home, &door),
+            Act::Revoked { home } => homes::revoked(self, &home),
             Act::Submitted { number, submit, .. } => rest::submitted(self, number, submit),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),

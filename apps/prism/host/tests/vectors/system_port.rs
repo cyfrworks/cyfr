@@ -641,7 +641,7 @@ impl Desk {
             ("presence", presence) => self.decided(presence),
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
-                assert!(!self.keys.changed(DeviceState::Locked));
+                assert!(!self.keys.is_unlocked());
                 self.surface.locked(now)
             }
             ("over", home) => {
