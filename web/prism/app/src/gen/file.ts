@@ -179,6 +179,7 @@ export const operations = {
         "offer": "Offer",
         "thread": "In"
       },
+      "sentence": "Whoever offered them sees that you turned them down. You can take them only if they are offered again.",
       "title": "Turn these down"
     }
   },
@@ -190,6 +191,7 @@ export const operations = {
         "seen": "Changed from",
         "whole": "All of it"
       },
+      "sentence": "What is deleted is gone for good.",
       "title": "Delete this"
     }
   },
@@ -253,6 +255,7 @@ export const operations = {
         "offer": "Offer",
         "thread": "In"
       },
+      "sentence": "They can take them no more. Your own files stay as they are.",
       "title": "Take these back"
     }
   },

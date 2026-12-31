@@ -152,7 +152,9 @@ pub mod door {
             summary: "Make someone an administrator of this CYFR no more.",
             args_schema: None,
             title: "Remove as administrator",
-            sentence: None,
+            sentence: Some(
+                "They let nobody in and remove nobody any more, and cannot change this CYFR's settings. Invitations of theirs that nobody used are taken back. What is their own stays.",
+            ),
         };
         type Args = DoorDemoteArgs;
         type Answer = DoorDemoteAnswer;

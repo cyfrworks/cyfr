@@ -101,7 +101,7 @@ export const operations = {
         "person": "Person",
         "thread": "Thread"
       },
-      "sentence": "They can read everything said there from now on.",
+      "sentence": "They read everything in this thread, also what was said before they came.",
       "title": "Add someone"
     }
   },
@@ -154,7 +154,7 @@ export const operations = {
         "person": "Person",
         "thread": "Thread"
       },
-      "sentence": "They read nothing said there after this, and what they share with this thread ends for good. What they said stays.",
+      "sentence": "They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays.",
       "title": "Remove from this thread"
     }
   },

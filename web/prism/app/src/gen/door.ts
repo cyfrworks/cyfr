@@ -95,6 +95,7 @@ export const operations = {
       "labels": {
         "account": "Account"
       },
+      "sentence": "They let nobody in and remove nobody any more, and cannot change this CYFR's settings. Invitations of theirs that nobody used are taken back. What is their own stays.",
       "title": "Remove as administrator"
     }
   },

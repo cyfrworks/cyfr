@@ -206,6 +206,7 @@ operations:
     comes_to: { demoted: done }
     words:
       title: Remove as administrator
+      sentence: They let nobody in and remove nobody any more, and cannot change this CYFR's settings. Invitations of theirs that nobody used are taken back. What is their own stays.
       labels: { account: Account }
 
 $defs:

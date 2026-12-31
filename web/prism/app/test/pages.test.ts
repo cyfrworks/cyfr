@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
 import { automation } from "../src/automation.ts";
-import { words } from "../src/catalog.ts";
+import { type Operation, families, words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
@@ -3185,7 +3185,7 @@ test("a folder that cannot be counted says so at the button that was pressed", a
   const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
   assert.deepEqual(await press(), [["Try again in a moment."], []]);
   isAway = false;
-  assert.deepEqual(await press(), [["Delete 2 files in notes/: press again"], []]);
+  assert.deepEqual(await press(), [["Delete 2 files in notes/: press againWhat is deleted is gone for good."], []]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -3199,6 +3199,7 @@ test("deleting a folder says how many files go with it, and only those that were
   const press = async (label: string) => (made.button(label).click(), shown(view));
   await press("Delete this");
   const asked = "Delete 14 files in notes/: press again";
+  assert.equal(made.classed("asks")[0]?.textContent, `${asked}What is deleted is gone for good.`);
   assert.deepEqual([kernel.asked("file.list").at(-1), kernel.asked("file.delete"), made.button(asked) !== undefined], [{ folder: "data/notes/", whole: true }, [], true]);
 
   // Whoever turns away while it is counted, or after, is asked anew.
@@ -3511,7 +3512,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.match(manage.textContent, /Whoever leaves or is removed: They read nothing said there after this, and what they share with this thread ends for good\. What they said stays\./);
+  assert.match(manage.textContent, /Whoever leaves or is removed: They read nothing said there after this, unless somebody adds them again: then they read that too\. What they share with this thread ends for good\. What they said stays\./);
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -5454,10 +5455,97 @@ test("what is shown of a server and of its tools is read anew where it stands", 
   Object.assign(stands, { state: "failing", reason: "program" });
   assert.equal(says().pill, "Connected");
   assert.equal(await comes(), "Failing");
-  assert.match(says().notice ?? "", /Its program did not start, or ended/);
+  assert.match(says().notice ?? "", /Its program did not start, ended, or gave no answer\. Look under Automation/);
   Object.assign(stands, { state: "connected", reason: undefined });
   assert.equal(await comes(), "Connected");
   assert.equal(says().retry, false);
+});
+
+test("a server that is still to answer is followed until it has, and nothing else on the page moves meanwhile", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stands, view, kernel, says, presses } = await offering({ state: "unasked" });
+  const asked = () => kernel.asked("toolserver.list").filter(({ server }) => server === undefined).length;
+  const waits = async () => {
+    at.mock.timers.tick(3000);
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  await presses("Its tools");
+  const made = view.element as unknown as Page;
+  // A press that waits for its second is let be, and so is what is read of its tools while it stands as it did.
+  made.button("Disconnect this server").click();
+  const [before, tools] = [asked(), kernel.asked("toolserver.list").length];
+  await waits();
+  assert.deepEqual([asked() - before, kernel.asked("toolserver.list").length - tools, says().pill], [1, 1, "Connecting"]);
+  assert.ok(made.button("Disconnect this server: press again"));
+  // One whose program takes its time is no server that fails.
+  Object.assign(stands, { state: "failing", reason: "starting" });
+  await waits();
+  assert.equal(says().pill, "Connecting");
+  for (const said of [says().summary, says().notice]) assert.match(said ?? "", /Its program is still starting\. The first start of one can take minutes, and it is asked again by itself\./);
+  // A home that does not answer for a moment ends nothing.
+  const list = kernel.answers["toolserver.list"];
+  kernel.answers["toolserver.list"] = refusal("busy", "Your CYFR is busy. Try again.");
+  await waits();
+  kernel.answers["toolserver.list"] = list;
+  Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+  await waits();
+  const { pill, rows, notice, retry, summary } = says();
+  assert.deepEqual([pill, rows, notice, retry], ["Connected", 1, "", false]);
+  assert.match(summary, /1 tool$/);
+  assert.ok(made.button("Disconnect this server: press again"));
+  // Nothing is asked once each has answered.
+  const last = kernel.calls.length;
+  await waits();
+  assert.equal(kernel.calls.length, last);
+});
+
+test("whoever leaves the page of tool servers has it ask nothing more", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { view, kernel } = await offering({ state: "unasked" });
+  const before = kernel.calls.length;
+  view.end?.();
+  at.mock.timers.tick(9000);
+  await settle();
+  assert.equal(kernel.calls.length, before);
+});
+
+test("what stood open of a tool server goes with it, and what stood open of another stays", async () => {
+  const there = ["search", "weather"];
+  const { ground: on } = await ground({
+    "toolserver.list": ({ server }: Json) => (server ? { tools: { state: "connected", count: 0, of: "", tools: [] } } : { servers: { servers: there.map((server) => ({ server, reached: { url: MCP }, state: "connected", tools: 0, revision: 1 })) } }),
+    "toolserver.delete": ({ server }: Json) => (there.splice(there.indexOf(server), 1), { deleted: { server } }),
+  });
+  const made = await shown(settings(on, "servers"));
+  const offers = () => made.tagged("h2").map(({ textContent }) => textContent).filter((title) => title.startsWith("What "));
+  rowOf(made, "search").button("Its tools").click();
+  await settle();
+  await twice(rowOf(made, "weather"), "Disconnect this server");
+  assert.deepEqual(offers(), ["What search offers"]);
+  await twice(rowOf(made, "search"), "Disconnect this server");
+  assert.deepEqual(offers(), []);
+});
+
+test("whatever is asked for twice says at the first press what it comes to", async () => {
+  const { ground: on } = await ground();
+  // What is asked for once goes out at that press, and nothing is made of it here.
+  const kernel = Object.assign(Object.create(on.kernel), { call: async () => undefined });
+  const lists = new Lists({ ...on, kernel }, "Everything");
+  const made = lists.element as unknown as Page;
+  const ops = Object.values(families).flatMap(({ operations }) => Object.keys(operations)) as Operation[];
+  const says = new Map<string, string>();
+  for (const op of ops) {
+    const pressed = lists.act(op, {} as never) as unknown as Page;
+    made.append(pressed);
+    pressed.click();
+    await settle();
+    const [asks] = made.classed("asks");
+    if (asks) says.set(op, asks.textContent.replace(/^.*?: press again/, ""));
+    pressed.dispatch("blur");
+    pressed.remove();
+  }
+  assert.deepEqual([...says].filter(([, comes]) => comes === ""), []);
+  assert.equal(says.get("vault.revoke"), "What it holds is deleted for good, and its shares end. Whatever uses it needs another.");
+  assert.match(says.get("door.demote") ?? "", /^They let nobody in and remove nobody any more/);
 });
 
 test("a chat that is active and silent says why, and what brings it back", async () => {

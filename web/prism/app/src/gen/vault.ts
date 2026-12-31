@@ -124,6 +124,7 @@ export const operations = {
       "labels": {
         "entry": "Credential"
       },
+      "sentence": "What it holds is deleted for good, and its shares end. Whatever uses it needs another.",
       "title": "End this credential"
     }
   },

@@ -472,9 +472,14 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("label").map((label) => label.querySelectorAll("span")[0]?.textContent), ["Chat app"]);
   send(dialog);
   await settle();
-  assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Add your bot's token as a credential first."]);
-  // What was said of one app is gone once another is chosen.
+  assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Add your bot's token first: in Settings, under Credentials, a Chat bot token for api.telegram.org."]);
+  // Each app's is sent somewhere else, and what was said of one is gone once another is chosen.
   const app = dialog.querySelectorAll("select")[0] as FakeElement;
+  for (const [of, sent] of [["slack", "slack.com."], ["discord", "discord.com and *.discord.gg, with the methods GET and POST."], ["whatsapp", "graph.facebook.com."], ["telegram", "api.telegram.org."]] as const) {
+    app.value = of;
+    app.dispatch("change");
+    assert.deepEqual(dialog.querySelectorAll("p").map((made) => made.textContent).filter((said) => said.startsWith("Add ")), [`Add your bot's token first: in Settings, under Credentials, a Chat bot token for ${sent}`]);
+  }
   app.value = "external";
   app.dispatch("change");
   assert.equal(dialog.textContent.includes("Add your bot's token"), false);
@@ -486,7 +491,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
 
   // What gives nothing to pass on is said as its answer calls it, under what its card was called. Erasing that has begun is not said to be done.
-  for (const [op, answer, title, became] of [["program.create", "created", "Add this program", "It is there now."], ["athanor.erase", "erasing", "Erase this athanor", "Erasing has begun."]] as const) {
+  for (const [op, answer, title, became] of [["program.create", "created", "Add this program", "It is there now."], ["athanor.erase", "erasing", "Erase this athanor", "Erasing has begun."], ["toolserver.create", "created", "Connect this server", "It is kept. Settings, under Tool servers, says whether it answers."]] as const) {
     forms.done({ op, args: {}, idem: "k" }, { ok: { [answer]: {} } }, title);
     assert.deepEqual(dialog.querySelectorAll("h2, p").map((made) => made.textContent).slice(0, 2), [title, became]);
     forms.end();
@@ -711,6 +716,19 @@ test("a form sends nothing before the kernel's line says who is signed in, and i
   assert.deepEqual([sent, await closed], [1, { state: "closed" }]);
 });
 
+test("the token of a script is copied by a key, and a pairing's code has none", async () => {
+  const { forms, dialog, clipboard, button } = forms_();
+  const token = "t".repeat(43);
+  forms.done({ op: "channel.create", args: { label: "Backup script" }, idem: "k" }, { ok: { created: { channel: "std_1", token } } });
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Copy"]);
+  button("Copy").click();
+  await settle();
+  assert.deepEqual([clipboard.copied, dialog.querySelectorAll("p").at(-1)?.textContent, dialog.open], [[token], "Copied.", true]);
+  forms.end();
+  forms.done({ op: "channel.pair", args: { platform: "telegram" }, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
+});
+
 test("an invitation's link is shown once with what limits it, is copied by a key, and says so where nobody else can open it", async () => {
   const { forms, dialog, clipboard, button } = forms_();
   const code = "c".repeat(43);
@@ -730,7 +748,7 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   clipboard.refuses = true;
   button("Copy").click();
   await settle();
-  assert.deepEqual([clipboard.copied, says().at(-1)], [[link], "This browser did not let that be copied. Select the link and copy it."]);
+  assert.deepEqual([clipboard.copied, says().at(-1)], [[link], "This browser did not let that be copied. Select it and copy it."]);
   // What was copied is said of the link it was pressed for: an invitation that is shown by the time it is done is told nothing of it.
   let done = () => {};
   [clipboard.refuses, clipboard.holds] = [false, new Promise<void>((resolve) => void (done = resolve))];
@@ -744,11 +762,15 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   forms.end();
 
   // Made at an address that only this computer answers at, the link opens for nobody else: the dialog says so.
-  const local = "This address opens on this computer alone. Make the invitation at an address the other person can reach.";
+  const local = "This address opens on this computer alone, and so does the link. Run “cyfr access” to give this CYFR an address others can reach, and make the invitation there.";
   for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
     (globalThis as Json).location = { origin };
     forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
     assert.equal(says().at(-1) === local, warned, origin);
+    forms.end();
+    // It is said before the link is made as well.
+    void forms.invite();
+    assert.equal(says().includes(local), warned, origin);
     forms.end();
   }
   // An invitation whose answer has no code shows nothing.
