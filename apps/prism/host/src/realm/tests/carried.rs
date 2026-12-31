@@ -1238,6 +1238,57 @@ fn what_a_form_asked_for_outlasts_every_window_it_had() {
     assert!(!app.sent["alice"].iter().any(|it| it["op"] == op));
 }
 
+/// Its person closes the form while it asks. They hear how that ended, over
+/// nothing that they went on to: the link, and why something was not done. Of a
+/// good end that has no words nothing opens.
+#[test]
+fn whoever_closes_a_form_that_asks_hears_how_it_ended() {
+    let no = refusal(Refusal::new(Class::Forbidden, Reason::new("no"), "No."));
+    for close in [App::closes, App::dismisses] {
+        for (op, args, gives) in plain() {
+            for answer in [json!({"ok": gives}), no.clone()] {
+                for goes_on in [false, true] {
+                    let mut app = App::live();
+                    opens(&mut app, "security");
+                    app.calls(1, op, &args);
+                    close(&mut app);
+                    assert_eq!(form_state(&mut app), Some("closed".into()));
+                    assert!(!app.homes.surface.is_open());
+                    if goes_on {
+                        app.app(&host(2, "homes"));
+                    }
+                    app.answers("alice", op, &answer);
+                    let is_done = answer.get("ok").is_some();
+                    assert_eq!(is_told_signed(&mut app), is_done, "{op}");
+                    if goes_on {
+                        assert_eq!(app.shown["page"]["page"], "homes");
+                        app.closes();
+                    }
+                    let is_said = !is_done || op == "invitation.create";
+                    assert_eq!(app.homes.surface.is_open(), is_said, "{op}");
+                    if is_said {
+                        let done = &app.shown["page"]["done"];
+                        assert_eq!(done["op"], op);
+                        assert_eq!(done.get("ok"), answer.get("ok"));
+                        app.closes();
+                        assert!(!app.homes.surface.is_open());
+                    }
+                }
+            }
+        }
+    }
+    // One of two waits for a signature, which ends the form they were asked
+    // from: the other is said all the same.
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let [(op, args, gives), _] = plain();
+    app.calls(1, op, &args);
+    app.calls(2, "pairing.readmit", &json!({"device": "x"}));
+    app.answers("alice", "pairing.readmit", &needs(1));
+    app.answers("alice", op, &json!({"ok": gives}));
+    assert_eq!(app.shown["page"]["done"]["ok"], gives);
+}
+
 /// Two of them under way: each says how it ended. One that waits for a
 /// signature has its card asked, as ever, and what only reads is asked for by
 /// the page that comes back.
@@ -1250,9 +1301,10 @@ fn each_call_of_a_form_that_ends_is_accounted_for() {
     }
     app.asking_falls();
     app.pass(250);
-    for (op, _, gives) in plain().into_iter().rev() {
-        app.answers("alice", op, &json!({"ok": gives}));
-    }
+    let [(invites, _, gives), (ends, ..)] = plain();
+    let no = Refusal::new(Class::Forbidden, Reason::new("no"), "No.");
+    app.answers("alice", ends, &refusal(no));
+    app.answers("alice", invites, &json!({"ok": gives}));
     let mut said = Vec::new();
     while app.homes.surface.is_open() {
         said.push(app.shown["page"]["done"]["op"].clone());

@@ -35,7 +35,7 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Operation};
 use crate::channel::Channel;
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
@@ -527,6 +527,18 @@ fn cards() -> Reading {
 fn thread_of(args: &Raw) -> Option<ThreadRef> {
     let args = args.value();
     ThreadRef::parse(args.get("thread")?.as_text()?).ok()
+}
+
+/// Whether the home says what it did this once, and nobody signed for it: the
+/// link of an invitation.
+fn is_said_once(operation: &Operation) -> bool {
+    !operation.signed && operation.replay == Replay::Never
+}
+
+/// Whether there is nothing to say of it once it is done but how all stands
+/// now, which its form says. No form is opened for that.
+fn is_unsaid(operation: &Operation) -> bool {
+    !operation.signed && operation.replay != Replay::Never
 }
 
 const fn busy(busy: Busy) -> Fault {
@@ -1072,10 +1084,10 @@ impl Homes {
         enrolled.owed.push(Owed { of, call, turn });
     }
 
-    /// The document of `page` is gone, and nobody closed that. A call that its
-    /// form has under way and that changes something is kept as well: the first
-    /// is the one whose page this is from now on. Answers whether there is one.
-    /// What only reads is read again.
+    /// The document of `page` is gone, whoever ended it. A call that its form
+    /// has under way and that changes something is kept as well: the first is
+    /// the one whose page this is from now on. Answers whether there is one.
+    /// What only reads is nobody's.
     fn outlasts_page(&mut self, page: u64) -> bool {
         let mut its = Some(page);
         let errands = self.homes.iter_mut().flat_map(|it| it.errands.values_mut());
@@ -1442,8 +1454,7 @@ impl Homes {
                         open.changed = true;
                     }
                     self.tell_signed(home, acts);
-                    // The home says it this once, as the link of an invitation.
-                    if operation.replay == Replay::Never && !operation.signed {
+                    if is_said_once(operation) {
                         let done = Done {
                             op: call.op,
                             args: call.args,
@@ -1511,6 +1522,11 @@ impl Homes {
             other => (None, other),
         };
         let changed = answer.is_ok();
+        let stands = page.filter(|page| self.opened.contains_key(page));
+        let operation = self.catalog.operation(&call.op);
+        if stands.is_none() && changed && operation.is_some_and(is_unsaid) {
+            return;
+        }
         let done = Done {
             op: call.op,
             args: call.args,
@@ -1518,7 +1534,7 @@ impl Homes {
             came: Came::from(answer),
         };
         let came = self.form_page(form, None, Some(done));
-        let number = match page.filter(|page| self.opened.contains_key(page)) {
+        let number = match stands {
             Some(page) => {
                 let shown = self.surface.replace_page(page, came, now.steady);
                 self.surfaced(shown, now, acts);
@@ -1599,6 +1615,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
             && let Some(at) = self.at(&open.home)
@@ -1974,7 +1991,6 @@ impl Homes {
                 open.asker = None;
                 continue;
             }
-            self.outlasts_page(number);
             self.unopen(number, now, acts);
             let closed = self.surface.withdraw(number, now.steady);
             self.surfaced(closed, now, acts);
