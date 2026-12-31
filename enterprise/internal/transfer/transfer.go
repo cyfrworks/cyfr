@@ -717,6 +717,9 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 	return nil
 }
 
+// otherKey is why a home does not come that was sent to a key of this node's which is lost.
+const otherKey = "that node was put back since it made the key to what it was sent"
+
 // fences has the home not be handed over by what the other node sealed to an earlier key of this
 // one, which was put back since and has another. That node hears of the other before it offers the
 // home, but may have heard the earlier one at this moment, with the offer on its way. So the home's
@@ -734,7 +737,7 @@ func (e *Transfers) fences(ctx context.Context, t *under, row store.Transfer) er
 	if sent != nil && sent.KID != row.KID {
 		err := e.Group.Decline(ctx, row.Home, row.From, false)
 		if errors.Is(err, replica.ErrComes) {
-			return e.stops(ctx, t, row, true, "that node was put back since it made the key to what it was sent")
+			return e.stops(ctx, t, row, true, otherKey)
 		}
 		if err != nil {
 			return err
@@ -774,7 +777,8 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 		return errors.New("the home was handed over, and what its teller keeps is not there")
 	}
 	if sealed.KID != row.KID || handed.KID != row.KID {
-		return fmt.Errorf("what the other node sent is sealed to another key than this one has, which was put back since: `cyfr-hostd transfer abandon %s` gives the home back to it", row.ID)
+		// It was handed over before this node had told its other key, or as it was ended (fences).
+		return e.stops(ctx, t, row, true, otherKey)
 	}
 	if sealed.mark() != handed.mark() {
 		return errTwo
@@ -821,7 +825,8 @@ func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer, ov
 // withdraws takes away what was made here of a home that does not come. over is what the other node
 // said as it had the home stay, if that is known: it has the home by that, if it says by which
 // opening, and else it is asked (Has). What was sent to the key that was made here is there for as
-// long as nobody has the home stay, and opens by that key alone.
+// long as nobody has the home stay, and opens by that key alone. Sealed to another key, it is no
+// reason to keep this one.
 func (e *Transfers) withdraws(ctx context.Context, t *under, row store.Transfer, over *said) error {
 	had := homes.Had{Node: row.From, Opening: max(row.Predecessor, 1)}
 	if row.KID != "" {
@@ -829,7 +834,11 @@ func (e *Transfers) withdraws(ctx context.Context, t *under, row store.Transfer,
 		if err != nil {
 			return err
 		}
-		had.Sent = sent != nil
+		sealed, err := e.hears(ctx, row, bundle)
+		if err != nil {
+			return err
+		}
+		had.Sent = sent != nil && (sealed == nil || sealed.KID == row.KID)
 	}
 	had.Said = over != nil && over.Generation >= had.Opening && row.Restored == 0
 	if err := e.Homes.Withdraw(ctx, row.Home, had); err != nil {

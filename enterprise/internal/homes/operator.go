@@ -463,6 +463,13 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 				is.Elsewhere = append(is.Elsewhere, Another{home.row.ID, whose.Why})
 				return nil
 			}
+			if whose.Claimed {
+				// It was open somewhere, by what its teller kept there. One that is started without that
+				// makes keys of its own, and another node that has the real ones would let go of them.
+				if _, err := n.Machine.Custody(ctx, home.told()); errors.Is(err, ErrKeyless) {
+					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", ErrKeyless)
+				}
+			}
 			restore, err := n.Machine.Declare(ctx, home.told())
 			if err != nil {
 				return err
