@@ -48,7 +48,7 @@ function folder(ground: Ground, at: string): View {
           const counted = await kernel.call("file.list", { folder: inner, whole: true }).catch((error: unknown) => ({ trouble: why(error, "What is in this folder could not be counted.") }));
           if ("trouble" in counted) return counted;
           const { whole } = counted.files;
-          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest, comes: words("file.delete").sentence };
+          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${quoted(called)}`, seen: whole.digest, comes: words("file.delete").sentence };
           return {
             instead() {
               page.feedback(`${quoted(called)} is gone already.`);
@@ -92,7 +92,7 @@ function folder(ground: Ground, at: string): View {
             let waits = false;
             if (!(await isStill().finally(() => void (waits = isThere())))) return false;
             // The kernel's bar takes the keyboard as it asks. That is so of whoever waits for it, and of nobody who types something else by now.
-            if (!waits) return void page.say(`You went on to something else, so nothing was saved. Press “${DOWNLOAD}” again.`);
+            if (!waits) return void page.say(`You went on to something else, so nothing was saved. Press ${quoted(DOWNLOAD)} again.`);
             return (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill();
           });
           // A prompt that is there no more is asked about no more, whatever became of its file.

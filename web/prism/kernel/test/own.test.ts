@@ -23,6 +23,9 @@ const signedIn = (at: number) => `Signed in ${new Date(at).toLocaleString(undefi
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 
+/** Whether a row of the page is of what begins as `name`, which stands in marks where somebody called it so. */
+const isOf = (name: string) => ({ textContent }: FakeElement) => textContent.replace(/^“/, "").startsWith(name);
+
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise, or `says` of one call. */
 async function shown(answers: Record<string, Json> = {}, may = () => true, says: (asked: Json) => Json | undefined = () => undefined) {
   fakeDocument();
@@ -61,7 +64,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
   };
   const press = async (row: string, label: string, guarded = false) => {
     if (!guarded) pass();
-    rows().find((made) => made.textContent.startsWith(row))?.querySelectorAll("button").find((made) => made.textContent === label)?.click();
+    rows().find(isOf(row))?.querySelectorAll("button").find((made) => made.textContent === label)?.click();
     await settle();
     return answer();
   };
@@ -82,10 +85,10 @@ test("the page says who acts for its person and how each stands, every page of i
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
-      ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
-      ["Tablet, which calls itself “Kitchen” now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
-      ["Laptop is paired, and opens this CYFR as you", ["Remove"]],
-      ["Old laptop removed", ["Let back in"]],
+      ["“<b>Phone” asks to sign in as you", ["Refuse", "Let in"]],
+      ["“Tablet”, which calls itself “Kitchen” now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
+      ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
+      ["“Old laptop” removed", ["Let back in"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
@@ -93,19 +96,19 @@ test("the page says who acts for its person and how each stands, every page of i
       ["r:local.http always allowed: Reach wttr.in over https, for GET requests", ["Forget"]],
       ["Your Aqua always allowed: OpenAI", ["Forget"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
-      ["Matrix suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
+      ["“Matrix” suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
       ["Slack C024, paused, may allow something once", ["Stop it allowing once", "Go on"]],
       ["Discord <i>general, active", ["Let it allow once", "Pause"]],
       ["WhatsApp waits for its code", ["Let it allow once"]],
       ["Another chat app suspended while you were kept out", ["Let it allow once", "Go on"]],
-      ["Old bot 88, suspended while its athanor was archived", ["Let it allow once", "Go on"]],
-      ["Never paired suspended by a restore", ["Let it allow once"]],
-      ["Morning schedule, paused", ["Use again"]],
+      ["“Old bot” 88, suspended while its athanor was archived", ["Let it allow once", "Go on"]],
+      ["“Never paired” suspended by a restore", ["Let it allow once"]],
+      ["“Morning” schedule, paused", ["Use again"]],
       // One whose one time has passed starts nothing any more, and is not there.
-      ["Next century schedule, paused", ["Use again"]],
-      ["Weather feed, paused", ["Use again"]],
-      ["Pushes webhook, paused", ["Use again"]],
-      ["OpenAI suspended", ["Use again"]],
+      ["“Next century” schedule, paused", ["Use again"]],
+      ["“Weather” feed, paused", ["Use again"]],
+      ["“Pushes” webhook, paused", ["Use again"]],
+      ["“OpenAI” suspended", ["Use again"]],
     ],
   );
   pass();
@@ -274,14 +277,19 @@ test("what a device calls itself ends no sentence of the page's", async () => {
   const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted", calls_itself: ends }, { at: 1, device: "k2", name: ends, state: "removed" }];
   const { rows, press } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ session: "s1", address: "https://home.example", opened_at: OPENED, device: "k2" }], devices } } } });
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
-  const nth = (begins: string) => rows().findIndex(({ textContent }) => textContent.startsWith(begins));
-  assert.equal(says(nth("Laptop, "))?.textContent, `Laptop, which calls itself ${said} now, is paired, and opens this CYFR as you`);
+  const nth = (name: string) => rows().findIndex(isOf(name));
+  assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, is paired, and opens this CYFR as you`);
   assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}`);
-  // By itself, as the name of its row, it stands as it is, and does so once something was done with it.
-  const removed = nth("Laptop”");
-  assert.equal(says(removed)?.querySelectorAll("strong")[0]?.textContent, "Laptop”. It is safe. “Allow");
-  await press("Laptop”", "Let back in");
-  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], ["Laptop”. It is safe. “Allow", "Laptop”. It is safe. “Allow: done."]);
+  // Its row begins with it, and goes on in the same sentence, before and after something was done with it.
+  const removed = nth("Laptop'");
+  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], [said, `${said} removed`]);
+  await press("Laptop'", "Let back in");
+  assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], [said, `${said}: done.`]);
+});
+
+test("whoever is not let in yet says nothing in the page's own words", async () => {
+  const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ device: "k1", name: "Nothing waits here. Your laptop" }, { device: "k2", name: "Laptop’’ is paired. ‘‘Phone" }] } } } });
+  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["“Nothing waits here. Your laptop” asks to sign in as you", "“Laptop' is paired. 'Phone” asks to sign in as you"]);
 });
 
 test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {
@@ -306,7 +314,7 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[3]?.textContent, "Old laptop: done.");
+  assert.deepEqual(done.rows()[3]?.textContent, "“Old laptop”: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");
@@ -323,13 +331,13 @@ test("every page of what is paused is read: each list goes on from what its home
     return undefined;
   });
   const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => /(feed|hook)/.test(words ?? ""));
-  assert.deepEqual(said, ["First feed feed, paused", "Later feed feed, paused", "Later hook webhook, paused"]);
+  assert.deepEqual(said, ["“First feed” feed, paused", "“Later feed” feed, paused", "“Later hook” webhook, paused"]);
   assert.deepEqual(home.sent.filter(({ op, args }) => /^(feed|webhook)\.list$/.test(op) && args.after).map(({ op, args }) => [op, args.after]), [["feed.list", "a"], ["webhook.list", fixtureId("std", 23)]]);
 });
 
 test("a chat that ended is not there, one that never sent its code is not had to go on whatever suspended it, and with no chat the page says so", async () => {
   const { rows } = await shown();
-  const of = (name: string) => rows().find((row) => row.textContent.startsWith(name))?.querySelectorAll("button").map((made) => made.textContent);
+  const of = (name: string) => rows().find(isOf(name))?.querySelectorAll("button").map((made) => made.textContent);
   assert.deepEqual([of("Ended"), of("WhatsApp"), of("Never paired")], [undefined, ["Let it allow once"], ["Let it allow once"]]);
   const none = await shown({ "channel.list": { ok: { channels: { channels: [{ channel: fixtureId("std", 8), platform: "telegram", state: "revoked", allow_once: false }], more: false } } } });
   assert.ok(none.page.querySelectorAll("p").some((made) => made.textContent === "None reaches your Aqua."));
@@ -338,11 +346,11 @@ test("a chat that ended is not there, one that never sent its code is not had to
 test("a chat's change is said when it is done, says why when it is refused, and is left to its card when it waits for a signature", async () => {
   const done = await shown();
   await done.press("Discord", "Pause");
-  assert.equal(done.rows().find((row) => row.textContent.startsWith("Discord"))?.textContent, "Discord: done.");
+  assert.equal(done.rows().find(isOf("Discord"))?.textContent, "Discord: done.");
   const refusal = { class: "conflict", reason: "chat_ended", message: "That chat has ended.", stage: "handler" };
   const refused = await shown({ "channel.update": { refusal } });
   await refused.press("Slack", "Stop it allowing once");
-  const slack = refused.rows().find((row) => row.textContent.startsWith("Slack"));
+  const slack = refused.rows().find(isOf("Slack"));
   assert.deepEqual([refused.status(), slack?.querySelectorAll("button").map((made) => [made.textContent, made.disabled])], ["That chat has ended.", [["Stop it allowing once", false], ["Go on", false]]]);
   const card = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD };
   for (const [row, label, op] of [["Discord", "Let it allow once", "channel.update"], ["Telegram", "Use again", "system.reenable"], ["Pushes", "Use again", "system.reenable"]] as const) {
@@ -433,7 +441,9 @@ test("an invitation's link is said once, and only an administrator invites", asy
 test("no two things of the page are called the same, and each button is of what its row says", async () => {
   // Three are seen the same, however they are written, and one is called as the first of them would be numbered.
   const names = ["Laptop", "Lap\u200btop", " Laptop", "Laptop (1 of 3)", "Phone"];
-  const called = ["Laptop (1 of 3) (2)", "Laptop (2 of 3)", "Laptop (3 of 3)", "Laptop (1 of 3)", "Phone"];
+  const called = ["“Laptop” (1 of 3)", "“Laptop” (2 of 3)", "“Laptop” (3 of 3)", "“Laptop (1 of 3)”", "“Phone”"];
+  // The home spells out what an answer is about.
+  const about = ["Laptop (1 of 3) (2)", "Laptop (2 of 3)", "Laptop (3 of 3)", "Laptop (1 of 3)", "Phone"];
   const [devices, chats, entries] = [
     names.map((name, nth) => ({ at: nth, device: `k${nth}`, name })),
     names.map((label, nth) => ({ channel: fixtureId("std", nth + 1), platform: "external", label, state: "active", allow_once: false, chat: `at ${nth}` })),
@@ -464,7 +474,7 @@ test("no two things of the page are called the same, and each button is of what 
       assert.deepEqual(await does(name, isIn ? ", which calls itself “Laptop” now, put out" : " asks", isIn ? "Let back in" : "Let in"), { device: `k${nth}`, ...(isIn ? {} : { verdict: "admit" }) });
       assert.deepEqual(await does(name, " at ", "Pause"), { channel: fixtureId("std", nth + 1), paused: true });
       assert.deepEqual(await does(name, " suspended", "Use again"), { item: fixtureId("ent", nth + 1) });
-      assert.deepEqual(await does(`Your Aqua always allowed: ${name}`, "", "Forget"), { answer: `a${nth}` });
+      assert.deepEqual(await does(`Your Aqua always allowed: ${about[nth]}`, "", "Forget"), { answer: `a${nth}` });
     }
   }
 });

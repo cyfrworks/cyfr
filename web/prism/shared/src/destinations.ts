@@ -6,6 +6,8 @@
 // (`prima::dest`) and names it as one thing: what it would refuse is said
 // here of the field it is typed in, and with what to write there.
 
+import { quoted } from "./names.ts";
+
 /** What the fields say, each as `lists.ts` reads it. */
 export interface Typed {
   hosts: readonly string[];
@@ -33,7 +35,7 @@ function noHost(host: string): string {
 export function misdirected({ hosts, methods, paths }: Typed): string | undefined {
   const fields = { "Hosts it may be sent to": hosts, Methods: methods, Paths: paths };
   const full = Object.entries(fields).find(([, all]) => all.length > MOST);
-  if (full) return `“${full[0]}” takes ${MOST} at most, and has ${full[1].length}.`;
+  if (full) return `${quoted(full[0])} takes ${MOST} at most, and has ${full[1].length}.`;
   const host = hosts.find((one) => !isHost(one));
   if (host !== undefined || hosts.length === 0) return `“Hosts it may be sent to”: ${noHost(host ?? "")}`;
   if (methods.length === 0 || !methods.every((one) => METHODS.includes(one))) return `“Methods” takes one or more of ${METHODS.join(", ")}.`;

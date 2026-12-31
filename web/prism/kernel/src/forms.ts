@@ -380,7 +380,7 @@ export class Forms extends FormDialog {
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
         const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
-        if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `“${PAGE}”: write the whole address, such as https://id.example.com/authorize.` : `“${EXCHANGE}”: write the whole address, such as https://id.example.com/token.`) };
+        if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `${quoted(PAGE)}: write the whole address, such as https://id.example.com/authorize.` : `${quoted(EXCHANGE)}: write the whole address, such as https://id.example.com/token.`) };
         const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
         const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);

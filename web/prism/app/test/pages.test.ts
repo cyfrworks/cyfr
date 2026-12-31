@@ -487,6 +487,13 @@ test("what waits for a signature says so, and what is refused says why", async (
   assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "Your CYFR asks you to sign for this. It is done once you do."]);
 });
 
+test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
+  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
+  const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
+  const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
+  assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .* now/.exec(row)?.[0]), [`Calls itself ${SAID} now`, undefined, undefined]);
+});
+
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {
   const { ground: on } = await ground({ "memory.list": { remembered: { memories: [] } }, "memory.recall": { recalled: { memories: [] } } });
   const memory = (await shown(settings(on, "aqua"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Memory") as Page;
@@ -3786,7 +3793,7 @@ test("a folder that cannot be counted says so at the button that was pressed", a
   const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
   assert.deepEqual(await press(), [["Try again in a moment."], []]);
   isAway = false;
-  assert.deepEqual(await press(), [["Delete 2 files in notes/: press againWhat is deleted is gone for good."], []]);
+  assert.deepEqual(await press(), [["Delete 2 files in “notes/”: press againWhat is deleted is gone for good."], []]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -3799,7 +3806,7 @@ test("deleting a folder says how many files go with it, and only those that were
   const made = await shown(view);
   const press = async (label: string) => (made.button(label).click(), shown(view));
   await press("Delete this");
-  const asked = "Delete 14 files in notes/: press again";
+  const asked = "Delete 14 files in “notes/”: press again";
   assert.equal(made.classed("asks")[0]?.textContent, `${asked}What is deleted is gone for good.`);
   assert.deepEqual([kernel.asked("file.list").at(-1), kernel.asked("file.delete"), made.button(asked) !== undefined], [{ folder: "data/notes/", whole: true }, [], true]);
 
@@ -6882,7 +6889,7 @@ test("a file that was asked for takes the place of none that was typed in meanwh
   areaOf(made).value = "mine";
   late.resolve({ file: { path: "b.txt", revision: 3, content: { text: "b" } } });
   await turns();
-  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in a.txt is not saved.")], ["mine", true]);
+  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in “a.txt” is not saved.")], ["mine", true]);
 });
 
 test("a row that somebody turned to while a list was read again stays until they leave it, and one reading is of one filter", async (at) => {
@@ -7695,7 +7702,7 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   await fill(made, "Build this", {});
   await turns();
   const build = form(made, "Build this");
-  assert.match(build.textContent, /What you typed in src\/lib\.rs is not saved/);
+  assert.match(build.textContent, /What you typed in “src\/lib\.rs” is not saved/);
   assert.deepEqual(kernel.asked("build.compile"), []);
   // Nor is it lost to another file that is opened, written or removed meanwhile.
   rowOf(made, "b.txt").button("Edit").click();
@@ -7764,7 +7771,7 @@ test("what was saved and could not be built is said to be saved, with what to do
   assert.equal(home.files.get("src/lib.rs"), "what I wrote");
   const build = form(made, "Build this");
   assert.notEqual(build.getAttribute("open"), null);
-  assert.match(build.textContent, /src\/lib\.rs is saved\./);
+  assert.match(build.textContent, /“src\/lib\.rs” is saved\./);
   assert.match(build.textContent, /This version is stored already\. Give cyfr-manifest\.json one that is not, such as 0\.2\.0, and build again\./);
   assert.doesNotMatch(made.textContent, /is not saved|Save and build/);
   assert.equal(areaOf(made), undefined);
@@ -7836,7 +7843,7 @@ test("what could not be saved is not built, and the form that was pressed says w
   await turns();
   form(made, "Build this").button("Save and build").click();
   await turns();
-  assert.match(form(made, "Build this").textContent, /What you typed in src\/lib\.rs is not saved.*src\/lib\.rs could not be saved\. Why is said where you edit it\./);
+  assert.match(form(made, "Build this").textContent, /What you typed in “src\/lib\.rs” is not saved.*“src\/lib\.rs” could not be saved\. Why is said where you edit it\./);
   assert.match(form(made, "Edit src/lib.rs").textContent, /It is too large\./);
   assert.deepEqual([kernel.asked("build.compile"), areaOf(made).value], [[], "what I wrote"]);
   view.end?.();
