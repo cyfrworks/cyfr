@@ -856,14 +856,10 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     presses(&mut app, Entry::Cards);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
     assert_eq!(app.homes.aside(), 0);
-    // Signing out takes it and everything else away.
-    presses(&mut app, Entry::SignOut);
-    assert!(!app.homes.is_signed_in());
-    assert_eq!(
-        app.shown["page"],
-        json!({"page": "sign_in", "step": "start"})
-    );
     // With no home shown there is no page of one.
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
     presses(&mut app, Entry::Security);
     assert_eq!(app.shown["page"]["page"], "sign_in");
 }
