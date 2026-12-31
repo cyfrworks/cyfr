@@ -101,7 +101,7 @@ function Opens($file, $arguments) {
 # Everything of CYFR's that this person's folders and registry hold.
 function Left {
   $files = Get-ChildItem -LiteralPath $env:USERPROFILE -Recurse -Force -ErrorAction Ignore |
-    Where-Object { $_.FullName.Substring($env:USERPROFILE.Length) -match "cyfr|prism|nsis|~nsu|WebView" } |
+    Where-Object { $_.FullName.Substring($env:USERPROFILE.Length) -match "cyfr|prism|WebView|\\Temp\\~?ns" } |
     ForEach-Object FullName
   $keys = foreach ($word in "cyfr", "prism.exe") {
     $key = ""
@@ -114,8 +114,10 @@ function Left {
 
 # What no removal takes: the copy of itself the uninstaller goes on as, which
 # cannot remove itself, and what Windows notes of any program that ran and of
-# any scheme that was opened.
+# any scheme that was opened. On Arm it runs the installer by emulation, and
+# the plugins that unpacked stay.
 $always = "\\AppData\\Local\\Temp\\~nsu\d*\.tmp(\\Un\.exe)?$|\\Windows\\Shell\\MuiCache( : |$)|\\CurrentVersion\\ApplicationAssociationToasts( : |$)"
+if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils)\.dll)?$" }
 
 function Removed($arguments, $kept) {
   Run $uninstaller $arguments | Out-Null
