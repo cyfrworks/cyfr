@@ -226,6 +226,18 @@ func (s *side) givesUp(ctx context.Context, id string) error {
 	return err
 }
 
+// hadBack has the operator of the node abandon a transfer of a home that the other node lacks. That one is
+// asked as it is typed. Where it has not answered by when the claim has stood still for long enough, it is
+// typed once more.
+func (s *side) hadBack(id string) (told string, err error) {
+	s.Helper()
+	eventually(s.T, "the other is heard", func() bool {
+		told, err = s.Abandon(s.Context(), id, false)
+		return !errors.As(err, new(*Unmeant))
+	}, s)
+	return told, err
+}
+
 // waitsLong has whoever types something on the node wait for another node's word for as long as one that
 // comes may take on a machine that has much to do, now and each time that the node starts.
 func (s *side) waitsLong() {

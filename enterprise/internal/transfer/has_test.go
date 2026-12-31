@@ -1002,7 +1002,7 @@ func TestAHomeThatHasNotBeenOpenElsewhereIsNotRemovedOnItsWay(t *testing.T) {
 		if at, err := is.at, is.err; err == nil || at != "" || !strings.Contains(err.Error(), "says that it does not have the home") || !strings.Contains(err.Error(), "transfer abandon "+id) {
 			t.Errorf("it is on %q, %v", at, err)
 		}
-		if told, err := a.Abandon(t.Context(), id, false); err != nil || told != Stays {
+		if told, err := a.hadBack(id); err != nil || told != Stays {
 			t.Errorf("it is told %q, %v", told, err)
 		}
 		if now := a.is(host); now.Teller.Keyring != was.Teller.Keyring {

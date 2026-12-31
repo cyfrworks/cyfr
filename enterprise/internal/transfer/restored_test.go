@@ -1125,14 +1125,7 @@ func TestAHomeIsHadBackFromANodeThatHasNothingOfIt(t *testing.T) {
 			} else {
 				a.says(id, "does not have the home", "transfer abandon "+id)
 				a.refuses("before its operator says so")
-				// That node is asked as it is typed. Where it has not answered by when the claim has stood
-				// still for long enough, it is typed once more.
-				told, err := "", error(nil)
-				eventually(t, "the other is heard", func() bool {
-					told, err = a.Abandon(t.Context(), id, false)
-					return !errors.As(err, new(*Unmeant))
-				}, a, b)
-				if err != nil || told != Stays {
+				if told, err := a.hadBack(id); err != nil || told != Stays {
 					t.Fatalf("it is told %q, %v", told, err)
 				}
 			}
