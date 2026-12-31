@@ -536,13 +536,15 @@ No node takes a home over by itself: ` + "`standby takeover`" + ` is typed there
 	},
 	{
 		name: "standby clear", typed: "standby clear HOME", least: 1, most: 1, changes: true,
-		first: "the node that stands by for the home %s deletes its copy by this, the home's keys too, once the home's own node has said that it has them",
+		first: "the node that stands by for the home %s deletes its copy by this, the home's keys too, once the home's own node has said that it has them. If that node is lost or put back before the copy is deleted, nothing opens the home any more",
 		does:  "have no node stand by for the home any more",
 		more: `Has no node stand by for the home any more, and answers once the home's claim says
 so: from then on no other node can take it over. The other node deletes what was made
 of the home there, the home's keys too, once it hears of it: also where it is off now, or
-is trusted here no more by then. That may be the last copy, if this machine is lost
-before another node stands by. The home is closed for this once.
+is trusted here no more by then. That may be the last copy, if this machine is lost or
+put back before it is deleted there. The home is closed for this once. It waits 15
+seconds for that copy to go, and says what is there still where it has not, and what is
+to be typed there. ` + "`standby list`" + ` says so until it has gone.
 
 Typed on the node that stands by it does the same from there, once the home's own node
 has said that it has the home and what opens it, and that node clears the home's claim.

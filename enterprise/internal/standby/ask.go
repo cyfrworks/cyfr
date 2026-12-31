@@ -57,6 +57,13 @@ func (e *Standbys) looks() error {
 	for _, row := range rows {
 		known[row.ID] = row
 	}
+	e.mu.Lock()
+	for id := range e.yet {
+		if there[id] == nil {
+			delete(e.yet, id) // It is all gone at the other node.
+		}
+	}
+	e.mu.Unlock()
 	var failed error
 	for id, said := range there {
 		row, is := known[id]
@@ -79,16 +86,20 @@ func (e *Standbys) looks() error {
 func (e *Standbys) clears(row store.Stand, there []string) error {
 	has := func(kind string) bool { return slices.Contains(there, kind) }
 	if row.State == store.StandbyCleared {
+		if row.Primary == e.self && has(dismiss) {
+			// The other node takes it away once nothing is left there that it is of.
+			return e.reads(row, there)
+		}
 		if row.Primary == e.self && !has(refused) {
-			if has(dismiss) {
-				return nil // The other node takes it away once it has heard.
-			}
 			// Of a home that is this node's no more there is nothing to say but that.
 			opening, err := e.keyed(e.ctx, row)
-			if errors.Is(err, homes.ErrAwake) {
-				return err
+			if err != nil {
+				return errors.Join(err, e.reads(row, there))
 			}
 			return e.says(e.ctx, row, dismiss, said{Generation: opening})
+		}
+		if row.Node == e.self && has(dismiss) && e.Homes.As(row.Home) == store.Barred {
+			return e.retains(e.ctx, row)
 		}
 		if row.Node == e.self && !has(dismiss) {
 			if has(refused) {
@@ -100,6 +111,89 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 		}
 	}
 	return e.box.Delete(e.ctx, row.ID, kinds...)
+}
+
+// reads has it be known what the other node has yet of a home that it stands by for no more, by what
+// is there of the standby.
+func (e *Standbys) reads(row store.Stand, there []string) error {
+	yet, err := e.left(e.ctx, row, there)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.yet[row.ID] = yet
+	return nil
+}
+
+// left is what the operator of the home's own node is told of what the other node has yet of the home,
+// which stands by for it no more, and what is to be typed there. As long as anything is there of the
+// standby that node has not done with it: it takes that away last.
+func (e *Standbys) left(ctx context.Context, row store.Stand, there []string) (string, error) {
+	if !slices.Contains(there, dismiss) {
+		return fmt.Sprintf("the node %s is not told yet that it stands by no more, and has its copy still, what opens the home too: whether that is here is not known, since the home's teller could not be asked. It is asked again, and that node told, by itself", row.Node), nil
+	}
+	yet := fmt.Sprintf("the node %s has not deleted its copy yet, which may have what opens the home. It does so by itself once it hears of this, if it can. ", row.Node)
+	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) {
+		return yet + "It is not trusted here, and what it says is not heard: `cyfr-hostd standby list`, typed there, says what it waits for, and what ends that", nil
+	} else if err != nil {
+		return "", err
+	}
+	no, err := e.hears(ctx, row, refused)
+	if err != nil {
+		return "", err
+	}
+	if no == nil {
+		return yet + "Where it is there and this stays so, `cyfr-hostd standby list`, typed there, says what it waits for", nil
+	}
+	return fmt.Sprintf("the node %s has not deleted its copy. That node says: %s", row.Node, letters.Printed(no.Why)), nil
+}
+
+// gone waits until the other node has nothing more of a home that it stands by for no more, and is
+// what it has yet where that takes longer than its operator waits.
+func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
+	for until := time.Now().Add(e.Answers); ; {
+		there, err := e.box.List(ctx)
+		yet := ""
+		if err == nil {
+			if there[row.ID] == nil {
+				return ""
+			}
+			yet, err = e.left(ctx, row, there[row.ID])
+		}
+		if err != nil {
+			yet = fmt.Sprintf("whether the node %s has deleted its copy is not known: %s", row.Node, letters.Printed(err.Error()))
+		}
+		wait := time.After(min(e.Looks, time.Second))
+		if time.Now().After(until) {
+			return yet + ". `cyfr-hostd standby list` says so here until it has"
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return yet
+		case <-e.ctx.Done():
+			return yet
+		}
+	}
+}
+
+// retains has the home's own node be told that what opens the home stays here, which its operator has
+// be barred. That is so until they have it removed: then nothing is left here (clears).
+func (e *Standbys) retains(ctx context.Context, row store.Stand) error {
+	e.mu.Lock()
+	told := e.kept[row.ID]
+	e.mu.Unlock()
+	if told {
+		return nil
+	}
+	if err := e.says(ctx, row, refused, said{Why: fmt.Sprintf("the home is barred there, and nothing of it is deleted. `cyfr-hostd home remove %s`, typed there, takes it away", row.Home)}); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.kept[row.ID] = true
+	return nil
 }
 
 // begins is of a standby that this node knows nothing of: it is to stand by for a
@@ -296,7 +390,7 @@ const answersWithin = 15 * time.Second
 // home's claim says so. On the node that stands by it has that not be so any more: what
 // was made there of the home is deleted once the home's own node says that it has the home, and that
 // one is told. What the home's programs keep there stays. Where it does not say so all of it stays,
-// and the home is barred: told is what the operator is told of that then.
+// and the home is barred. told is what stays, on whichever of the two, and what ends that.
 func (e *Standbys) Clear(ctx context.Context, home string) (told string, err error) {
 	t, err := e.of(home)
 	if err != nil {
@@ -313,8 +407,11 @@ func (e *Standbys) Clear(ctx context.Context, home string) (told string, err err
 	}
 	if row.Restored != 0 {
 		told, err := e.answered(ctx, t, e.settles(ctx, t, row, true))
-		if err != nil || e.row(t).State.Finished() {
+		if now := e.row(t); err != nil || now.State.Finished() {
 			done()
+			if err == nil && now.Primary == e.self && now.State == store.StandbyCleared {
+				told = e.gone(ctx, now)
+			}
 			return told, err
 		}
 		row = e.row(t)
@@ -327,7 +424,13 @@ func (e *Standbys) Clear(ctx context.Context, home string) (told string, err err
 			return "", err
 		}
 		e.stir(t)
-		return "", e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
+		if err := e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() }); err != nil {
+			return "", err
+		}
+		if row = e.row(t); row.State != store.StandbyCleared {
+			return "", nil
+		}
+		return e.gone(ctx, row), nil
 	}
 	defer done()
 	return e.answered(ctx, t, e.leaves(ctx, t, row, byOperator))
@@ -397,11 +500,16 @@ func Clears(ctx context.Context, config Config, home string) (told string, err e
 	}
 	stop := context.AfterFunc(ctx, e.end)
 	defer stop()
-	if err := e.settles(ctx, t, rows[i], true); err != nil || e.row(t).State.Finished() {
+	if err := e.settles(ctx, t, rows[i], true); err != nil {
 		return "", err
 	}
-	if err := e.once(t); err != nil {
-		return "", fmt.Errorf("it is written down, and done once this is typed again: %w", err)
+	if !e.row(t).State.Finished() {
+		if err := e.once(t); err != nil {
+			return "", fmt.Errorf("it is written down, and done once this is typed again: %w", err)
+		}
+	}
+	if row := e.row(t); row.State == store.StandbyCleared {
+		return e.gone(ctx, row), nil
 	}
 	return "", nil
 }
@@ -492,6 +600,11 @@ func (e *Standbys) List() ([]Listed, error) {
 			all[i].Stood, all[i].Why = t.watch.Stood(), cmp.Or(t.why, t.shut)
 		} else if one.State.Finished() {
 			all[i].Why = e.lately[one.ID]
+			if yet := e.yet[one.ID]; yet != "" && all[i].Why != "" {
+				all[i].Why += ". And " + yet
+			} else if yet != "" {
+				all[i].Why = yet
+			}
 		}
 	}
 	return all, nil

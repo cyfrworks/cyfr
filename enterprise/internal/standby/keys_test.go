@@ -6,6 +6,8 @@ package standby
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -24,8 +26,10 @@ import (
 func dismissed(t *testing.T, s *sides) {
 	t.Helper()
 	s.b.stops()
-	if err := s.a.clear(s.home); err != nil {
-		t.Fatal(err)
+	s.a.Standbys.Answers = 100 * time.Millisecond
+	told, err := s.a.Standbys.Clear(t.Context(), s.home)
+	if err != nil || !strings.Contains(told, s.b.key.ID()+" has not deleted its copy yet") {
+		t.Fatalf("it is told %q, %v", told, err)
 	}
 	eventually(t, "it is said", func() bool {
 		return slices.ContainsFunc(lettersIn(s.bucket), func(key string) bool { return strings.HasSuffix(key, "/"+dismiss) })
@@ -42,32 +46,219 @@ func (s *side) has(home string, as store.State, keyring string) {
 
 // A machine is taken out of the group: its operator has it stand by no more, and trusts it no more at
 // once. The home's own node said with its dismissal that it has the home, so what is on that machine
-// goes, though it was off then and nobody answers it any more.
+// goes, though it was off then and nobody answers it any more. So it is where that machine was put
+// back once, and has heard all that came since.
 func TestTheKeysLeaveAMachineThatIsTrustedNoMore(t *testing.T) {
 	t.Parallel()
+	for name, once := range map[string]bool{"it was never put back": false, "it was put back once": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			if once {
+				b.backup()()
+				keeps(t, a, b, home)
+				eventually(t, "it stands by as before", func() bool { return b.stand(home).Restored == 0 }, b)
+			}
+			dismissed(t, &sides{bucket, a, b, home})
+			if err := a.rows.Untrust(b.key.ID()); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it is said where the home is", func() bool {
+				why := a.listed(home).Why
+				return strings.Contains(why, "is not trusted here") && strings.Contains(why, "typed there")
+			}, a)
+			b.starts()
+			b.over(home, store.StandbyCleared, "")
+			b.gone(home)
+			eventually(t, "nothing is said of it any more", func() bool { return a.listed(home).Why == "" }, a)
+			a.is()
+		})
+	}
+}
+
+// unasked is a node whose homes' tellers are not to be asked what they keep, for as long as it is so.
+type unasked struct {
+	Homes
+	is *atomic.Bool
+}
+
+func (u unasked) Keys(ctx context.Context, id string) error {
+	if u.is.Load() {
+		return errors.New("`cyfr-teller custody` was not started: no memory")
+	}
+	return u.Homes.Keys(ctx, id)
+}
+
+// The teller of the home cannot be asked as the standby is cleared. That is no word that nothing opens
+// the home here: the other node is told nothing before it is known, the operator is told so, and it is
+// done by itself after.
+func TestADismissalWaitsForTheTeller(t *testing.T) {
+	t.Parallel()
 	bucket, a, b, home := pair(t)
-	dismissed(t, &sides{bucket, a, b, home})
+	is := new(atomic.Bool)
+	a.wraps = func(h Homes) Homes { return unasked{h, is} }
+	a.again()
+	keeps(t, a, b, home)
+	b.stops()
+	is.Store(true)
+	a.Standbys.Answers = 100 * time.Millisecond
+	told, err := a.Standbys.Clear(t.Context(), home)
+	if err != nil || !strings.Contains(told, "is not told yet") || !strings.Contains(told, "could not be asked") {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	if claim := claimOf(t, bucket, home); claim.Standby != "" {
+		t.Errorf("its claim is %+v", claim)
+	}
+	is.Store(false)
+	eventually(t, "it is said", func() bool {
+		return slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.HasSuffix(key, "/"+dismiss) })
+	}, a)
 	if err := a.rows.Untrust(b.key.ID()); err != nil {
 		t.Fatal(err)
 	}
 	b.starts()
 	b.over(home, store.StandbyCleared, "")
 	b.gone(home)
-	a.is()
+}
+
+// The operator reads on the home's own node what the other one has yet, and what is to be typed there:
+// as it waits, and once the home is barred there. It is said until that home is removed there.
+func TestTheHomesOwnNodeSaysWhatIsLeftAtTheOther(t *testing.T) {
+	t.Parallel()
+	_, a, b, home := pair(t)
+	fails := new(atomic.Bool)
+	fails.Store(true)
+	nobody := new(atomic.Bool)
+	b.change = func(config *homes.Config, _ *Config) {
+		has := config.Has
+		config.Machine = cannot{config.Machine, fails}
+		config.Has = func(ctx context.Context, home store.Home, had homes.Had) error {
+			if nobody.Load() {
+				return &homes.Unanswered{Node: had.Node, Why: "nobody says so", Final: true}
+			}
+			return has(ctx, home, had)
+		}
+	}
+	b.again()
+	keeps(t, a, b, home)
+	a.Standbys.Answers = 2 * time.Second
+	told, err := a.Standbys.Clear(t.Context(), home)
+	if err != nil || !strings.Contains(told, "its groups are there still") || !strings.Contains(told, "standby list") {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	// Nobody has said that it has the home by now.
+	nobody.Store(true)
+	fails.Store(false)
+	says := func(what ...string) {
+		t.Helper()
+		eventually(t, "it is said where the home is", func() bool {
+			why := a.listed(home).Why
+			return !slices.ContainsFunc(what, func(what string) bool { return !strings.Contains(why, what) })
+		}, a, b)
+	}
+	says("nobody says so", "standby clear "+home+"`, typed there")
+	if told, err := b.Standbys.Clear(t.Context(), home); err != nil || !strings.Contains(told, "is barred here") {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	says("is barred there", "home remove "+home+"`, typed there")
+	a.again()
+	says("is barred there", "home remove "+home+"`, typed there")
+	if err := b.Node.Remove(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "nothing is said of it any more", func() bool { return a.listed(home).Why == "" }, a, b)
+}
+
+// The home's own node dismissed the other one, which could not delete its copy yet, and has it stand by
+// again since. It is lost then. What it said first is taken back by that: the copy may be the last.
+func TestADismissalIsTakenBackByTheNextStandby(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	fails := new(atomic.Bool)
+	fails.Store(true)
+	b.change = func(config *homes.Config, _ *Config) { config.Machine = cannot{config.Machine, fails} }
+	b.again()
+	keeps(t, a, b, home)
+	a.Standbys.Answers = 100 * time.Millisecond
+	if err := a.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it is leaving", func() bool { return b.stand(home).State == store.StandbyLeaving }, b)
+	if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+		t.Fatal(err)
+	}
+	has := b.keyring(home)
+	a.stops()
+	if claim := claimOf(t, bucket, home); claim.Standby != b.key.ID() {
+		t.Errorf("its claim is %+v", claim)
+	}
+	fails.Store(false)
+	b.says(home, "nothing of it is deleted", a.key.ID())
+	b.Standbys.Answers = 100 * time.Millisecond
+	if err := b.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	b.has(home, store.Barred, has)
+}
+
+// untaken is a node whose teller does not take what was sent to it.
+type untaken struct{ Homes }
+
+func (untaken) Receive(context.Context, string, string, []byte, store.Custody) error {
+	return errors.New("`cyfr-teller import` was not started: no memory")
+}
+
+// What the home's teller keeps was sent, and is not taken in yet: it opens by the key that this node
+// made, and by nothing else. The home's own node is lost, and the operator has this one stand by no
+// more. That key may be the last, and stays.
+func TestTheKeyToWhatWasSentStaysWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	b.wraps = func(h Homes) Homes { return untaken{h} }
+	b.again()
+	if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it is sent", func() bool {
+		return slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.HasSuffix(key, "/"+bundle) })
+	}, a, b)
+	a.stops()
+	key := filepath.Join(b.root, "homes", home, "incoming", "import.json")
+	if _, err := os.Lstat(key); err != nil {
+		t.Fatal(err)
+	}
+	b.Standbys.Answers = 100 * time.Millisecond
+	if told, err := b.Standbys.Clear(t.Context(), home); err != nil || !strings.Contains(told, "nothing of it is deleted") {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	if _, err := os.Lstat(key); err != nil || b.state(home) != store.Barred {
+		t.Errorf("its key: %v; the home is %q", err, b.state(home))
+	}
 }
 
 // The home was removed where it is right after nobody stood by for it any more. Its claim names nobody
-// by then, and that node says as it is asked that its operator had it removed.
+// by then. That node said that it had the home, and a claim goes by its operator's word alone: whether
+// it is trusted there still or not, what is here goes.
 func TestTheKeysGoOnceTheHomeWasRemovedWhereItIs(t *testing.T) {
 	t.Parallel()
-	bucket, a, b, home := pair(t)
-	dismissed(t, &sides{bucket, a, b, home})
-	if err := a.Node.Remove(t.Context(), home); err != nil {
-		t.Fatal(err)
+	for name, trusted := range map[string]bool{"it is trusted there": true, "it is trusted there no more": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			dismissed(t, &sides{bucket, a, b, home})
+			if err := a.Node.Remove(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			if !trusted {
+				if err := a.rows.Untrust(b.key.ID()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.starts()
+			b.over(home, store.StandbyCleared, "")
+			b.gone(home)
+		})
 	}
-	b.starts()
-	b.over(home, store.StandbyCleared, "")
-	b.gone(home)
 }
 
 // What the home's own node said with its dismissal is no word of now for a node that was put back
