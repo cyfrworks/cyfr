@@ -100,6 +100,10 @@ pub enum Door {
     /// Somebody does, and this time the device did not come in, for what the
     /// home says of it where it says anything. It is tried again.
     Failed(Option<(Class, String)>),
+    /// The home takes itself to be at this address, which is not the one its
+    /// person gave: what is before it tells it so. A key signs for the address
+    /// it was asked at alone. It is tried again.
+    Elsewhere(Home),
     /// Whoever answers there is no home.
     NoHome,
     /// Its people have their accounts at another directory.
@@ -201,6 +205,8 @@ enum Brought {
 enum Unsigned {
     /// It is nothing the home may ask of this device here.
     Unasked,
+    /// It asks for another address than the one it was reached at.
+    Elsewhere(Home),
     Holder(HolderError),
 }
 
@@ -247,6 +253,10 @@ fn call_id(number: u64) -> Id {
 /// `challenge`, as `device` signs it for its home.
 fn proves(challenge: Challenge, device: &Device<'_>) -> Result<Proof, Unsigned> {
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
+    let asked = &challenge.binding().home;
+    if asked != device.home {
+        return Err(Unsigned::Elsewhere(asked.clone()));
+    }
     let request = ProofRequest::of(challenge, device.home, &key).ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::Proof(&request))?;
     Ok(request.answer(&signature))
@@ -255,6 +265,9 @@ fn proves(challenge: Challenge, device: &Device<'_>) -> Result<Proof, Unsigned> 
 /// The answer to the home's request to sign in there.
 fn signs_in(request: Request, device: &Device<'_>) -> Result<sign_in::DeviceAnswer, Unsigned> {
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
+    if request.audience != *device.home {
+        return Err(Unsigned::Elsewhere(request.audience));
+    }
     let request = SignInRequest::of(request, device.home).ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::SignIn(&request))?;
     Ok(request.answer(&key, &signature))
@@ -425,6 +438,10 @@ impl Channel {
     fn unsigned(&mut self, why: &Unsigned, now: Steady) -> Vec<Out> {
         match why {
             Unsigned::Unasked => self.give_up(0, now),
+            Unsigned::Elsewhere(home) => {
+                self.dial_later(0, now);
+                vec![Out::Close, Out::Door(Door::Elsewhere(home.clone()))]
+            }
             Unsigned::Holder(HolderError::Absent | HolderError::Unavailable) => {
                 self.give_up(LATER_MS, now)
             }

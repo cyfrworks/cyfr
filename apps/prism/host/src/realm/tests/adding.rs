@@ -11,7 +11,7 @@ use super::*;
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::signin::{Attempt, Called};
-use crate::testkit::Lets;
+use crate::testkit::{Lets, note_of};
 
 const CAROL: &str = "https://carol.example";
 
@@ -335,6 +335,49 @@ fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
     }
 }
 
+/// What stands before it tells it another address. Its person reads both, and
+/// is let in by the same link once that was put right, with no press of theirs.
+#[test]
+fn a_home_that_goes_by_another_address_says_which_and_lets_in_once_it_is_put_right() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.carol().goes_by = Home::parse("http://carol.example").unwrap();
+    app.adds(&format!("{CAROL}/setup#{}", "0f".repeat(32)));
+    assert_eq!(app.says_why(), "say \"elsewhere\"");
+    for address in ["http://carol.example", CAROL] {
+        assert!(app.said.contains(&format!("at {address}")), "{}", app.said);
+    }
+    assert_eq!(app.keeps(), []);
+    app.carol().goes_by = origin("carol");
+    app.pass(10_000);
+    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+}
+
+/// The same once it is on the list: its row says so, for as long as it is so.
+#[test]
+fn the_row_of_a_home_that_goes_by_another_address_since_says_which() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.adds(CAROL);
+    app.finds("carol", ACT, 1);
+    let row = |app: &App| {
+        let at = app.homes.at(&origin("carol")).unwrap();
+        (
+            app.homes.state_of(at),
+            note_of(&app.homes, &origin("carol")),
+        )
+    };
+    assert_eq!(row(&app), (State::Live, None));
+    let says = "http://carol.example".to_owned();
+    app.carol().goes_by = Home::parse(&says).unwrap();
+    app.hangs_up("carol", Close::TryAgain);
+    app.pass(60_000);
+    assert_eq!(row(&app).1, Some(Note::Elsewhere { says }));
+    app.carol().goes_by = origin("carol");
+    app.pass(60_000);
+    app.finds("carol", ACT, 2);
+    assert_eq!(row(&app), (State::Live, None));
+}
+
 /// Its certificate ran out, or somebody answers in its place.
 #[test]
 fn a_home_that_nobody_vouches_for_is_told_so_and_stays_what_it_is() {
@@ -656,7 +699,7 @@ fn a_sign_in_that_nobody_here_asked_for_is_dropped_and_told() {
     let entry = log.signs(crate::keys::PublicKey([8; 32]));
     let other = AttemptId::parse(&"A".repeat(43)).unwrap();
     let link = link_of(other, &log.account(), &entry);
-    let unasked = json!({"page": "notice", "notice": "unasked"});
+    let unasked = json!({"page": "notice", "notice": "unasked", "accounts": "account.example"});
     let mut app = App::asks_to_add(Lets::In);
     let (before, now) = (app.homes.sign_in.account().cloned(), app.now());
     let acts = app.homes.returned(&link, now);

@@ -258,6 +258,45 @@ fn a_home_that_did_not_let_the_device_in_this_time_is_told_of_and_tried_again() 
     assert!(rig.did().is_empty());
 }
 
+/// What stands before the home tells it another address than the one its
+/// person came by. Nothing is signed for that one, they are told which it is,
+/// and it is asked again: it may be put right.
+#[test]
+fn a_home_that_goes_by_another_address_is_told_of_and_nothing_is_signed_for_it() {
+    let mut rig = Rig::new(false);
+    let own = rig.home.goes_by.clone();
+    let other = Home::parse(&own.as_str().replace("https://", "http://")).unwrap();
+    rig.home.goes_by = other.clone();
+    let told = format!("{:?}", Door::Elsewhere(other));
+    let tried = ["look", "dial", "close", told.as_str()];
+    assert_eq!(rig.starts(None), tried);
+    assert_eq!(rig.waits().1, tried);
+    assert_eq!(rig.home.heard, ["hello", "hello"]);
+    rig.home.goes_by = own;
+    let admitted = rig.admitted();
+    assert_eq!(rig.waits().1, ["look", "dial", &admitted, "unlocked"]);
+}
+
+/// The same of a home that let the device in before: what stands before it was
+/// changed since. It proves nothing there, and goes on once that is put right.
+#[test]
+fn a_home_that_goes_by_another_address_since_is_told_of_and_nothing_is_proved_to_it() {
+    let mut rig = Rig::unlocked();
+    let own = rig.home.goes_by.clone();
+    let other = Home::parse(&own.as_str().replace("https://", "http://")).unwrap();
+    rig.home.goes_by = other.clone();
+    rig.home.heard.clear();
+    assert!(rig.closes(Close::TryAgain.code(), "").is_empty());
+    let told = format!("{:?}", Door::Elsewhere(other));
+    for _ in 0..3 {
+        assert_eq!(rig.waits().1, ["dial", "close", told.as_str()]);
+    }
+    assert_eq!(rig.home.heard, ["renew"; 3]);
+    rig.home.goes_by = own;
+    assert_eq!(rig.waits().1, ["dial"]);
+    assert_eq!(rig.home.heard[3..5], ["renew", "proof"]);
+}
+
 /// Nobody vouches for who answers: that is told each time, of a home that let
 /// the device in before too, and nothing is said to them.
 #[test]
@@ -581,7 +620,7 @@ fn a_home_has_signed_what_it_may_ask_and_nothing_else() {
             channel.opened(device, now);
             let out = channel.text(&challenge, device, now);
             assert_eq!(matches!(out[..], [Out::Send(_)]), signs, "{challenge}");
-            assert_eq!(out == [Out::Close], !signs, "{challenge}");
+            assert_eq!(out.first() == Some(&Out::Close), !signs, "{challenge}");
             Vec::new()
         });
         // Out of turn it is passed over.

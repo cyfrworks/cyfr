@@ -55,6 +55,11 @@ pub enum Note {
     /// Nobody the system trusts vouches for who answers there. It is tried
     /// again.
     Untrusted {},
+    /// It says that it is at another address than the one it was added by. It
+    /// is tried again.
+    Elsewhere {
+        says: String,
+    },
     /// It did not let this device in.
     Refused {
         says: String,
@@ -78,7 +83,10 @@ pub enum Note {
 impl Note {
     /// Whether it goes with the try it is of.
     pub(crate) fn is_for_now(&self) -> bool {
-        matches!(self, Self::Later { .. } | Self::Untrusted {})
+        matches!(
+            self,
+            Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
+        )
     }
 }
 
