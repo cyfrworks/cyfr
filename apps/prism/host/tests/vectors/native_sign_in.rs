@@ -7,15 +7,14 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
+use prima::b64;
 use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::sign_in::parse_fragment;
 use prima::testkit::{Vectors, integer, own_vectors, text};
-use prima::{Secret, b64};
 use prism_host::keys::{
-    Attended, ConfirmRecord, Holder, HolderError, HolderKind, HolderState, PublicKey, Signature,
-    Unattended,
+    Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
 };
 use prism_host::links::Return;
 use prism_host::outside::Draw;
@@ -69,13 +68,8 @@ impl Holder for Scripted {
         self.kind
     }
 
-    fn state(&self) -> HolderState {
-        let held = self.held.lock().unwrap();
-        match (held.pending, held.own) {
-            (Some(_), _) => HolderState::Pending,
-            (None, Some(_)) => HolderState::Open,
-            (None, None) => HolderState::Absent,
-        }
+    fn key(&self) -> Option<PublicKey> {
+        self.held.lock().unwrap().own
     }
 
     fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
@@ -98,12 +92,6 @@ impl Holder for Scripted {
     fn destroy_device(&self) -> Result<(), HolderError> {
         panic!("no attempt destroys the device's own key")
     }
-
-    fn unlock(&self, _: Secret<String>) -> Result<(), HolderError> {
-        panic!("a sign-in opens no key")
-    }
-
-    fn lock(&self) {}
 
     fn sign_unattended(&self, _: Unattended<'_>) -> Result<Signature, HolderError> {
         panic!("a sign-in signs nothing")
@@ -237,7 +225,7 @@ fn the_account_pages_are_opened_with_one_request() {
             head: Digest::of(b"seen"),
             signed_in: false,
         });
-        let mut sign_in = SignIn::new(holder, text(&case["origin"]), account, known);
+        let mut sign_in = SignIn::new(holder, text(&case["origin"]), account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
         let acts = sign_in.start(text(&request["name"]), &draw, integer(&case["at"]));
         let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
@@ -344,7 +332,7 @@ impl Device {
         let attempts = prima::testkit::cases(&device["attempts"]).iter().map(bytes);
         Self {
             draw: Drawn::new(attempts),
-            sign_in: SignIn::new(holder.clone(), ORIGIN, account, own),
+            sign_in: SignIn::new(holder.clone(), ORIGIN, account),
             holder,
             kept: None,
         }
@@ -353,15 +341,13 @@ impl Device {
     /// Another process of the app, started with `link`.
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        let own = self.holder.held.lock().unwrap().own;
-        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account, own);
+        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account);
         self.sign_in.started(self.kept.clone(), link, at)
     }
 
     /// How the device is left.
     fn stands(&self) -> Json {
         let held = self.holder.held.lock().unwrap();
-        assert_eq!(held.own, self.sign_in.known());
         json!({"signed_in": self.sign_in.is_signed_in(),
             "key": held.own.map(|key| key.kid().to_string()),
             "pending": held.pending.is_some()})

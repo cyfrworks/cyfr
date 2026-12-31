@@ -15,7 +15,7 @@ use crate::signin::{ATTEMPT_MS, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakeLog, FakePresence,
-    FakeTransport, confirm_signing, following, wait_for,
+    FakeTransport, Holds, confirm_signing, following, wait_for,
 };
 use crate::wire::Text;
 
@@ -55,6 +55,7 @@ struct App {
     net: FakeTransport,
     clock: Arc<FakeClock>,
     watch: Arc<FakeLockWatch>,
+    holder: Arc<FakeHolder>,
     presence: FakePresence,
     /// What each home was sent and has not answered, in order.
     sent: BTreeMap<&'static str, VecDeque<Json>>,
@@ -84,6 +85,7 @@ impl App {
             presence: FakePresence::new(clock.clone()),
             clock,
             watch,
+            holder,
             sent: BTreeMap::from([("alice", VecDeque::new()), ("bob", VecDeque::new())]),
             posts: VecDeque::new(),
             told: Vec::new(),
@@ -170,7 +172,9 @@ impl App {
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Compose { form, .. } => format!("compose {form:?}"),
-                Act::Do { act, .. } => format!("do {act:?}"),
+                Act::Copy { .. } => "copy".to_owned(),
+                Act::Save { saved, .. } => format!("save {saved:?}"),
+                Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Agreed { .. } => "agreed".to_owned(),
                 Act::Browse { page, .. } => format!("browse {}", page.host()),
                 Act::GiveUp { .. } => "give up".to_owned(),
@@ -178,7 +182,6 @@ impl App {
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
                 Act::Revoked { reason, .. } => format!("revoked {reason}"),
-                Act::Renew(home) => format!("renew {}", home.host()),
             };
             self.did.push(word);
         }
@@ -194,6 +197,7 @@ impl App {
                     self.posts.retain(|(_, post)| post.errand != errand);
                     self.did.push("abort".to_owned());
                 }
+                Net::Renew => self.did.push(format!("renew {}", home.host())),
                 Net::Dial | Net::Close => {}
             }
         }
@@ -1418,10 +1422,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     let acts = app.homes.removed(now);
     app.done(acts);
     assert_eq!(app.did(), ["destroy 1", "forget"]);
-    assert_eq!(
-        app.homes.keys().holder().state(),
-        crate::keys::HolderState::Absent
-    );
+    assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
 /// A sign-in that nothing comes of ends by the wall's time, and says so.
@@ -1431,7 +1432,7 @@ fn an_attempt_expires_by_the_date() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    let sign_in = SignIn::new(holder, "https://account.example", None, None);
+    let sign_in = SignIn::new(holder, "https://account.example", None);
     app.homes = homes_of(keys, sign_in);
     let now = app.now();
     let acts = app.homes.begin(None, None, now);
@@ -1669,7 +1670,7 @@ fn a_program_that_shows_nothing_ends() {
         let holder = Arc::new(FakeHolder::empty(watch.clone()));
         let mut app = App::new();
         let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, "https://account.example", None, None);
+        let sign_in = SignIn::new(holder, "https://account.example", None);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
         let acts = app.homes.begin(None, None, now);

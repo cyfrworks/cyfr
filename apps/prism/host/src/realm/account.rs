@@ -114,16 +114,6 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
             SignInAct::Confirm => self.sign_in.confirm(now.wall),
-            SignInAct::Recover { code } => {
-                let submit = crate::system::page::Submit::SignIn(SignInAct::Recover { code });
-                let (number, home) = (self.sign_in_page.unwrap_or_default(), None);
-                acts.push(Act::Submitted {
-                    number,
-                    home,
-                    submit,
-                });
-                return;
-            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));
@@ -154,6 +144,17 @@ impl Homes {
                 self.signed(done, now, &mut acts);
             }
             None => {}
+        }
+        acts
+    }
+
+    /// The window that the system had open for a page of the host's own was
+    /// closed by its person: a sign-in that waits for it is cancelled.
+    pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if self.sign_in.is_under_way() {
+            let done = self.sign_in.cancel(now.wall);
+            self.signed(done, now, &mut acts);
         }
         acts
     }
