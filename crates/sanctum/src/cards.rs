@@ -26,7 +26,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
-use prima::words::is_unseen;
+use prima::words::{is_unseen, shortened};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
@@ -427,7 +427,7 @@ impl Fact {
         let mut pieces: Vec<String> = Vec::new();
         let mut shown = 0;
         for name in names {
-            let name = deck::shortened(&spelled(name), PIECE_CHARS);
+            let name = shortened(&spelled(name), PIECE_CHARS);
             let joined = pieces.last().map(|piece| format!("{piece}, {name}"));
             let joined = joined.filter(|it| it.chars().count() <= PIECE_CHARS);
             if let Some(joined) = joined {

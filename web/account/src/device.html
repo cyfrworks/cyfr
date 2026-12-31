@@ -66,10 +66,19 @@
 <h1>This sign-in ran out of time</h1>
 <p>Start it again in the CYFR app.</p>
 </section>
+<section id="removed" hidden>
+<h1>You are not signed in</h1>
+<p>The device is not on your account any more.</p>
+</section>
 <section id="cancelled" hidden>
 <h1>You are not signed in</h1>
 </section>
 <p class="actions"><a class="button primary" id="return" hidden>Return to the CYFR app</a></p>
+<div id="called-off" hidden>
+<p>If you called this off in the app, remove the device here. It asks for your passkey.</p>
+<div class="actions"><button type="button" id="remove">Remove the device</button></div>
+<p class="error" id="remove-error" role="alert" hidden></p>
+</div>
 </main>
 <footer>
 <a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>

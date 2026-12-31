@@ -53,10 +53,10 @@ export type HostPage =
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's. */
   | { page: "update"; step: "fetched"; newer: string; command: string }
-  | { page: "homes"; homes: HomeRow[] }
+  | { page: "homes"; homes: HomeRow[]; account?: AccountFace }
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
-  | { page: "sign_in"; step: "start"; account?: AccountFace; others?: true }
-  | { page: "sign_in"; step: "waiting"; name: string; code: string }
+  | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
+  | { page: "sign_in"; step: "waiting"; accounts: string; name: string; code: string }
   | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
   | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
 
@@ -81,7 +81,7 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { guide: object } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { guide: object } | { sign_out: object } }
   | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }

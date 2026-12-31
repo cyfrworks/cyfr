@@ -833,8 +833,17 @@ impl Homes {
     // ----- What a connection brings.
 
     fn synced(&mut self, home: &Home, out: Vec<sync::Out>, now: Now, acts: &mut Vec<Act>) {
+        // A session says that it is over before it says what it leaves
+        // unanswered. So the application is told of each call as that is said,
+        // and of all else it has open once all of it was.
+        let is_over = |it: &sync::Out| matches!(it, sync::Out::SessionChanged | sync::Out::Revoked);
+        let ends = out.iter().any(is_over);
         for out in out {
             self.synced_one(home, out, now, acts);
+        }
+        if ends && let Some(realm) = self.realm_of(home) {
+            let over = realm.bridge.over();
+            realm.says(over, acts);
         }
     }
 
@@ -882,7 +891,7 @@ impl Homes {
                 call,
                 may_be_done,
                 once,
-            } => self.outlasts(at, to, call, (may_be_done, once)),
+            } => self.outlasts(at, to, call, (may_be_done, once), acts),
             sync::Out::Item { to, seq, data } => self.item(home, to, (seq, &data), now, acts),
             sync::Out::End { to, reason } => self.ended(home, to, &reason, now, acts),
             // It is told with the home, once everything has ended.
@@ -933,8 +942,9 @@ impl Homes {
         }
     }
 
-    /// The home's session is over: what it asked closes, what waited in it
-    /// is answered, and nothing more is taken under its epoch.
+    /// The home's session is over: what it asked closes, and nothing more is
+    /// taken under its epoch. What waited in it is answered once the session
+    /// has said what it leaves unanswered (`synced`).
     fn session_over(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
             self.homes[at].session_over();
@@ -947,8 +957,6 @@ impl Homes {
             realm.calls.clear();
             realm.covers.clear();
             realm.saving = None;
-            let over = realm.bridge.over();
-            realm.says(over, acts);
             // Its application says so again in the next session.
             realm.marks(false, acts);
         }
@@ -1095,15 +1103,37 @@ impl Homes {
     // (`GateRejection::says_nothing`), and it is asked again after a while.
 
     /// The session ended before `call` was answered: it is kept, unless it only
-    /// reads.
-    fn outlasts(&mut self, at: usize, to: Owner, call: Call, (may_be_done, once): (bool, bool)) {
+    /// reads or is the application's and signed for by nobody. Of those the
+    /// application is told: that the session is over where the call never
+    /// left, whatever kind it is, since nothing of it was done.
+    fn outlasts(
+        &mut self,
+        at: usize,
+        to: Owner,
+        call: Call,
+        (may_be_done, once): (bool, bool),
+        acts: &mut Vec<Act>,
+    ) {
         let operation = self.catalog.operation(&call.op);
+        let is_signed = operation.is_some_and(|it| it.signed);
+        if let Owner::App(id) = to
+            && !is_signed
+        {
+            let home = self.homes[at].home.clone();
+            // One that was on its way is told with all else that is open, as
+            // the session ends: nobody knows what became of it.
+            if !may_be_done && let Some(realm) = self.realm_of(&home) {
+                realm.calls.remove(&id);
+                let told = realm.bridge.refuse(id, Fault::EpochOver);
+                realm.says(told, acts);
+            }
+            return;
+        }
         let enrolled = &mut self.homes[at];
         let mut of: Of = match to {
-            // The application was told that nobody knows what became of it, and
-            // goes by that. What is signed for may have raised a card.
-            Owner::App(_) if operation.is_some_and(|it| it.signed) => By::Past.into(),
-            Owner::App(_) => return,
+            // What is signed for may have raised a card: the application is
+            // told that nobody knows what became of it, and goes by that.
+            Owner::App(_) => By::Past.into(),
             Owner::Host(number) => match enrolled.errands.remove(&number) {
                 Some((Errands::Again(of), _)) => Of {
                     by: of.by.after(),
@@ -1846,6 +1876,7 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),

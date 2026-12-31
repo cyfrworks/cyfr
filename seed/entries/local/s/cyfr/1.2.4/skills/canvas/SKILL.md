@@ -188,6 +188,22 @@ Simple things need no generator: a `scene` with `solid`, `voxels` and
 ]
 ```
 
+Whatever you leave out of a light, the scene can be seen:
+
+| Left out | Then |
+|---|---|
+| every `light` | a plain sun and a sky of ours |
+| `turn`, in the `pose` | a `sun` shines from above and a little from the side, wherever its `at` is, and a `spot` at the middle of the scene |
+| `at`, in the `pose` | a `point` and a `spot` stand above the scene, a little to the side |
+| `strength` | bright enough: 2000 for a `sun`, 1200 for a `sky`, and for a `point` and a `spot` as much as their distance takes |
+| the `sky`, beside another light | a faint one, so that nothing is black. For a dark scene add a `sky` with a `strength` of 0 |
+
+A `turn` counts from level, along -z: one of 0 leaves every floor and
+tabletop to the sky, and one with `x` at -90000 shines straight down. The
+light of a `point` and of a `spot` thins out with the distance: to be as
+bright as a `sun` of 2000 it takes 2000 from one metre away, 8000 from two
+and 18000 from three.
+
 A model or a picture is a file among the person's own, and a batch brings
 it in: `bring` names the asset's ID, the file's path, and as `seen` the
 revision of the file you mean. It takes a model as one binary glTF file,

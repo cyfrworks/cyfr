@@ -195,7 +195,8 @@ test("a home that names another catalog, or none, is asked for nothing and come 
       kernel.heard(frame);
       await settle();
       assert.deepEqual([kernel.home.last.texts, kernel.home.last.closed], [wrote, true], frame);
-      assert.deepEqual(kernel.read().map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), ["end", "ret", "revoke"].map((kind) => [kind, "mismatch"]), frame);
+      // The call left only where the two had agreed before: of that one nobody knows, and the other was not done.
+      assert.deepEqual(kernel.read().map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), [["end", "mismatch"], ["ret", isReady ? "uncertain" : "mismatch"], ["revoke", "mismatch"]], frame);
       kernel.clock.advance(10_000);
       assert.equal(kernel.home.sockets.length, 1, frame);
     }
@@ -311,8 +312,8 @@ test("each exchange is what the kernel says and reads, as far as it says it", as
           const ended = told.filter((it) => it.t !== "ready");
           assert.deepEqual(told.filter((it) => it.t === "ready"), [read], where);
           const another = said.activation !== hello.resume;
-          // In the same session what waits is asked again, and what was read goes on unless the home runs anew. In another nothing of the last one is left to ask.
-          assert.deepEqual(ended.map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), changed ? ["end", "ret", "revoke"].map((kind) => [kind, "session_changed"]) : another ? [["end", "activation_changed"]] : [], where);
+          // In the same session what waits is asked again, and what was read goes on unless the home runs anew. In another nothing of the last one is left to ask, and of the call, which was on its way, nobody knows.
+          assert.deepEqual(ended.map((it) => [it.t, it.reason ?? it.refusal.reason]).sort(), changed ? [["end", "session_changed"], ["ret", "uncertain"], ["revoke", "session_changed"]] : another ? [["end", "activation_changed"]] : [], where);
           assert.deepEqual(kernel.home.sent.slice(wrote).map((frame) => frame.t), changed ? [] : another ? ["call"] : ["call", "sub"], where);
         } else {
           isOver = t === "revoke";

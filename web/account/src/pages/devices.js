@@ -9,6 +9,9 @@
 // never removes itself, so the passkey in use is listed without a Remove
 // button: another passkey or the recovery code removes it.
 //
+// Of a device that this browser put there it is said what it called itself
+// then (`device_names.js`), above the code its key has everywhere.
+//
 // A new entry is made on the log as it is when the person presses, read
 // again then. A signed entry is kept, and sent again unchanged when the
 // same change is asked again, only while its outcome is unknown: its
@@ -20,13 +23,9 @@
 
 import {refuse, unb64} from "../encoding.js"
 import {next} from "../identity.js"
-import {appendOnce, here, listing, namedByPasskey, newPasskey, shownName, signedByPasskey} from "./common.js"
+import {deviceNames} from "../device_names.js"
+import {appendOnce, here, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey} from "./common.js"
 import {$, attempt, keyRow, only, say, words} from "../view.js"
-
-/** The `remove_key` entry for `kid`, signed by the session's passkey. */
-export function removal(env, session, kid) {
-  return signedByPasskey(env, session, next(session.state, "remove_key", {kid}, {at: env.now(), signer: session.passkey.kid}))
-}
 
 /**
  * The `add_key` entry for a new passkey shown as the account's `name`
@@ -58,11 +57,11 @@ export async function run(doc, env) {
   }
   only(doc, "ask")
   let session = null
-  // The entries kept while their outcome is unknown, by the change each
-  // makes: `add`, or the kid it removes.
-  // Each is kept apart from the others: one change's ceremony or refusal
+  // The addition kept while its outcome is unknown, and the removal of each
+  // key, which keeps its own (`removing`): one change's ceremony or refusal
   // leaves another's entry as it was.
-  const kept = new Map()
+  let kept = null
+  const removals = new Map()
 
   // The log as it is now, which must still list the passkey in use.
   const reread = async () => {
@@ -71,29 +70,18 @@ export async function run(doc, env) {
     session = {...session, ...read}
   }
 
-  const send = async (what, retry) => {
-    const read = await appendOnce(place.directory, session.identifier, kept.get(what), retry, () => kept.delete(what))
-    kept.delete(what)
-    session = {...session, ...read}
-  }
-
   // What the next press of Add a passkey does with a kept addition.
-  const note = () => say(doc, "add-note", kept.has("add") ? "Press Add a passkey again to add the one you made." : "")
+  const note = () => say(doc, "add-note", kept ? "Press Add a passkey again to add the one you made." : "")
 
   const remove = (button, kid) =>
     attempt(doc, button, "list-error", async () => {
-      const retry = kept.has(kid)
-      if (!retry) {
-        await reread()
-        if (!session.state.keys.some((key) => key.kid === kid)) return draw()
-        kept.set(kid, await removal(env, session, kid))
-      }
-      await send(kid, retry)
+      if (!removals.has(kid)) removals.set(kid, removing(env, place, session, kid))
+      session = {...session, ...(await removals.get(kid)())}
       draw()
     }).then(note)
 
   const draw = () => {
-    const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
+    const rows = listing(session, deviceNames(env.storage), session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
     $(doc, "keys").replaceChildren(...rows)
     only(doc, "list")
   }
@@ -101,12 +89,14 @@ export async function run(doc, env) {
   const add = $(doc, "add-passkey")
   add.addEventListener("click", () =>
     attempt(doc, add, "list-error", async () => {
-      const retry = kept.has("add")
+      const retry = kept !== null
       if (!retry) {
         await reread()
-        kept.set("add", await addition(env, session, await shownName(place, session.identifier)))
+        kept = await addition(env, session, await shownName(place, session.identifier))
       }
-      await send("add", retry)
+      const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
+      kept = null
+      session = {...session, ...read}
       draw()
     }).then(note)
   )
