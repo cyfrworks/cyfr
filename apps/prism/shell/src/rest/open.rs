@@ -10,7 +10,9 @@ use prism_host::refusals::Fault;
 use crate::Shell;
 
 /// Opens an address of the host's own.
-pub(crate) fn address(_shell: &Shell, _address: &str) {}
+pub(crate) fn address(shell: &Shell, address: &str) {
+    shell.opens(address);
+}
 
 /// Opens the page the person agreed to for `asker`.
 pub(crate) fn link(shell: &Shell, asker: Asker, _page: &Page) {
