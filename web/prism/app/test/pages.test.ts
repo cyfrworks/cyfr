@@ -4596,6 +4596,21 @@ test("the preview takes the focus only of whoever is still where they pressed, a
   }
 });
 
+test("a card that comes while a preview is read, or as it is left, keeps the keyboard, and the page goes on where it was once that is gone", async () => {
+  const { made, press, holds } = await crewOf(whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) }));
+  for (const [pressed, then] of [[USE, "Leave it"], ["Leave it", USE]] as const) {
+    const lets = holds();
+    await press(pressed);
+    // A browser gives the focus of what is gone to the body.
+    if (!document.activeElement?.isConnected) document.body.focus();
+    comesToFront(false);
+    await lets();
+    assert.notEqual(document.activeElement, made.button(then), pressed);
+    comesToFront(true);
+    assert.equal(document.activeElement, made.button(then), pressed);
+  }
+});
+
 test("nothing is sent of a preview once it was left, nor twice, and whoever changed meanwhile is shown as they are", async () => {
   const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
   const { there, made, kernel, press, holds } = await crewOf(ada);

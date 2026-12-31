@@ -4,7 +4,7 @@
 // A person's crew, and what their Aqua remembers and notes.
 
 import { words } from "../catalog.ts";
-import { button, el, sure } from "../dom.ts";
+import { button, el, focuses, sure } from "../dom.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
@@ -289,7 +289,7 @@ export function aqua(ground: Ground, page: Page): void {
         if (!isSame(now)) return again();
         const use = await draws().catch(() => undefined);
         // What was pressed is gone. Whoever went elsewhere since stays there.
-        if (document.activeElement === document.body) use?.focus();
+        if (use && document.activeElement === document.body) focuses(use);
       };
       const [now, then] = [thinksWith(brain), `${thinksWith(goes.brain)}, at the version in use: ${active} now, and whichever you choose later`];
       // The one that changes nothing is first at hand: a key that is held presses again.
@@ -301,7 +301,7 @@ export function aqua(ground: Ground, page: Page): void {
           el("div", { class: "acts" }, button("Go by the version in use", does), leave),
         ),
       );
-      if (isThere) leave.focus();
+      if (isThere) focuses(leave);
     };
     void draws().catch(() => {});
     return at;
