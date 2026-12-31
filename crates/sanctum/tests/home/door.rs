@@ -638,10 +638,8 @@ async fn a_home_keeps_one_administrator() {
         json!({ "promoted": { "account": bobs, "person": person } })
     );
 
-    // His session was opened before: he signs in again, and administers.
-    let people = home.sanctum.people();
-    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
-    let bob_admin = caller_of(&home, opened).await;
+    // He administers in the session he had opened before.
+    let bob_admin = bob_here;
     assert_eq!(
         door(&home, &bob_admin, "people")
             .await

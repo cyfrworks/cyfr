@@ -1040,8 +1040,8 @@ pub(crate) trait Judge:
 
     /// Whether what `basis` stood on still stands, as `rows` have it: the
     /// rows it was found by, its session's own, and that its person
-    /// administers the home where it is a right to the home's own. That its owner holds an
-    /// attempt or a step open is the Gate's to ask.
+    /// administers the home where it is a right to the home's own. That its
+    /// owner holds an attempt or a step open is the Gate's to ask.
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal>;
 }
 
