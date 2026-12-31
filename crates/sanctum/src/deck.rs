@@ -1391,7 +1391,8 @@ pub(crate) fn defining<'x>(
         .definitions
         .shows(&owned, &decl.name, &args, &lost, &fits);
     let Defining { first, given } = shown?;
-    // The card of a webhook says what it was asked with, and that alone.
+    // The card of a webhook that starts a reagent says what it was asked with,
+    // and that alone.
     if first.is_empty() && given.is_empty() {
         return Ok(Stands::default());
     }
@@ -1614,13 +1615,13 @@ impl Offer {
         provider.is_some_and(|provider| provider.eq_ignore_ascii_case(need))
     }
 
-    /// Its place among others for the manifest's `need`, the least first: of
     /// Whether its person said that it is used first. Another owner's word for
     /// one they share is none of theirs.
     fn is_first(&self) -> bool {
         self.share.is_none() && self.entry.preferred
     }
 
+    /// Its place among others for the manifest's `need`, the least first: of
     /// the provider the manifest names, its person's default, their own
     /// before one shared with them, and then by its name.
     fn rank(&self, need: &str) -> (bool, bool, bool, String, EntryId) {

@@ -32,6 +32,7 @@ use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
+use crate::ports::RunReaders;
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
@@ -628,13 +629,17 @@ pub(crate) fn titled(title: &str, id: impl std::fmt::Display) -> String {
 pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> String {
     match starts {
         Starts::Reagent(it) => format!("{} of {}", it.function, it.entry),
-        Starts::Thread(note) => format!("A note in {}", place(opus, rows, note.thread)),
+        Starts::Thread(note) => format!("A note in {}", place(&*opus.readers, rows, note.thread)),
     }
 }
 
 /// The same of `thread` alone.
-pub(crate) fn place(opus: &Opus, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> String {
-    match opus.readers.called(rows, thread) {
+pub(crate) fn place(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    thread: ThreadId,
+) -> String {
+    match readers.called(rows, thread) {
         Ok(Some(called)) => titled(&called, thread),
         Ok(None) | Err(_) => thread.to_string(),
     }

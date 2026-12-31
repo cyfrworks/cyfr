@@ -8,7 +8,7 @@
 //! `system.settle`, and which surface may give which verdict is decided
 //! here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -834,6 +834,7 @@ pub(crate) fn preview(
         labels: decl.labels,
         as_written: decl.as_written,
         called,
+        said: first.iter().map(|it| it.name).collect(),
     };
     let named = |arg: &str| words.says(arg, args.get(arg)?);
     let says = |said: Vec<Also>, details: &mut BTreeMap<_, _>, labels: &mut Vec<_>| {
@@ -844,8 +845,7 @@ pub(crate) fn preview(
     };
     says(first, &mut details, &mut labels);
     for (name, label) in decl.labels {
-        let value = args.get(name).filter(|_| !details.contains_key(*name));
-        if let Some(value) = value {
+        if let Some(value) = args.get(name) {
             let at = At {
                 path: (*name).to_owned(),
                 label: (*label).to_owned(),
@@ -898,6 +898,8 @@ struct Words<'a> {
     /// What is said as JSON writes it, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
+    /// What the owner of the thing says itself, by what its detail is named.
+    said: BTreeSet<&'static str>,
 }
 
 /// Something a call says: its path from the argument that holds it, and what a
@@ -940,6 +942,9 @@ impl Words<'_> {
         details: &mut BTreeMap<String, Detail>,
         labels: &mut Vec<(String, String)>,
     ) {
+        if self.said.contains(at.name().as_str()) {
+            return;
+        }
         if self.as_written.contains(&at.path.as_str()) {
             return written(at, value, details, labels);
         }

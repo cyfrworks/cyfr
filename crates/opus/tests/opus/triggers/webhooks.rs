@@ -569,6 +569,21 @@ async fn the_card_of_a_webhook_says_each_part_of_it_in_words() {
     }
 }
 
+/// The card of a webhook that writes a note names the thread by what its person
+/// calls it, and by its id, once, and before all else it says.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_what_its_thread_is_called() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let said = card_of(&home, &browser, &noting()).await.unwrap();
+    let named = format!(r#""The \"garden\"" ({})"#, thread());
+    let label = "Writes in the thread";
+    assert_eq!(said.first(), facts(&[(label, &named)]).first());
+    assert_eq!(said.iter().filter(|(it, _)| it == label).count(), 1);
+}
+
 /// What stands before a signature may be nothing, and that takes other
 /// deliveries than any text does: each reads as what it is, to its last space,
 /// and one that was not said is not on the card.

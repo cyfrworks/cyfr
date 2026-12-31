@@ -246,7 +246,7 @@ fn setting(
             (entry.to_string(), entry.to_string(), Some(entry))
         }
         Starts::Thread(note) => {
-            let place = triggers::place(opus, rows, note.thread);
+            let place = triggers::place(&*opus.readers, rows, note.thread);
             let of = [note.thread.to_string(), place].map(|it| format!("a note in {it}"));
             let [starts, called] = of;
             (starts, called, None)
