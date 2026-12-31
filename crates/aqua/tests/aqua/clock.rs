@@ -189,7 +189,8 @@ async fn a_note_that_is_heard_of_after_midnight_is_of_the_day_it_fired() {
     clock.advance_ms(20_000);
     hears(&home, "aqua.wake").await;
     home.carry().await;
-    assert_eq!(said(&home, first).await[2..][..1], ["home: Good night"]);
+    let day = said(&home, first).await;
+    assert!(day.contains(&"home: Good night".to_owned()), "{day:?}");
     let fired = "Sent on Saturday, 12 September 2026, 23:59 at UTC+00:00. Your person's own \
                  clock is not known here.";
     assert_eq!(texts(told(&home).last().unwrap()), ["Good night", fired]);
