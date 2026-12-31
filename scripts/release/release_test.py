@@ -255,9 +255,16 @@ class App(unittest.TestCase):
                       base64.b64decode(latest["platforms"]["darwin-aarch64"]["signature"]).decode())
         self.passes("held", self.app_folder, FOR_RELEASE="true")
         said = self.passes("note", self.app_folder, FOR_RELEASE="true")
-        self.assertIn("- **Windows, on x64:** `CYFR-1.2.3-windows-x64.exe`\n", said)
-        self.assertIn("`CYFR-1.2.3-linux-amd64.deb` or `CYFR-1.2.3-linux-amd64.rpm`", said)
-        self.assertIn("- **Windows, on Arm:** not in this release. Not windows-arm64 yet.\n", said)
+        # Each file has a line, and each says for whom it is.
+        self.assertEqual([line for line in said.splitlines() if line.startswith("- ")], [
+            "- **Mac, with Apple silicon (M1 or later):** `CYFR-1.2.3-macos-arm64.dmg`",
+            "- **Windows, on most PCs (Intel or AMD):** `CYFR-1.2.3-windows-x64.exe`",
+            "- **Windows, on an Arm processor:** not in this release. Not windows-arm64 yet.",
+            "- **Ubuntu and Debian, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.deb`",
+            "- **Fedora, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.rpm`",
+            "- **Ubuntu and Debian, on an Arm processor:** not in this release. Not linux-arm64 yet.",
+            "- **Fedora, on an Arm processor:** not in this release. Not linux-arm64 yet.",
+        ])
         self.assertNotIn("app.tar.gz", said)
         self.assertNotIn("test", said)
         # What anybody could have put in its place.

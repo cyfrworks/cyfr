@@ -19,7 +19,8 @@ the app knows an update of it.
     python3 -I scripts/release/app.py held FOLDER
         Refuses a folder that `sign` has not made so here, by no secret.
     python3 -I scripts/release/app.py note FOLDER
-        Prints what the release's note says of it.
+        Prints what the release's note says of it: a line for each file, with
+        the computers it is for.
     python3 -I scripts/release/app.py new-key FILE
         Makes the release's own key: its secret half in FILE, its public one
         in the tree.
@@ -51,14 +52,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 PACKAGE = ROOT / "apps/prism/package"
 NAMES = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
-# Each system the app is for, as a person calls it.
+# Each system the app is for, by the processor as a person knows it, and what
+# each file that it is installed from is for.
 SYSTEMS = {
-    "macos-arm64": "macOS, on Apple silicon",
-    "windows-x64": "Windows, on x64",
-    "windows-arm64": "Windows, on Arm",
-    "linux-amd64": "Linux, on x64",
-    "linux-arm64": "Linux, on Arm",
+    "macos-arm64": "with Apple silicon (M1 or later)",
+    "windows-x64": "on most PCs (Intel or AMD)",
+    "windows-arm64": "on an Arm processor",
+    "linux-amd64": "on most PCs (Intel or AMD)",
+    "linux-arm64": "on an Arm processor",
 }
+FILES = {".dmg": "Mac", ".exe": "Windows", ".deb": "Ubuntu and Debian", ".rpm": "Fedora"}
 # An Ed25519 key as PKCS #8 has it, and its public half as SPKI does, before the
 # 32 bytes of each.
 PKCS8, SPKI = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
@@ -254,13 +257,12 @@ def held(folder):
 def note(folder):
     of, said = version(), released()
     print("## The CYFR app\n" if for_release() else "## A test of the CYFR app\n\nIt is no release, and never updates itself to one.\n")
-    for system, name in SYSTEMS.items():
-        files, _ = named(system, of)
-        if not (folder / files[0]).exists():
-            print(f"- **{name}:** not in this release. {said[system]}")
-            continue
-        unsigned = files[0].endswith(".exe") and not windows_signature(folder / files[0])
-        print(f"- **{name}:** {' or '.join(f'`{it}`' for it in files)}" + (". It is not signed yet, so Windows warns you before it opens it." if unsigned else ""))
+    for system, processor in SYSTEMS.items():
+        for file in named(system, of)[0]:
+            path = folder / file
+            has = f"`{file}`" if path.exists() else f"not in this release. {said[system]}"
+            unsigned = path.exists() and path.suffix == ".exe" and not windows_signature(path)
+            print(f"- **{FILES[path.suffix]}, {processor}:** {has}" + (". It is not signed yet, so Windows warns you before it opens it." if unsigned else ""))
 
 
 def new_key(file):
