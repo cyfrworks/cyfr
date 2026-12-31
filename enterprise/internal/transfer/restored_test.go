@@ -1269,10 +1269,12 @@ func TestAHomeIsNotHandedOverToAKeyThatIsLostMeanwhile(t *testing.T) {
 
 // The offer is done, and the node that was put back is ended before it has moved the claim, or does
 // not hear that what it told of its other key was kept. The home is handed over meanwhile, to the key
-// that is lost. It is given back all the same, with nothing typed.
+// that is lost. It is given back all the same, with nothing typed. The key that it made since opens
+// nothing that was sent: nobody is asked for that, and where the other node is off by then it goes too.
 func TestAHomeIsGivenBackByANodeThatWasCutOffAsItToldItsKey(t *testing.T) {
 	t.Parallel()
-	for name, ends := range map[string]bool{"it is ended in between": true, "an answer is lost": false} {
+	for name, is := range map[string][2]bool{"it is ended in between": {true, false}, "an answer is lost": {false, false}, "it is ended, and the other is off": {true, true}} {
+		ends, off := is[0], is[1]
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := two(t)
@@ -1321,9 +1323,17 @@ func TestAHomeIsGivenBackByANodeThatWasCutOffAsItToldItsKey(t *testing.T) {
 			}
 			close(lets)
 			eventually(t, "the home is handed over", said, a)
+			if off {
+				a.stops()
+			}
 			close(moves)
 			if ends {
 				b.starts()
+			}
+			if off {
+				b.comes(id, store.TransferAbandoned)
+				b.gone(home)
+				a.starts()
 			}
 			a.comes(id, store.TransferAbandoned)
 			b.comes(id, store.TransferAbandoned)
