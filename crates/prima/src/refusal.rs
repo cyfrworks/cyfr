@@ -570,7 +570,14 @@ mod tests {
     fn rejection_vectors() {
         let vectors = own_vectors("rejection");
         vectors.assert_sections(
-            &["classes", "stages", "confirm", "rejections", "refused"],
+            &[
+                "classes",
+                "stages",
+                "trouble",
+                "confirm",
+                "rejections",
+                "refused",
+            ],
             // The frames Emissary reads a call from and answers it in.
             &["rets", "calls"],
         );
@@ -581,6 +588,29 @@ mod tests {
                 serde_json::from_value::<Stage>(stage.into()).is_ok(),
                 "{stage}"
             );
+        }
+        // Which class is trouble of the home's own is one table, for the home
+        // and for whoever reads its answers.
+        let trouble = vectors.cases("trouble");
+        assert_eq!(trouble.len(), Class::ALL.len());
+        for (class, case) in Class::ALL.into_iter().zip(trouble) {
+            assert_eq!(serde_json::to_value(class).unwrap(), case["class"]);
+            assert_eq!(case["says_nothing"], class.is_trouble(), "{class:?}");
+            for stage in vectors.texts("stages") {
+                let stage: Stage = serde_json::from_value(stage.into()).unwrap();
+                let refusal = Refusal::new(class, Reason::new("a_reason"), "A sentence.");
+                let rejection = GateRejection {
+                    refusal: refusal.at(stage),
+                    card: None,
+                    read: ScopeSet::new(),
+                };
+                let before_its_owner = stage != Stage::Handler;
+                assert_eq!(
+                    rejection.says_nothing(),
+                    class.is_trouble() && before_its_owner,
+                    "{class:?} at {stage:?}"
+                );
+            }
         }
         let confirm = vectors.section("confirm");
         let card = CardId::parse(text(&confirm["card"])).unwrap();

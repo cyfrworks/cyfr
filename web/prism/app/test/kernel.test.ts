@@ -2,10 +2,11 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Operation, families, words } from "../src/catalog.ts";
-import { CREDIT, Kernel, Refused } from "../src/kernel.ts";
+import { CREDIT, Kernel, Refused, saysNothing } from "../src/kernel.ts";
 import { Page, comesToFront, page } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -178,6 +179,14 @@ test("what was asked in the instant a session ended, and its host never took, is
   // Answered once: the session after that has nothing of it to end.
   home(3);
   assert.deepEqual(ended, ["epoch_over"]);
+});
+
+test("which refusals say nothing of a call is the home's own table: a class of trouble, wherever it met the call before its owner had it", () => {
+  const { classes, stages, trouble } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8")) as { classes: string[]; stages: string[]; trouble: { class: string; says_nothing: boolean }[] };
+  assert.deepEqual(trouble.map((of) => of.class), classes);
+  for (const { class: kind, says_nothing: isTrouble } of trouble) {
+    for (const stage of stages) assert.equal(saysNothing({ class: kind, reason: "a_reason", message: "A sentence.", stage }), isTrouble && stage !== "handler", `${kind} at ${stage}`);
+  }
 });
 
 test("the catalog has words for every operation the application may name", () => {
