@@ -248,6 +248,9 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         {
             shell.quit(0);
         }
+        // The host is told of that: a window that goes by itself puts off
+        // nothing.
+        WindowEvent::CloseRequested { .. } => shell.dismissed(label),
         WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
             shell.with(|homes, now| homes.wake(now));
         }

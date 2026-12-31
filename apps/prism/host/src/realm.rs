@@ -101,8 +101,9 @@ pub enum Act {
         instance: u64,
         told: ToSystem,
     },
-    /// This WebView could not be made, again and again. It is tried no more
-    /// before `Homes::wake`.
+    /// This WebView could not be made or ended by itself, again and again. It
+    /// is tried no more before `Homes::wake`, or before its person asks for
+    /// something.
     Unmade {
         webview: &'static str,
     },
@@ -126,7 +127,8 @@ pub enum Act {
     /// `Homes::handed_in` is told whether the home took it.
     Redeem(Redeem),
     /// No window is left and none is to come: the person closed the last one,
-    /// or none can be made, which `failed` says. The program ends.
+    /// or it was given up, which `failed` says and its person is told. The
+    /// program ends.
     Quit {
         failed: bool,
     },
@@ -430,8 +432,8 @@ pub struct Homes {
     sign_in_page: Option<u64>,
     step: Step,
     trial: Trial,
-    /// Whether the person closed the last page of the host's own that there
-    /// was, and did not send anything from it.
+    /// Whether the last page of the host's own that there was closed, and
+    /// nothing was sent from it.
     dismissed: bool,
     /// What this device calls itself, to the account pages and to its homes.
     device: String,
@@ -1459,7 +1461,9 @@ impl Homes {
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.listen(instance, now.steady))
+        let mut acts = self.on_surface(now, |surface| surface.listen(instance, now.steady));
+        self.says_of_adding(now, &mut acts);
+        acts
     }
 
     /// A response of that document's, by the command it came by.
@@ -1482,8 +1486,14 @@ impl Homes {
         acts
     }
 
-    /// The surface of `instance` is gone: it was to be, or the system closed
-    /// it, or its process died.
+    /// The person closes the window of the surface of `instance` itself.
+    /// `system_gone` is told next.
+    pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.on_surface(now, |surface| surface.dismissed(instance))
+    }
+
+    /// The surface of `instance` is gone: it was to be, or its person closed
+    /// it, or it ended by itself, which closes nothing.
     pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
         let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
         self.stay_seen(now, &mut acts);
