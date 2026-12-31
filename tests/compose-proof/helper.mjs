@@ -222,6 +222,10 @@ async function cmdRuntimeFiles(cfg) {
     assert.equal(written.bytes, Buffer.byteLength(cfg.mark), `bytes mismatch: ${JSON.stringify(written)}`);
     const readBack = await runFn("read-text", { path: "data/compose-proof.txt" });
     assert.equal(readBack.content, cfg.mark, `content mismatch: ${JSON.stringify(readBack)}`);
+    const replaced = await runFn("replace", { path: "data/compose-proof.txt", find: cfg.mark, content: "Done by Friday" });
+    assert.equal(replaced, 1, `places mismatch: ${JSON.stringify(replaced)}`);
+    const found = await runFn("grep", { pattern: "^done by \\w+day$", regex: true, include: "compose-proof.txt" });
+    assert.deepEqual(found.matches, [{ file: "data/compose-proof.txt", line: 1, content: "Done by Friday", context: [] }]);
     console.log(JSON.stringify({ bytes: written.bytes, content: readBack.content }));
   } finally {
     sync.close();

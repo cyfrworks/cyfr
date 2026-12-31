@@ -7,8 +7,9 @@ world reagent {
     include cyfr:host/reagent@1.0.0;
 
     /// Files in the athanor's storage, under the paths the grant names:
-    /// text read whole, by bytes or by lines, written, appended and edited;
-    /// bytes as base64 text; listing, globbing, searching and a tree. A
+    /// text read whole, by bytes or by lines, written, appended, and
+    /// changed by what it says or by its lines; bytes as base64 text;
+    /// listing, globbing, searching by text or by a pattern, and a tree. A
     /// directory's path ends in `/`.
     export api: interface {
         /// Why an operation went wrong: a reason's name, as CYFR's
@@ -29,8 +30,9 @@ world reagent {
             /// It may have been done; CYFR's answer was lost. Read before
             /// writing or appending again.
             uncertain(string),
-            /// A `search`, `grep` or `tree` answer would pass this many
-            /// bytes, more than 256,000; narrow the request.
+            /// A `search`, `grep` or `tree` answer would have this many
+            /// bytes or more, past the 256,000 there may be; narrow the
+            /// request.
             too-large(u64),
         }
 
@@ -115,6 +117,15 @@ world reagent {
         /// and edits with the same start apply in the order given.
         edit: async func(path: string, edits: list<line-edit>) -> result<edited, failure>;
 
+        /// Replace `find`, wherever a file says exactly that, with
+        /// `content`; answers how many places were changed. With `all` that
+        /// is every place, from the top and none over another. Without it
+        /// there has to be one: where there are more, nothing is changed,
+        /// and the refusal, reason `many_matches`, says how many and on
+        /// which lines. Where there is none, the reason is `no_match`. In a
+        /// file whose lines end in `\r\n`, a `\n` in either is one of those.
+        replace: async func(path: string, find: string, content: string, all: option<bool>) -> result<u32, failure>;
+
         /// The paths directly under a directory; `data/` when no path is
         /// given.
         %list: async func(path: option<string>) -> result<list<string>, failure>;
@@ -148,12 +159,17 @@ world reagent {
             truncated: bool,
         }
 
-        /// The lines under `path` (`data/` when none is given) that contain
-        /// `pattern`, its case ignored, in files whose own names match
-        /// `include` when given, at most `max-results` (50 when none is
-        /// given), each with `context-lines` around it (2 when none is
-        /// given). Binary files are skipped.
-        grep: async func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;
+        /// The lines under `path` (`data/` when none is given) that have
+        /// `pattern` in them, in files whose own names match `include` when
+        /// given, at most `max-results` (50 when none is given), each with
+        /// `context-lines` around it (2 when none is given). Binary files
+        /// are skipped. The pattern is plain text, or with `regex` a regular
+        /// expression, held against one line at a time: `^` and `$` are a
+        /// line's ends, and there is no look-around and no backreference.
+        /// One that is not valid is refused, reason `invalid_pattern`, and
+        /// so is one of more than 4,096 bytes. Case is ignored, unless
+        /// `match-case`.
+        grep: async func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>, regex: option<bool>, match-case: option<bool>) -> result<matches, failure>;
 
         record tree-view {
             /// The directory drawn as a tree, one entry a line.

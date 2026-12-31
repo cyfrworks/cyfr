@@ -10,7 +10,7 @@ use std::task::{Context, Poll, Waker};
 use crate::Storage;
 use crate::cyfr::host::types::{Error, Refusal};
 use crate::exports::api::{EditAction, Failure, LineEdit};
-use crate::ops::{self, MAX_ANSWER_BYTES};
+use crate::ops::{self, Asked, MAX_ANSWER_BYTES, MAX_PATTERN_BYTES};
 
 /// The store's futures are ready at once, so one poll answers.
 fn run<F: Future>(f: F) -> F::Output {
@@ -183,6 +183,7 @@ fn every_path_taking_function_refuses_an_empty_path_before_storage() {
     assert_eq!(shown(run(ops::append(&mem, "", "eA=="))), want);
     assert_eq!(shown(run(ops::append_text(&mem, "", "x".into()))), want);
     assert_eq!(shown(run(ops::edit(&mem, "", vec![]))), want);
+    assert_eq!(shown(run(ops::replace(&mem, "", "a", "b", None))), want);
     assert_eq!(shown(run(ops::delete(&mem, ""))), want);
     assert_eq!(shown(run(ops::exists(&mem, ""))), want);
 }
@@ -255,6 +256,8 @@ fn text_reads_refuse_bytes_that_are_not_utf8() {
     assert_eq!(shown(run(ops::read_text(&mem, "b.dat", None, None))), want);
     assert_eq!(shown(run(ops::read_lines(&mem, "b.dat", None, None))), want);
     assert_eq!(shown(run(ops::edit(&mem, "b.dat", vec![]))), want);
+    let replaced = run(ops::replace(&mem, "b.dat", "a", "b", Some(true)));
+    assert_eq!(shown(replaced), want);
 }
 
 #[test]
@@ -435,6 +438,101 @@ fn an_uncertain_edit_write_is_uncertain() {
     );
 }
 
+/// What a replace is refused for: its reason and its sentence.
+fn why(answer: Result<u32, Failure>) -> (String, String) {
+    match answer {
+        Err(Failure::Refused(problem)) => (problem.reason, problem.message),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_replace_changes_the_one_place_that_says_it() {
+    let mem = Mem::with(&[("f", "Done by Monday.\nby monday\n")]);
+    let one = run(ops::replace(&mem, "f", "by Monday", "by Friday", None));
+    assert_eq!(shown(one), "Ok(1)");
+    assert_eq!(mem.text("f"), "Done by Friday.\nby monday\n");
+    // Several lines as one text, and nothing in their place.
+    let cut = run(ops::replace(&mem, "f", ".\nby monday", "", Some(false)));
+    assert_eq!(shown(cut), "Ok(1)");
+    assert_eq!(mem.text("f"), "Done by Friday\n");
+}
+
+#[test]
+fn a_replace_of_every_place_says_how_many_there_were() {
+    let mem = Mem::with(&[("f", "one two one\none\n")]);
+    let all = run(ops::replace(&mem, "f", "one", "one one", Some(true)));
+    assert_eq!(shown(all), "Ok(3)");
+    assert_eq!(mem.text("f"), "one one two one one\none one\n");
+    let mem = Mem::with(&[("f", "aaaa a")]);
+    let none_over_another = run(ops::replace(&mem, "f", "aa", "b", Some(true)));
+    assert_eq!(shown(none_over_another), "Ok(2)");
+    assert_eq!(mem.text("f"), "bb a");
+}
+
+#[test]
+fn a_text_that_is_there_more_than_once_is_left_and_each_line_named() {
+    let mem = Mem::with(&[("data/f", "x\nold old\ny\nold\n"), ("data/one", "old old")]);
+    for all in [None, Some(false)] {
+        let (reason, message) = why(run(ops::replace(&mem, "data/f", "old", "new", all)));
+        assert_eq!(reason, "many_matches");
+        assert_eq!(
+            message,
+            "data/f says that 3 times, on lines 2, 4. Nothing was changed: \
+             give more of the text around the one that is meant, or set all."
+        );
+    }
+    let (_, message) = why(run(ops::replace(&mem, "data/one", "old", "new", None)));
+    assert!(message.contains("2 times, on line 1."), "{message}");
+    // A long list of lines is cut, and the count is not.
+    mem.put("data/long", "old\n".repeat(5_000).as_bytes());
+    let (_, message) = why(run(ops::replace(&mem, "data/long", "old", "new", None)));
+    assert!(message.contains("5000 times"), "{message}");
+    assert!(message.contains(", 19, 20 and more."), "{message}");
+    assert_eq!(*mem.writes.borrow(), 0);
+}
+
+#[test]
+fn a_text_that_is_not_there_is_said_to_be_missing() {
+    let mem = Mem::with(&[("data/f", "Old\n")]);
+    for all in [None, Some(true)] {
+        let (reason, message) = why(run(ops::replace(&mem, "data/f", "old", "new", all)));
+        assert_eq!(reason, "no_match");
+        assert!(message.starts_with("data/f does not say that"), "{message}");
+    }
+    let (reason, message) = why(run(ops::replace(&mem, "data/f", "", "new", None)));
+    assert_eq!(
+        (reason.as_str(), message.as_str()),
+        ("invalid_request", "find is required")
+    );
+    let missing = shown(run(ops::replace(&mem, "data/g", "a", "b", None)));
+    assert!(missing.contains(r#"reason: "not_found""#), "{missing}");
+    assert_eq!(*mem.writes.borrow(), 0);
+}
+
+/// Lines are shown without how they end, so a text of several is found, and
+/// one is put there, as the file's own lines end.
+#[test]
+fn a_replace_takes_a_line_break_as_the_file_has_it() {
+    let mem = Mem::with(&[("w", "a\r\nb\r\nc\r\n"), ("u", "a\nb\r\n")]);
+    let answer = run(ops::replace(&mem, "w", "a\nb", "X\nY\r\nZ", None));
+    assert_eq!(shown(answer), "Ok(1)");
+    assert_eq!(mem.text("w"), "X\r\nY\r\nZ\r\nc\r\n");
+    // Where lines end in `\n`, a `\r` is a character like another.
+    let answer = run(ops::replace(&mem, "u", "b\r\n", "c\n", None));
+    assert_eq!(shown(answer), "Ok(1)");
+    assert_eq!(mem.text("u"), "a\nc\n");
+}
+
+#[test]
+fn an_uncertain_replace_is_uncertain() {
+    let mem = Mem::with(&[("f", "A\n")]).failing("write", "f", Error::Uncertain("write f".into()));
+    assert_eq!(
+        shown(run(ops::replace(&mem, "f", "A", "B", None))),
+        r#"Err(Failure::Uncertain("write f"))"#
+    );
+}
+
 #[test]
 fn list_delete_and_exists_pass_to_storage() {
     let mem = Mem::with(&[("a.txt", "a"), ("data/c.txt", "c"), ("data/d/b.txt", "b")]);
@@ -491,13 +589,29 @@ fn a_listing_failure_fails_a_search_and_a_grep() {
         Error::Refused(refusal("storage_denied")),
     );
     assert!(shown(run(ops::search(&mem, None, None))).contains("storage_denied"));
-    assert!(shown(run(ops::grep(&mem, "x", None, None, None, None))).contains("storage_denied"));
+    assert!(shown(run(ops::grep(&mem, asked("x")))).contains("storage_denied"));
+}
+
+/// A `grep` for plain text that names nothing else.
+fn asked(pattern: &str) -> Asked<'_> {
+    Asked {
+        pattern,
+        ..Asked::default()
+    }
+}
+
+/// A `grep` for a regular expression.
+fn asked_by(pattern: &str) -> Asked<'_> {
+    Asked {
+        regex: Some(true),
+        ..asked(pattern)
+    }
 }
 
 #[test]
 fn grep_finds_lines_case_blind_with_context() {
     let mem = project();
-    let r = run(ops::grep(&mem, "todo", None, None, None, None)).unwrap();
+    let r = run(ops::grep(&mem, asked("todo"))).unwrap();
     assert!(!r.truncated);
     let found: Vec<(&str, u32, &str)> = r
         .matches
@@ -517,7 +631,11 @@ fn grep_finds_lines_case_blind_with_context() {
         .map(|c| (c.line, c.content.as_str()))
         .collect();
     assert_eq!(ctx, [(1, "line"), (3, "end")]);
-    let none = run(ops::grep(&mem, "todo", None, None, None, Some(0))).unwrap();
+    let bare = Asked {
+        context_lines: Some(0),
+        ..asked("todo")
+    };
+    let none = run(ops::grep(&mem, bare)).unwrap();
     assert!(none.matches[0].context.is_empty());
 }
 
@@ -529,15 +647,12 @@ fn grep_narrows_by_path_and_include_and_skips_unreadable_files() {
         Error::Refused(refusal("storage_denied")),
     );
     mem.put("data/src/deep/z.rs", &[0xff, b'T', b'O', b'D', b'O']);
-    let r = run(ops::grep(
-        &mem,
-        "TODO",
-        Some("data/src"),
-        Some("*.rs"),
-        None,
-        None,
-    ))
-    .unwrap();
+    let narrow = Asked {
+        path: Some("data/src"),
+        include: Some("*.rs"),
+        ..asked("TODO")
+    };
+    let r = run(ops::grep(&mem, narrow)).unwrap();
     let files: Vec<&str> = r.matches.iter().map(|m| m.file.as_str()).collect();
     assert_eq!(files, ["data/src/deep/x.rs"]);
 }
@@ -545,11 +660,15 @@ fn grep_narrows_by_path_and_include_and_skips_unreadable_files() {
 #[test]
 fn grep_says_truncated_only_when_a_match_was_left_out() {
     let mem = Mem::with(&[("data/a", "x\nx\n"), ("data/b", "x\n")]);
-    let exact = run(ops::grep(&mem, "x", None, None, Some(3), None)).unwrap();
+    let most = |max| Asked {
+        max_results: Some(max),
+        ..asked("x")
+    };
+    let exact = run(ops::grep(&mem, most(3))).unwrap();
     assert_eq!((exact.matches.len(), exact.truncated), (3, false));
-    let cut = run(ops::grep(&mem, "x", None, None, Some(2), None)).unwrap();
+    let cut = run(ops::grep(&mem, most(2))).unwrap();
     assert_eq!((cut.matches.len(), cut.truncated), (2, true));
-    let zero = run(ops::grep(&mem, "x", None, None, Some(0), None)).unwrap();
+    let zero = run(ops::grep(&mem, most(0))).unwrap();
     assert_eq!((zero.matches.len(), zero.truncated), (0, true));
 }
 
@@ -624,17 +743,126 @@ fn a_tree_and_a_grep_past_the_bound_are_too_large() {
         mem.put(&format!("data/f{i:08}"), b"needle\n");
     }
     assert!(shown(run(ops::tree(&mem, None, None))).starts_with("Err(Failure::TooLarge("));
-    assert!(
-        shown(run(ops::grep(
-            &mem,
-            "needle",
-            None,
-            None,
-            Some(20_000),
-            None
-        )))
-        .starts_with("Err(Failure::TooLarge(")
-    );
+    let all = Asked {
+        max_results: Some(20_000),
+        ..asked("needle")
+    };
+    assert!(shown(run(ops::grep(&mem, all))).starts_with("Err(Failure::TooLarge("));
+}
+
+/// The matching lines of one file, by number.
+fn lines(text: &str, asked: Asked<'_>) -> Vec<u32> {
+    let mem = Mem::with(&[("data/f", text)]);
+    let found = run(ops::grep(&mem, asked)).unwrap();
+    found.matches.iter().map(|m| m.line).collect()
+}
+
+#[test]
+fn a_pattern_is_one_only_where_grep_is_told_so() {
+    let text = "a.c\nabc\nA.C\n";
+    assert_eq!(lines(text, asked("a.c")), [1, 3]);
+    let plain = Asked {
+        regex: Some(false),
+        ..asked("a.c")
+    };
+    assert_eq!(lines(text, plain), [1, 3]);
+    assert_eq!(lines(text, asked_by("a.c")), [1, 2, 3]);
+    // One line at a time: its own ends, however it ends in the file.
+    let text = "one\r\ntwo one\r\none two\r\n";
+    assert_eq!(lines(text, asked_by("^one")), [1, 3]);
+    assert_eq!(lines(text, asked_by("one$")), [1, 2]);
+    assert_eq!(lines(text, asked_by(r"one\s+two")), [3]);
+    assert_eq!(lines(text, asked_by(r"^(two|three)\b")), [2]);
+}
+
+/// In every language, for a pattern as for plain text.
+#[test]
+fn case_is_ignored_unless_it_is_to_match() {
+    let text = "Ärger 1\närger 2\nПривет\nпривет\n";
+    let cased = |of: Asked<'static>| Asked {
+        match_case: Some(true),
+        ..of
+    };
+    for of in [asked, asked_by] {
+        assert_eq!(lines(text, of("ärger")), [1, 2]);
+        assert_eq!(lines(text, of("ПРИВЕТ")), [3, 4]);
+        assert_eq!(lines(text, cased(of("ärger"))), [2]);
+        assert_eq!(lines(text, cased(of("Привет"))), [3]);
+    }
+    assert_eq!(lines(text, asked_by(r"^\w+ \d$")), [1, 2]);
+}
+
+#[test]
+fn a_pattern_that_is_no_valid_one_is_refused_with_what_is_wrong() {
+    // Refused before a file is looked for.
+    let mem = Mem::default().failing("list", "data/", Error::Uncertain("never asked".into()));
+    let long = "a".repeat(MAX_PATTERN_BYTES + 1);
+    for (pattern, wrong) in [
+        ("(ab", "unclosed group"),
+        ("*a", "repetition operator missing expression"),
+        (
+            "[z-a]",
+            "invalid character class range, the start must be <= the end",
+        ),
+        (
+            "(?=a)b",
+            "look-around, including look-ahead and look-behind, is not supported",
+        ),
+        (r"(a)\1", "backreferences are not supported"),
+        ("(\nerror: x", "unclosed group"),
+        (
+            "(a{1000}){1000}",
+            "it repeats too much, or too large a part",
+        ),
+        (&long, "it has 4097 bytes, past 4096"),
+    ] {
+        let Err(Failure::Refused(problem)) = run(ops::grep(&mem, asked_by(pattern))) else {
+            panic!("{pattern} was taken");
+        };
+        assert_eq!(problem.reason, "invalid_pattern");
+        let want = format!("The pattern is no regular expression that grep takes: {wrong}.");
+        assert_eq!(problem.message, want);
+    }
+    // The same as plain text is only text.
+    assert_eq!(lines("f(ab)\n", asked("(ab")), [1]);
+}
+
+/// Patterns that take an engine which goes back longer than anybody waits,
+/// against a line made for them.
+#[test]
+fn no_pattern_keeps_a_search_busy() {
+    let line = "a".repeat(100_000);
+    let of = std::time::Instant::now();
+    for pattern in ["(a+)+$b", "(a|a)*b", "(.*a){12}b", "(a*)*c"] {
+        assert!(lines(&line, asked_by(pattern)).is_empty(), "{pattern}");
+    }
+    let file = "a".repeat(200);
+    let mem = Mem::with(&[(&format!("data/{file}"), "x")]);
+    let stars = format!("{}b", "*a".repeat(40));
+    let include = Asked {
+        include: Some(&stars),
+        ..asked("x")
+    };
+    assert!(run(ops::grep(&mem, include)).unwrap().matches.is_empty());
+    assert!(of.elapsed().as_secs() < 30, "{:?}", of.elapsed());
+}
+
+/// Every line of it is a match and stands around the others: what is asked for
+/// is many times the file, and is given up once it is past what an answer has.
+#[test]
+fn an_answer_that_grows_too_large_is_given_up_on_the_way() {
+    let mem = Mem::with(&[("data/f", &"a\n".repeat(50_000))]);
+    let all = Asked {
+        max_results: Some(u32::MAX),
+        context_lines: Some(u32::MAX),
+        ..asked("a")
+    };
+    let Err(Failure::TooLarge(bytes)) = run(ops::grep(&mem, all)) else {
+        panic!("not too large");
+    };
+    // The first match with its lines is past it already.
+    let most = MAX_ANSWER_BYTES as u64;
+    assert!((most + 1..most + 100).contains(&bytes), "{bytes}");
 }
 
 #[test]
@@ -648,6 +876,14 @@ fn glob_matches_as_before() {
         ("?.txt", "a.txt", true),
         ("?.txt", "ab.txt", false),
         ("a/**", "a/b/c", true),
+        ("a/**", "a", false),
+        ("*", "a/b", false),
+        ("a*c", "abbc", true),
+        ("a?c", "a/c", false),
+        ("**/a?*.md", "x/y/ab.md", true),
+        ("**.md", "x/y.md", true),
+        ("", "a", false),
+        ("a", "ab", false),
     ] {
         assert_eq!(ops::glob_match(pattern, path), want, "{pattern} {path}");
     }

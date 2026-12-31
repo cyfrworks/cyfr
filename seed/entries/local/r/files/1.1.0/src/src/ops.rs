@@ -9,6 +9,7 @@ use std::pin::Pin;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use regex::{Regex, RegexBuilder};
 use serde_json::json;
 
 use crate::Storage;
@@ -21,6 +22,18 @@ use crate::exports::api::{
 /// The largest `search`, `grep` or `tree` answer, in bytes of its JSON
 /// text; a raw `read` is bounded by the run's output room instead.
 pub(crate) const MAX_ANSWER_BYTES: usize = 256_000;
+
+/// The longest regular expression, in bytes, and the most memory it may take
+/// once it is built. The engine goes through a line once however the pattern
+/// is written, so with these a pattern cannot outgrow the run's memory.
+pub(crate) const MAX_PATTERN_BYTES: usize = 4_096;
+const MAX_BUILT_BYTES: usize = 1 << 20;
+
+/// What a line takes in an answer beside its own words, at the least.
+const LINE_BYTES: usize = 20;
+
+/// The most lines that a refusal names.
+const LINES_NAMED: usize = 20;
 
 /// Where a call that names no path begins: the one folder the manifest names.
 const ROOT: &str = "data/";
@@ -205,6 +218,14 @@ pub(crate) async fn append_text<S: Storage>(
     s.append(path, content.into_bytes()).await.map_err(failure)
 }
 
+/// How the lines of `text` end: as its first one does, `\n` when none ends.
+fn line_end(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(at) if text[..at].ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
+}
+
 pub(crate) async fn edit<S: Storage>(
     s: &S,
     path: &str,
@@ -213,13 +234,9 @@ pub(crate) async fn edit<S: Storage>(
     require(path)?;
     let text = read_utf8(s, path).await?;
     // Each line keeps its own ending, so a line no edit touches is written
-    // back byte for byte. A written line takes the file's ending: that of
-    // its first line that has one, `\n` when none has.
+    // back byte for byte. A written line takes the file's.
     let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
-    let eol = match lines.first().filter(|l| l.ends_with('\n')) {
-        Some(line) if line.ends_with("\r\n") => "\r\n",
-        _ => "\n",
-    };
+    let eol = line_end(&text);
 
     let mut planned: Vec<(usize, usize, EditAction, String)> = edits
         .into_iter()
@@ -290,6 +307,73 @@ pub(crate) async fn edit<S: Storage>(
     })
 }
 
+pub(crate) async fn replace<S: Storage>(
+    s: &S,
+    path: &str,
+    find: &str,
+    content: &str,
+    all: Option<bool>,
+) -> Result<u32, Failure> {
+    require(path)?;
+    if find.is_empty() {
+        return Err(refused("invalid_request", "find is required".into()));
+    }
+    let text = read_utf8(s, path).await?;
+    let as_there = |words: &str| match line_end(&text) {
+        "\n" => words.to_string(),
+        eol => words.replace("\r\n", "\n").replace('\n', eol),
+    };
+    let (find, content) = (as_there(find), as_there(content));
+    let places = text.matches(&find).count();
+    if places == 0 {
+        let message = format!(
+            "{path} does not say that anywhere. Nothing was changed: \
+             capitals, spaces and line breaks have to be the same."
+        );
+        return Err(refused("no_match", message));
+    }
+    if places > 1 && !all.unwrap_or(false) {
+        let message = format!(
+            "{path} says that {places} times, on {}. Nothing was changed: \
+             give more of the text around the one that is meant, or set all.",
+            lines_of(&text, &find)
+        );
+        return Err(refused("many_matches", message));
+    }
+    s.write(path, text.replace(&find, &content).into_bytes())
+        .await
+        .map_err(failure)?;
+    Ok(n32(places))
+}
+
+/// The lines of `text` on which `find` begins, for a sentence.
+fn lines_of(text: &str, find: &str) -> String {
+    let (mut line, mut seen) = (1, 0);
+    let mut lines: Vec<usize> = text
+        .match_indices(find)
+        .map(|(at, _)| {
+            line += text[seen..at].matches('\n').count();
+            seen = at;
+            line
+        })
+        .collect();
+    lines.dedup();
+    let named: Vec<String> = lines
+        .iter()
+        .take(LINES_NAMED)
+        .map(usize::to_string)
+        .collect();
+    let (of, more) = (
+        if lines.len() == 1 { "line" } else { "lines" },
+        if lines.len() > LINES_NAMED {
+            " and more"
+        } else {
+            ""
+        },
+    );
+    format!("{of} {}{more}", named.join(", "))
+}
+
 pub(crate) async fn list<S: Storage>(s: &S, path: Option<&str>) -> Result<Vec<String>, Failure> {
     s.list(path.unwrap_or(ROOT)).await.map_err(failure)
 }
@@ -338,32 +422,102 @@ fn walk_glob<'a, S: Storage>(
     })
 }
 
+/// What `grep` is asked, as its WIT comment says it.
+#[derive(Default)]
+pub(crate) struct Asked<'a> {
+    pub pattern: &'a str,
+    pub path: Option<&'a str>,
+    pub include: Option<&'a str>,
+    pub max_results: Option<u32>,
+    pub context_lines: Option<u32>,
+    pub regex: Option<bool>,
+    pub match_case: Option<bool>,
+}
+
+/// What a line is looked at for.
+enum Sought {
+    Text(String),
+    /// In lower case, as the line is then too.
+    TextInAnyCase(String),
+    Pattern(Regex),
+}
+
+impl Sought {
+    fn new(asked: &Asked<'_>) -> Result<Sought, Failure> {
+        let match_case = asked.match_case.unwrap_or(false);
+        if asked.regex.unwrap_or(false) {
+            return pattern(asked.pattern, match_case).map(Sought::Pattern);
+        }
+        Ok(if match_case {
+            Sought::Text(asked.pattern.to_string())
+        } else {
+            Sought::TextInAnyCase(asked.pattern.to_lowercase())
+        })
+    }
+
+    fn is_in(&self, line: &str) -> bool {
+        match self {
+            Sought::Text(text) => line.contains(text),
+            Sought::TextInAnyCase(text) => line.to_lowercase().contains(text),
+            Sought::Pattern(pattern) => pattern.is_match(line),
+        }
+    }
+}
+
+fn pattern(pattern: &str, match_case: bool) -> Result<Regex, Failure> {
+    let invalid = |why: &str| {
+        let message = format!("The pattern is no regular expression that grep takes: {why}.");
+        refused("invalid_pattern", message)
+    };
+    if pattern.len() > MAX_PATTERN_BYTES {
+        let why = format!("it has {} bytes, past {MAX_PATTERN_BYTES}", pattern.len());
+        return Err(invalid(&why));
+    }
+    RegexBuilder::new(pattern)
+        .case_insensitive(!match_case)
+        .size_limit(MAX_BUILT_BYTES)
+        .build()
+        .map_err(|error| match error {
+            // It shows the pattern first, and says what is wrong last.
+            regex::Error::Syntax(shown) => {
+                invalid(shown.rsplit("error: ").next().unwrap_or(&shown))
+            }
+            regex::Error::CompiledTooBig(_) => invalid("it repeats too much, or too large a part"),
+            other => invalid(&other.to_string()),
+        })
+}
+
 struct Grep<'a> {
-    pattern: String,
+    sought: Sought,
     include: Option<&'a str>,
     context: usize,
     max: usize,
     matches: Vec<Match>,
+    /// What the answer takes so far, at the least.
+    bytes: usize,
     truncated: bool,
 }
 
-pub(crate) async fn grep<S: Storage>(
-    s: &S,
-    pattern: &str,
-    path: Option<&str>,
-    include: Option<&str>,
-    max_results: Option<u32>,
-    context_lines: Option<u32>,
-) -> Result<Matches, Failure> {
+impl Grep<'_> {
+    /// Counts a line into the answer before it is copied there, so one that
+    /// grows too large ends the search and not the run.
+    fn takes(&mut self, line: &str) -> Result<(), Failure> {
+        self.bytes += line.len() + LINE_BYTES;
+        within(self.bytes)
+    }
+}
+
+pub(crate) async fn grep<S: Storage>(s: &S, asked: Asked<'_>) -> Result<Matches, Failure> {
     let mut state = Grep {
-        pattern: pattern.to_lowercase(),
-        include,
-        context: context_lines.unwrap_or(2) as usize,
-        max: max_results.unwrap_or(50) as usize,
+        sought: Sought::new(&asked)?,
+        include: asked.include,
+        context: asked.context_lines.unwrap_or(2) as usize,
+        max: asked.max_results.unwrap_or(50) as usize,
         matches: Vec::new(),
+        bytes: 0,
         truncated: false,
     };
-    walk_grep(s, path.unwrap_or(ROOT).to_string(), &mut state).await?;
+    walk_grep(s, asked.path.unwrap_or(ROOT).to_string(), &mut state).await?;
     let answer = json!({
         "matches": state.matches.iter().map(|m| json!({
             "file": m.file,
@@ -410,42 +564,52 @@ fn walk_grep<'a, S: Storage>(
             else {
                 continue;
             };
-            grep_content(&full, &text, state);
+            grep_content(&full, &text, state)?;
         }
         Ok(())
     })
 }
 
-fn grep_content(file: &str, text: &str, state: &mut Grep<'_>) {
-    let lines: Vec<&str> = text.lines().collect();
-    for (i, line) in lines.iter().enumerate() {
-        if !line.to_lowercase().contains(&state.pattern) {
+fn grep_content(file: &str, text: &str, state: &mut Grep<'_>) -> Result<(), Failure> {
+    let mut end = 0;
+    for (i, whole) in text.split_inclusive('\n').enumerate() {
+        let start = end;
+        end += whole.len();
+        let line = whole.lines().next().unwrap_or_default();
+        if !state.sought.is_in(line) {
             continue;
         }
         // A match past `max` is only looked for to say the list was cut.
         if state.matches.len() >= state.max {
             state.truncated = true;
-            return;
+            return Ok(());
         }
-        let first = i.saturating_sub(state.context);
-        let last = i
-            .saturating_add(state.context)
-            .saturating_add(1)
-            .min(lines.len());
-        let context = (first..last)
-            .filter(|&j| j != i)
-            .map(|j| ContextLine {
-                line: n32(j + 1),
-                content: lines[j].to_string(),
-            })
-            .collect();
+        let content = line.trim();
+        state.takes(content)?;
+        let mut context = Vec::new();
+        for (up, line) in text[..start].lines().rev().take(state.context).enumerate() {
+            state.takes(line)?;
+            context.push(ContextLine {
+                line: n32(i - up),
+                content: line.to_string(),
+            });
+        }
+        context.reverse();
+        for (down, line) in text[end..].lines().take(state.context).enumerate() {
+            state.takes(line)?;
+            context.push(ContextLine {
+                line: n32(i + 2 + down),
+                content: line.to_string(),
+            });
+        }
         state.matches.push(Match {
             file: file.to_string(),
             line: n32(i + 1),
-            content: line.trim().to_string(),
+            content: content.to_string(),
             context,
         });
     }
+    Ok(())
 }
 
 pub(crate) async fn tree<S: Storage>(
@@ -545,53 +709,33 @@ fn strip_base(path: &str, base: &str) -> String {
     }
 }
 
+/// Whether the whole of `path` is as `pattern` says. It goes through the path
+/// once for each part of the pattern, however many stars there are.
 pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
-    glob(pattern.as_bytes(), 0, path.as_bytes(), 0)
-}
-
-fn glob(pat: &[u8], mut pi: usize, path: &[u8], mut si: usize) -> bool {
-    while pi < pat.len() {
+    let (mut pattern, path) = (pattern.as_bytes(), path.as_bytes());
+    // Whether what was read of the pattern takes the path's first so many bytes.
+    let mut takes = vec![false; path.len() + 1];
+    takes[0] = true;
+    while let Some((&part, rest)) = pattern.split_first() {
+        pattern = rest;
+        if part != b'*' {
+            for (i, &byte) in path.iter().enumerate().rev() {
+                takes[i + 1] = takes[i] && (byte == part || part == b'?' && byte != b'/');
+            }
+            takes[0] = false;
+            continue;
+        }
         // `**` crosses `/`, and a `/` after it is part of it.
-        if pi + 1 < pat.len() && pat[pi] == b'*' && pat[pi + 1] == b'*' {
-            let mut next = pi + 2;
-            if next < pat.len() && pat[next] == b'/' {
-                next += 1;
-            }
-            return (si..=path.len()).any(|pos| glob(pat, next, path, pos));
+        let crosses = pattern.first() == Some(&b'*');
+        if crosses {
+            pattern = &pattern[1..];
+            pattern = pattern.strip_prefix(b"/").unwrap_or(pattern);
         }
-        if si >= path.len() {
-            break;
-        }
-        match pat[pi] {
-            b'*' => {
-                for pos in si..=path.len() {
-                    if pos > si && path[pos - 1] == b'/' {
-                        break;
-                    }
-                    if glob(pat, pi + 1, path, pos) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            b'?' if path[si] != b'/' => {
-                pi += 1;
-                si += 1;
-            }
-            c if c == path[si] => {
-                pi += 1;
-                si += 1;
-            }
-            _ => return false,
+        for (i, &byte) in path.iter().enumerate() {
+            takes[i + 1] |= takes[i] && (crosses || byte != b'/');
         }
     }
-    while pi < pat.len() && pat[pi] == b'*' {
-        pi += 1;
-        if pi < pat.len() && pat[pi] == b'/' {
-            pi += 1;
-        }
-    }
-    pi == pat.len() && si == path.len()
+    takes[path.len()]
 }
 
 fn is_likely_binary(name: &str) -> bool {
