@@ -68,6 +68,8 @@ struct App {
     heard: Vec<Json>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
+    /// Who asked last for text on the clipboard.
+    copies: Option<Asker>,
 }
 
 impl App {
@@ -94,6 +96,7 @@ impl App {
             prompts: Vec::new(),
             heard: Vec::new(),
             did: Vec::new(),
+            copies: None,
         }
     }
 
@@ -171,11 +174,18 @@ impl App {
                     signin::Act::SignedIn(_) => "signed in".to_owned(),
                     signin::Act::Show(_) => panic!("it is shown here"),
                 },
-                Act::Provider(page) => format!("provider {}", page.site()),
+                Act::Provider { asker, page } => {
+                    let acts = self.homes.replied(asker, Ok(Reply::Opened));
+                    self.done(acts);
+                    format!("provider {}", page.site())
+                }
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
-                Act::Copy { .. } => "copy".to_owned(),
+                Act::Copy { asker, .. } => {
+                    self.copies = Some(asker);
+                    "copy".to_owned()
+                }
                 Act::Save { name, .. } => format!("save {name}"),
                 Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
@@ -331,8 +341,13 @@ impl App {
         self.done(acts);
     }
 
-    fn responds(&mut self, command: Command, mut message: Json) {
+    fn responds(&mut self, command: Command, message: Json) {
         self.pass(GUARD_MS);
+        self.says_by(command, message);
+    }
+
+    /// The system document says something now, whatever its guard.
+    fn says_by(&mut self, command: Command, mut message: Json) {
         message["token"] = self.shown["showing"]["token"].clone();
         let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
         let text = Zeroizing::new(message.to_string());
@@ -943,6 +958,37 @@ fn a_form_calls_its_home_and_no_other() {
     assert_eq!(app.shown["showing"]["home"]["name"], "bob");
 }
 
+/// The document counts its calls anew in each window it is made in. An
+/// answer to one of a window that is gone is not told as the next one's.
+#[test]
+fn an_answer_is_told_to_the_presentation_that_asked() {
+    let mut app = App::live();
+    // It says what became of a signature, so nobody's request opened it.
+    opens(&mut app, "security");
+    app.calls(1, "pairing.readmit", &json!({"device": "x"}));
+    app.answers("alice", "pairing.readmit", &needs(1));
+    app.signs(1);
+    app.answers(
+        "alice",
+        "pairing.readmit",
+        &json!({"ok": {"readmitted": {}}}),
+    );
+    app.calls(1, "vault.list", &json!({}));
+    let first = app.frame("alice", "call");
+    let (generation, now) = (app.homes.generation, app.now());
+    let acts = app.homes.main_gone(generation, now);
+    app.done(acts);
+    app.heard.clear();
+    app.calls(1, "session.list", &json!({}));
+    app.says(
+        "alice",
+        &json!({"t": "ret", "id": first["id"], "ok": {"entries": {}}}),
+    );
+    assert_eq!(app.heard, Vec::<Json>::new());
+    app.answers("alice", "session.list", &json!({"ok": {"listed": {}}}));
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"listed": {}}));
+}
+
 /// Whether the application was told since that its person changed something.
 fn is_told_signed(app: &mut App) -> bool {
     app.told().iter().any(|it| it["signed"] == true)
@@ -958,10 +1004,7 @@ fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
     assert_eq!(form_state(&mut app), Some("signing".into()));
     assert!(app.heard.is_empty());
     app.signs(1);
-    assert_eq!(app.shown["page"], json!({"page": "works", "lost": false}));
-    // Nothing closes that, and it says that the home is out of reach.
-    app.closes();
-    assert_eq!(app.shown["page"], json!({"page": "works", "lost": false}));
+    assert_eq!(app.shown["page"], json!({"page": "works"}));
     let again = app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
     assert_eq!(
         (&again["args"], &again["idem"]),
@@ -977,17 +1020,58 @@ fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
     assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
 }
 
-#[test]
-fn what_is_at_work_says_that_its_home_is_out_of_reach() {
+/// Something alice signed for is at work, and says so.
+fn at_work() -> App {
     let mut app = App::live();
     opens(&mut app, "secret_form");
     app.calls(1, "vault.put", &stores());
     app.answers("alice", "vault.put", &needs(1));
     app.signs(1);
+    assert_eq!(app.shown["page"], json!({"page": "works"}));
+    app
+}
+
+/// One home that is long at it, or says nothing any more, keeps nobody from
+/// another, nor from closing its page. How it ended is said once it is known.
+#[test]
+fn nothing_waits_for_what_is_at_work() {
+    let ended = |app: &mut App| {
+        app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
+        assert_eq!(app.shown["page"]["done"]["op"], "vault.put");
+        assert_eq!(app.shown["showing"]["home"]["name"], "alice");
+    };
+    let mut app = at_work();
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+    ended(&mut app);
+
+    // Another home's card is asked at once, and what came of it said after.
+    let mut app = at_work();
+    app.card("bob", &line(7));
+    assert_eq!(app.shown["showing"]["home"]["name"], "bob");
+    app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
+    assert_eq!(app.shown["showing"]["home"]["name"], "bob");
+    app.verdict("deny");
+    app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(app.shown["page"]["done"]["op"], "vault.put");
+
+    let mut app = at_work();
+    let now = app.now();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "it is not said twice");
+    ended(&mut app);
+}
+
+#[test]
+fn what_is_at_work_is_not_said_while_its_home_is_out_of_reach() {
+    let mut app = at_work();
     app.loses("alice");
-    assert_eq!(app.shown["page"], json!({"page": "works", "lost": true}));
+    assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
     app.finds("alice", ACT, 1);
-    assert_eq!(app.shown["page"], json!({"page": "works", "lost": false}));
+    assert!(!app.homes.surface.is_open());
     // It is made again under its key, and says how it ended.
     app.answers("alice", "vault.put", &refuses("intake_over"));
     assert_eq!(
@@ -1068,13 +1152,13 @@ fn a_form_has_its_text_copied() {
         json!({"t": "copy", "id": 1, "text": "https://alice.example/invite#K7Q2MXW9D"}),
     );
     assert_eq!(app.did(), ["copy"]);
-    let page = *app.homes.opened.keys().next().unwrap();
+    let asker = app.copies.unwrap();
     for (came, says) in [
         (Ok(Reply::Copied), "ok"),
         // It was answered, and is not again.
         (Err(Fault::NotGranted.rejection()), "none"),
     ] {
-        let acts = app.homes.replied(Asker::Form { page, id: 1 }, came);
+        let acts = app.homes.replied(asker, came);
         app.done(acts);
         let heard = app.heard.pop().map(|it| it["ok"].clone());
         assert_eq!(heard, (says == "ok").then(|| json!({})));
@@ -1688,7 +1772,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     let mut app = App::live();
     opens(&mut app, "security");
     let old = app.homes.generation;
-    app.responds(Command::SystemCall, json!({"t": "sign_out"}));
+    app.responds(Command::SystemCall, json!({"t": "sign_out", "id": 1}));
     assert_eq!(
         app.did(),
         [format!("destroy {old}"), "remember false".to_owned()]
@@ -1871,9 +1955,16 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         let mut app = signed(&page);
         assert_eq!(app.shown["page"]["done"]["op"], "vault.authorize");
         assert!(app.did().is_empty(), "nothing is opened before they say so");
-        app.responds(Command::SystemCall, json!({"t": "visit"}));
+        // It is answered once the page is open, and not where nothing was.
+        let visits = |id: u64| json!({"t": "visit", "id": id});
+        app.homes.system_disturbed(app.clock.now());
+        app.says_by(Command::SystemCall, visits(1));
+        assert_eq!(app.heard.pop().unwrap()["refusal"]["reason"], "guarded");
+        assert!(app.did().is_empty());
+        app.responds(Command::SystemCall, visits(2));
         assert_eq!(app.did(), ["provider provider.example"]);
-        assert!(!app.homes.surface.is_open());
+        assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
+        assert!(app.homes.surface.is_open(), "it says where to go on");
         app
     };
     let returns = |app: &mut App| {
@@ -1885,7 +1976,7 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     let not_finished = json!({"page": "notice", "notice": "not_finished"});
     let mut app = begun();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
-    assert!(!app.homes.surface.is_open());
+    assert!(!app.homes.surface.is_open(), "they came back");
     // A second return is of nothing that is open here, and is said to be.
     assert!(returns(&mut app).is_empty());
     assert_eq!(app.shown["page"], not_finished);
@@ -1904,8 +1995,9 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.shown["page"]["done"]["refusal"]["reason"],
         "unreadable_answer"
     );
-    app.responds(Command::SystemCall, json!({"t": "visit"}));
+    app.responds(Command::SystemCall, json!({"t": "visit", "id": 1}));
     assert!(app.did().is_empty());
+    assert_eq!(app.heard.pop().unwrap()["refusal"]["reason"], "malformed");
     // On a cold start nobody has asked.
     let mut app = App::new();
     let now = app.now();

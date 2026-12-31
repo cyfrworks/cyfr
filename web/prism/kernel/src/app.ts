@@ -14,7 +14,7 @@ import { el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
-import { type Outcome, unreadable } from "./outcome.ts";
+import { type Outcome, copied, unreadable } from "./outcome.ts";
 import type { Seq, Sync } from "./sync.ts";
 import { type Fault, type FromHost, LIMITS, type Page, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
@@ -252,7 +252,7 @@ export class Bridge {
         // Letters may be so wide that few of them are more than the box shows.
         if (!long && box.scrollHeight > box.clientHeight) box.before("all of it? Scroll to read it. ");
         if (!(await asked)) return cancelled;
-        return host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
+        return copied(host.copy(message.arg));
       }
       case "pick":
         return this.#pick(message.arg, called);

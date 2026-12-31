@@ -11,7 +11,7 @@ import { account } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
-import { FormDialog, field, line } from "./form.ts";
+import { AT_WORK, FormDialog, field, line } from "./form.ts";
 import { Forms } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
@@ -174,7 +174,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     });
 
   /** Asks the host something for the form `mine`, and resolves to what it came to. */
-  const asks = (mine: Presented, request: { t: "call"; op: string; args: Record<string, unknown> } | { t: "copy"; text: string }) =>
+  const asks = (mine: Presented, request: { t: "call"; op: string; args: Record<string, unknown> } | { t: "copy"; text: string } | { t: "visit" } | { t: "sign_out" }) =>
     new Promise<Outcome>((resolve) => {
       if (mine !== now) return resolve({ refusal: GONE() });
       const id = ++last;
@@ -222,6 +222,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */
   function formsOf(mine: Presented, home: HomeFace, accounts: string): Forms {
+    let visits = false;
     const its: Home = {
       origin: home.origin,
       accounts,
@@ -234,8 +235,16 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       },
       // Whatever waits for a card is kept by the host.
       holds: () => true,
-      visit(url) {
-        say(mine, { t: "visit" });
+      async visit(url) {
+        // Pressed twice it opens once.
+        if (visits) return;
+        visits = true;
+        const page = forms.open;
+        const came = await asks(mine, { t: "visit" });
+        visits = false;
+        // Another page stands there by now, or none.
+        if (forms.open !== page) return;
+        if ("refusal" in came) return void (forms.status.textContent = came.refusal.message);
         void forms.ask("Go on in your browser", `Allow there what you asked for, at ${new URL(url).host}. Your browser brings you back here after it.`, []);
       },
     };
@@ -243,12 +252,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // The application is in a window of its own, which takes no key while this one is there.
       alone() {},
       shown() {},
-      copy: async (text) => {
-        if ("refusal" in (await asks(mine, { t: "copy", text }))) throw new Error("not copied");
-      },
+      copy: (text) => asks(mine, { t: "copy", text }),
       // The host made the call, and tells the application itself.
       changed() {},
-      signOut: () => say(mine, { t: "sign_out" }),
+      signOut: () => asks(mine, { t: "sign_out" }),
       leaves,
     });
     return forms;
@@ -285,7 +292,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const [mine, form] = begins(showing, plain, told);
     if (page.page === "sign_in") signIn(mine, form, page);
     else if (page.page === "homes") homes(mine, form, page);
-    else if (page.page === "works") form.works({ publishes: false, lost: page.lost });
+    else if (page.page === "works") void form.ask(AT_WORK, "You can close this. How it ended is said once it is known.", []);
     else if (page.page === "notice") says(form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });

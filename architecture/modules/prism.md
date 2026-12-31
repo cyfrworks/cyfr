@@ -220,13 +220,13 @@ type FromSystem =
   | { t: "closed";  token: string }                                       // done with a page or a question; of a card: set aside
   | { t: "call";    token: string; id: number; op: string; args: object } // a form's call to the home it is of
   | { t: "copy";    token: string; id: number; text: string }             // answered `ret` with `{}`
-  | { t: "visit";   token: string }                                       // the provider's page the last answer named
-  | { t: "sign_out"; token: string };                                     // of the account, on this device
+  | { t: "visit";   token: string; id: number }                           // the provider's page the last answer named; answered likewise, once it is open
+  | { t: "sign_out"; token: string; id: number };                         // of the account, on this device; the page closes, or it is answered why not
 ```
 
 `Card`, `Fact`, and `Verdict` are the catalog's (`system.yaml`).
 
-**Registration is not a response.** The document's first act is `system_listen`, which hands the host its channel. It carries no token, because none exists yet: the host authenticates it by the document instance alone and takes it once (§5.2). Until then the host sends nothing, so no presentation and no token precede the channel. Every message of `FromSystem` comes by one command, and needs the live token of the presentation it is of (§4.6). The first four are responses. The last four are a form's alone and all come by `system_call`; none of them spends the token.
+**Registration is not a response.** The document's first act is `system_listen`, which hands the host its channel. It carries no token, because none exists yet: the host authenticates it by the document instance alone and takes it once (§5.2). Until then the host sends nothing, so no presentation and no token precede the channel. Every message of `FromSystem` comes by one command, and needs the live token of the presentation it is of (§4.6). The first four are responses. The last four are a form's alone and all come by `system_call`: each has a number, is answered under it, and does not spend the token.
 
 **Pages.** `Page` and `Submit` are closed unions with one shape for each page. The host's own pages hold what the host knows, and a submission is that page's own fields, never a free map:
 
@@ -235,7 +235,7 @@ type FromSystem =
 | `homes` | `homes: {home, name, origin, state, waiting, shown}[]`: each home's connection state, how many of its cards wait, and which one the application shows | `act`: `{show: {home}}`, `{add: {address}}`, `{rename: {home, name}}`, or `{remove: {home}}` |
 | `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, or `{confirm: {}}` |
 | `form` | `form: "secret" \| "pair" \| "share" \| "security"`, `accounts`: the host of the account service, `entry?`: the credential a `secret` replaces, `done?: {op, args, title, ok}` or `{op, args, title, refusal}` | None: a form calls its home |
-| `works` | `lost: boolean` | None |
+| `works` | Nothing: that what was signed for is being done | None |
 | `notice` | `notice: "card"` with `title` and `why: "settled_elsewhere" \| "withdrawn" \| "expired"`, or `notice: "not_finished"` | None: it is only read |
 
 | Bound | Value |
@@ -250,10 +250,11 @@ A `submit` that is not its page's shape, names another page than the one present
 
 - **One table says which operations each form may call**, and which stream it follows (`prism_host::system::form`). The vector has the same table, and a test runs every form of the kernel's against it, so neither side has an entry the other lacks. A call the table does not have is answered `kernel_only`. No form has `system.settle`, `system.cards`, `session.unlock`, or `session.lock`: those stay Rust's.
 - **What changes something waits for the guard.** An operation the catalog marks `effect: read` may be called while the form stands. Any other only once the presentation is armed; before that it is answered `guarded` and nothing is sent.
-- **The home is Rust's to say.** A call names none. It goes to the home the form was opened for, in the session it was opened in, with an idempotency key the host draws. A number is used once, each higher than the last.
-- **A call that has to be signed for** ends the form: the host keeps the call as it was made and shows its card next. Once it is signed the host makes the call again, shows `works` meanwhile, which nothing closes, and then the same form with `done`: what was asked, what its card was called, and what it came to. The kernel's words for that are the browser's.
-- **A provider's page** is opened by `visit`. The host has its address from the home's answer to `vault.authorize`, which has to say `returns: "native"`, and takes none from the document (§4.8).
-- **Each form is of one presentation.** What it began is asked under that token alone and answered to nobody once the form is gone. While it reads its home it says so and can be called off, and where nothing could be read it says that. The Security page has *Sign out of this app* there, which in a browser stands in the bar.
+- **The home is Rust's to say.** A call names none. It goes to the home the form was opened for, in the session it was opened in, with an idempotency key the host draws. A number is used once, each higher than the last. The host takes each command in a task of its own, so either page of the app runs one once the host has answered the one before (`web/prism/shared/src/native.ts`).
+- **A call that has to be signed for** ends the form: the host keeps the call as it was made and shows its card next. Once it is signed the host makes the call again, and then shows the same form with `done`: what was asked, what its card was called, and what it came to. The kernel's words for that are the browser's.
+- **What is at work keeps nobody waiting.** Until it is known how such a call ended, `works` says that it is being done, and only while nothing else is there to show. Its person may close it. It goes for good as a card, a page or a question of any home comes, and as its own home is out of reach: one home that is slow, or says nothing, is in no other's way. How it ended is said all the same, once it is known.
+- **A provider's page** is opened by `visit`, which is answered once it is: only then does the form say to go on in the browser, and it closes as its person comes back. The host has its address from the home's answer to `vault.authorize`, which has to say `returns: "native"`, and takes none from the document (§4.8).
+- **Each form is of one presentation.** What it began is asked under that token alone and answered to nobody once the form is gone, nor where its page is shown anew: the calls of each presentation are its own, whatever their numbers. While it reads its home it says so and can be called off, and where nothing could be read it says that. The Security page has *Sign out of this app* there, which in a browser stands in the bar.
 - **Closing** a form answers whoever asked for it: `done` where something was changed in it, `closed` where nothing was, and `signing` where it ended in a card. Where something was changed, or what was signed for is done, the application's next `home` message says `signed`.
 
 The browser host needs no such port: its kernel document renders the same card and form modules in its own realm.
@@ -877,7 +878,7 @@ No capability includes `core:default`. The updater, opener, dialog, and single-i
 | `bridge_post` | The caller's generation is the current one, the epoch is that generation's home's current epoch, and its bridge is enabled. The command takes a message and names no home: the host routes it to the generation's home and nowhere else. |
 | `system_listen` | No channel is registered for this instance yet. **No token**: this is the registration that makes tokens possible (§3.2). A second call, from this instance or any other, tears the surface down. |
 | `system_verdict`, `system_submit`, `system_answer`, `system_closed` | A token that is live for this document instance (§4.6) |
-| `system_call` | The same, and that what is presented is a form. A call is one its row of the table has, and one that changes something needs the presentation armed (§3.2). |
+| `system_call` | The same, and that what is presented is a form. A call is one its row of the table has. One that changes something, and each of the other three, needs the presentation armed, and is answered `guarded` before that (§3.2). |
 
 `bridge_post` validates each message's shape and size, refuses `kernel_only` and `door: http` names from the generated lists, and has no variant that settles, seals, signs, or names a path.
 
