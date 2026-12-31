@@ -13,7 +13,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hyper::Uri;
-use prism_host::links::is_here;
+use prism_host::links::is_this_computer;
 use prism_host::prima::identity::grammar::Home;
 use prism_host::prima::task::BoxFuture;
 use rustls::ClientConfig;
@@ -59,7 +59,7 @@ impl Place {
         let host = home.host().to_owned();
         let name = if is_secure {
             Some(ServerName::try_from(host.clone()).ok()?)
-        } else if is_here(home) {
+        } else if is_this_computer(home.host()) {
             None
         } else {
             return None;

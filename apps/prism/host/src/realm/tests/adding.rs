@@ -243,12 +243,16 @@ fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
         (Some(Err(Unnamed::Missing)), Lets::In, "no_home"),
         (Some(Ok(elsewhere)), Lets::In, "other_directory"),
         (Some(Ok(directory())), Lets::Nobody, "not_let_in"),
+        (Some(Ok(directory())), Lets::Later, "not_now"),
+        (Some(Ok(directory())), Lets::Unheard, "broken_off"),
     ] {
         let mut app = App::asks_to_add(lets);
         app.carol().names = names;
         app.adds(CAROL);
-        if lets == Lets::Nobody {
-            app.hangs_up("carol", Close::Unproven);
+        match lets {
+            Lets::Nobody => app.hangs_up("carol", Close::Unproven),
+            Lets::Later | Lets::Unheard => app.hangs_up("carol", Close::TryAgain),
+            Lets::In | Lets::Wait => {}
         }
         assert_eq!(app.says_why(), format!("say \"{reason}\""));
         assert!(

@@ -44,6 +44,10 @@ pub enum Note {
     Waits {
         says: String,
     },
+    /// It cannot let this device in for now, and is asked again.
+    Later {
+        says: String,
+    },
     /// It did not let this device in.
     Refused {
         says: String,
@@ -59,6 +63,13 @@ pub enum Note {
     HomeOlder {},
     /// Neither says that it is.
     Unlike {},
+}
+
+impl Note {
+    /// Whether it goes with the try it is of.
+    pub(crate) fn is_for_now(&self) -> bool {
+        matches!(self, Self::Later { .. })
+    }
 }
 
 /// One home in the switcher, by the address the host has for it.

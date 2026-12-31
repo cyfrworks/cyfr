@@ -77,6 +77,7 @@ fn note(json: &Json) -> Note {
     let says = || string(&of["says"]);
     match name.as_str() {
         "waits" => Note::Waits { says: says() },
+        "later" => Note::Later { says: says() },
         "refused" => Note::Refused { says: says() },
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},

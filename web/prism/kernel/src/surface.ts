@@ -52,6 +52,7 @@ const STANDS: Record<HomeRow["state"], string> = {
 /** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */
 const NOTES: Record<string, [said: string, does?: "again" | "browser"]> = {
   waits: ["It waits for you to let this computer in."],
+  later: ["It cannot let this computer in now, and is asked again."],
   refused: ["It did not let this computer in.", "again"],
   ended: ["It lets this computer in no more.", "again"],
   no_home: ["What answers there is no CYFR.", "again"],

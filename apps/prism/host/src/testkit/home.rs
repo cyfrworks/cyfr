@@ -39,6 +39,10 @@ pub enum Lets {
     In,
     Wait,
     Nobody,
+    /// It cannot now, and says so.
+    Later,
+    /// It does, and its word of that is lost.
+    Unheard,
 }
 
 pub struct FakeHome {
@@ -50,7 +54,15 @@ pub struct FakeHome {
     before: Vec<PublicKey>,
     installation: SigningKey,
     pub lets: Lets,
+    /// Whether whoever has it answer says what became of a ticket.
+    pub is_slow: bool,
+    /// What the device called itself last.
+    pub device_name: String,
     account: Option<Identifier>,
+    /// Whether the last hello brought what lets a new person in, and whether
+    /// somebody came in by that: it is good once.
+    is_brought: bool,
+    is_spent: bool,
     drawn: u8,
     asked: Option<Request>,
     renewing: Option<Challenge>,
@@ -92,7 +104,11 @@ impl FakeHome {
             before: Vec::new(),
             installation: SigningKey::from_bytes(&[9; 32]),
             lets: Lets::In,
+            is_slow: false,
+            device_name: String::new(),
             account: None,
+            is_brought: false,
+            is_spent: false,
             drawn: 0,
             asked: None,
             renewing: None,
@@ -181,10 +197,11 @@ impl FakeHome {
         let said = match message {
             FromDevice::Hello(hello) => {
                 assert_eq!(hello.kid, self.key.kid());
+                self.is_brought = hello.admission.is_some();
                 if let Some(admission) = &hello.admission {
                     self.heard.push(format!("{admission:?}"));
                 }
-                self.account = Some(hello.identifier);
+                (self.account, self.device_name) = (Some(hello.identifier), hello.display_name);
                 let return_to = Address::parse(&format!("{}/login", self.home.as_str()));
                 let request = Request {
                     audience: self.home.clone(),
@@ -201,13 +218,25 @@ impl FakeHome {
                 let message = request.digest();
                 let signed = Curves.ed25519(&self.key.0, message.as_bytes(), &answer.signature);
                 assert!(signed && answer.challenge == request.challenge);
+                let refuses = |class, message: &str| {
+                    let message = message.to_owned();
+                    vec![FromHome::Refused { class, message }]
+                };
                 match self.lets {
-                    Lets::In => return vec![self.admits()],
+                    Lets::In | Lets::Unheard if self.is_brought && self.is_spent => {
+                        refuses(Class::Forbidden, "This link was used.")
+                    }
+                    Lets::In | Lets::Unheard => {
+                        self.is_spent |= self.is_brought;
+                        let is_heard = self.lets == Lets::In;
+                        return is_heard.then(|| self.admits()).into_iter().collect();
+                    }
                     Lets::Wait => vec![FromHome::Waits("Let it in under Security.".to_owned())],
-                    Lets::Nobody => vec![FromHome::Refused {
-                        class: Class::Forbidden,
-                        message: "This CYFR lets nobody in.".to_owned(),
-                    }],
+                    Lets::Nobody => refuses(Class::Forbidden, "This CYFR lets nobody in."),
+                    Lets::Later => {
+                        let says = "Your account could not be read just now.";
+                        refuses(Class::Unavailable, says)
+                    }
                 }
             }
             FromDevice::Renew { client_id, .. } => {
@@ -331,7 +360,7 @@ pub fn at_the_doors(
             Net::Redeem {
                 number,
                 ticket: Text(ticket),
-            } => {
+            } if !door.is_slow => {
                 let came = door.redeems(&ticket);
                 homes.redeemed(&home, number, came, now)
             }
