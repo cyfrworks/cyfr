@@ -28,6 +28,9 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("the device key has no store on this system");
 
+#[cfg(target_os = "macos")]
+pub use system::hold;
+
 /// What the program is given of the device it runs on.
 pub struct Platform {
     pub holder: Arc<dyn Holder>,

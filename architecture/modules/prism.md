@@ -363,7 +363,7 @@ The system surface is where CYFR itself asks the person something: every card, e
 | Host | Container | While it is open |
 |---|---|---|
 | Browser | A single `<dialog>` in the kernel document, opened with `showModal()`: the browser's top layer | The application frame is `inert`, which also removes it from the accessibility tree |
-| Desktop (macOS, Windows, Linux) | A second operating-system window with the WebView `system`, owned by and modal to the main window, loading the system document under its own capability *(system document is Not built yet; `system.html` is a placeholder)* | The main window is disabled: it takes no pointer, key, or accessibility focus |
+| Desktop (macOS, Windows, Linux) | A second operating-system window with the WebView `system`, owned by and modal to the main window, loading the system document under its own capability *(system document is Not built yet; `system.html` is a placeholder)* | The main window is disabled: it takes no pointer, key, or accessibility focus. On macOS, where AppKit disables a window by a sheet that would lie over the system window too, the host drops every pointer and key event that is the main window's *(accessibility focus there: Not built yet)* |
 | iOS *(Not built yet)* | A host view controller presented full screen over the app, non-dismissible, holding a separate `WKWebView` with the system document, with `accessibilityViewIsModal` | The main WebView's user interaction is off and its accessibility elements are hidden |
 | Android *(Not built yet)* | A host full-screen dialog holding a separate `WebView` with the system document | The main WebView is not focusable and is hidden from accessibility with its descendants |
 

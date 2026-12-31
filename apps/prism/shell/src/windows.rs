@@ -158,11 +158,19 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
 /// While the host asks, the application takes no pointer and no key: its
 /// window is disabled for just as long as there is a system window, whichever
 /// of the two was made first.
+///
+/// On macOS the framework disables a window by a sheet over it. That lies over
+/// the system window too, and takes its presses.
 pub(crate) fn arrange(app: &AppHandle) {
     let Some(main) = app.get_webview_window(MAIN) else {
         return;
     };
     let system = app.get_webview_window(SYSTEM);
+    #[cfg(target_os = "macos")]
+    if let Ok(main) = main.ns_window() {
+        prism_platform::hold(main, system.is_some());
+    }
+    #[cfg(not(target_os = "macos"))]
     let _ = main.set_enabled(system.is_none());
     let _ = match system {
         Some(system) => system.set_focus(),
