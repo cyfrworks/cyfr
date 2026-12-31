@@ -214,7 +214,7 @@ export class FakeElement {
   open = false;
   /** How often it was opened as a modal. */
   shows = 0;
-  disabled = false;
+  #disabled = false;
   clientWidth = 0;
   clientHeight = 0;
   scrollHeight = 0;
@@ -262,9 +262,19 @@ export class FakeElement {
     return this.children.filter((child) => child instanceof FakeElement);
   }
 
+  get disabled(): boolean {
+    return this.#disabled;
+  }
+
+  set disabled(disabled: boolean) {
+    this.#disabled = disabled;
+    this.#document.changed();
+  }
+
   append(...children: (FakeElement | string)[]): void {
     for (const child of children) if (child instanceof FakeElement) child.parent = this;
     this.children.push(...children);
+    this.#document.changed();
   }
 
   prepend(...children: (FakeElement | string)[]): void {
@@ -278,6 +288,7 @@ export class FakeElement {
   }
 
   replaceChildren(...children: (FakeElement | string)[]): void {
+    for (const child of this.children) if (child instanceof FakeElement) child.parent = undefined;
     this.children = [];
     this.append(...children);
   }
@@ -285,6 +296,7 @@ export class FakeElement {
   remove(): void {
     if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
     this.parent = undefined;
+    this.#document.changed();
   }
 
   get textContent(): string {
@@ -370,6 +382,18 @@ export class FakeDocument {
   tell(type: string): void {
     for (const [heard, run] of this.heard) if (heard === type) run({ type, target: globalThis });
   }
+  /** What watches the page for a change of what stands in it. */
+  readonly watching = new Set<() => void>();
+  #told = false;
+  /** Tells them of a change once the step that made it is over, as a browser does, however many it made. */
+  changed(): void {
+    if (this.#told || this.watching.size === 0) return;
+    this.#told = true;
+    queueMicrotask(() => {
+      this.#told = false;
+      for (const run of this.watching) run();
+    });
+  }
   readonly body = new FakeElement(this, "body");
   /** Every element ever made, mounted or not. */
   readonly made: FakeElement[] = [];
@@ -446,5 +470,14 @@ export function fakeDocument(): FakeDocument {
   (globalThis as Json).document = document;
   (globalThis as Json).addEventListener = (type: string, run: Listener) => void document.heard.push([type, run]);
   (globalThis as Json).requestAnimationFrame = (run: () => void) => setImmediate(run);
+  (globalThis as Json).MutationObserver = class {
+    readonly #run: () => void;
+    constructor(run: () => void) {
+      this.#run = run;
+    }
+    observe(): void {
+      document.watching.add(this.#run);
+    }
+  };
   return document;
 }

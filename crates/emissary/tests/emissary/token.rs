@@ -192,6 +192,7 @@ async fn what_is_asked_each_time_is_allowed_by_no_chat_and_denied_by_any() {
     let operation = |name: &'static str| LineKind::Operation {
         operation: OpName::declared(name),
         on: "std_01a09fee-07cc-791f-a598-e7f90608c9e2".to_owned(),
+        called: None,
         entry: None,
         registry: None,
         elsewhere: false,

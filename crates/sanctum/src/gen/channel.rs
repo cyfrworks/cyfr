@@ -233,7 +233,7 @@ pub mod channel {
             args_schema: None,
             title: "Pair a chat",
             sentence: Some(
-                "Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there.",
+                "Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there, and the names of people in this CYFR on what your Aqua asks you there.",
             ),
         };
         type Args = ChannelPairArgs;

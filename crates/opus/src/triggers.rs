@@ -566,9 +566,10 @@ pub(crate) fn stop_all(opus: &Opus, tx: &WriteTx<'_>, athanor: AthanorId) -> Res
 
 /// What a turn's person is asked of what starts something: of `on`, which has
 /// `entry` run if it is given, and of all that is `said` of it. With any of
-/// that otherwise it is asked about anew.
+/// that otherwise it is asked about anew, but not where it is only `called`
+/// something else.
 pub(crate) fn about(
-    on: String,
+    (on, called): (String, Option<String>),
     entry: Option<EntryRef>,
     said: impl serde::Serialize,
     facts: Vec<Fact>,
@@ -577,6 +578,7 @@ pub(crate) fn about(
         digest: Digest::of(written(&said)?.as_bytes()),
         what: Doing::Operation {
             on,
+            called,
             entry,
             registry: None,
             elsewhere: false,
@@ -588,7 +590,7 @@ pub(crate) fn about(
 /// The same of whether `id` is ended, which its person calls `called` and has
 /// start `starts`. What that is given is not shown.
 pub(crate) fn ending(
-    (id, on): (StandingId, String),
+    (id, on): (StandingId, (String, Option<String>)),
     called: &str,
     starts: &str,
     set: impl serde::Serialize,
@@ -605,7 +607,7 @@ pub(crate) fn ending(
 pub(crate) fn turning(
     opus: &Opus,
     tx: &WriteTx<'_>,
-    (id, on): (StandingId, String),
+    (id, on): (StandingId, (String, Option<String>)),
     revision: u64,
     facts: Vec<Fact>,
 ) -> Result<About, Refusal> {
@@ -614,21 +616,27 @@ pub(crate) fn turning(
     Ok(about(on, None, (id, revision, turned), facts)?)
 }
 
+/// What its person titled `title`, as a card says it beside its `id`: whatever
+/// they wrote there reads as nothing but that.
+pub(crate) fn titled(title: &str, id: impl std::fmt::Display) -> String {
+    format!("{} ({id})", json::write(&title.into()))
+}
+
 /// What `starts` names, as a card shows it: a thread by what it is called too.
 /// One that does not read is named by its id, and is no reason to refuse what
 /// is asked about, which may be to end this.
 pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> String {
-    let thread = match starts {
-        Starts::Reagent(it) => return format!("{} of {}", it.function, it.entry),
-        Starts::Thread(note) => note.thread,
-    };
+    match starts {
+        Starts::Reagent(it) => format!("{} of {}", it.function, it.entry),
+        Starts::Thread(note) => format!("A note in {}", place(opus, rows, note.thread)),
+    }
+}
+
+/// The same of `thread` alone.
+pub(crate) fn place(opus: &Opus, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> String {
     match opus.readers.called(rows, thread) {
-        Ok(Some(called)) => {
-            // Whatever its person wrote there reads as nothing but that.
-            let called = json::write(&called.as_str().into());
-            format!("A note in {called} ({thread})")
-        }
-        Ok(None) | Err(_) => format!("A note in {thread}"),
+        Ok(Some(called)) => titled(&called, thread),
+        Ok(None) | Err(_) => thread.to_string(),
     }
 }
 

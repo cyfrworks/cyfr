@@ -126,15 +126,16 @@ impl Feed {
 
     /// What a turn's person is asked before it is ended.
     fn ending(&self) -> Result<About, arca::StoreError> {
-        let of = (self.id, self.binding.name.clone());
+        let of = (self.id, (self.binding.name.clone(), None));
         let starts = self.binding.starts(&self.version);
         triggers::ending(of, &self.binding.label, &starts, self.so())
     }
 
     /// This feed and no other: one that is made anew has the name, and is
     /// another.
-    fn itself(&self) -> (StandingId, String) {
-        (self.id, format!("{}, {}", self.binding.name, self.id))
+    fn itself(&self) -> (StandingId, (String, Option<String>)) {
+        let on = format!("{}, {}", self.binding.name, self.id);
+        (self.id, (on, None))
     }
 
     /// The same before it is paused in `tx`.
@@ -211,7 +212,7 @@ fn setting(
     let on = format!("{}, from {}", binding.name, binding.reference);
     let so = (json::write(&binding.write()), version.to_string());
     let of = Some(binding.reference.clone());
-    triggers::about(on, of, (was, so), facts)
+    triggers::about((on, None), of, (was, so), facts)
 }
 
 /// The last result of a feed, as its stream says it.

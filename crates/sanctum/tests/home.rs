@@ -1704,7 +1704,9 @@ async fn a_chat_is_paired_by_the_one_code_its_person_was_shown() {
         "{sentence}"
     );
     assert!(
-        sentence.contains("Telegram can read every message you and your Aqua send there"),
+        sentence.contains(
+            "Telegram can read every message you and your Aqua send there, and the names of people"
+        ),
         "{sentence}"
     );
     answer(home.signs(&me, &alice(), card).await);

@@ -6,7 +6,7 @@
 // methods they name and pairs a chat with one of their bots.
 
 import { click, says } from "../../web/prism/test/browser.mjs";
-import { APP, FORM, GUARD_MS, person as prisms, send } from "../../web/prism/test/person.mjs";
+import { APP, FORM, GUARD_MS, person as prisms, send, shut } from "../../web/prism/test/person.mjs";
 
 /** In the kernel: fills the secret form. */
 function fill(kind, name, secret, hosts, methods) {
@@ -47,7 +47,7 @@ export function person(page, kernel) {
     await answer("Store this credential", "Sign");
     await sign();
     await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
-    await page.call(kernel, click, "dialog.form button", "Close");
+    await page.call(kernel, shut, GUARD_MS);
   }
 
   /** Asks to pair the chat app `app` with their bot `bot`, and with what it needs beside, each by its name. */
@@ -66,7 +66,7 @@ export function person(page, kernel) {
     await sign();
     await page.waitFor(kernel, "the pairing code", says, FORM, "Send this code to your bot");
     const shown = await page.call(kernel, () => ["p", "dd", "dd:last-of-type"].map((where) => document.querySelector(`dialog.form ${where}`)?.textContent));
-    await page.call(kernel, click, "dialog.form button", "Close");
+    await page.call(kernel, shut, GUARD_MS);
     const [code, address, word] = shown;
     return { code, address, word };
   }
