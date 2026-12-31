@@ -423,12 +423,20 @@ impl Shell {
         held(&self.made).contains_key(label)
     }
 
-    /// The platform took the window of `label` away, and its label is free.
+    /// The platform took the window of `label` away, and its label is free once
+    /// this has returned: only then does the framework let go of the window. On
+    /// a Mac it keeps its WebViews by their labels, and would strike off with
+    /// this one another that had been made meanwhile, whose page then never
+    /// comes. So the host is told from another thread, and what it has made is
+    /// made after this.
     pub(crate) fn destroyed(&self, label: &str) {
         let made = self.tell_made(|made| made.remove_entry(label));
         windows::arrange(&self.app);
         if let Some((label, generation)) = made {
-            self.gone(label, generation);
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<Self>().gone(label, generation);
+            });
         }
     }
 
