@@ -618,6 +618,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         ("globalThis", "showOpenFilePicker", "undefined"),
         ("globalThis", "showSaveFilePicker", "undefined"),
         ("HTMLInputElement.prototype", "showPicker", "undefined"),
+        ("HTMLSelectElement.prototype", "showPicker", "undefined"),
         ("Element.prototype", "requestFullscreen", "undefined"),
         ("Element.prototype", "requestPointerLock", "undefined"),
         ("Element.prototype", "webkitRequestFullScreen", "undefined"),
@@ -649,6 +650,7 @@ fn the_shell_carries_out_what_the_host_decides() {
             "undefined",
         ),
         ("Navigator.prototype", "bluetooth", "undefined"),
+        ("Navigator.prototype", "clipboard", "undefined"),
         ("Navigator.prototype", "credentials", "undefined"),
         ("Navigator.prototype", "hid", "undefined"),
         ("Navigator.prototype", "mediaDevices", "undefined"),
@@ -676,15 +678,18 @@ fn the_shell_carries_out_what_the_host_decides() {
                 "\"print\"",
                 "\"run-color-chooser\"",
                 "\"run-file-chooser\"",
+                "\"script-dialog\"",
             ][..],
         ),
         (
             platform("swift/Refuse.swift"),
             &[
+                "\"LinkDNSPrefetchEnabled\"",
                 "isElementFullscreenEnabled = false",
                 "false, forKey: \"allowsPictureInPictureMediaPlayback\"",
             ],
         ),
+        (platform("src/linux/refuse.rs"), &["c\"LinkDNSPrefetch\""]),
         (
             platform("src/windows/refuse.rs"),
             &[

@@ -32,7 +32,6 @@ compile_error!("the device key has no store on this system");
 pub use system::hold;
 #[cfg(windows)]
 pub use system::page_ends;
-#[cfg(any(target_os = "macos", windows))]
 pub use system::refuse;
 
 /// What the program is given of the device it runs on.
