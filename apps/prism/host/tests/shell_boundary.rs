@@ -169,6 +169,15 @@ fn a_package_registers_the_hosts_scheme() {
     assert_eq!(links, registered);
 }
 
+/// A package has the system hand the app the links the host reads, and those
+/// of no other scheme.
+#[test]
+fn a_package_registers_the_hosts_scheme() {
+    let links = json_of("../package/links.json");
+    let registered = json!({"plugins": {"deep-link": {"desktop": {"schemes": [SCHEME]}}}});
+    assert_eq!(links, registered);
+}
+
 #[test]
 fn a_document_reaches_the_host_alone() {
     let config = json_of("tauri.conf.json");

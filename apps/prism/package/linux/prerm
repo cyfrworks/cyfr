@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Takes the app's AppArmor profile out of the kernel while its file is still
+# there to name it, and with it what the parser kept of it.
+set -e
+
+if [ "$1" = remove ]; then
+  if aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser --remove /etc/apparmor.d/run.cyfr.app || true
+  fi
+  rm -f /var/cache/apparmor/*/run.cyfr.app
+fi
