@@ -62,7 +62,7 @@ const WINDOWS = {
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
     const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
-    return {
+    const its = {
       /** What stands behind the lock can be read there as ever. */
       isReadLocked: true,
       /** Installs the app by its installer, over the one that is there. */
@@ -93,6 +93,12 @@ const WINDOWS = {
       /** The files its person has, by name. */
       files: async () => (await readdir(join(process.env.USERPROFILE, "Downloads")).catch(() => [])).filter((name) => name.startsWith("taken")).join("\n"),
     };
+    // What Windows keeps for them, the app's key among it, opens by the password
+    // that they came in with. The one that was set for them counts from the next
+    // time they do.
+    await its.locks();
+    await its.unlocks();
+    return its;
   },
 };
 
