@@ -466,7 +466,7 @@ Where an engine exempts peer connections from policy, a compromised application 
 
 | List | Holds |
 |---|---|
-| Capability files | Two: `main` with `bridge_post` and `bridge_listen`; `system` with the five `system_*` commands. Neither includes `core:default` |
+| Capability files | Two: `main` with `bridge_post` and `bridge_listen`; `system` with the six `system_*` commands. Neither includes `core:default` |
 | Declared application commands | The eight above, and the one pinned channel transport |
 | Tauri plugins | `updater`, `single-instance`, `opener`, and `dialog`, at exact versions, called from Rust alone and granted to no WebView *(linked; what calls them is Not built yet)*. `dialog` brings a fifth, `fs`, which is linked and never registered. None that tells a return link as an event of the framework's, to whatever may listen |
 | `kernel_only` and `door: http` | Generated from the catalog into both hosts; `canvas.asset` is the one `door: http` operation |
