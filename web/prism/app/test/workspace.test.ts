@@ -834,7 +834,7 @@ test("a thread that was opened before the list has it is called as any other onc
   for (const [kind, was, says] of [
     ["pair", { ...row, kind: "pair" }, [NAMELESS, `With ${NAMELESS}`, ""]],
     ["pair", { ...row, kind: "pair", title: "Plans" }, ["Plans", `With ${NAMELESS}`, "Plans"]],
-    ["group", { ...row, kind: "group", title: "@bob" }, ["@bob", "Group", "@bob"]],
+    ["group", { ...row, kind: "group", title: "@bob" }, ["@bob", `Group with ${NAMELESS}`, "@bob"]],
     ["own", own, ["Plans", undefined, "Plans"]],
   ] as const) {
     for (const typed of ["", "Mine"]) {
@@ -1440,6 +1440,54 @@ test("whoever sits in a thread no more, wherever they left it, has nothing they 
   assert.deepEqual([stands(), words().disabled], [["", false], false]);
 });
 
+test("one of the crew to begin a thread with is chosen of those there are, without Aqua itself and whoever is retired", async () => {
+  const member = (name: string, retired = false) => ({ name, retired, revision: 1, shipped: false, text: "You count.", tools: { some: [] }, brain: { model: { model: "m", reagent: "r:local.openai" } } });
+  const made = work(7, { kind: "crew", member: "scout", title: "Finds" });
+  let crew: (args: Json) => unknown = ({ after }) => ({ crew: after ? { members: [member("scout")] } : { members: [member("aqua"), member("ada", true)], next: "ada" } });
+  const { body, press, turns, heading, asked } = await opened(1200, { "crew.list": (args: Json) => crew(args), "thread.create": { created: { thread: made.id } } });
+  const folded = (body.classed("threads")[0] as Page).classed("new-thread")[0] as Page & { open: boolean };
+  const [kind, whom] = [folded.tagged("select")[0], folded.tagged("select").find((made) => made.getAttribute("aria-label") === "Which of your crew")] as [Page, Page];
+  const opens = async () => {
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+    return whom.tagged("option").map(({ textContent }) => textContent);
+  };
+  kind.value = "crew";
+  kind.dispatch("change");
+  assert.deepEqual(await opens(), ["Choose one", "scout"]);
+  await press("New thread", folded);
+  assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  whom.value = "scout";
+  whom.dispatch("change");
+  (folded.tagged("input")[0] as Page).value = "Finds";
+  await press("New thread", folded);
+  assert.deepEqual(asked("thread.create"), [{ title: "Finds", member: "scout" }]);
+  assert.notEqual(heading(), "Today");
+  crew = () => ({ crew: { members: [member("aqua")] } });
+  assert.deepEqual(await opens(), ["Nobody else is in your crew yet."]);
+});
+
+test("Threads leads back to the thread that was open last, for as long as its person sits there, and else to today's", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const [list, rail] = ["threads", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page];
+  const back = async () => (await at.press("Files", rail), await at.press("Threads", rail), at.heading());
+  assert.equal(await back(), "Today");
+  await at.press("Move the blog", list);
+  assert.equal(await back(), "Move the blog");
+  await at.press("Today", list);
+  assert.equal(await back(), "Today");
+  await composer(at).open("Garden");
+  assert.equal(await back(), "Garden");
+  await at.press("Files", rail);
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await at.press("Show those put away", list);
+  await at.press("Show those in use", list);
+  await at.press("Threads", rail);
+  assert.equal(at.heading(), "Today");
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
@@ -2039,6 +2087,28 @@ test("the list is as long after a change as its person read it, with what is new
     await at.tick();
     assert.deepEqual([titles(list).slice(0, 4), (document.activeElement as unknown) === list.button("Work 2")], [["Today", "Work 4", "Work 3", "Work 2"], true], first);
   }
+});
+
+test("while the page has not the focus, neither one that opens nor a list that is drawn anew takes it, and what was at hand has it once the page does", async (t) => {
+  let all = [work(2), work(1)];
+  const at = await ticking(t, { "thread.list": listing(9, () => all) });
+  const [list, main, rail] = ["threads", "page", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page, Page];
+  (list.button("Work 1") as Page).focus();
+  comesToFront(false);
+  // Twice, so that what is at hand is another each time.
+  for (const nth of [3, 4]) {
+    const was = document.activeElement;
+    all = [work(nth), ...all];
+    await at.moves();
+    assert.deepEqual([titles(list)[1], document.activeElement], [`Work ${nth}`, was]);
+  }
+  comesToFront(true);
+  assert.equal(document.activeElement, list.button("Work 1"));
+  comesToFront(false);
+  await at.press("Files", rail);
+  assert.deepEqual([at.heading(), document.activeElement === (main as unknown)], ["Files", false]);
+  comesToFront(true);
+  assert.equal(document.activeElement, main);
 });
 
 test("who sits in a large group is read whole as somebody may have come or gone, though its row says the same: in the hint at the head, and in the list of them", async (t) => {

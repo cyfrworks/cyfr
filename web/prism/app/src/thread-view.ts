@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, icon, isCovered, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { apart, givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
@@ -427,7 +427,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
-    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
+    const ended = state.turn?.state;
+    const does = thread.working ? `${who} is working…` : ended === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : ended === "stopped" ? `${who} was stopped before it answered.` : "";
     const waiting = state.turn?.state === "waiting";
     const { asked } = desk;
     if (elsewhere?.of !== asked) attends(asked);
@@ -617,7 +618,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** The day this is the thread of, where it is one's: the one the list says, or today, before there is a thread. */
   const ofDay = () => is.day ?? (named === undefined ? day() : undefined);
   const heading = el("h1", {});
-  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
+  // A shared one says under its title which it is, whatever it is titled: with whom it is, two people's or a group. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
   const crew = el("p", { class: "quiet" });
   const helps = el("div", { class: "page-help" });
@@ -639,7 +640,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     kind.hidden = is.kind === undefined && is.with === undefined;
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
-    kind.textContent = isOfTwo(is) ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
+    const others = people.among(is.others ?? [], (is.seated ?? 1) - 1);
+    kind.textContent = isOfTwo(is) ? (other === undefined ? "Two people" : `With ${other}`) : others === undefined ? "Group" : `Group with ${others}`;
     kind.setAttribute("title", kind.textContent);
   }
   people.says(heading, head);
@@ -767,7 +769,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   let known: Stands = kept;
   /** Whether it is two people's, by what is known now: one that was opened by its address says so only once the list of threads was read. */
   const isPair = () => isOfTwo(known);
-  const rename = button("Rename", () => name.value.trim() !== "" && does(() => kept.update({ title: name.value.trim() })));
+  const rename = button("Rename", () => name.value.trim() !== "" && does(() => kept.update({ title: name.value.trim() }), () => shut(folded)));
   /** Whether it is put away. Nothing is asked of that before it is known. */
   let archived: boolean | undefined;
   const putAway = button("", () => does(() => kept.update({ archived: !archived })));
@@ -840,12 +842,23 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   }
   const others = new Choices("Nobody is left to add.", { ofPeople: true });
   const seat = picker("Who to add", others);
-  const add = button("Add someone", () => {
+  /** Whom a press adds by now, or why it adds nobody. */
+  const adds = (): { person: string } | { instead(): unknown } => {
     // Nobody is seated beside two people. The list may have said that it is theirs since this was drawn.
-    if (isPair()) return shows();
+    if (isPair()) return { instead: shows };
     const person = seat.read();
-    if (person === undefined) return void (trouble.textContent = seat.wants() ?? "Choose who to add first.");
-    return does(() => kernel.call("shared_thread.add", { thread, person }), () => (read(), kept.changed({}), seat.clear()));
+    return person === undefined ? { instead: () => void (trouble.textContent = seat.wants() ?? "Choose who to add first.") } : { person };
+  };
+  const add = sure<string>("Add someone", (asked) => {
+    const now = adds();
+    if ("instead" in now) return now.instead();
+    return does(() => kernel.call("shared_thread.add", { thread, person: asked }), () => (read(), kept.changed({}), seat.clear()));
+  }, {
+    async look() {
+      trouble.textContent = "";
+      const now = adds();
+      return "instead" in now ? now : { label: `Add ${people.name(now.person)}`, seen: now.person, comes: words("shared_thread.add").sentence };
+    },
   });
   const listens = el("input", { type: "checkbox" });
   listens.addEventListener("change", () => {

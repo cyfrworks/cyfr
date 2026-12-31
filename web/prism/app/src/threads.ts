@@ -5,12 +5,13 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating } from "./dom.ts";
+import { button, el, floating, focused, focuses } from "./dom.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { reading } from "./reading.ts";
+import { SOUL } from "./settings/aqua.ts";
 import { isShared, why } from "./thread.ts";
 import { type Choice, apart, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
@@ -129,6 +130,17 @@ export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
   }
   told(found, ({ thread }) => `, begun ${begun(thread)}`);
   return found.map(({ thread, words }) => [thread, words]);
+}
+
+/** Those of a person's crew to choose among. Aqua itself answers in every other thread, and whoever is retired in none. */
+async function crewChoices({ kernel }: Ground): Promise<Choice[]> {
+  const found: Choice[] = [];
+  for (let after: string | undefined, more = true; more; more = after !== undefined) {
+    const { crew } = await kernel.call("crew.list", after ? { after } : {});
+    found.push(...crew.members.filter(({ name, retired }) => name !== SOUL && !retired).map(({ name }): Choice => [name, name]));
+    after = crew.next;
+  }
+  return found;
 }
 
 /** The shared threads to choose among, and those put away too where `all` are wanted, by what each is called as that is asked. */
@@ -576,7 +588,7 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     // Whoever goes through the list by the keyboard stays at the thread they are at, whatever changes about it.
-    const [at] = [...this.#links].find(([, link]) => link === document.activeElement) ?? [];
+    const [at] = [...this.#links].find(([, link]) => link === focused()) ?? [];
     this.#links = new Map();
     this.#focused = undefined;
     const today = this.today;
@@ -647,7 +659,8 @@ export class Threads {
       ...groups.filter((group) => group !== false),
       ...(more ? [more] : []),
     );
-    if (at !== undefined) this.#links.get(at)?.focus();
+    const link = at !== undefined && this.#links.get(at);
+    if (link) focuses(link);
   }
 
   /** Begins a thread: one's own, one with a member of the crew, one to share, or one with another person. */
@@ -656,11 +669,12 @@ export class Threads {
     const kind = el("select", { "aria-label": "What kind of thread" }, ...[["own", "For some work"], ["crew", "With one of your crew"], ["shared", "To share"], ["pair", "With one person"]].map(([value, label]) => el("option", { value }, label)));
     kind.value = "own";
     const title = el("input", { "aria-label": "Title", maxlength: "120" });
-    const crew = el("input", { "aria-label": "With whom", placeholder: "Which of your crew" });
+    const members = new Choices("Nobody else is in your crew yet.", { ofPeople: true });
+    const crew = picker("Which of your crew", members);
     const others = new Choices("Nobody else is here yet.", { ofPeople: true });
     const [one, several] = [picker("With whom", others), pickers("People to seat", others)];
     const titleField = el("label", {}, el("span", {}, "Title"), title);
-    const crewField = el("label", { hidden: "" }, el("span", {}, "With whom"), crew);
+    const crewField = el("label", { hidden: "" }, el("span", {}, "Which of your crew"), crew.element);
     const oneField = el("label", { hidden: "" }, el("span", {}, "With whom"), one.element);
     const severalField = el("fieldset", { hidden: "" }, el("legend", {}, "People (optional)"), several.element);
     const shows = () => {
@@ -674,8 +688,9 @@ export class Threads {
     const begin = button("New thread", async () => {
       const called = title.value.trim();
       trouble.textContent = "";
-      const whom = one.read();
-      const wants = kind.value === "pair" ? (one.wants() ?? (whom === undefined ? "Choose who it is with first." : undefined)) : kind.value === "shared" ? several.wants() : undefined;
+      const [whom, member] = [one.read(), crew.read()];
+      const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
+      const wants = chosen ? (chosen.wants() ?? (chosen.read() === undefined ? "Choose who it is with first." : undefined)) : kind.value === "shared" ? several.wants() : undefined;
       if (wants !== undefined) return void (trouble.textContent = wants);
       begin.disabled = true;
       try {
@@ -696,7 +711,7 @@ export class Threads {
           open(paired.thread);
           return void this.read();
         }
-        const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: crew.value.trim() } : {}) });
+        const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" && member !== undefined && { member }) });
         await this.read();
         return open(created.thread, true);
       } catch (error) {
@@ -711,9 +726,11 @@ export class Threads {
       el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
     ));
     offersPeople(this.#ground, others, folded);
+    folded.addEventListener("toggle", () => void (folded.open && members.again(() => crewChoices(this.#ground))));
     function open(thread: string, fresh?: true): void {
       folded.open = false;
-      title.value = crew.value = "";
+      title.value = "";
+      crew.clear();
       one.clear();
       several.clear();
       go({ page: "thread", thread, ...(fresh && { fresh }) });
