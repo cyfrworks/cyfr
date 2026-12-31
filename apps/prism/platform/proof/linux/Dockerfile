@@ -36,3 +36,7 @@ COPY start.sh seated.sh /
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/start.sh"]
+
+# Whoever starts it says that systemd is root (run.sh), which starts the bus,
+# polkit and the login manager. What is held to them runs as ada.
+USER ada

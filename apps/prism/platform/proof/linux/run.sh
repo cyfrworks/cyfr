@@ -24,7 +24,7 @@ image="$(docker build --quiet "$here")"
 
 mkdir "$work/no-terminals"
 echo 'freeze mem' >"$work/sleeps"
-docker run --detach --name "$name" --memory 2g --pids-limit 800 \
+docker run --detach --name "$name" --user root --memory 2g --pids-limit 800 \
   --cap-add SYS_ADMIN --security-opt apparmor=unconfined --security-opt seccomp=unconfined \
   --cgroupns private --tmpfs /run --tmpfs /tmp --env container=docker \
   --volume "$work/sleeps:/sys/power/state" \
