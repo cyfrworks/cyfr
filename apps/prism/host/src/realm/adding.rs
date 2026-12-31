@@ -372,7 +372,10 @@ impl Homes {
             name: it.name.clone(),
             origin: it.home.as_str().to_owned(),
             state: self.state_of(at),
-            note: it.note.clone(),
+            note: it.note.clone().or_else(|| {
+                let is_given_up = self.is_given_up(&it.home);
+                is_given_up.then_some(Note::Stopped {})
+            }),
             waiting: self.surface.waiting(&it.home),
             shown: self.shown() == Some(&it.home),
         };

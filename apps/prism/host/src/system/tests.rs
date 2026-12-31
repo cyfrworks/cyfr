@@ -537,7 +537,7 @@ fn a_decision_that_is_over_never_signs() {
             &over,
             &["end prompt", "closed revoked", "destroyed"],
         ),
-        ("the surface is gone", &gone, &["end prompt", "shown"]),
+        ("the surface is gone", &gone, &["end prompt"]),
         ("locked", &Desk::locks, &["end prompt", "shown"]),
         (
             "its deadline",
@@ -778,6 +778,28 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
     assert!(surface.gone(first, 60_000).is_empty());
 }
 
+/// One that ends each time its document has spoken is given up as well. What
+/// says that it may work now is not believed for a while, since its own end
+/// brings that about.
+#[test]
+fn a_surface_that_ends_each_time_is_given_up() {
+    let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+    let mut acts = surface.card(place("alice"), line(1), 0);
+    let (mut now, mut made) = (0, 0);
+    while let [Act::Create(instance)] = acts[..] {
+        made += 1;
+        assert!(made < 50, "it is made again for ever");
+        surface.listen(instance, now);
+        surface.gone(instance, now);
+        assert!(surface.wake(now).is_empty());
+        now = surface.due().unwrap_or(now);
+        acts = surface.tick(now);
+    }
+    assert_eq!((made, surface.waiting(&home("alice"))), (5, 1));
+    assert!(surface.wake(now + 59_999).is_empty());
+    assert!(matches!(surface.wake(now + 60_000)[..], [Act::Create(_)]));
+}
+
 /// Whether the platform refuses the window or takes it away before its
 /// document ever spoke, it is asked a few times, each after a wait, and never
 /// in answer to the refusal itself.
@@ -830,7 +852,8 @@ fn a_surface_that_is_gone_answers_nothing() {
     let (instance, token) = (desk.instance, desk.token.clone());
     let now = desk.now();
     let acts = desk.surface.gone(instance, now);
-    assert_eq!(desk.heard(acts), ["shown"]);
+    assert!(desk.heard(acts).is_empty());
+    assert_eq!(desk.pass(250), ["shown"]);
     let verdict = json!({"t": "verdict", "token": token, "verdict": "deny"}).to_string();
     assert!(
         desk.surface
