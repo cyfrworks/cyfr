@@ -6,15 +6,21 @@
 package cmd
 
 import (
-	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 )
 
-// programsFolder is Windows' folder of the programs installed for this account
-// alone, which no other system has.
-func programsFolder() (string, error) {
-	return "", errors.New("only Windows has a folder of an account's own programs")
+// localData is the folder of the data that is this account's on this computer
+// alone, as the app itself finds it: on a Mac its application support, and
+// elsewhere XDG_DATA_HOME where that is a whole path.
+func localData() (string, error) {
+	if runtime.GOOS == "darwin" {
+		return os.UserConfigDir()
+	}
+	if data := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(data) {
+		return data, nil
+	}
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share"), err
 }
-
-// configFolder is where this account's programs keep their settings.
-func configFolder() (string, error) { return os.UserConfigDir() }

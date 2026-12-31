@@ -17,7 +17,6 @@ public static class Hand {
   [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Box box);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
-  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int most);
   [DllImport("user32")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
@@ -39,12 +38,8 @@ public static class Hand {
     }, IntPtr.Zero);
     return all;
   }
-  public static void Windows() {
-    foreach (var it in All()) {
-      var kind = new StringBuilder(200);
-      GetClassName(it.Key, kind, 200);
-      Console.WriteLine("{0} {1} {2} {3}", it.Key, it.Value, kind, Title(it.Key));
-    }
+  public static void Windows(uint[] of) {
+    foreach (var it in All()) if (Array.IndexOf(of, it.Value) >= 0) Console.WriteLine("{0} {1}", it.Key, Title(it.Key));
   }
   public static void Press(int x, int y) {
     SetCursorPos(x, y);
@@ -58,7 +53,8 @@ public static class Hand {
 }
 '@
 switch ($what) {
-  'windows' { [Hand]::Windows() }
+  # Those of a program and of its engine, which is a child of its.
+  'windows' { [Hand]::Windows(@($x) + (Get-CimInstance Win32_Process -Filter "ParentProcessId=$x").ProcessId) }
   'press' { [Hand]::Press($x, $y) }
   'key' { [Hand]::Key() }
   'close' { [Hand]::Close($x) }
@@ -69,5 +65,5 @@ switch ($what) {
     $all | Where-Object { $_.ParentProcessId -in $engine.ProcessId -and $_.CommandLine -match '--type=renderer' } |
       ForEach-Object { Stop-Process -Force -Id $_.ProcessId }
   }
-  default { throw 'windows, press X Y, key, close PID or end PID' }
+  default { throw 'windows PID, press X Y, key, close PID or end PID' }
 }

@@ -570,9 +570,10 @@ impl Surface {
         shown.chain(&self.waiting).find(asks)
     }
 
-    /// What is presented or about to be, which nothing opens over.
+    /// What is presented or about to be, which nothing opens over. Where the
+    /// surface was given up that is nothing: nobody has it before them.
     pub fn busy(&self) -> Option<Busy> {
-        let item = self.asks()?;
+        let item = self.asks().filter(|_| !self.is_unmade())?;
         Some(match item.subject {
             Subject::Card(_) => Busy::Card,
             Subject::Page { .. } => Busy::Form,
@@ -600,6 +601,7 @@ impl Surface {
         let number = self.number();
         let subject = Subject::Page { number, page };
         self.waiting.push_front(Item { place, subject });
+        self.is_asked_for();
         (number, self.advance(now))
     }
 
@@ -622,6 +624,7 @@ impl Surface {
         };
         let place = Some(place);
         self.waiting.push_front(Item { place, subject });
+        self.is_asked_for();
         Ok((number, self.advance(now)))
     }
 
@@ -796,6 +799,7 @@ impl Surface {
     /// them first.
     pub fn resume(&mut self, now: Steady) -> Vec<Act> {
         self.aside = Cards::default();
+        self.is_asked_for();
         self.advance(now)
     }
 
@@ -824,7 +828,6 @@ impl Surface {
         match &mut self.document {
             Document::Up { number, listens } if *number == instance && !*listens => {
                 *listens = true;
-                self.tries.reset();
                 self.advance(now)
             }
             Document::Up { number, .. } => {
@@ -854,9 +857,9 @@ impl Surface {
                     // It never came to be of use, as one that cannot be made.
                     return self.failed(instance, now);
                 }
-                self.document = Document::None;
                 let mut acts = self.unanswerable();
-                acts.extend(self.advance(now));
+                let again = self.tries.fell(now);
+                acts.extend(self.waits(again));
                 acts
             }
             Document::None
@@ -873,8 +876,18 @@ impl Surface {
         if self.instance() != Some(instance) {
             return Vec::new();
         }
-        if let Some(until) = self.tries.again(now) {
-            self.document = Document::Later { until };
+        let again = self.tries.again(now);
+        self.waits(again)
+    }
+
+    /// There is no surface now. What is to be shown on one waits until
+    /// `again`, or where there is none until something says that it may work.
+    fn waits(&mut self, again: Option<Steady>) -> Vec<Act> {
+        if let Some(until) = again {
+            self.document = match self.next() {
+                Some(_) => Document::Later { until },
+                None => Document::None,
+            };
             return Vec::new();
         }
         self.document = Document::Unmade;
@@ -919,12 +932,23 @@ impl Surface {
     /// Something says that what failed may work now.
     pub fn wake(&mut self, now: Steady) -> Vec<Act> {
         match self.document {
-            Document::Later { .. } | Document::Unmade => {
-                self.tries.reset();
+            Document::Later { .. } | Document::Unmade if self.tries.wakes(now) => {
                 self.document = Document::None;
                 self.advance(now)
             }
-            Document::None | Document::Up { .. } | Document::Going { .. } => Vec::new(),
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => Vec::new(),
+        }
+    }
+
+    /// Its person asked for something to be shown: a surface that was given up
+    /// is tried once more for that.
+    fn is_asked_for(&mut self) {
+        if self.is_unmade() {
+            self.document = Document::None;
         }
     }
 

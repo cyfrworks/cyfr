@@ -137,19 +137,21 @@ export class FormDialog {
   /**
    * Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and
    * resolves to how it ended. `next` is what there is to do after it, and `sends` and `closes` what its two keys are
-   * called where that is said better than *Continue*, *Cancel* and *Close*. Where whoever asked for it calls it off
-   * (`called`), it closes.
+   * called where that is said better than *Continue*, *Cancel* and *Close*. `onward` says that going on gives nothing
+   * away, as what there is to do after something never does, and `callsOff` that closing it calls off what is under way,
+   * as it does wherever a page with nothing to send has a word of its own for that. Where whoever asked for it calls it
+   * off (`called`), it closes.
    */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string } = {}): Promise<Filled> {
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close", onward = next !== undefined, callsOff = !submit && closes !== "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string; onward?: boolean; callsOff?: boolean } = {}): Promise<Filled> {
     this.end("closed", false);
     this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    // A page with nothing to send is only read, and its one key has the focus as it comes: a key that was pressed at what stood there before closes it no more than Escape does.
+    // A page with nothing to send is only read, and may have the focus on a key as it comes: a key that was pressed at what stood there before presses neither, as Escape closes nothing then.
     const close = this.guard.button(closes, () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
     const send = el("button", { type: "submit", class: "approve" }, sends);
-    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit ? [send] : [];
+    const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
@@ -174,10 +176,12 @@ export class FormDialog {
     this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
-    // Where there is nothing to fill in, a key that was on its way presses nothing but this. It is not scrolled to: the form is read from its beginning.
-    if (!submit) close.focus({ preventScroll: true });
-    // The first field has it, also in a dialog that stood open, and also where a key stands before that field, which a browser would give it to.
-    else (form.querySelectorAll<Control>("input, select, textarea")[0] ?? close).focus({ preventScroll: true });
+    // The first field has the focus, also in a dialog that stood open, and also where a key stands before that field, which a browser would give it to.
+    const first = submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
+    // With nothing to fill in the way on has it where that gives nothing away, and else what closes the page. What calls off something under way is pressed by nobody who only meant to go on: the dialog has it then.
+    const key = onward ? more[0] : callsOff ? this.dialog : close;
+    // It is not scrolled to: a page is read from its beginning.
+    (first ?? key ?? close).focus({ preventScroll: true });
     return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit }));
   }
 

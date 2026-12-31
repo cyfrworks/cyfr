@@ -116,6 +116,8 @@ pub fn make<R: Resource>(
     let window = window.center().build()?;
     window.resources_table().add(made);
     let is_told = refuse::every_window(&window);
+    #[cfg(not(target_os = "macos"))]
+    let is_told = is_told.and_then(|()| dying(&window));
     #[cfg(target_os = "linux")]
     let is_told = is_told.and_then(|()| match label {
         SYSTEM => covering(app, &window),
@@ -123,9 +125,7 @@ pub fn make<R: Resource>(
     });
     // WebView2 alone can refuse, and is seen once it has not.
     #[cfg(windows)]
-    let is_told = is_told
-        .and_then(|()| dying(&window))
-        .and_then(|()| window.show());
+    let is_told = is_told.and_then(|()| window.show());
     if is_told.is_err() {
         // None stays open whose engine does as a page says.
         let _ = window.destroy();
@@ -165,13 +165,25 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
 
 /// The process of a page ended by itself, or never began. Its window goes: it
 /// would stand there empty, and the host would not know.
-#[cfg(windows)]
-fn ended(window: &tauri::Window) {
+pub(crate) fn ended(window: &tauri::Window) {
     eprintln!("the page of the {} window ended by itself", window.label());
     let _ = window.destroy();
 }
 
 /// Hears of that where the framework does not tell it.
+#[cfg(target_os = "linux")]
+fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use gtk::prelude::ObjectExt as _;
+    let its = window.as_ref().window();
+    window.with_webview(move |webview| {
+        let webview = webview.inner();
+        webview.connect_local("web-process-terminated", false, move |_| {
+            ended(&its);
+            None
+        });
+    })
+}
+
 #[cfg(windows)]
 fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     let its = window.as_ref().window();

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::process::{Child, Command, exit};
+use std::process::{Child, Command, exit, id};
 use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -113,7 +113,7 @@ fn no_window_to_pick_files(app: &AppHandle) {
             field.click();
         }, true)",
     );
-    let before = on_screen();
+    let before = on_screen(id());
     press(app);
     until("the press is the page's", || {
         heard(app).contains("pointerdown")
@@ -174,7 +174,7 @@ fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
          Object.assign(day.style, { position: 'fixed', inset: 0, zIndex: 9999, width: '100%', height: '100%' });
          document.body.append(day);",
     );
-    let before = on_screen();
+    let before = on_screen(id());
     press(app);
     until("a window to choose a day in", || !since(&before).is_empty());
     open(app, SYSTEM);
@@ -189,7 +189,7 @@ fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
 #[cfg(windows)]
 fn no_window_without_a_page(app: &AppHandle) {
     open(app, MAIN);
-    hand(&["end", &std::process::id().to_string()]);
+    hand(&["end", &id().to_string()]);
     until("its window is gone", || {
         app.get_webview_window(MAIN).is_none()
     });
@@ -199,16 +199,14 @@ fn no_window_without_a_page(app: &AppHandle) {
 fn closed_at_once() -> bool {
     let its = Command::new(env!("CARGO_BIN_EXE_prism")).spawn();
     let its = its.expect("the program starts");
-    let id = its.id().to_string();
+    let id = its.id();
     until("its window", || {
-        on_screen()
-            .iter()
-            .any(|window| window.split(' ').nth(1) == Some(&id) && window.ends_with(" CYFR"))
+        on_screen(id).iter().any(|window| window.ends_with(" CYFR"))
     });
-    hand(&["close", &id]);
+    hand(&["close", &id.to_string()]);
     let ended = ends(its, COMES);
     if ended != Some(0) {
-        eprintln!("it ended with {ended:?}; on the screen: {:#?}", on_screen());
+        eprintln!("it ended with {ended:?}");
     }
     ended == Some(0)
 }
@@ -236,7 +234,7 @@ fn there<T: Send + 'static>(
 /// it hears.
 fn open(app: &AppHandle, label: &'static str) {
     there(app, move |app| {
-        windows::make(app, label, u64::from(std::process::id()), Made).expect("it is made");
+        windows::make(app, label, u64::from(id()), Made).expect("it is made");
         windows::arrange(app);
     });
     until("its page", || {
@@ -309,17 +307,18 @@ fn press(app: &AppHandle) {
     hand(&["press", &x.to_string(), &y.to_string()]);
 }
 
-/// Every window on the screen, whoever's: its number, its process, and what it
-/// is called.
-fn on_screen() -> BTreeSet<String> {
-    hand(&["windows"]).lines().map(str::to_owned).collect()
+/// The windows on the screen that are the program's of process `of`, or its
+/// engine's: a number each, and what it is called.
+fn on_screen(of: u32) -> BTreeSet<String> {
+    let seen = hand(&["windows", &of.to_string()]);
+    seen.lines().map(str::to_owned).collect()
 }
 
-/// What is on the screen that was not `before`.
+/// What this program has on the screen that was not there `before`.
 fn since(before: &BTreeSet<String>) -> Vec<String> {
     let number = |window: &str| window.split(' ').next().map(str::to_owned);
     let known: BTreeSet<_> = before.iter().map(|it| number(it)).collect();
-    on_screen()
+    on_screen(id())
         .into_iter()
         .filter(|window| !known.contains(&number(window)))
         .collect()

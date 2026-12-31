@@ -112,24 +112,59 @@ impl Alarm {
     }
 }
 
-/// How often what the machine refused is tried again before it is given up.
+/// How often what the machine refused, or what ended by itself, is tried again
+/// before it is given up. The count begins anew once nothing went wrong for a
+/// while: that something began says nothing, since it may end as soon as it
+/// has.
 #[derive(Debug, Default)]
-pub(crate) struct Tries(u32);
+pub(crate) struct Tries {
+    count: u32,
+    /// When something went wrong last, and whether that was one that had
+    /// begun.
+    last: Option<(Steady, bool)>,
+}
 
 impl Tries {
     const MOST: u32 = 5;
     const FIRST_MS: Millis = 250;
+    const WHILE_MS: Millis = 60_000;
 
     /// It was refused at `now`: when it is tried again, or none once it has
     /// been tried often enough. The wait doubles.
     pub(crate) fn again(&mut self, now: Steady) -> Option<Steady> {
-        self.0 += 1;
-        (self.0 < Self::MOST).then(|| now + (Self::FIRST_MS << (self.0 - 1)))
+        self.counts(now, false)
     }
 
-    /// It worked, or something says that it may now.
+    /// The same, of one that had begun and ended by itself at `now`.
+    pub(crate) fn fell(&mut self, now: Steady) -> Option<Steady> {
+        self.counts(now, true)
+    }
+
+    fn counts(&mut self, now: Steady, had_begun: bool) -> Option<Steady> {
+        if self.last.is_none_or(|(at, _)| now >= at + Self::WHILE_MS) {
+            self.count = 0;
+        }
+        self.last = Some((now, had_begun));
+        self.count += 1;
+        (self.count < Self::MOST).then(|| now + (Self::FIRST_MS << (self.count - 1)))
+    }
+
+    /// Something says that it may work now: whether it is tried at once, and
+    /// as often as at first. It is not where one that had begun ended a moment
+    /// ago. What says so then is brought about by that very end, as the focus
+    /// that comes to the window beneath.
+    pub(crate) fn wakes(&mut self, now: Steady) -> bool {
+        let is_fresh = |(at, had_begun)| had_begun && now < at + Self::WHILE_MS;
+        let wakes = !self.last.is_some_and(is_fresh);
+        if wakes {
+            self.reset();
+        }
+        wakes
+    }
+
+    /// Its person asks for it, or it is something else's turn.
     pub(crate) fn reset(&mut self) {
-        self.0 = 0;
+        *self = Self::default();
     }
 }
 
@@ -181,6 +216,23 @@ mod tests {
         assert_eq!(tries.again(100), None);
         tries.reset();
         assert_eq!(tries.again(0), Some(250));
+    }
+
+    /// What ends as soon as it has begun is no better than what never did, and
+    /// the count begins anew by nothing but time, or by whoever asks for it.
+    #[test]
+    fn what_ends_as_soon_as_it_began_is_tried_a_few_times() {
+        let mut tries = Tries::default();
+        let ends: Vec<_> = (0..5).map(|_| tries.fell(100)).collect();
+        assert_eq!(ends, [Some(350), Some(600), Some(1_100), Some(2_100), None]);
+        assert!(!tries.wakes(60_099), "its own end may be why it is said");
+        assert_eq!(tries.fell(60_099), None);
+        assert_eq!(tries.fell(120_099), Some(120_349));
+        assert!(tries.wakes(180_099));
+        // What the machine refused is tried as soon as something says so.
+        assert_eq!(tries.again(180_100), Some(180_350));
+        assert!(tries.wakes(180_100));
+        assert_eq!(tries.again(180_101), Some(180_351));
     }
 
     #[test]
