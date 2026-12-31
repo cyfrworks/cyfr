@@ -1018,6 +1018,12 @@ pub mod entry {
         )]
         pub files: Option<Files>,
         pub manifest: ::prima::json::Document,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub pulled: Option<Pulled>,
         pub version: String,
     }
     ::prima::object_only!(Described);
@@ -1033,6 +1039,9 @@ pub mod entry {
                 ::prima::op::check_within("files", value)?;
             }
             ::prima::op::check_document("manifest", &self.manifest, 65536)?;
+            if let Some(value) = &self.pulled {
+                ::prima::op::check_within("pulled", value)?;
+            }
             ::prima::op::check_text("version", &self.version, 5, 64)?;
             Ok(())
         }
@@ -1183,6 +1192,24 @@ pub mod entry {
     ::prima::name_only!(Origin);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Pulled {
+        pub digest: String,
+        pub signed: bool,
+    }
+    ::prima::object_only!(Pulled);
+    impl ::std::fmt::Debug for Pulled {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Pulled")
+        }
+    }
+    impl ::prima::op::Bounded for Pulled {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Source {
         pub files: Vec<File>,
         pub more: bool,
@@ -1216,24 +1243,6 @@ pub mod entry {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct StoredPulled {
-        pub digest: String,
-        pub signed: bool,
-    }
-    ::prima::object_only!(StoredPulled);
-    impl ::std::fmt::Debug for StoredPulled {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("StoredPulled")
-        }
-    }
-    impl ::prima::op::Bounded for StoredPulled {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
-            Ok(())
-        }
-    }
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Stored {
         pub digest: String,
         pub origin: Origin,
@@ -1242,7 +1251,7 @@ pub mod entry {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub pulled: Option<StoredPulled>,
+        pub pulled: Option<Pulled>,
         pub stored_at: u64,
         pub version: String,
     }

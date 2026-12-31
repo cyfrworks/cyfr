@@ -88,6 +88,7 @@ export interface Described {
   digest: Digest;
   files?: Files;
   manifest: Record<string, unknown>;
+  pulled?: Pulled;
   version: Version;
 }
 
@@ -124,6 +125,11 @@ export type Origin = "seed" | "built" | "pulled" | "forked";
 
 export type Path = string;
 
+export interface Pulled {
+  digest: Digest;
+  signed: boolean;
+}
+
 export type Revision = number;
 
 export interface Source {
@@ -135,7 +141,7 @@ export interface Source {
 export interface Stored {
   digest: Digest;
   origin: Origin;
-  pulled?: { digest: Digest; signed: boolean };
+  pulled?: Pulled;
   stored_at: number;
   version: Version;
 }

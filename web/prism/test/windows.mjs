@@ -234,9 +234,12 @@ async function slice() {
     await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: code });
     await sleep(120);
   };
-  /** Presses the form's key as a screen reader does, and says whether the form was sent: what it says under its fields is written anew then. */
+  /** Presses the form's key as a screen reader does, and says whether the form was sent: what it says under its fields is written anew then. Which app the list was left on is for the pointer to say that rests over it, so the form is sent for one that asks for nothing to be filled in. */
   const reads = async () => {
     await page.call(KERNEL, () => {
+      const app = document.querySelector("dialog.form select");
+      app.value = "telegram";
+      app.dispatchEvent(new Event("change"));
       document.querySelector("dialog.form .status").textContent = "untouched";
       document.querySelector("dialog.form button[type=submit]").click();
     });
