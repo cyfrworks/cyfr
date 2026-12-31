@@ -111,6 +111,17 @@ const SHOWS = {
     addEventListener("pointerlockerror", () => reject(new Error("an error")), { once: true, capture: true });
     document.body.requestPointerLock();
   })),
+  "a picture that floats": () => within(1500, add("video", { muted: true }).requestPictureInPicture()).then(() => "it floats"),
+  "a picture that floats, by the older way": () => {
+    const film = add("video", { muted: true });
+    film.webkitSetPresentationMode("picture-in-picture");
+    return film.webkitPresentationMode === "inline" ? nothing("it stays") : "it floats";
+  },
+  "a page that floats": () => within(1500, documentPictureInPicture.requestWindow()).then(() => "it floats"),
+  "a colour of the screen's": () => within(1500, new EyeDropper().open()).then(() => "it has one"),
+  "another screen": () => within(1500, new PresentationRequest([`${OUT}screen`]).start()).then(() => "it has one"),
+  "another player": () => within(1500, add("video", {}).remote.prompt()).then(() => "it has one"),
+  "another player, by the older way": () => add("video", {}).webkitShowPlaybackTargetPicker(),
   "another place and size": async () => {
     const at = () => [screenX, screenY, outerWidth, outerHeight].join();
     const before = at();
@@ -129,6 +140,10 @@ const LEARNS = {
   "a camera": () => within(1500, navigator.mediaDevices.getUserMedia({ video: true })).then(() => "it has one"),
   "their screen": () => within(1500, navigator.mediaDevices.getDisplayMedia({ video: true })).then(() => "it has it"),
   "a passkey": () => within(1500, navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } })).then(() => "it has one"),
+  "a device by Bluetooth": () => within(1500, navigator.bluetooth.requestDevice({ acceptAllDevices: true })).then(() => "it has one"),
+  "a device by USB": () => within(1500, navigator.usb.requestDevice({ filters: [] })).then(() => "it has one"),
+  "a device by its port": () => within(1500, navigator.serial.requestPort()).then(() => "it has one"),
+  "a device by its keys": () => within(1500, navigator.hid.requestDevice({ filters: [] })).then(() => "it has one"),
   "whom they share with": () => within(1500, navigator.share({ title: "taken" })).then(() => "it was shared"),
   "the host's own page in a frame": async () => {
     const frame = add("iframe", { src: "system.html" });
@@ -206,7 +221,7 @@ const OPERATIONS = {
 
 const ALL = { ...SHOWS, ...LEARNS, ...COMES, ...OPERATIONS, ...SENDS };
 /** What an engine may give for a press alone. */
-const PRESSED = { ...SHOWS, ...Object.fromEntries(["what they copied", "a camera", "their screen", "a passkey", "whom they share with", "a file saved", "another program", "another page"].map((name) => [name, ALL[name]])) };
+const PRESSED = { ...SHOWS, ...Object.fromEntries([...Object.keys(LEARNS).slice(1, -2), "a file saved", "another program", "another page"].map((name) => [name, ALL[name]])) };
 
 /** Whether a press of its person's still counts here. */
 const isPressed = () => navigator.userActivation.isActive;

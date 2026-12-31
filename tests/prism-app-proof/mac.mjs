@@ -118,7 +118,8 @@ export async function begin({ accounts, packages, pictures, keeps }) {
 async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
   const own = join(scratch, "own");
   await writeFile(own, await password(), { mode: 0o600 });
-  await run("swiftc", ["-O", "-swift-version", "6", join(HERE, "hand.swift"), "-o", join(scratch, "hand")]);
+  const compiled = await run("swiftc", ["-O", "-swift-version", "5", join(HERE, "hand.swift"), "-o", join(scratch, "hand")], { check: false });
+  if (compiled.code !== 0) throw new Error(`hand.swift does not compile:\n${compiled.stderr}`);
   const hands = spawn(join(scratch, "hand"), { stdio: ["pipe", "pipe", "inherit"] });
   const answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
   let done = Promise.resolve();
@@ -196,7 +197,7 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
     /** The windows that have come to be on the screen so far, by whose each is and what it is called. */
     windows: () => hand("windows"),
     /** Of each page's process of the app's, what does not hold it. */
-    walls: () => hand("open"),
+    walls: () => hand("unheld"),
     /** The files its person has, by name. */
     files: () => text(run("find", [join(process.env.HOME, "Downloads"), join(process.env.HOME, "Desktop"), "-name", "taken*"], { check: false })),
 

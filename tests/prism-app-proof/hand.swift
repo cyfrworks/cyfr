@@ -14,17 +14,19 @@
 //   ["locks"]      locks it, as the key for it does
 //   ["types", "a file's text", FILE]
 //                  types what FILE holds, and Return
-//   ["open"]       of each page's process of the app's, whether nothing holds it
+//   ["unheld"]     of each page's process of the app's, whether nothing holds it
 
 import AppKit
 import ApplicationServices
+import Darwin
+import os
 
 struct Never: Error { let what: String }
 
-let within = 20.0
+let mostSeconds = 20.0
 /// How long something has stood there before its person has read it. What the
 /// app asks takes no press that comes sooner than that.
-let read = 0.7
+let readSeconds = 0.7
 
 // ── what is on the screen ─────────────────────────────────────
 
@@ -75,7 +77,7 @@ func said(_ of: AXUIElement, _ role: String) -> String {
   let its: String
   switch role {
   case "entry", "password text":
-    let label: AXUIElement? = value(of, "AXTitleUIElement") as CFTypeRef?.map { $0 as! AXUIElement }
+    let label: AXUIElement? = value(of, "AXTitleUIElement")
     let called = ["AXTitle", "AXDescription", "AXPlaceholderValue"].lazy
       .compactMap { value(of, $0) as String? }.first { !$0.isEmpty }
     let name = label.flatMap { words($0) ?? said($0, "heading") } ?? called ?? ""
@@ -126,12 +128,12 @@ func shows(_ name: String) -> String {
 
 /// What `look` finds, once it has found the same for as long as it takes to read.
 func until<Found: Equatable>(_ what: String, _ look: () -> Found?) throws -> Found {
-  let end = Date().addingTimeInterval(within)
+  let end = Date().addingTimeInterval(mostSeconds)
   var (before, since): (Found?, Date) = (nil, Date())
   while Date() < end {
     let found = look()
     if found != before { (before, since) = (found, Date()) }
-    if let found, Date().timeIntervalSince(since) >= read { return found }
+    if let found, Date().timeIntervalSince(since) >= readSeconds { return found }
     usleep(100_000)
   }
   throw Never(what: what)
@@ -248,13 +250,13 @@ func isLocked() -> Bool {
 }
 
 /// A function of the system's that no header of its names.
-func hidden<F>(_ library: String?, _ name: String, _ as: F.Type) throws -> F {
+func hidden<F>(_ library: String?, _ name: String, _ kind: F.Type) throws -> F {
   guard let found = dlsym(dlopen(library, RTLD_NOW), name) else { throw Never(what: name) }
-  return unsafeBitCast(found, to: `as`)
+  return unsafeBitCast(found, to: kind)
 }
 
 /// The app's pages' processes that no sandbox of the system's holds, and that there is one at all.
-func open() throws -> [String] {
+func unheld() throws -> [String] {
   let answers = try hidden(nil, "responsibility_get_pid_responsible_for_pid", (@convention(c) (pid_t) -> pid_t).self)
   let checks = try hidden(nil, "sandbox_check", (@convention(c) (pid_t, UnsafePointer<CChar>?, Int32) -> Int32).self)
   var all = [pid_t](repeating: 0, count: 8192)
@@ -300,7 +302,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
   case "locks":
     let library = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
     _ = try hidden(library, "SACLockScreenImmediate", (@convention(c) () -> Int32).self)()
-  case "open": return try open()
+  case "unheld": return try unheld()
   default: throw Never(what: "a hand that \(what)")
   }
   return NSNull()
