@@ -211,6 +211,15 @@ impl Computer {
         sh("secret-tool lock --collection=login");
     }
 
+    /// The app `asks` until the keyring's window is up: one that was just put
+    /// off may not be over for it yet, and it has one at a time.
+    pub fn is_asked(&self, asks: impl Fn()) {
+        until("the keyring's window", || {
+            asks();
+            Window::KEYRING.is_up()
+        });
+    }
+
     /// The person presses `keys` in `window` once it is there. One that has
     /// just come up may not have heard them, and they press them again.
     pub fn answers(&self, window: Window, keys: &str) {

@@ -77,13 +77,15 @@ pub fn proof(computer: &Computer) {
     assert_eq!(started.signs_by(&newest), Err(HolderError::Locked));
 
     step("whoever put it off is asked again when the host says so");
-    started.platform.holder.asks_to_open();
+    computer.is_asked(|| started.platform.holder.asks_to_open());
     computer.answers(Window::KEYRING, "Escape");
     assert_eq!(started.platform.watch.state(), DeviceState::KeyLocked);
 
     step("and again when a key is to be made, which waits for nobody");
-    let made = started.platform.holder.create_pending(&attempt());
-    assert_eq!(made, Err(HolderError::Locked));
+    computer.is_asked(|| {
+        let made = started.platform.holder.create_pending(&attempt());
+        assert_eq!(made, Err(HolderError::Locked));
+    });
     computer.answers(Window::KEYRING, PASSWORD);
     app.is(DeviceState::Unlocked);
     assert_eq!(started.signs_by(&newest), Ok(true));
@@ -139,12 +141,16 @@ pub fn proof(computer: &Computer) {
     step("where there is no keyring yet, its window makes the first");
     // The next one is started as soon as this one is gone.
     sh("rm ~/.local/share/keyrings/*; systemctl --user stop keyring");
-    until("another keeps none", || {
-        holder.create_pending(&attempt()) == Err(HolderError::Locked)
-    });
-    computer.answers(Window::KEYRING, FIRST);
+    let makes = || holder.create_pending(&attempt());
+    until("another keeps none", || makes() == Err(HolderError::Locked));
+    computer.answers(Window::KEYRING, "Escape");
+    // GNOME's keyring makes nothing of one window in some three hundred, and
+    // tells the app that its person put it off. They have it ask again.
     until("a key is made", || {
-        holder.create_pending(&attempt()).is_ok()
+        if Window::KEYRING.is_up() {
+            computer.answers(Window::KEYRING, FIRST);
+        }
+        makes().is_ok()
     });
     holder.adopt().unwrap();
     assert!(holder.key().is_some());
