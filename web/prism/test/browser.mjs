@@ -118,7 +118,7 @@ export async function browser({ flags = [], windows = false } = {}) {
   }
   open.add(ends);
   try {
-    return await Promise.race([opened(profile, () => over, ends), fails]);
+    return await Promise.race([opened(profile, () => over).then((address) => driven(address, anew, ends)), fails]);
   } catch (why) {
     await ends();
     throw why;
@@ -127,14 +127,26 @@ export async function browser({ flags = [], windows = false } = {}) {
   }
 }
 
-/** The page of the browser whose profile is `profile`, once it has one. */
-async function opened(profile, isOver, ends) {
+/** Where the DevTools of the browser whose profile is `profile` are, once they are. */
+async function opened(profile, isOver) {
   const port = await until("the browser's DevTools port", async () => {
     if (isOver()) throw new Error("there is no browser any more");
     const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
     return text.split("\n")[0];
   });
-  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  return `127.0.0.1:${port}`;
+}
+
+/** A page of its own in the browser that `send` asks. */
+const anew = async (send) => (await send("Target.createTarget", { url: "about:blank" })).targetId;
+
+/** The page at an address matching `where` that somebody else has opened, or opens yet, in the browser whose DevTools are at `address`. Closed, it is let go of and stays. */
+export const theirs = (address, where) =>
+  driven(address, (send) => until(`a page at ${where}`, async () => (await send("Target.getTargets")).targetInfos.find(({ type, url }) => type === "page" && where.test(url))?.targetId), async () => {});
+
+/** The page that `finds` answers in the browser whose DevTools are at `address`, driven until it is closed, which `ends` ends. */
+async function driven(address, finds, ends) {
+  const { webSocketDebuggerUrl } = await (await fetch(`http://${address}/json/version`)).json();
   const socket = new WebSocket(webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
@@ -214,7 +226,7 @@ async function opened(profile, isOver, ends) {
     else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
   };
 
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const targetId = await finds(send);
   const { sessionId: page } = await send("Target.attachToTarget", { targetId, flatten: true });
   await attached(page);
   await send("Page.enable", {}, page);
