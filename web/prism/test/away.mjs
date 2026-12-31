@@ -35,7 +35,7 @@ const composer = () => ({
 /** In the application: the words of what was said in the thread that is open, in order. */
 const said = () => [...document.querySelectorAll(".said > li")].map((made) => made.textContent);
 /** In the application: the line over every page that says the home is out of reach, where it is seen. */
-const away = () => [...document.querySelectorAll(".away")].filter((made) => made.checkVisibility()).map((made) => made.textContent);
+const away = () => [...document.querySelectorAll(".held-up:not(:empty)")].filter((made) => made.checkVisibility()).map((made) => made.textContent);
 /** In the application: types `text` into the box, and presses nothing. */
 const types = (text) => {
   const box = document.querySelector(".composer textarea");

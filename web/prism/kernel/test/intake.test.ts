@@ -525,6 +525,11 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   await settle();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
   assert.equal(home.sent.length, calls + 1);
+  // One that the home did already gives its answer once: it was done, and its person starts anew for what it said.
+  forms.done({ op: "channel.create", args: { label: "Backup script" }, idem: "k" }, { refusal: { class: "conflict", reason: "already_answered", message: "This was done already.", stage: "handler" } });
+  assert.match(dialog.textContent, /That was done.*Backup script may stand in Settings → Chats already, with a token that nobody was shown\./);
+  assert.doesNotMatch(dialog.textContent, /not done/);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
   // Nor is an account's sign-in.
   forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
@@ -1377,7 +1382,7 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
 test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
   const { forms, dialog, home, field, labels } = forms_();
   const none = { entries: { entries: [], more: false } };
-  for (const [more, says] of [[{ "vault.list": none }, /^ShareYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^ShareWhat you have and who is here could not be read\./]] as const) {
+  for (const [more, says] of [[{ "vault.list": none }, /^Share a credentialYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^Share a credentialWhat you have and who is here could not be read\./]] as const) {
     void forms.share();
     await opensShare(home, more);
     assert.match(dialog.textContent, says);
@@ -1386,7 +1391,7 @@ test("the share form says what is missing where there is nothing to choose, and 
   // With nothing but what has to be narrowed there is nothing to send, and it says what to do.
   void forms.share();
   await opensShare(home, { "vault.list": { entries: { more: false, entries: [{ entry: LENT, name: "Wide", kind: "api_key", hosts: ["a.example"], state: "live", shareable: "narrowed" }] } } });
-  assert.match(dialog.textContent, /^ShareNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
+  assert.match(dialog.textContent, /^Share a credentialNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
   assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   // Somebody alone here shares with nobody yet, and sits in no thread.
   void forms.share();

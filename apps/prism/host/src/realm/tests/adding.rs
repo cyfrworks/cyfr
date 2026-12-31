@@ -441,8 +441,7 @@ fn whoever_closes_the_page_adds_nothing() {
         now,
     );
     assert!(app.homes.at(&origin("carol")).is_some());
-    let acts = app.homes.system_gone(instance, now);
-    app.done(acts);
+    app.dismisses();
     assert_eq!(app.homes.at(&origin("carol")), None);
     app.done(asked);
     assert_eq!(
@@ -451,6 +450,26 @@ fn whoever_closes_the_page_adds_nothing() {
         "an answer that comes late"
     );
     assert_eq!(app.keeps(), []);
+}
+
+/// The list ends by itself while a home is being added from it: that goes on,
+/// and the list says again what it said of it.
+#[test]
+fn a_list_that_ends_by_itself_goes_on_adding() {
+    let mut app = App::asks_to_add(Lets::Later);
+    app.adds(CAROL);
+    app.hangs_up("carol", Close::TryAgain);
+    assert_eq!(app.says_why(), "say \"not_now\"");
+    app.asking_falls();
+    app.pass(250);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.says_why(), "say \"not_now\"");
+    // The next try has begun by now, and comes to nothing too.
+    app.hangs_up("carol", Close::TryAgain);
+    app.carol().lets = Lets::In;
+    app.pass(10_000);
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    assert!(!app.homes.surface.is_open(), "the page has done its work");
 }
 
 #[test]
@@ -819,6 +838,91 @@ fn a_home_that_is_removed_is_named_nowhere_any_more() {
     // The one that is shown in its place is the last one from here on.
     let shown = app.kept.as_ref().unwrap().shown.clone();
     assert_eq!(shown, Some(origin("alice")));
+}
+
+#[test]
+fn an_account_whose_key_stays_is_not_forgotten() {
+    let mut app = after_two();
+    let (kept, page) = (written(&app), app.shown["page"].clone());
+    let forget = json!({"page": "sign_in", "act": {"forget": {}}});
+    app.holder.lock(true);
+    app.submits(&forget);
+    assert_eq!(app.says_why(), "say \"key_not_deleted\"");
+    assert_eq!((written(&app), &app.shown["page"]), (kept, &page));
+    assert_eq!(app.holder.holds(), Holds::Own);
+    // The press had its person asked, who opened it: the same press again.
+    assert_eq!(app.holder.asked(), 1);
+    app.submits(&forget);
+    assert_eq!(app.holder.holds(), Holds::Nothing);
+    assert!(!written(&app).contains("bob"));
+    assert_eq!(app.holder.asked(), 1);
+}
+
+/// What kept the key is there no more, or it stays locked, since nobody knows
+/// its password any more. Once the account lists the key no more, the press
+/// that failed does what it is for.
+#[test]
+fn an_account_whose_key_cannot_be_deleted_is_forgotten_once_it_lists_that_no_more() {
+    let is_gone: fn(&FakeHolder) = FakeHolder::goes_away;
+    let is_locked: fn(&FakeHolder) = |holder| holder.lock(true);
+    for (stays, asked) in [(is_gone, 0), (is_locked, 1)] {
+        let mut app = after_two();
+        let mut log = FakeLog::new(2);
+        log.add(app.holder.key());
+        let presses = |app: &mut App, log: &FakeLog| {
+            app.did();
+            stays(&app.holder);
+            app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+            assert_eq!(app.did(), ["say \"key_not_deleted\"", "read"]);
+            // Whoever was asked to open it did not.
+            stays(&app.holder);
+            let directory = Directory::Answered {
+                log: log.values(),
+                handle: Called::Held("bob".to_owned()),
+            };
+            let now = app.now();
+            let acts = app.homes.account_read(&log.account(), &directory, now);
+            app.done(acts);
+        };
+        let page = app.shown["page"].clone();
+        presses(&mut app, &log);
+        assert_eq!((app.holder.asked(), &app.shown["page"]), (asked, &page));
+        assert!(written(&app).contains("https://bob.example"));
+        log.remove(app.holder.key().kid());
+        presses(&mut app, &log);
+        let start = json!({"page": "sign_in", "step": "start", "others": true});
+        assert_eq!(app.shown["page"], start);
+        let kept = written(&app);
+        assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");
+        assert_eq!(app.holder.holds(), Holds::Nothing);
+    }
+}
+
+/// Whoever leaves from a page that stands there would never read what waits
+/// behind it.
+#[test]
+fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
+    let notice = json!({"page": "notice", "notice": "not_kept"});
+    let fails = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.was_kept(false, now);
+        app.done(acts);
+    };
+    let mut app = after_two();
+    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+    let mut list = App::asks_to_add(Lets::In);
+    for app in [&mut app, &mut list] {
+        let page = app.shown["page"].clone();
+        fails(app);
+        assert_eq!(app.shown["page"], notice);
+        app.closes();
+        assert_eq!(app.shown["page"], page, "it is there again");
+    }
+    // What is asked of a person is not taken from before them.
+    let mut app = App::live();
+    app.card("alice", &line(1));
+    fails(&mut app);
+    assert_ne!(app.shown["page"], notice);
 }
 
 #[test]

@@ -13,16 +13,20 @@ use crate::Platform;
 use crate::sealed::Files;
 
 mod clipboard;
+mod ended;
 mod front;
 mod lock;
 mod presence;
 mod publish;
+mod refuse;
 mod seal;
 mod zone;
 
 pub use clipboard::copy;
+pub use ended::page_ends;
 pub use front::front;
 pub use publish::{NO_LINKS, move_new};
+pub use refuse::refuse;
 pub use zone::came_from_elsewhere;
 
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {

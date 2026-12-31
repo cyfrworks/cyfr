@@ -171,6 +171,15 @@ pub enum FromApp {
     },
 }
 
+impl Message {
+    /// Whether it asks for the list of homes, which is the host's own and of
+    /// no session.
+    fn is_hosts(&self) -> bool {
+        let homes = HostAct::Homes;
+        matches!(self, Self::Host { act, .. } if *act == homes)
+    }
+}
+
 /// Why a message is not taken, and how the application learns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
@@ -473,14 +482,16 @@ impl Bridge {
 
     /// Takes one message, or none of one that names nothing that is open.
     pub fn receive(&mut self, message: &str) -> Result<Option<FromApp>, Refused> {
-        if let Some(why) = self.shut {
+        let said = envelope_of(message).map(|(epoch, msg)| (epoch, Message::read(&msg)));
+        let is_hosts = matches!(&said, Ok((_, Ok(message))) if message.is_hosts());
+        if let Some(why) = self.shut.filter(|_| !is_hosts) {
             return Err(Refused::Message(why));
         }
-        let (epoch, msg) = envelope_of(message).map_err(Refused::Message)?;
+        let (epoch, read) = said.map_err(Refused::Message)?;
         if epoch != self.epoch {
             return Err(Refused::Message(Fault::EpochOver));
         }
-        let read = Message::read(&msg).map_err(|_| Refused::Message(Fault::Malformed))?;
+        let read = read.map_err(|_| Refused::Message(Fault::Malformed))?;
         let (id, request, bytes) = match &read {
             Message::Unsub { id } if self.is(*id, Request::Stream) => {
                 self.open.remove(id);
@@ -506,10 +517,20 @@ impl Bridge {
             Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
             Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits, 0),
         };
-        if self.last.is_some_and(|last| id <= last) {
+        // One that is taken while no session is there counts in none: what the
+        // application keeps for its first has lower numbers, and comes after.
+        let is_counted = self.shut.is_none();
+        let is_reused = if is_counted {
+            self.last.is_some_and(|last| id <= last)
+        } else {
+            self.open.contains_key(&id)
+        };
+        if is_reused {
             return Err(Refused::Message(Fault::NumberReused));
         }
-        self.last = Some(id);
+        if is_counted {
+            self.last = Some(id);
+        }
         let has_room = self.has_room(request, bytes);
         self.open.insert(id, (request, bytes));
         if !has_room {

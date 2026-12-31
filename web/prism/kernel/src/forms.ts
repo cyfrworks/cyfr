@@ -12,7 +12,7 @@ import { type Home, readList } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
-import { AT_WORK, type Asked, DONE_ELSEWHERE, NOT_COPIED, OVER, type Outcome, cardOf, unreadable } from "./outcome.ts";
+import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, PUBLISHED, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
@@ -72,6 +72,8 @@ const BUNDLED = 16;
 
 /** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
 const OWN = "external";
+/** What the form to share with is called, read too while it is fetched. */
+export const SHARE = "Share a credential";
 const NOTHING = "You have nothing to share yet. What can be shared is an API key that code may not see: store one under Credentials first.";
 const NARROW = "Whoever uses one could reach everything at its address. Name a path below / for it under Credentials first, such as /v1.";
 const CHOOSE = "Choose one";
@@ -112,13 +114,7 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   }
   const { reason, message } = outcome.refusal;
   const said = `${message} It is ${where(args)}.`;
-  const title = {
-    signature_not_published: "Published, without its signature",
-    signatures_full: "Published, without this signature",
-    signature_unknown: "Published, signature not known",
-    release_not_taken: "The registry took this version down",
-    release_not_there: "The registry has this version no more",
-  }[reason];
+  const title = Object.hasOwn(PUBLISHED, reason) && PUBLISHED[reason];
   if (title) return [title, said];
   const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
   const unknown: Record<string, string> = {
@@ -464,9 +460,9 @@ export class Forms extends FormDialog {
     let held = await this.#shareable();
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
-    if (!held) return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, { called });
+    if (!held) return this.ask(SHARE, "What you have and who is here could not be read. Close this and try again.", [], undefined, { called });
     const narrowed = ({ wide }: Shareable) => wide.map(([, words]) => el("li", {}, words));
-    if (held.what.length === 0) return this.ask("Share", held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, { called });
+    if (held.what.length === 0) return this.ask(SHARE, held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, { called });
     const [what, person, thread] = [among(held.what), among(held.person), among(held.thread)];
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
     const [who, wide] = [el("div"), el("div")];
@@ -486,7 +482,7 @@ export class Forms extends FormDialog {
     shows(held);
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
-      "Share",
+      SHARE,
       "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
@@ -553,14 +549,12 @@ export class Forms extends FormDialog {
     if (release) return void this.ask(...release, []);
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
-      const isLost = outcome.refusal.class === "uncertain";
+      const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
-      // Nor is one that is still at work: whoever does it again would have it twice.
-      if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again.", []);
-      return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, { next: isLost && anew ? ["Start again", anew] : undefined });
+      return void this.ask(...undone(outcome.refusal), first, undefined, { next: isLost && anew ? ["Start again", anew] : undefined });
     }
     const { origin } = this.home;
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];

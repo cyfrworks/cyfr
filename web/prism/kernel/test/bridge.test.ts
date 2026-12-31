@@ -211,7 +211,7 @@ test("the application asks for a form, and learns only how it ended", async () =
   // The application opens the share form and fills in nothing of it.
   says({ t: "host", id: 10, act: "share_form" });
   await opensShare(home);
-  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Share");
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Share a credential");
   assert.deepEqual(dialog.querySelectorAll("select").map((field) => field.value), ["", "person", ""]);
   dialog.close();
   await settle();

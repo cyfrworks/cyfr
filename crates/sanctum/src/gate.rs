@@ -667,7 +667,7 @@ pub(crate) enum Recorded {
 /// The same call is still being answered.
 pub(crate) const STILL_AT_WORK: Refusal = Refusal::new(
     Class::Unavailable,
-    Reason::new("call_in_progress"),
+    prima::refusal::STILL_AT_WORK,
     "This is still being done. Ask again in a moment.",
 )
 .at(Stage::Once);
@@ -1402,6 +1402,7 @@ impl Gate {
             met.tried = Tried::call(caller, O::DECL);
         }
         let decided = self.decide::<O>(&mut met, &raw).await;
+        let decided = decided.map_err(GateRejection::unhanded);
         let (args, reach, mut basis, actor) = self.refuse_recorded(&met, decided).await?;
         let (judge, footing) = (&self.core.judge, Arc::default());
         let recorded = judge.record(&self.core, &met, &basis, &footing).await;

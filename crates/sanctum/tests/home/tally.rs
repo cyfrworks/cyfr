@@ -606,7 +606,8 @@ async fn an_answer_that_gives_waits_for_its_decision() {
     let me = home.alice().await;
     let card = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
     let refused = home.flooded(home.signs(&me, &alice(), card)).await;
-    let full = Refusal::from(arca::StoreError::Unavailable);
+    // It never was its owner's, and may be asked again.
+    let full = Refusal::from(arca::StoreError::Unavailable).at(Stage::Room);
     assert_eq!(refused.map(drop).unwrap_err().refusal(), &full);
     answer(home.signs(&me, &alice(), card).await);
 }

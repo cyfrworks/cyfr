@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
@@ -231,9 +231,13 @@ pub enum Holds {
 /// platform's to do.
 pub struct FakeHolder {
     watch: Arc<dyn LockWatch>,
+    /// Whether what keeps them does not answer, or is there no more.
+    is_away: AtomicBool,
     seeds: Mutex<Seeds>,
     /// Whether what keeps them is locked itself.
     is_locked: AtomicBool,
+    /// How often its person was asked to open it.
+    asked: AtomicUsize,
 }
 
 fn opened(seed: &[u8; 32]) -> Seed {
@@ -259,8 +263,10 @@ impl FakeHolder {
     pub fn empty(watch: Arc<dyn LockWatch>) -> Self {
         Self {
             watch,
+            is_away: AtomicBool::new(false),
             seeds: Mutex::default(),
             is_locked: AtomicBool::new(false),
+            asked: AtomicUsize::new(0),
         }
     }
 
@@ -276,12 +282,26 @@ impl FakeHolder {
         held(&self.seeds).is_shut = is_shut;
     }
 
+    /// How often its person was asked to open what keeps the keys.
+    pub fn asked(&self) -> usize {
+        self.asked.load(Ordering::Acquire)
+    }
+
     /// Locks what keeps the keys, or opens it.
     pub fn lock(&self, is_locked: bool) {
         self.is_locked.store(is_locked, Ordering::Release);
     }
 
+    /// What keeps the keys answers no more. Which one is the device's is
+    /// known all the same.
+    pub fn goes_away(&self) {
+        self.is_away.store(true, Ordering::Release);
+    }
+
     fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
+        if self.is_away.load(Ordering::Acquire) {
+            return Err(HolderError::Unavailable);
+        }
         if self.is_locked.load(Ordering::Acquire) {
             return Err(HolderError::Locked);
         }
@@ -347,8 +367,13 @@ impl Holder for FakeHolder {
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
+    fn disown_device(&self) {
+        held(&self.seeds).own = None;
+    }
+
     /// Its person opens it at once.
     fn asks_to_open(&self) {
+        self.asked.fetch_add(1, Ordering::AcqRel);
         self.lock(false);
     }
 

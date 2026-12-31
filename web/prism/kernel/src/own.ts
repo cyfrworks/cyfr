@@ -70,7 +70,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
   /** One thing, how it stands, and what its person can do about it. Of its name the first `most` letters are the ones it is found by, or all of them. */
   const row = (of: unknown, name: unknown, stands: string, acts: Act[], most = Infinity): Row => ({ of, name, made: (called) => {
-    const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), stands));
+    const keys = el("div", { class: "beside" });
+    const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), stands), keys);
     for (const [label, op, args, takes] of acts) {
       const does = gives(label, async () => {
         does.disabled = true;
@@ -85,7 +86,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
       }, takes);
-      made.append(does);
+      keys.append(does);
     }
     return made;
   } });

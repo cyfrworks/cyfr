@@ -146,6 +146,14 @@ pub enum Out {
         to: Owner,
         reason: String,
     },
+    /// The session ended before a call was answered. One that `may_be_done`
+    /// was on its way, and is made once: nobody can tell what became of it.
+    /// Any other can be made under another session as it was.
+    Unanswered {
+        to: Owner,
+        call: Call,
+        may_be_done: bool,
+    },
     /// Another opening of the same home, under the same session.
     Activation(Activation),
     /// Another session: what the one before it began is over, and ends next.
@@ -163,7 +171,9 @@ struct Asked {
     /// None once whoever asked is gone.
     owner: Option<Owner>,
     call: Call,
-    replay: Replay,
+    /// It is made once at the most, and is not sent again where its answer is
+    /// lost.
+    once: bool,
     sent: bool,
     http: bool,
 }
@@ -198,6 +208,8 @@ pub struct Sync {
     calls: BTreeMap<u64, Asked>,
     streams: BTreeMap<u64, Stream>,
     retry: Retry,
+    /// Which release the home last said it is.
+    of: Option<Version>,
 }
 
 impl Sync {
@@ -214,7 +226,14 @@ impl Sync {
             calls: BTreeMap::new(),
             streams: BTreeMap::new(),
             retry: Retry::default(),
+            of: None,
         }
+    }
+
+    /// Which release the home is, as it said last. None before it said so,
+    /// and of a build of no release.
+    pub fn home_release(&self) -> Option<&Version> {
+        self.of.as_ref()
     }
 
     pub fn state(&self) -> State {
@@ -339,9 +358,7 @@ impl Sync {
         self.gives_up(out);
         let mut over = Vec::new();
         for (number, asked) in &mut self.calls {
-            if std::mem::take(&mut asked.sent)
-                && (asked.owner.is_none() || asked.replay == Replay::Never)
-            {
+            if std::mem::take(&mut asked.sent) && (asked.owner.is_none() || asked.once) {
                 over.push(*number);
             }
         }
@@ -379,8 +396,14 @@ impl Sync {
             });
         }
         self.gives_up(out);
-        for number in self.calls.keys().copied().collect::<Vec<_>>() {
-            self.answered(number, Err(Fault::Uncertain.rejection()), out);
+        for (_, asked) in std::mem::take(&mut self.calls) {
+            if let Some(to) = asked.owner {
+                out.push(Out::Unanswered {
+                    to,
+                    may_be_done: asked.sent && asked.once,
+                    call: asked.call,
+                });
+            }
         }
     }
 
@@ -402,12 +425,15 @@ impl Sync {
         }
         let number = self.number();
         let declared = self.catalog.operation(&call.op);
+        // What is signed for the home does once by its card, and says so of a
+        // second call: that is made again as any other.
+        let once = declared.is_none_or(|it| it.replay == Replay::Never && !it.signed);
         let http = declared.is_some_and(|it| it.http)
             || Self::frame(number, &call).len() > MAX_FRAME_BYTES;
         let asked = Asked {
             owner: Some(owner),
-            replay: declared.map_or(Replay::Never, |it| it.replay),
             call,
+            once,
             sent: false,
             http,
         };
@@ -611,8 +637,10 @@ impl Sync {
     }
 
     fn ready(&mut self, ready: Ready, now: Steady) -> Vec<Out> {
+        let of = ready.release.as_deref().map(Version::parse);
+        self.of = of.and_then(Result::ok).filter(is_one);
         if !self.catalog.agrees(ready.catalog) {
-            return self.disagree(ready.release.as_deref());
+            return self.disagree();
         }
         // A home names no session to whoever has none here.
         let Some(session) = ready.session else {
@@ -673,10 +701,9 @@ impl Sync {
     }
 
     /// The home is on another catalog, or does not say which it is on.
-    fn disagree(&mut self, release: Option<&str>) -> Vec<Out> {
+    fn disagree(&mut self) -> Vec<Out> {
         // A build of no release says nothing of its age.
-        let home = release.and_then(|release| Version::parse(release).ok());
-        let both = home.filter(|home| is_one(home) && is_one(&self.release));
+        let both = self.of.as_ref().filter(|_| is_one(&self.release));
         let older = match both.map(|home| home.cmp_precedence(&self.release)) {
             Some(std::cmp::Ordering::Less) => Older::Home,
             Some(std::cmp::Ordering::Greater) => Older::Host,

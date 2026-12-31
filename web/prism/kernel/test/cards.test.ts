@@ -123,7 +123,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   assert.equal(dialog.all.some(({ tagName }) => tagName === "img"), false);
 
   // The safe answer is first and has the focus.
-  assert.deepEqual(answers.elements.map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
+  assert.deepEqual(answers.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
   assert.equal(document.activeElement, answers.elements[0]);
 });
 
@@ -166,8 +166,9 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   button("Always allow").click();
   await settled("allow_always", ask);
 
-  // The confirmation only offers cancel and sign.
+  // The confirmation only offers cancel and sign. No call of this tab waits for it, so it is taken up from the count.
   layer.take(fresh);
+  layer.resume();
   assert.equal(dialog.getAttribute("class"), "system fresh_confirmation");
   assert.deepEqual(labels(), ["Cancel", "Sign", "Later"]);
   assert.equal(document.activeElement, button("Cancel"));
@@ -268,6 +269,71 @@ test("a card a browser closes while it is still asked is shown again at once, an
   assert.deepEqual([dialog.open, dialog.shows], [false, 7]);
 });
 
+test("a card longer than its window takes no approval before its end was before its person, and says so over its answers", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").map(({ args }) => args.verdict);
+  [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
+  layer.take(line);
+  await settle();
+  wait(GUARD_MS);
+  assert.match(dialog.textContent, /More below\. Read to the end first\./);
+  assert.equal(dialog.getAttribute("data-unread"), "");
+  button("Allow once").click();
+  assert.deepEqual(settles(), []);
+  // Half way down is not its end.
+  dialog.scrollTop = 500;
+  dialog.dispatch("scroll");
+  button("Allow once").click();
+  assert.deepEqual(settles(), []);
+  dialog.scrollTop = 800;
+  dialog.dispatch("scroll");
+  assert.doesNotMatch(dialog.textContent, /More below/);
+  assert.equal(dialog.getAttribute("data-unread"), null);
+  // Read once, it stays read wherever its person scrolls back to.
+  dialog.scrollTop = 0;
+  dialog.dispatch("scroll");
+  button("Allow once").click();
+  assert.deepEqual(settles(), ["allow_once"]);
+});
+
+test("a long card whose end comes before its person without scrolling is read, and what does not count yet says so to who cannot see it", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").length;
+  [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
+  layer.take(line);
+  await settle();
+  wait(GUARD_MS);
+  // Dimmed is said to a screen reader too, by the sentence over the answers; what says no is not.
+  const said = (label: string) => [button(label).getAttribute("aria-disabled"), button(label).getAttribute("aria-describedby")];
+  assert.deepEqual([said("Allow once"), said("Always allow"), said("Deny")], [["true", "card-more"], ["true", "card-more"], [null, null]]);
+  assert.equal(dialog.getAttribute("data-long"), "");
+  // A press that does not count is answered by that sentence, said anew.
+  const more = dialog.querySelectorAll("p").find((made) => made.getAttribute("id") === "card-more") as FakeElement;
+  button("Allow once").click();
+  assert.deepEqual([settles(), more.textContent], [0, ""]);
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(more.textContent, "More below. Read to the end first.");
+  // The window grows, or the type shrinks: all of it is in view, and nothing scrolls. It is seen as time passes.
+  dialog.scrollHeight = 400;
+  layer.passes();
+  assert.deepEqual([more.textContent, dialog.getAttribute("data-unread"), said("Allow once")], ["", null, [null, null]]);
+  // The line for the word stays, so that no answer moved as the word went.
+  assert.equal(dialog.getAttribute("data-long"), "");
+  button("Allow once").click();
+  assert.equal(settles(), 1);
+});
+
+test("what says no to a long card waits for no reading", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
+  layer.take(line);
+  await settle();
+  wait(GUARD_MS);
+  assert.match(dialog.textContent, /More below/);
+  button("Deny").click();
+  assert.deepEqual(home.sent.filter(({ op }) => op === "system.settle").map(({ args }) => args.verdict), ["deny"]);
+});
+
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {
   const { layer, dialog } = layered();
   layer.take({ ...line, verdicts: [] });
@@ -284,6 +350,8 @@ test("a card is set aside for later: it answers nothing, the next is asked, and 
   const next = { ...fresh, deadline: late };
   layer.take({ ...line, deadline: soon });
   layer.take(next);
+  // What is to be signed and was begun elsewhere starts set aside: here it is taken up, and asked in its turn.
+  layer.resume();
   const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
   // Later is the last answer of every card, a safe one, and waits as a no does: a press at once is not taken.
   assert.deepEqual([button("Later").getAttribute("class"), dialog.querySelectorAll("button").at(-1)?.textContent, title()], ["safe", "Later", line.title]);
@@ -388,6 +456,7 @@ test("cards are asked one at a time in the stream's order, and one that ended is
   const { layer, dialog, states, wait, button, home } = layered();
   layer.take(line);
   layer.take(fresh);
+  layer.resume();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, line.title);
   assert.deepEqual(states.at(-1), [true, 2]);
 
@@ -420,7 +489,11 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
     if (card.state === "open" || card.state === "left") waiting.add(card.kind);
     const { layer, dialog } = layered();
     layer.take(card);
-    assert.equal(dialog.open, (card.state === "open" || card.state === "left") && card.verdicts.length > 0, why);
+    const waits = (card.state === "open" || card.state === "left") && card.verdicts.length > 0;
+    // One to sign that no call of this tab waits for is counted, and asked once it is taken up.
+    assert.equal(dialog.open, waits && !card.verdicts.includes("sign"), why);
+    layer.resume();
+    assert.equal(dialog.open, waits, why);
   }
   assert.deepEqual([...kinds].sort(), ["ask", "fresh_confirmation", "line", "restore_checklist"]);
   assert.deepEqual([...waiting].sort(), [...kinds].sort());
@@ -1257,8 +1330,10 @@ test("a card that ends with nobody waiting for it here takes the call the tab ke
 
 test("a tab that did not ask for a change neither signs nor settles its card", async () => {
   const { layer, dialog, button, home, store, left, confirmations, wait } = layered();
-  // The card of a change another tab asked for comes to every tab.
+  // The card of a change another tab asked for comes to every tab, set aside, and is taken up from the count.
   layer.take(fresh);
+  assert.equal(dialog.open, false);
+  layer.resume();
   wait(GUARD_MS);
   button("Sign").click();
   assert.deepEqual(left, []);
@@ -1319,6 +1394,8 @@ test("a call that another card is asked for is signed for again in the tab that 
     layer.take({ ...fresh, card: NEXT });
     wait(GUARD_MS);
     await says({ refusal: { ...vectors.confirm.rejection, card: NEXT } });
+    // Where the tab could not keep the call, the card is nobody's here, and is taken up from the count.
+    if (!isKept) layer.resume();
     const { outcome } = (await signed) as Json;
     assert.deepEqual([outcome.refusal.reason, confirmations.holds(NEXT)], [isKept ? "confirmation_required" : "not_kept", isKept]);
     // What it says of the change came under the pointer: its approving answer waits anew.
@@ -1333,6 +1410,7 @@ test("a call that another card is asked for is signed for again in the tab that 
   // A tab that never held the call shows the card as any, and signs it no more than it might the first.
   const stranger = layered();
   stranger.layer.take({ ...fresh, card: NEXT });
+  stranger.layer.resume();
   stranger.wait(GUARD_MS);
   stranger.button("Sign").click();
   assert.deepEqual([stranger.left, stranger.dialog.textContent.includes("Something changed"), stranger.dialog.textContent.includes(elsewhere().message)], [[], false, true]);

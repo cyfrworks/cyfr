@@ -7,6 +7,7 @@
 //! document sends is held to the page that is presented, and a member that
 //! is not what it may be is named, so that the page can say which.
 
+use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
 use serde::Serialize;
@@ -131,11 +132,41 @@ pub enum Notice {
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
+    /// What was signed for came to nothing, or nobody knows what it came to,
+    /// and whoever had asked for it is gone: what its card was called, and why.
+    Undone {
+        title: String,
+        refusal: GateRejection,
+    },
     /// What came back from a provider's page is of no connection that is
     /// open here.
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
+}
+
+/// What the host says of a newer release of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum UpdatePage {
+    /// Its person says whether the app becomes it.
+    Asks {
+        this: String,
+        newer: String,
+        /// The homes of an older release than the newer one, by their names.
+        older: Vec<String>,
+        /// Those that have not said of which they are.
+        unknown: Vec<String>,
+        /// Why it came to nothing before.
+        why: Option<String>,
+    },
+    /// Closing it leaves everything as it was.
+    Fetching { newer: String },
+    /// The program ends by itself, and starts as the newer one.
+    Installing { newer: String },
+    /// It is on this computer, and is what CYFR signed. The system installs
+    /// it, by this command of its person's.
+    Fetched { newer: String, command: String },
 }
 
 /// A page, from the host.
@@ -147,10 +178,15 @@ pub enum Page {
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
-    /// What its person signed for is being done. Its person may close it, and
+    /// What its person signed for is being done or, where it is for `later`,
+    /// cannot be just now and is asked again. Its person may close it, and
     /// nothing else waits for it.
-    Works,
+    Works {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        later: bool,
+    },
     Notice(Notice),
+    Update(UpdatePage),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +209,9 @@ pub enum HomesAct {
     Browse {
         home: Home,
     },
+    /// Has what keeps this computer's key asked to open, where that alone is
+    /// locked.
+    Unlock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,6 +232,11 @@ pub enum SignInAct {
 pub enum Submit {
     Homes(HomesAct),
     SignIn(SignInAct),
+    /// To begin the update or, once it is fetched for the system to install,
+    /// to have the command on the clipboard.
+    Update,
+    /// What cannot be done just now is not asked again.
+    LetGo,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -201,6 +245,8 @@ impl std::fmt::Debug for Submit {
         f.write_str(match self {
             Self::Homes(_) => "a change of the homes",
             Self::SignIn(_) => "a step of a sign-in",
+            Self::Update => "an update",
+            Self::LetGo => "that something is let go of",
         })
     }
 }
@@ -230,9 +276,23 @@ impl Submit {
                     fields.need("act", |it| sign_in_act(it, step))?,
                 ))
             }
+            Page::Works { later: true } => {
+                of("works")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                let lets_go = |(act, held): (&str, &Value)| act == "let_go" && is_nothing(held);
+                fields.need("act", |it| case(it).filter(|it| lets_go(*it)))?;
+                Ok(Self::LetGo)
+            }
             // A form calls its home, and sends nothing here.
             // Nor does what is only read.
-            Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
+            Page::Form(_) | Page::Works { later: false } | Page::Notice(_) => Err(Unfit("page")),
+            Page::Update(UpdatePage::Asks { .. } | UpdatePage::Fetched { .. }) => {
+                of("update")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Update)
+            }
+            // While it goes on the page takes nothing: it is only closed.
+            Page::Update(_) => Err(Unfit("page")),
         }
     }
 }
@@ -279,6 +339,10 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
             HomesAct::Browse {
                 home: fields.need("home", listed)?,
             }
+        }
+        "unlock" => {
+            own(&[])?;
+            HomesAct::Unlock
         }
         _ => return Err(Unfit("act")),
     })
