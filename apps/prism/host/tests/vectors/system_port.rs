@@ -226,6 +226,7 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
+            HomesAct::Guide => json!({"guide": {}}),
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
@@ -539,6 +540,7 @@ impl Desk {
                 }
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
+                Act::Anew { .. } => continue,
                 Act::Unmade => panic!("the surface is made"),
             });
         }

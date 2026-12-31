@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Makes in a folder all that a release of this tree has, and holds it to what
-# a release is held to:
+# Makes in a folder all that a release of this tree has but the desktop app
+# (.github/workflows/desktop.yml), and holds it to what a release is held to:
 #   scripts/release/rehearse.sh --image IMAGE --locus IMAGE --output FOLDER
 #
 # --image is Dockerfile's and --locus Dockerfile.locus's. The hosting

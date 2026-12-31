@@ -15,6 +15,7 @@ const WORDS = {
   invalid_fragment: "This link does not work here.",
   bad_link: "This link does not work here.",
   sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+  ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
   no_request: "The CYFR app opens this page when you sign in there.",
   bad_config: "This page is not set up correctly. Try again later.",
   gone: "This account no longer exists.",
@@ -36,6 +37,7 @@ const WORDS = {
   stale_head: "Your account changed meanwhile. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",
+  none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
   none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
@@ -190,6 +192,18 @@ export async function attempt(doc, button, errorId, action, holds = () => [butto
     for (const other of others) other.disabled = false
   }
 }
+
+/**
+ * Show the ways on of a page that a person comes to with an @name or without
+ * one (`ways`): both, each under its title, where the page can be gone on from
+ * with one `forNew`, and else the first alone, which is then the page's own.
+ */
+export function showWays(doc, forNew) {
+  for (const id of ["new-way", "have-title"]) $(doc, id).hidden = !forNew
+}
+
+/** `error` as such a page says it: whoever has no @name may ask for a passkey first, and is told what comes before it while that way is shown. */
+export const saidOnWays = (doc, error) => (error.reason === "none_picked" && !$(doc, "new-way").hidden ? new Refusal("none_yet") : error)
 
 /** Take the keyboard's focus to `element`, which is only read. */
 export function focusOn(element) {

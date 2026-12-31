@@ -22,6 +22,7 @@ import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
 import { why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
+import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
 const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
@@ -58,7 +59,7 @@ const STANDING: Record<Home["state"], string> = {
 /** Why nothing goes on, where it is for the person at this computer to end that. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
   locked: "This computer is locked. Unlock it to go on.",
-  key_locked: "This computer’s keyring is locked. Unlock it to go on.",
+  key_locked: KEYRING_LOCKED,
   signed_out: "This CYFR does not let this computer in. “Your CYFRs” says why.",
 };
 
@@ -150,7 +151,7 @@ export function workspace(transport: Transport): void {
         if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
         pressed = undefined;
       }
-      const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -264,7 +265,11 @@ export function workspace(transport: Transport): void {
   function ways(): void {
     own.hidden = hasBar;
     waits.hidden = hasBar || cardsWait === 0;
-    waits.replaceChildren(symbol("waiting"), cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`);
+    // Its number stands apart from its words, which a low strip leaves out.
+    const [count, says] = [`${cardsWait}`, cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`];
+    waits.replaceChildren(symbol("waiting"), el("span", {}, count, el("span", {}, says.slice(count.length))));
+    // Its sentence is its name whatever of it is drawn, to whoever hears the page and to whoever points at it.
+    for (const name of ["aria-label", "title"]) waits.setAttribute(name, says);
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */

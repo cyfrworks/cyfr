@@ -1333,3 +1333,242 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
         "too little is signed to say anything: {signed}"
     );
 }
+
+/// What a call of the Security page comes to that nobody signs for, and the
+/// call: the link of an invitation, which is said this once, and a sign-in that
+/// is over.
+fn plain() -> [(&'static str, Json, Json); 2] {
+    [
+        (
+            "invitation.create",
+            json!({"label": "Sam"}),
+            json!({"invited": {"code": "K7Q2M", "expires_at": 9}}),
+        ),
+        ("session.end", json!({"session": "x"}), json!({"ended": {}})),
+    ]
+}
+
+/// A form's page ends by itself while a call of it is under way. The page that
+/// comes back says that it is at work and then how it ended, and nobody asks a
+/// second time. The answer may be there before that page is.
+#[test]
+fn what_a_form_asked_for_is_said_on_the_page_that_comes_back() {
+    let works = json!({"page": "works"});
+    let no = refusal(Refusal::new(Class::Forbidden, Reason::new("no"), "No."));
+    for (op, args, gives) in plain() {
+        for answer in [json!({"ok": gives}), no.clone()] {
+            for is_early in [false, true] {
+                let mut app = App::live();
+                opens(&mut app, "security");
+                app.calls(1, "vault.list", &json!({}));
+                app.calls(2, op, &args);
+                app.asking_falls();
+                if is_early {
+                    app.answers("alice", op, &answer);
+                    app.pass(250);
+                } else {
+                    app.pass(250);
+                    assert_eq!(app.shown["page"], works, "{op}");
+                    app.answers("alice", op, &answer);
+                }
+                let mut done = json!({"op": op, "args": args});
+                for (member, value) in answer.as_object().unwrap() {
+                    done[member] = value.clone();
+                }
+                assert_eq!(app.shown["page"]["form"], "security");
+                assert_eq!(app.shown["page"]["done"], done, "{op}, {is_early}");
+                assert!(app.heard.is_empty(), "the list is read again");
+                // Whoever opened the form hears whether something was changed.
+                app.told();
+                app.closes();
+                let changed = answer.get("ok").is_some();
+                let state = if changed { "done" } else { "closed" };
+                assert_eq!(form_state(&mut app), Some(state.into()), "{op}");
+                let calls = app.sent["alice"].iter().filter(|it| it["op"] == op);
+                assert_eq!(calls.count(), 0, "it was asked for once");
+            }
+        }
+    }
+}
+
+/// The link of an invitation stands on the form's own page, which ends then. It
+/// is there again, as it is said this once, and the form is where nothing of the
+/// kind was said.
+#[test]
+fn what_is_said_once_is_said_again_where_its_page_ended() {
+    // The application's page may end, which had asked for the form.
+    let (op, args, gives) = plain().into_iter().next().unwrap();
+    let mut app = App::live();
+    opens(&mut app, "security");
+    app.calls(1, op, &args);
+    app.answers("alice", op, &json!({"ok": gives}));
+    app.falls();
+    assert_eq!(app.shown["page"]["done"]["ok"], gives);
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+
+    for (op, args, gives) in plain() {
+        let mut app = App::live();
+        opens(&mut app, "security");
+        let form = app.shown["page"].clone();
+        app.calls(1, op, &args);
+        app.answers("alice", op, &json!({"ok": gives}));
+        assert_eq!(app.heard.pop().unwrap()["ok"], gives);
+        assert_eq!(app.shown["page"], form, "its own document says it");
+        app.asking_falls();
+        app.pass(250);
+        let mut there = form;
+        if op == "invitation.create" {
+            there["done"] = json!({"op": op, "args": args, "ok": gives});
+        }
+        assert_eq!(app.shown["page"], there, "{op}");
+    }
+}
+
+/// A call that is under way goes on where the window is made anew for another
+/// reason, as the application's is, and where it is given up: how it ended is
+/// said then as soon as there is a window for it.
+#[test]
+fn what_a_form_asked_for_outlasts_every_window_it_had() {
+    let [(op, args, gives), _] = plain();
+    let asks = || {
+        let mut app = App::live();
+        opens(&mut app, "security");
+        app.calls(1, op, &args);
+        app
+    };
+    // A form that the application opened goes with its page, and one from the
+    // app's menu stands over the next.
+    for by_menu in [false, true] {
+        let mut app = if by_menu { App::live() } else { asks() };
+        if by_menu {
+            let acts = app.homes.pressed(Entry::Security, app.now());
+            app.done(acts);
+            app.calls(1, op, &args);
+        }
+        app.falls();
+        assert_eq!(app.homes.surface.is_open(), by_menu);
+        if by_menu {
+            assert_eq!(app.shown["page"], json!({"page": "works"}));
+        }
+        app.answers("alice", op, &json!({"ok": gives}));
+        assert!(app.homes.surface.is_open());
+        assert_eq!(app.shown["page"]["done"]["ok"], gives);
+    }
+
+    let mut app = asks();
+    while app.homes.surface.instance().is_some() {
+        app.asking_falls();
+        if let Some(due) = app.homes.surface.due() {
+            app.pass(due - app.now().steady);
+        }
+    }
+    assert!(!app.homes.surface.is_open());
+    app.answers("alice", op, &json!({"ok": gives}));
+    assert!(app.homes.surface.is_open());
+    assert_eq!(app.shown["page"]["done"]["ok"], gives);
+
+    // Its session ends too: it is made once, and nobody knows what became of it.
+    let mut app = asks();
+    app.asking_falls();
+    app.pass(250);
+    app.reconnects("alice", ACT, 2);
+    let done = &app.shown["page"]["done"];
+    assert_eq!(done["refusal"]["class"], "uncertain", "{}", app.shown);
+    assert!(!app.sent["alice"].iter().any(|it| it["op"] == op));
+}
+
+/// Its person closes the form while it asks. They hear how that ended, over
+/// nothing that they went on to: the link, and why something was not done. Of a
+/// good end that has no words nothing opens.
+#[test]
+fn whoever_closes_a_form_that_asks_hears_how_it_ended() {
+    let no = refusal(Refusal::new(Class::Forbidden, Reason::new("no"), "No."));
+    for close in [App::closes, App::dismisses] {
+        for (op, args, gives) in plain() {
+            for answer in [json!({"ok": gives}), no.clone()] {
+                for goes_on in [false, true] {
+                    let mut app = App::live();
+                    opens(&mut app, "security");
+                    app.calls(1, op, &args);
+                    close(&mut app);
+                    assert_eq!(form_state(&mut app), Some("closed".into()));
+                    assert!(!app.homes.surface.is_open());
+                    if goes_on {
+                        app.app(&host(2, "homes"));
+                    }
+                    app.answers("alice", op, &answer);
+                    let is_done = answer.get("ok").is_some();
+                    assert_eq!(is_told_signed(&mut app), is_done, "{op}");
+                    if goes_on {
+                        assert_eq!(app.shown["page"]["page"], "homes");
+                        app.closes();
+                    }
+                    let is_said = !is_done || op == "invitation.create";
+                    assert_eq!(app.homes.surface.is_open(), is_said, "{op}");
+                    if is_said {
+                        let done = &app.shown["page"]["done"];
+                        assert_eq!(done["op"], op);
+                        assert_eq!(done.get("ok"), answer.get("ok"));
+                        app.closes();
+                        assert!(!app.homes.surface.is_open());
+                    }
+                }
+            }
+        }
+    }
+    // One of two waits for a signature, which ends the form they were asked
+    // from: the other is said all the same.
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let [(op, args, gives), _] = plain();
+    app.calls(1, op, &args);
+    app.calls(2, "pairing.readmit", &json!({"device": "x"}));
+    app.answers("alice", "pairing.readmit", &needs(1));
+    app.answers("alice", op, &json!({"ok": gives}));
+    assert_eq!(app.shown["page"]["done"]["ok"], gives);
+}
+
+/// Two of them under way: each says how it ended. One that waits for a
+/// signature has its card asked, as ever, and what only reads is asked for by
+/// the page that comes back.
+#[test]
+fn each_call_of_a_form_that_ends_is_accounted_for() {
+    let mut app = App::live();
+    opens(&mut app, "security");
+    for (id, (op, args, _)) in (1..).zip(plain()) {
+        app.calls(id, op, &args);
+    }
+    app.asking_falls();
+    app.pass(250);
+    let [(invites, _, gives), (ends, ..)] = plain();
+    let no = Refusal::new(Class::Forbidden, Reason::new("no"), "No.");
+    app.answers("alice", ends, &refusal(no));
+    app.answers("alice", invites, &json!({"ok": gives}));
+    let mut said = Vec::new();
+    while app.homes.surface.is_open() {
+        said.push(app.shown["page"]["done"]["op"].clone());
+        app.closes();
+    }
+    said.sort_by_key(ToString::to_string);
+    assert_eq!(said, ["invitation.create", "session.end"]);
+
+    let mut app = App::live();
+    opens(&mut app, "secret_form");
+    app.calls(1, "vault.put", &stores());
+    app.asking_falls();
+    app.pass(250);
+    app.answers("alice", "vault.put", &needs(1));
+    assert_eq!(form_state(&mut app), Some("signing".into()));
+    app.signs(1);
+    app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
+    assert_eq!(app.shown["page"]["done"]["title"], "Store this credential");
+
+    let mut app = App::live();
+    opens(&mut app, "secret_form");
+    let form = app.shown["page"].clone();
+    app.calls(1, "vault.list", &json!({}));
+    app.asking_falls();
+    app.pass(250);
+    assert_eq!(app.shown["page"], form);
+}

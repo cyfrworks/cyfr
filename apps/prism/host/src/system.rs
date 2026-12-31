@@ -151,6 +151,11 @@ pub enum Act {
         number: u64,
         yes: bool,
     },
+    /// The page or the question `number` is to be presented by another
+    /// document, which knows nothing of what the last one had asked for.
+    Anew {
+        number: u64,
+    },
     /// A page or a question closed unanswered: by its person, by whoever asked
     /// for it, or as the surface was given up.
     Closed {
@@ -684,6 +689,15 @@ impl Surface {
         self.again(&shown.token, item, now)
     }
 
+    /// The page `number` says `page` on its own document by now, and has to
+    /// wherever it is presented anew.
+    pub fn becomes(&mut self, number: u64, page: Page) {
+        let is_it = |shown: &&mut Shown| shown.item.number() == Some(number);
+        if let Some(shown) = self.shown.as_mut().filter(is_it) {
+            shown.item.subject = Subject::Page { number, page };
+        }
+    }
+
     /// What was submitted was not done: the page is presented anew, and says
     /// why not. One that has said so stands as it is, with what its person
     /// typed since, and says this now.
@@ -998,14 +1012,11 @@ impl Surface {
             self.unowned = true;
             return Vec::new();
         }
-        let mut acts = Vec::new();
-        if let Some(shown) = self.shown.take() {
-            self.waiting.push_front(shown.item);
-            acts.push(Act::Open(false));
-        }
+        let mut acts = self.unanswerable();
         self.unowned = false;
         if self.next().is_none() {
-            return self.advance(now);
+            acts.extend(self.advance(now));
+            return acts;
         }
         self.document = Document::Going { number };
         acts.push(Act::Destroy(number));
@@ -1054,8 +1065,10 @@ impl Surface {
         if let (true, Some(place), Some(card)) = (settles, &shown.item.place, shown.item.card()) {
             self.answered.put(&place.home, card.id);
         }
+        let mut acts: Vec<Act> = prompt_of(&shown.stage).into_iter().collect();
+        acts.extend(shown.item.number().map(|number| Act::Anew { number }));
         self.waiting.push_front(shown.item);
-        prompt_of(&shown.stage).into_iter().collect()
+        acts
     }
 
     /// Its person sets the card `item` aside. It waits behind what was set

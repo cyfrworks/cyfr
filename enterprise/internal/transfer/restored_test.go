@@ -1570,7 +1570,7 @@ func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 					return method == http.MethodPut && strings.HasSuffix(key, "/claim") && bytes.Contains(text, []byte(`"owner":"`+b.key.ID()))
 				})
 				id := begins(t, a, b, home, false)
-				eventually(t, "its keys are there", func() bool { return b.keyring(home) == was.Teller.Keyring }, a, b)
+				b.comes(id, store.TransferHandedOff) // Its teller has all that it was sent by then.
 				is.Store(true)
 				b.waitsLong()
 				if _, err := b.Abandon(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "its groups are there still") {

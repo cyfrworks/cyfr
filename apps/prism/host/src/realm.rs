@@ -23,7 +23,7 @@ use prima::device::Id;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
-use prima::op::{IdempotencyKey, Lane};
+use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
 use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
 use semver::Version;
@@ -35,7 +35,7 @@ use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Operation};
 use crate::channel::Channel;
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
@@ -119,6 +119,8 @@ pub enum Act {
     Open(Text),
     /// Opens the home itself in the system's browser.
     Visit(Home),
+    /// Opens `links::GUIDE` there, and nothing a page said.
+    Guide,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
@@ -579,6 +581,18 @@ fn cards() -> Reading {
 fn thread_of(args: &Raw) -> Option<ThreadRef> {
     let args = args.value();
     ThreadRef::parse(args.get("thread")?.as_text()?).ok()
+}
+
+/// Whether the home says what it did this once, and nobody signed for it: the
+/// link of an invitation.
+fn is_said_once(operation: &Operation) -> bool {
+    !operation.signed && operation.replay == Replay::Never
+}
+
+/// Whether there is nothing to say of it once it is done but how all stands
+/// now, which its form says. No form is opened for that.
+fn is_unsaid(operation: &Operation) -> bool {
+    !operation.signed && operation.replay != Replay::Never
 }
 
 const fn busy(busy: Busy) -> Fault {
@@ -1113,6 +1127,27 @@ impl Homes {
         enrolled.owed.push(Owed { of, call, turn });
     }
 
+    /// The document of `page` is gone, whoever ended it. A call that its form
+    /// has under way and that changes something is kept as well: the first is
+    /// the one whose page this is from now on. Answers whether there is one.
+    /// What only reads is nobody's.
+    fn outlasts_page(&mut self, page: u64) -> bool {
+        let mut its = Some(page);
+        let errands = self.homes.iter_mut().flat_map(|it| it.errands.values_mut());
+        for (errand, call) in errands {
+            if let Errands::Form { asked, form } = *errand
+                && asked.page == page
+                && form.operation(&call.op).is_some_and(|it| !it.reads)
+            {
+                *errand = Errands::Again(Of {
+                    page: its.take(),
+                    ..By::Form(form).into()
+                });
+            }
+        }
+        its.is_none()
+    }
+
     /// Makes again what is owed at `home` and waits for no card, as a session
     /// begins there and whenever it is due.
     fn goes_on(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
@@ -1485,14 +1520,22 @@ impl Homes {
                     }
                     answer => answer,
                 };
-                match &answer {
-                    Ok(_) if form.operation(&call.op).is_some_and(|it| !it.reads) => {
-                        if let Some(Opened::Form(open)) = self.opened.get_mut(&asked.page) {
-                            open.changed = true;
-                        }
-                        self.tell_signed(home, acts);
+                let writes = form.operation(&call.op).filter(|it| !it.reads);
+                if let (Ok(ok), Some(operation)) = (&answer, writes) {
+                    if let Some(Opened::Form(open)) = self.opened.get_mut(&asked.page) {
+                        open.changed = true;
                     }
-                    Ok(_) | Err(_) => {}
+                    self.tell_signed(home, acts);
+                    if is_said_once(operation) {
+                        let done = Done {
+                            op: call.op,
+                            args: call.args,
+                            title: None,
+                            came: Came::Ok { ok: ok.clone() },
+                        };
+                        let came = self.form_page(form, None, Some(done));
+                        self.surface.becomes(asked.page, came);
+                    }
                 }
                 self.told(asked, answer, acts);
             }
@@ -1550,6 +1593,12 @@ impl Homes {
             },
             other => (None, other),
         };
+        let changed = answer.is_ok();
+        let stands = page.filter(|page| self.opened.contains_key(page));
+        let operation = self.catalog.operation(&call.op);
+        if stands.is_none() && changed && operation.is_some_and(is_unsaid) {
+            return;
+        }
         let done = Done {
             op: call.op,
             args: call.args,
@@ -1557,7 +1606,7 @@ impl Homes {
             came: Came::from(answer),
         };
         let came = self.form_page(form, None, Some(done));
-        let number = match page.filter(|page| self.opened.contains_key(page)) {
+        let number = match stands {
             Some(page) => {
                 let shown = self.surface.replace_page(page, came, now.steady);
                 self.surfaced(shown, now, acts);
@@ -1567,6 +1616,7 @@ impl Homes {
         };
         if let Some(Opened::Form(open)) = self.opened.get_mut(&number) {
             open.visits = visits;
+            open.changed |= changed;
         }
     }
 
@@ -1637,6 +1687,7 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
             && let Some(at) = self.at(&open.home)
@@ -1721,6 +1772,13 @@ impl Homes {
                         }
                     }
                 }
+                system::Act::Anew { number } => {
+                    if self.outlasts_page(number) {
+                        let works = Page::Works { later: false };
+                        let shown = self.surface.replace_page(number, works, now.steady);
+                        self.surfaced(shown, now, acts);
+                    }
+                }
                 system::Act::Closed { number } => {
                     self.adds_no_more(number, now, acts);
                     let Some(opened) = self.unopen(number, now, acts) else {
@@ -1782,6 +1840,10 @@ impl Homes {
             // What was pressed is done, and the list stands.
             Submit::Homes(HomesAct::Unlock) => {
                 self.keys.asks_to_open();
+                self.show_rows(now, acts);
+            }
+            Submit::Homes(HomesAct::Guide) => {
+                acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
@@ -2024,7 +2086,16 @@ impl Homes {
             .filter(|(_, opened)| is_its(opened))
             .map(|(number, _)| *number)
             .collect();
+        let says_how = |page: &Page| matches!(page, Page::Form(form) if form.done.is_some());
+        let done = self.surface.page(says_how);
         for number in pages {
+            // What says how something ended is its person's to close.
+            if let Some(Opened::Form(open)) = self.opened.get_mut(&number)
+                && done == Some(number)
+            {
+                open.asker = None;
+                continue;
+            }
             self.unopen(number, now, acts);
             let closed = self.surface.withdraw(number, now.steady);
             self.surfaced(closed, now, acts);

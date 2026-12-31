@@ -12,7 +12,7 @@ import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
-import {refusedPasskey} from "../view.js"
+import {$, refusedPasskey} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
@@ -44,14 +44,26 @@ export async function pickedPasskey(env, challenge) {
 }
 
 /**
- * The account a passkey proves: a discoverable assertion over a challenge
- * drawn for it alone, whose user handle names the account, then its log,
- * which must list that passkey, and the assertion verified by the key
- * listed. An assertion that does not verify is `not_proven`.
+ * An assertion over `challenge` by the passkey a page here has just made
+ * (`made`, its account's `identifier` and `key`), that one alone and for that
+ * account, or, with none, by whichever the person picks.
  */
-export async function namedByPasskey(env, dir) {
+export async function answeredBy(env, challenge, made = null) {
+  if (!made) return pickedPasskey(env, challenge)
+  const answer = await env.passkeys.assert({challenge, allow: [unb64(made.key.credential_id, 1, 1023)]})
+  return {...answer, identifier: made.identifier}
+}
+
+/**
+ * The account a passkey proves: an assertion over a challenge drawn for it
+ * alone (`answeredBy`), whose user handle names the account where the person
+ * picked it, then its log, which must list that passkey, and the assertion
+ * verified by the key listed. An assertion that does not verify is
+ * `not_proven`.
+ */
+export async function namedByPasskey(env, dir, made = null) {
   const asked = env.random(32)
-  const picked = await pickedPasskey(env, asked)
+  const picked = await answeredBy(env, asked, made)
   if (!picked.identifier) refuse("no_account")
   const {state, entries} = await dir.read(picked.identifier)
   const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))
@@ -92,6 +104,19 @@ export async function shownName(place, identifier) {
   const found = await place.registry.nameOf(identifier)
   if (found.answer) return `@${found.answer.handle}`
   return found.error === "handle_not_found" ? identifier : refuse(found.error)
+}
+
+/** The end of an account's identifier, by which people tell two accounts apart: as the CYFR app writes it (`account`, web/prism/shared/src/names.ts). */
+const tail = (identifier) => `…${identifier.slice(-8)}`
+
+/**
+ * Say who a person is by now, in the element `<id>-name`: what their account is
+ * `called` (`shownName`) and the end of its identifier, which `<id>-tail` has
+ * again, beside the words that say what it is.
+ */
+export function showAccount(doc, id, {identifier, called}) {
+  $(doc, `${id}-name`).textContent = called === identifier ? `(${tail(identifier)})` : `${called} (${tail(identifier)})`
+  $(doc, `${id}-tail`).textContent = tail(identifier)
 }
 
 /**
