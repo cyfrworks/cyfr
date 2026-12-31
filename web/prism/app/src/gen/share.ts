@@ -24,10 +24,11 @@ export interface Caps {
 }
 
 export interface Offered {
+  hosts: Array<string>;
+  kind: "api_key";
   name: string;
   owner: PersonId;
   share: ShareId;
-  subject: Subject;
 }
 
 export type PersonId = string;

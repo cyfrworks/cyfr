@@ -64,7 +64,7 @@ pub mod share {
             args_schema: None,
             title: "Change who this is shared with",
             sentence: Some(
-                "They can use it and read what you call it, and never see what it holds. It stays yours, and you can stop sharing at any time.",
+                "They can use it, and read what you call it, what kind it is and the hosts it goes to. They never see what it holds. It stays yours, and you can stop sharing at any time.",
             ),
         };
         type Args = ShareAudienceArgs;
@@ -151,7 +151,7 @@ pub mod share {
             args_schema: None,
             title: "Share this",
             sentence: Some(
-                "They can use it and read what you call it, and never see what it holds. It stays yours, and you can stop sharing at any time.",
+                "They can use it, and read what you call it, what kind it is and the hosts it goes to. They never see what it holds. It stays yours, and you can stop sharing at any time.",
             ),
         };
         type Args = ShareCreateArgs;
@@ -422,13 +422,29 @@ pub mod share {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum OfferedKind {
+        #[serde(rename = "api_key")]
+        ApiKey,
+    }
+    ::prima::name_only!(OfferedKind);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Offered {
+        pub hosts: Vec<String>,
+        pub kind: OfferedKind,
         pub name: String,
         pub owner: ::prima::PersonId,
         pub share: ::prima::ShareId,
-        pub subject: ::prima::EntryId,
     }
     ::prima::object_only!(Offered);
     impl ::std::fmt::Debug for Offered {
@@ -438,10 +454,18 @@ pub mod share {
     }
     impl ::prima::op::Bounded for Offered {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_len("hosts", self.hosts.len(), 0, 16)?;
+            ::prima::op::check_each(
+                "hosts",
+                &self.hosts,
+                |item| {
+                    ::prima::op::check_text("hosts", item, 1, 255)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             ::prima::op::check_written("owner", &self.owner, 40, 40)?;
             ::prima::op::check_written("share", &self.share, 40, 40)?;
-            ::prima::op::check_written("subject", &self.subject, 40, 40)?;
             Ok(())
         }
     }

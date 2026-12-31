@@ -490,8 +490,8 @@ async fn whom_a_share_is_with_is_changed_from_what_it_was() {
 
 /// Whoever signs to share something reads what they share and with whom by the
 /// words they know them by, and no id: who sits in a thread and what it is
-/// titled, and whom it was with until now. Whom it is shared with reads what its
-/// owner calls it.
+/// titled, and whom it was with until now. Whom it is shared with reads what the
+/// card said they do, and nothing else of it.
 #[tokio::test]
 async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() {
     let (home, me, bob) = keeping().await;
@@ -527,7 +527,8 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         assert_eq!(says("Shared until now with"), Some(before));
         let limits = "No limit, for each person and in all";
         assert_eq!(says("Uses a day").as_deref(), Some(limits));
-        assert_eq!(says("Whoever joins later").is_some(), now == group);
+        let joins = (now == group).then(|| "Can use it too, and reads the same of it".to_owned());
+        assert_eq!(says("Whoever joins later"), joins);
         // A title is what somebody wrote, and nothing else here is.
         for fact in &shown.facts {
             assert_eq!(fact.untrusted, fact.value == group, "{}", fact.label);
@@ -536,14 +537,18 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         for id in ["usr_", "sth_", "shr_", "ent_"] {
             assert!(!written.contains(id), "{written}");
         }
-        assert!(shown.sentence.unwrap().contains("read what you call it"));
+        let read = "read what you call it, what kind it is and the hosts it goes to";
+        assert!(shown.sentence.unwrap().contains(read));
         answer(home.signs(&me, &alice(), card).await);
         answer(home.audience_call(&me, with(card, args)).await);
         before = now;
     }
     let his = testing::by_device(bob);
     let offered = home.share_list(&his, json!({})).await["shares"]["offered"].take();
-    let expected = json!([{ "share": share, "subject": KEY, "name": "OpenAI", "owner": owner }]);
+    let expected = json!([{
+        "share": share, "name": "OpenAI", "kind": "api_key", "hosts": ["api.example.com"],
+        "owner": owner,
+    }]);
     assert_eq!(offered, expected);
 }
 

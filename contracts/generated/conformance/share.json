@@ -954,10 +954,18 @@
                 "$repeat": [
                   [
                     {
+                      "hosts": {
+                        "$repeat": [
+                          [
+                            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          16
+                        ]
+                      },
+                      "kind": "api_key",
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "owner": "usr_01a09fee-045b-770b-b745-a62792bb8798",
-                      "share": "shr_01a09fee-045b-770b-b745-a62792bb8798",
-                      "subject": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+                      "share": "shr_01a09fee-045b-770b-b745-a62792bb8798"
                     }
                   ],
                   100

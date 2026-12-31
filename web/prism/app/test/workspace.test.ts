@@ -436,7 +436,7 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
   for (const runs of [true, false]) {
     // A key for something else, of their own or lent to them, is none for a model.
-    for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), subject: github.entry, owner: OTHER_PERSON }]]]) {
+    for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), name: github.name, kind: github.kind, hosts: github.hosts, owner: OTHER_PERSON }]]]) {
       const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;

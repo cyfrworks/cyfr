@@ -8,6 +8,7 @@ use prima::confirm::Detail;
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
+use prima::teller::CredentialKind;
 use prima::{
     AthanorId, Class, EntryId, OpDecl, OpName, Operation as _, PersonId, Reason, Refusal, ScopeId,
     ShareId, SharedThreadId, Stage,
@@ -19,15 +20,15 @@ use crate::cards::{Also, Arguments, Called, Says};
 use crate::deck::{self, Stands};
 use crate::gate::{CallKey, Found};
 use crate::ops::share::{
-    Audience as Named, AudienceEveryone, Caps, Offered, Share, ShareAudienceArgs, ShareCreateArgs,
-    ShareListUsesUsesItem, ShareState,
+    Audience as Named, AudienceEveryone, Caps, Offered, OfferedKind, Share, ShareAudienceArgs,
+    ShareCreateArgs, ShareListUsesUsesItem, ShareState,
 };
 use crate::ops::{
     ShareAudience, ShareAudienceAnswer, ShareCreate, ShareCreateAnswer, ShareHandlers, ShareList,
     ShareListAnswer, ShareRevoke, ShareRevokeAnswer,
 };
 use crate::people::Belief;
-use crate::rows::{Audience, Kept, ShareRow, ThreadKind};
+use crate::rows::{Audience, EntryRow, Kept, ShareRow, ThreadKind};
 use crate::shares::{self, NOT_SHARED};
 use crate::tables::Rows;
 use crate::{Admitted, Core, Repeat, Sanctum, entropy};
@@ -192,7 +193,7 @@ fn sits(rows: &Rows<'_, '_>, thread: SharedThreadId) -> Kept<(Option<String>, Ve
 /// What a confirmation names whom something is shared with by, and whom it was.
 const AUDIENCE: &str = "audience";
 const UNTIL_NOW: &str = "until_now";
-const JOINS: &str = "Can use it too, and reads what you call it then";
+const JOINS: &str = "Can use it too, and reads the same of it";
 
 /// Whether the detail `name` of a confirmation of `operation` says whom
 /// something is shared with.
@@ -295,6 +296,28 @@ fn shown(rows: &Rows<'_, '_>, row: ShareRow, day: u64) -> Result<Share, Refusal>
     })
 }
 
+/// What whoever uses `share` reads of the credential `entry` of `owner`: what
+/// the card its owner signed says they read, and no more.
+fn lent(share: ShareId, entry: EntryRow, owner: PersonId) -> Result<Offered, Refusal> {
+    let kind = match entry.kind {
+        CredentialKind::ApiKey => OfferedKind::ApiKey,
+        CredentialKind::Bundle
+        | CredentialKind::Oauth
+        | CredentialKind::OauthClient
+        | CredentialKind::Registry
+        | CredentialKind::Chat
+        | CredentialKind::Signing => return Err(NOT_SHARED),
+    };
+    let hosts = entry.destination.hosts.iter();
+    Ok(Offered {
+        share,
+        name: entry.name,
+        kind,
+        hosts: hosts.map(ToString::to_string).collect(),
+        owner,
+    })
+}
+
 /// One page of what `person` shares and of what is shared with them, in the
 /// order of the shares' ids: the last of either is what the next page is
 /// after.
@@ -316,12 +339,10 @@ fn page(
     for (row, owner) in all.into_iter().take(PAGE) {
         match owner {
             None => yours.push(shown(rows, row, day)?),
-            Some(owner) => offered.push(Offered {
-                name: rows.entry(row.entry)?.ok_or(NOT_SHARED)?.name,
-                share: row.id,
-                subject: row.entry,
-                owner,
-            }),
+            Some(owner) => {
+                let entry = rows.entry(row.entry)?.ok_or(NOT_SHARED)?;
+                offered.push(lent(row.id, entry, owner)?);
+            }
         }
     }
     Ok(ShareListAnswer::Shares {

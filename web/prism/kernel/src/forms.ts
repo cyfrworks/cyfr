@@ -505,7 +505,7 @@ export class Forms {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read what you call it.")] : [el("p", {}, "You sit in no shared thread.")]));
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read the same of it.")] : [el("p", {}, "You sit in no shared thread.")]));
       else who.replaceChildren();
     };
     const shows = (now: Shareable) => {
@@ -518,7 +518,7 @@ export class Forms {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
-      "They can use it and read what you call it, and never see what it holds. You can end the share at any time.",
+      "They can use it, and read what you call it, what kind it is and the hosts it goes to. They never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;
