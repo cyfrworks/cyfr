@@ -146,7 +146,7 @@ impl FakeHome {
 
     fn binding_of(&self, key: PublicKey) -> Binding {
         Binding {
-            home: self.home.clone(),
+            home: self.goes_by.clone(),
             athanor: id("ath_1"),
             client_id: client_of(&key),
             device_key: key.0,

@@ -11,7 +11,7 @@ use super::*;
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::signin::{Attempt, Called};
-use crate::testkit::Lets;
+use crate::testkit::{Lets, note_of};
 
 const CAROL: &str = "https://carol.example";
 
@@ -337,6 +337,31 @@ fn a_home_that_goes_by_another_address_says_which_and_lets_in_once_it_is_put_rig
     app.pass(10_000);
     assert!(!app.homes.surface.is_open());
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+}
+
+/// The same once it is on the list: its row says so, for as long as it is so.
+#[test]
+fn the_row_of_a_home_that_goes_by_another_address_since_says_which() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.adds(CAROL);
+    app.finds("carol", ACT, 1);
+    let row = |app: &App| {
+        let at = app.homes.at(&origin("carol")).unwrap();
+        (
+            app.homes.state_of(at),
+            note_of(&app.homes, &origin("carol")),
+        )
+    };
+    assert_eq!(row(&app), (State::Live, None));
+    let says = "http://carol.example".to_owned();
+    app.carol().goes_by = Home::parse(&says).unwrap();
+    app.hangs_up("carol", Close::TryAgain);
+    app.pass(60_000);
+    assert_eq!(row(&app).1, Some(Note::Elsewhere { says }));
+    app.carol().goes_by = origin("carol");
+    app.pass(60_000);
+    app.finds("carol", ACT, 2);
+    assert_eq!(row(&app), (State::Live, None));
 }
 
 /// Its certificate ran out, or somebody answers in its place.

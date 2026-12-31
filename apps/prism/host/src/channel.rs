@@ -235,6 +235,10 @@ fn call_id(number: u64) -> Id {
 /// `challenge`, as `device` signs it for its home.
 fn proves(challenge: Challenge, device: &Device<'_>) -> Result<Proof, Unsigned> {
     let key = device.keys.key().ok_or(HolderError::SignedOut)?;
+    let asked = &challenge.binding().home;
+    if asked != device.home {
+        return Err(Unsigned::Elsewhere(asked.clone()));
+    }
     let request = ProofRequest::of(challenge, device.home, &key).ok_or(Unsigned::Unasked)?;
     let signature = device.keys.sign_unattended(Unattended::Proof(&request))?;
     Ok(request.answer(&signature))

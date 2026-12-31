@@ -23,6 +23,7 @@ use emissary::{Emissary, Release, ShellBundle, Site};
 use opus::ports::{BuildClient, DefinitionTable, ToolTable};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::chat::{Base, ChatBridge};
+use prima::identity::grammar::Home as Address;
 use prima::task::{Exit, Tasks, Token};
 use prima::{Reason, Refusal};
 use sanctum::{
@@ -363,16 +364,17 @@ async fn notes(mut notices: watch::Receiver<Option<Notice>>, token: Token) -> Ex
 /// Says at which addresses a device was asked to sign in here and left, each
 /// once: nobody else learns that what stands in front of the home tells it
 /// another address than its people come by, since a page opens all the same.
-async fn leaves(mut unsigned: watch::Receiver<Vec<String>>, token: Token) -> Exit {
+async fn leaves(mut unsigned: watch::Receiver<Vec<Address>>, token: Token) -> Exit {
     let mut said = 0;
     loop {
         let known = unsigned.borrow_and_update().clone();
         for address in known.iter().skip(said) {
             eprintln!(
-                "cyfrd: an app was asked to sign in at {address} and left without an answer. It \
-                 signs only for the address its person gave it. If that is another one, the proxy \
-                 in front has to pass on Host and X-Forwarded-Proto as its people's browsers have \
-                 them"
+                "cyfrd: an app was asked to sign in at {} and left without an answer. It signs \
+                 only for the address its person gave it. If that is another one, the proxy in \
+                 front has to pass on Host and X-Forwarded-Proto as its people's browsers have \
+                 them",
+                address.as_str()
             );
         }
         said = known.len();

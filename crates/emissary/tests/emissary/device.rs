@@ -408,18 +408,6 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let proof = json!({ "protocol": "cyfr-device/v1", "type": "capabilities", "capabilities": [] });
     hasty.socket.says(&proof).await;
     assert_eq!(hasty.closes().await, code("unproven"));
-    // One that is asked to sign for an address and leaves is told of, once:
-    // its person may have given it another.
-    let mut unsigned = house.emissary.unsigned();
-    for _ in 0..2 {
-        let mut gone = Device::opens(&house, alice()).await;
-        let hello = alice().device_hello("Laptop", None);
-        gone.says(FromDevice::Hello(Box::new(hello))).await;
-        assert!(matches!(gone.hears().await, FromHome::SignInRequest(_)));
-        drop(gone);
-        let known = unsigned.wait_for(|known| !known.is_empty()).await;
-        assert_eq!(*known.unwrap(), [ORIGIN]);
-    }
     // A key that signs for another account's device is nobody's.
     let mut forged = Device::opens(&house, bob()).await;
     let hello = alice().device_hello("Laptop", None);
@@ -449,6 +437,53 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     };
     let early = held.calls("int_0", "thread.stop", json!({ "thread": THREAD }));
     assert_eq!(early.await.unwrap_err()["class"], "unauthenticated");
+}
+
+/// A device that leaves without an answer may have been given another address
+/// by its person, and the home says at which it asked: once for each name and
+/// scheme, whatever ports strangers say, since those are theirs to choose.
+#[tokio::test]
+async fn an_address_no_device_signs_for_is_told_of_once_and_no_stranger_keeps_it_out() {
+    let house = House::new();
+    let token = house.sanctum.mint_setup_token().await.unwrap();
+    let mut device = Device::opens_behind(&house, alice(), Some("https")).await;
+    device.signs_in(Some(Admission::Setup(token))).await;
+    let (client, certificate) = device.admitted().await;
+    device.connects(&client, &certificate).await;
+    let mut unsigned = house.emissary.unsigned();
+    assert!(unsigned.borrow().is_empty());
+
+    // Strangers, whom the home has never seen.
+    for port in 1..=20 {
+        let ask = Kernel::asks_at("/device/websocket").host(&format!("proxied.example:{port}"));
+        let ask = ask.header("x-forwarded-proto", "https");
+        let mut gone = Device {
+            socket: Kernel::opens(&house, Ingress::Proxy, ask).await.unwrap(),
+            account: bob(),
+            home: BEHIND,
+        };
+        let hello = bob().device_hello("Laptop", None);
+        gone.says(FromDevice::Hello(Box::new(hello))).await;
+        assert!(matches!(gone.hears().await, FromHome::SignInRequest(_)));
+    }
+    let known = unsigned.wait_for(|known| !known.is_empty()).await.unwrap();
+    assert_eq!(known.len(), 1);
+    drop(known);
+
+    // The proxy says the scheme no more, to one that was let in before.
+    for _ in 0..2 {
+        let mut again = Device::opens_behind(&house, alice(), None).await;
+        let renews = FromDevice::Renew {
+            client_id: client.clone(),
+            certificate: None,
+        };
+        again.says(renews).await;
+        assert!(matches!(again.hears().await, FromHome::Challenge(_)));
+        drop(again);
+        let known = unsigned.wait_for(|known| known.len() > 1).await.unwrap();
+        assert_eq!(known.len(), 2);
+        assert_eq!(known[1].as_str(), "http://proxied.example");
+    }
 }
 
 /// What the CYFR application's first connection says, in its order: its
