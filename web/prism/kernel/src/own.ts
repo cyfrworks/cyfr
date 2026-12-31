@@ -9,10 +9,11 @@
 // the application asks, which learns no more of it than how it ended, and
 // that something was done there.
 
-import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
-import { CHATS, type Filled, type Forms } from "./forms.ts";
-import type { Outcome } from "./sync.ts";
+import type { Filled } from "./form.ts";
+import { CHATS, type Forms } from "./forms.ts";
+import { readList } from "./home.ts";
+import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
 import { apart, titled } from "../../shared/src/names.ts";
 
@@ -63,7 +64,8 @@ function part(title: string, rows: readonly Row[], none: string, unread: readonl
 }
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
-export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
+export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
+  const { home } = forms;
   /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
   const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
   /** One thing, how it stands, and what its person can do about it. Of its name the first `most` letters are the ones it is found by, or all of them. */
@@ -72,7 +74,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     for (const [label, op, args, takes] of acts) {
       const does = gives(label, async () => {
         does.disabled = true;
-        const outcome = await calls.call(op, args);
+        const outcome = await home.call(op, args);
         does.disabled = false;
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
@@ -89,16 +91,16 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   } });
 
   const [waiting, known, answers, entries, chats, schedules, feeds, webhooks, signedIn, me] = await Promise.all([
-    calls.list("pairing.waiting", "waiting", "device", "devices"),
-    calls.list("session.list", "listed", "device", "devices"),
-    calls.list("system.answers", "answers", "answer"),
-    calls.list("vault.list", "entries", "entry"),
-    calls.list("channel.list", "channels", "channel"),
-    calls.list("schedule.list", "schedules", "schedule"),
-    calls.list("feed.list", "feeds", "name"),
-    calls.list("webhook.list", "webhooks", "webhook"),
-    calls.call("session.list", {}),
-    calls.call("athanor.get", {}),
+    readList(home, "pairing.waiting", "waiting", "device", "devices"),
+    readList(home, "session.list", "listed", "device", "devices"),
+    readList(home, "system.answers", "answers", "answer"),
+    readList(home, "vault.list", "entries", "entry"),
+    readList(home, "channel.list", "channels", "channel"),
+    readList(home, "schedule.list", "schedules", "schedule"),
+    readList(home, "feed.list", "feeds", "name"),
+    readList(home, "webhook.list", "webhooks", "webhook"),
+    home.call("session.list", {}),
+    home.call("athanor.get", {}),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
   /** What a device calls itself since its person let it in by the name it has here. */
@@ -122,13 +124,18 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
     const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? ", this browser" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
+      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? `, this ${home.shownIn}` : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
     return [
       ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
       ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
     ];
   };
   const signIns = el("div", {}, ...places(listed));
+  const { signOut } = forms;
+  const signsOut = async () => {
+    const came = await signOut?.();
+    if (came && "refusal" in came) forms.status.textContent = came.refusal.message;
+  };
   /** Those that stand there, by their ids. */
   let stand = idsOf(listed);
   /** Which reading of them is the last. */
@@ -148,11 +155,11 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     if (is === old.children.length > 0) return;
     moves(() => old.replaceChildren(...(is ? [el("p", {}, "This list may be out of date."), gives("Try again", () => following.again())] : [])));
   };
-  const following = calls.follows("session.changes", {
+  const following = home.follows("session.changes", {
     /** They may be others than stand there: they are read again, and drawn again where they are. */
     async heard() {
       const mine = ++reads;
-      const now = listedIn(await calls.call("session.list", {}));
+      const now = listedIn(await home.call("session.list", {}));
       if (mine !== reads) return;
       isOld(!now);
       if (!now || idsOf(now) === stand) return;
@@ -182,15 +189,16 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     signIns,
     old,
-    el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
+    el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.")]),
+    ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
     ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
     ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
-  ], undefined, called);
+  ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled.finally(() => {

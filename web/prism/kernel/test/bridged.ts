@@ -4,7 +4,7 @@
 import { Bridge } from "../src/app.ts";
 import { Assets } from "../src/assets.ts";
 import { Bar } from "../src/bar.ts";
-import { Guard } from "../src/cards.ts";
+import { Guard } from "../src/guard.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import type { Posted } from "../src/sync.ts";
@@ -49,7 +49,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
   const card = { waits: false };
   const confirmations = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
   confirmations.session(SESSION);
-  const forms = new Forms(confirmations, () => card.waits, guard, { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(confirmations, () => card.waits, guard, { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const bar = new Bar(guard, () => card.waits || forms.dialog.open, () => {});
   const door = new Door();
   const assets = new Assets(door.post, clock, 1_000_000);

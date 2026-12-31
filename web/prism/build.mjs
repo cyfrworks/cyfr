@@ -10,6 +10,14 @@
 //                               for, and its inventory
 //   dist/manifest.json          which is which, and what each weighs
 //
+// and beside it into native/, for the desktop app and no home, which has both
+// in its own program (apps/prism/shell/tauri.conf.json):
+//
+//   native/app.html             the application's document, with the same
+//                               files beside it as a home serves
+//   native/system.html          the system document
+//   native/system.js            that document's script
+//
 // The kernel document names its account directory as the one token
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
 // The application is held to its budgets here, and each ring to what it
@@ -110,8 +118,12 @@ const makers = (root, found) => ({
 const inventoried = (file) => (file.endsWith(".wasm") ? "wasm" : /\.worker\.[cm]?[jt]s$/.test(file) ? "workers" : undefined);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-const TAURI_ADAPTER = "app/src/host/tauri.ts";
-const TAURI_API = /^@tauri-apps\/api(?:\/|$)/;
+/** What reaches the desktop app's host, and the one file of each ring that may read from it. What the framework puts in a page is named there and nowhere else. */
+const NATIVE = "shared/src/native.ts";
+const ADAPTERS = ["app/src/host/tauri.ts", "kernel/src/system.ts"];
+const INTERNALS = "__TAURI";
+/** What reads text as markup, by each name a source could call it by. No engine the app runs on stops all of them, so none is written. */
+const MARKUP = /\b(?:(?:inner|outer)HTML|insertAdjacentHTML|insertHTML|setHTML(?:Unsafe)?|parseHTMLUnsafe|createContextualFragment|DOMParser|srcdoc|document\.write(?:ln)?)\b/;
 
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
 const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["'\x60]([^"'\x60\n]+)["'\x60]/gm;
@@ -125,6 +137,9 @@ const BUNDLED = { bundle: true, minify: true, target: "es2023", legalComments: "
 
 /** What both rings read from. It reads from nothing itself. */
 const SHARED = "shared/src/";
+
+/** What of `text`, the source `from`, reads text as markup. */
+const markup = (from, text) => (MARKUP.exec(text) ?? []).map((name) => `${from} names ${name}`);
 
 /**
  * What a ring holds that it may not. A ring is made of its own files and of
@@ -140,32 +155,31 @@ async function strays(root, ring, metafile) {
     .map((file) => (file.startsWith("gathered:") ? relative(root, file.slice("gathered:".length)) : file))
     .filter((file) => !mayHold(file))
     .map((file) => `${ring}/ bundles ${file}`);
-  if (isApp) {
-    for (const [from, { imports }] of Object.entries(metafile.inputs)) {
-      if (!from.startsWith("app/src/") || from === TAURI_ADAPTER) continue;
-      for (const { original, path } of imports) {
-        if (TAURI_API.test(original ?? "") || path.startsWith("node_modules/@tauri-apps/api/")) wrong.push(`${from} imports ${original ?? path}`);
-      }
-    }
+  for (const [from, { imports }] of Object.entries(metafile.inputs)) {
+    if (!ADAPTERS.includes(from) && imports.some(({ path }) => path === NATIVE)) wrong.push(`${from} imports ${NATIVE}`);
   }
   const language = isApp ? /\.[cm]?[jt]sx?$/ : /\.ts$/;
   for (const { path, text } of await sources(root, `${ring}/src/`, language)) {
     const from = relative(root, path);
+    if (text.includes(INTERNALS)) wrong.push(`${from} names ${INTERNALS}`);
+    wrong.push(...markup(from, text));
     for (const [, named] of text.matchAll(IMPORTED)) {
       const file = named.startsWith(".") ? relative(root, resolve(dirname(path), named)) : undefined;
-      const tauri = TAURI_API.test(named) && from !== TAURI_ADAPTER;
-      if (tauri || (file === undefined ? !isApp && !named.startsWith("gathered:") : !isIts(file))) wrong.push(`${from} imports ${named}`);
+      if ((file === NATIVE && !ADAPTERS.includes(from)) || (file === undefined ? !isApp && !named.startsWith("gathered:") : !isIts(file))) wrong.push(`${from} imports ${named}`);
     }
   }
   for (const { path, text } of await sources(root, SHARED)) {
-    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${relative(root, path)} imports ${named}`);
+    const from = relative(root, path);
+    if (from !== NATIVE && text.includes(INTERNALS)) wrong.push(`${from} names ${INTERNALS}`);
+    wrong.push(...markup(from, text));
+    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${from} imports ${named}`);
   }
   return wrong;
 }
 
-/** The kernel's script, one file read whole. */
-async function kernelScript(root) {
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: ["kernel/src/main.ts"], format: "iife", plugins: [styleText, gathered], define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
+/** A script of the kernel's from its `entry`, one file read whole: the document a home serves (`main.ts`), or the desktop app's system document (`system.ts`). */
+async function kernelScript(root, entry) {
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: [`kernel/src/${entry}`], format: "iife", plugins: [styleText, gathered], define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
   const wrong = await strays(root, "kernel", metafile);
   if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
   return outputFiles[0].contents;
@@ -232,19 +246,23 @@ async function sources(root, directory, language = /\.ts$/) {
   return Promise.all(found.map(async ({ parentPath, name }) => ({ path: join(parentPath, name), text: await readFile(join(parentPath, name), "utf8") })));
 }
 
-/** Builds everything under `root` into `out`, and resolves to the manifest it wrote. */
-export async function build(out = join(ROOT, "dist/"), root = ROOT) {
-  const at = (path) => join(root, path);
-  const [kernel, app, appStyle, appPage, nunito, nunitoLicense, kernelPage] = await Promise.all([
-    kernelScript(root),
+/** The application whole, the same on both hosts: its document, each file that reads beside it by its name, which of them it reads at the start, its inventory, and the license of its font. */
+async function applied(root) {
+  const at = (path) => join(root, "app/static", path);
+  const [{ files, first, inventory }, style, page, nunito, license] = await Promise.all([
     application(root),
-    readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
-    readFile(at("app/static/index.html")),
-    readFile(at("app/static/nunito.woff2")),
-    readFile(at("app/static/OFL.txt")),
-    readFile(at("kernel/static/index.html"), "utf8"),
+    readFile(at("app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
+    readFile(at("index.html")),
+    readFile(at("nunito.woff2")),
+    readFile(at("OFL.txt")),
   ]);
-  const appFiles = { ...app.files, "app.css": Buffer.from(appStyle.code), "index.html": appPage, "nunito.woff2": nunito, "inventory.json": Buffer.from(`${JSON.stringify(app.inventory, null, 2)}\n`) };
+  return { page, files: { ...files, "app.css": Buffer.from(style.code), "nunito.woff2": nunito }, first, inventory: Buffer.from(`${JSON.stringify(inventory, null, 2)}\n`), license };
+}
+
+/** Builds everything a home serves under `root` into `out`, and resolves to the manifest it wrote. */
+export async function build(out = join(ROOT, "dist/"), root = ROOT, applying = applied(root)) {
+  const [kernel, app, kernelPage] = await Promise.all([kernelScript(root, "main.ts"), applying, readFile(join(root, "kernel/static/index.html"), "utf8")]);
+  const appFiles = { ...app.files, "index.html": app.page, "inventory.json": app.inventory };
   const appNames = Object.keys(appFiles).sort();
   const appHash = hashOf(...appNames.flatMap((name) => [name, appFiles[name]]));
   const weighs = (names) => names.reduce((total, name) => total + gzipped(appFiles[name]), 0);
@@ -275,17 +293,29 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
     writeFile(`${out}/${manifest.kernel.script}`, kernel),
     ...Object.entries(appFiles).map(([name, bytes]) => writeFile(`${out}/${manifest.app.root}${name}`, bytes)),
     // The font's license accompanies the bundle outside the served files.
-    writeFile(`${out}/OFL.txt`, nunitoLicense),
+    writeFile(`${out}/OFL.txt`, app.license),
     writeFile(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`),
   ]);
   return manifest;
 }
 
+/** Builds the desktop app's two documents under `root` into `out`, and resolves to the system document's script. */
+export async function native(out = join(ROOT, "native/"), root = ROOT, applying = applied(root)) {
+  const [script, page, app] = await Promise.all([kernelScript(root, "system.ts"), readFile(join(root, "kernel/static/system.html")), applying]);
+  const files = { ...app.files, "app.html": app.page, "OFL.txt": app.license, "system.html": page, "system.js": script };
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  await Promise.all(Object.entries(files).map(([name, bytes]) => writeFile(join(out, name), bytes)));
+  return script;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const started = performance.now();
-  const { kernel, app } = await build();
+  const applying = applied(ROOT);
+  const [{ kernel, app }, script] = await Promise.all([build(undefined, undefined, applying), native(undefined, undefined, applying)]);
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
   console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip`);
   console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
+  console.log(`system  native/system.js  ${kB(gzipped(script))} gzip`);
   console.log(`built in ${Math.round(performance.now() - started)} ms`);
 }

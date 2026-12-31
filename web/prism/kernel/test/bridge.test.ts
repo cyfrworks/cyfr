@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Card } from "../src/cards.ts";
+import type { Card } from "../src/card.ts";
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
 import { type FakeElement, type Json, SESSION, keeps, opensShare, settle } from "./fakes.ts";

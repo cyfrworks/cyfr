@@ -520,6 +520,10 @@ async fn a_run_has_its_person_asked_as_what_it_runs() {
     let card = home.is_asked(&by, call()).await;
     assert_eq!(home.stands_as(run).await, RunState::Ended(RunEnd::Lapsed));
     assert_eq!(card_state(&home.sanctum, card).await, "left");
+    // The next one that asks the same leaves it at that card.
+    let (run, by) = starts_as(Origin::Schedule).await;
+    assert_eq!(home.is_asked(&by, call()).await, card);
+    assert_eq!(home.stands_as(run).await, RunState::Ended(RunEnd::Lapsed));
     settles(&home.sanctum, &who, card, "allow_always").await;
     let (_, by) = starts_as(Origin::Schedule).await;
     home.is_done(&by, call()).await;

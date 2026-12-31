@@ -17,7 +17,7 @@ use prima::digest::Digest;
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
-use crate::called::quoted;
+use crate::called::{Everybody, quoted};
 use crate::cards::FactKind;
 use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
@@ -70,7 +70,8 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
     rows.spend_setup(tx.now().0)?;
     let people = everyone(rows)?;
     let let_in = people.iter().filter(|person| person.admitted);
-    let let_in: Vec<_> = let_in.map(|person| person.account.clone()).collect();
+    let let_in: Vec<_> = let_in.map(|person| person.id).collect();
+    let everybody = Everybody::of(rows)?;
     let mut checklists = 0;
     for person in &people {
         let Some(athanor) = rows.athanor_of(person.id)? else {
@@ -85,7 +86,8 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         // nobody but an administrator can see to that.
         let administers = person.administrator && person.admitted;
         if administers && (!groups.is_empty() || let_in.len() > 1) {
-            groups.insert(0, Group::of("People let in", let_in.clone()));
+            let names = everybody.called(&let_in, person.id);
+            groups.insert(0, Group::of("People let in", names));
         }
         // Nobody comes back to an athanor that is being erased.
         if groups.is_empty() || athanor.state == AthanorState::Purging {

@@ -715,14 +715,15 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
         assert_eq!(card.kind, CardKind::RestoreChecklist);
         assert_eq!((card.deadline, card.signing.as_ref()), (None, None));
     }
-    // The denied one is not let in, and the idle one is.
-    let mut let_in = [alice().identifier, bob().identifier, "per_idle".to_owned()];
+    // The denied one is not let in, and the idle one is. Nobody here has a name.
+    let mut let_in = [filled.other, filled.idle].map(without_a_name);
     let_in.sort();
+    let let_in = format!("You, {}", let_in.join(", "));
     let title = "This CYFR was restored";
     let expected = json!([
         title,
         [
-            a_fact("People let in", &let_in.join(", "), false),
+            a_fact("People let in", &let_in, false),
             a_fact(
                 "Suspended credentials",
                 "“Mail”, “OpenAI”, “Put away”, “Telegram bot”",
@@ -849,8 +850,14 @@ async fn a_chat_that_a_restore_suspended_is_listed_for_its_person_alone() {
     assert_eq!(ids, kept);
 }
 
+/// What somebody is called whose account holds no name.
+fn without_a_name(person: PersonId) -> String {
+    let id = person.to_string();
+    format!("Someone (…{})", &id[id.len() - 4..])
+}
+
 /// Whoever has nothing to look over is asked nothing. An administrator has
-/// whoever else is let in.
+/// whoever else is let in, by the names the pages have for them.
 #[tokio::test]
 async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
     let home = home_in_a_file();
@@ -865,7 +872,13 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
         "INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8798', \
          'per_else', 0, 'admitted', 1, '{}', 0, 0, 0; \
          INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8798', \
-         'usr_01a09fee-045b-770b-b745-a62792bb8798', 'Athanor', 'live', 1, NULL",
+         'usr_01a09fee-045b-770b-b745-a62792bb8798', 'Athanor', 'live', 1, NULL; \
+         INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8799', \
+         'per_nameless', 0, 'admitted', 1, '{}', 0, 0, 0; \
+         INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8799', \
+         'usr_01a09fee-045b-770b-b745-a62792bb8799', 'Athanor', 'live', 1, NULL; \
+         INSERT INTO sanctum_names \
+         VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'mira', 1, 1)",
     );
     declare(&folder.0, declared());
     let restored = restores(&folder.0, declared()).await;
@@ -873,10 +886,13 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
     let home = home_with(Some(folder), Directory::holding(&[&alice()]), &[]);
     let me = home.alice().await;
     let [card] = waiting(&home, &me).await;
-    let let_in = format!("{}, per_else", alice().identifier);
     let expected = json!([
         "This CYFR was restored",
-        [a_fact("People let in", &let_in, false)],
+        [a_fact(
+            "People let in",
+            "You, @mira, Someone (…8799)",
+            false
+        )],
         ["dismiss"]
     ]);
     assert_eq!(shown(&card), expected);

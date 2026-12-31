@@ -11,15 +11,19 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
+use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
+use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
-use prism_host::realm::{Act, Homes};
+use prism_host::prima::GateRejection;
+use prism_host::prima::identity::grammar::Address;
+use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Pending, SignIn};
+use prism_host::signin::{Account, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -29,13 +33,17 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{self, account, copy, grants, homes, open, pick, save};
-use crate::store::Kept;
-use crate::{links, windows};
+use crate::links::Early;
+use crate::rest::{copy, grants, open, pick, save};
+use crate::store::Store;
+use crate::{computer, menu, windows};
 
-fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The directory the app's account is of, whose pages a sign-in opens.
+const DIRECTORY: &str = "https://cyfr.run";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -53,7 +61,8 @@ impl Resource for Made {
     }
 }
 
-fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
+/// The generation that instance was made under.
+pub(crate) fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
     let table = webview.resources_table();
     let mut names = table.names();
     let told = names.find_map(|(id, name)| (name == MADE).then_some(id))?;
@@ -83,6 +92,7 @@ pub struct Shell {
     /// The page that is open in the system's own window for it.
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
+    store: Store,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -108,7 +118,8 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        kept: &Kept,
+        store: Store,
+        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -126,15 +137,17 @@ impl Shell {
             eprintln!("{why}");
         }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone());
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let directory = Address::parse(DIRECTORY).expect("an address");
+        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
             Arc::new(SystemDraw),
             keys,
             sign_in,
-            &kept.device,
+            &computer::name(),
             DESK_CACHE_BYTES,
         );
         Self {
@@ -144,6 +157,7 @@ impl Shell {
             sessions,
             session: Mutex::default(),
             network,
+            store,
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -157,16 +171,16 @@ impl Shell {
         }
     }
 
-    pub(crate) fn network(&self) -> &Network {
-        &self.network
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
     }
 
     /// Opens an address of the host's own in the system's own window for it,
-    /// where there is one. The one before is taken away: its return is waited
-    /// for no more.
-    pub(crate) fn opens(&self, address: &str) {
+    /// where there is one, which it answers. The one before is taken away:
+    /// its return is waited for no more.
+    pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
-            return;
+            return false;
         };
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
@@ -179,9 +193,10 @@ impl Shell {
         if let Some(before) = held(&self.session).replace(opened) {
             before.abort();
         }
+        true
     }
 
-    pub(crate) fn begin(&self, pending: Option<Pending>) {
+    pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -194,13 +209,19 @@ impl Shell {
                 shell.with(Homes::tick);
             }
         });
-        let link = links::first();
-        self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
+        let mut early = self.app.state::<Early>().begin().into_iter();
+        let first = early.next();
+        self.with(|homes, now| homes.begin(kept, first.as_deref(), now));
+        for link in early {
+            self.with(|homes, now| homes.returned(&link, now));
+        }
     }
 
     /// How long the ticking sleeps, which is told to the alarm while nothing
     /// else can change what is due.
     fn sleeps(&self) -> Millis {
+        // What nobody told the host, as that the device was unlocked, it sees
+        // for itself within this.
         const LONGEST_MS: Millis = 60_000;
         let homes = held(&self.homes);
         let now = self.clock.now();
@@ -213,22 +234,43 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let late = {
+        let (late, aside) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
-            held(&self.alarm).is_late_for(homes.due(now))
+            let late = held(&self.alarm).is_late_for(homes.due(now));
+            (late, homes.aside())
         };
         if late {
             self.changed.notify_one();
         }
+        menu::counts(&self.app, aside);
         self.carry_all();
+    }
+
+    /// Does for `asker` what takes its time, off the thread that carries the
+    /// acts out, and tells the host what it came to.
+    pub(crate) fn answer(
+        &self,
+        asker: Asker,
+        work: impl FnOnce() -> Result<Reply, GateRejection> + Send + 'static,
+    ) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let came = work();
+            let shell = app.state::<Self>();
+            shell.with(|homes, _| homes.replied(asker, came));
+        });
     }
 
     /// The person quits, or there is no window to be had.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        if code == 0 {
+            self.app.state::<crate::sandbox::Sandbox>().is_well();
+        }
         self.app.exit(code);
     }
 
@@ -297,13 +339,12 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Redeem(code) => self.network.redeem(code),
-            Act::SignIn(act) => account::carry(self, act),
-            Act::Provider(page) => grants::provider(self, &page),
-            Act::NotFinished => grants::not_finished(self),
-            Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
-            Act::Submitted { number, submit, .. } => rest::submitted(self, number, submit),
+            Act::Redeem(code) => self.network.hand_in(code),
+            Act::Keep(kept) => self.store.keep(*kept),
+            Act::Open(address) => open::address(self, &address.0),
+            Act::Visit(home) => open::home(self, &home),
+            Act::Read(account) => self.network.read(&account),
+            Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
@@ -311,12 +352,8 @@ impl Shell {
                 accept,
                 many,
             } => pick::pick(self, asker, &accept, many),
-            Act::Save { asker, saved } => save::ask(self, asker, &saved),
-            Act::Agreed { asker } => save::agreed(self, asker),
-            Act::GiveUp { asker } => save::give_up(self, asker),
-            Act::Compose { asker, .. } => {
-                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
-            }
+            Act::Save { asker, name } => save::ask(self, asker, name),
+            Act::Write { asker, bytes } => save::write(self, asker, bytes),
             // What waits for it waits on, and is tried again once the program
             // is woken.
             Act::Unmade { .. } => {}

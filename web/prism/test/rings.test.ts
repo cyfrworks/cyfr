@@ -19,7 +19,8 @@ import { type State, Thread } from "../app/src/thread.ts";
 import { Bar } from "../kernel/src/bar.ts";
 import { Bridge } from "../kernel/src/app.ts";
 import { Assets } from "../kernel/src/assets.ts";
-import { GUARD_MS, Guard, SystemLayer } from "../kernel/src/cards.ts";
+import { SystemLayer } from "../kernel/src/cards.ts";
+import { GUARD_MS, Guard } from "../kernel/src/guard.ts";
 import { Confirmations } from "../kernel/src/confirm.ts";
 import { Forms } from "../kernel/src/forms.ts";
 import { Sync } from "../kernel/src/sync.ts";
@@ -99,7 +100,7 @@ function rings(store = new FakeStore()) {
   let now = 0;
   const guard = known(new Guard(() => now));
   stands.push(() => void (now += GUARD_MS));
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),

@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
+import { GUARD_MS } from "../src/guard.ts";
+
 const SRC = new URL("../src/", import.meta.url);
 const sources = readdirSync(SRC).filter((name) => name.endsWith(".ts")).sort().map((name) => [name, readFileSync(new URL(name, SRC), "utf8")] as const);
 
@@ -41,16 +43,16 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // Calls off what the bar asks.
     ["bar.ts", '"Cancel"', '"nothing"'],
     // Sets a card aside: it answers nothing, and waits as a no does.
-    ["cards.ts", '"Later"', '"guard"'],
+    ["card.ts", '"Later"', '"guard"'],
     // An answer of a card's own: a safe one says no, and waits as a no does.
-    ["cards.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
+    ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
+    // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
+    ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
+    // What there is to do after a form is over: it opens another form or leaves for a provider's page, and sends nothing itself.
+    ["form.ts", "...next", '"nothing"'],
     // Changes what is typed in a form, and sends nothing.
     ["forms.ts", '"Take away"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
-    // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
-    ["forms.ts", 'submit ? "Cancel" : "Close"', 'submit ? "nothing" : "guard"'],
-    // What there is to do after a form is over: it opens another form or leaves for a provider's page, and sends nothing itself.
-    ["forms.ts", "...next", '"nothing"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.
     ["own.ts", "label", 'takes ? "guard" : "all"'],
     // Takes up again the cards that were set aside: it answers none of them.
@@ -59,15 +61,15 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["shell.ts", '"Try again"', '"nothing"'],
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
-  // And there are controls that wait for everything: the bar's own key, a form's, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["forms.ts", "send"]]);
+  // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app, and no fewer.
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["surface.ts", "label"], ["surface.ts", '"Rename"'], ["surface.ts", '"Remove"']]);
 });
 
 test("nothing of the kernel's is pressed past its guard, but what signs in, signs out and opens its own page", () => {
   const clicked = sources.flatMap(([name, text]) => [...text.matchAll(/(\w+(?:\.\w+)*)\.addEventListener\("click"/g)].map((made) => [name, made[1]]));
   assert.deepEqual(clicked, [
     // The guard's own hearing of a press.
-    ["cards.ts", "control"],
+    ["guard.ts", "control"],
     // Leaves for the account's pages, from the bar and from the middle of a link's page: nobody is signed in.
     ["shell.ts", "button"],
     // Opens the kernel's own page, which changes nothing by being opened.
@@ -98,4 +100,9 @@ test("on the Security page only what takes something away is done before the lin
     ["Let it allow once", "channel.update", false],
     ["Use again", "system.reenable", false],
   ]);
+});
+
+test("the guard takes as long as the native host's, by the vectors both are held to", () => {
+  const { limits } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_port.json", import.meta.url), "utf8"));
+  assert.equal(GUARD_MS, limits.guard_ms);
 });

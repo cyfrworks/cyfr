@@ -50,15 +50,40 @@ test("the application leads to the guide of the very release it is built as", as
   assert.ok(release && code.includes(`https://github.com/cyfrworks/cyfr/blob/${release}/README.md`), release);
 });
 
-test("the application has exactly the two pinned runtime packages", async () => {
+test("the application has exactly the one pinned runtime package", async () => {
   const { dependencies } = JSON.parse(await readFile(at("../package.json"), "utf8"));
-  assert.deepEqual(dependencies, { "@tauri-apps/api": "2.13.0", three: "0.188.0" });
+  assert.deepEqual(dependencies, { three: "0.188.0" });
 });
 
-test("only the application's native adapter imports Tauri", async () => {
-  await assert.rejects(planted("app/src/main.ts", 'import { invoke } from "@tauri-apps/api/core"; (globalThis as any).shown = invoke;'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
-  await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Channel } from "@tauri-apps/api/core";'), /app\/src\/canvas\/stage3d\.ts imports @tauri-apps\/api\/core/);
-  await assert.rejects(planted("app/src/main.ts", 'void import(`@tauri-apps/api/core`);'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
+test("only the application's native adapter reaches the desktop app's host", async () => {
+  await assert.rejects(planted("app/src/main.ts", 'import { native } from "../../shared/src/native.ts"; (globalThis as any).shown = native;'), /app\/src\/main\.ts imports shared\/src\/native\.ts/);
+  await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Native } from "../../../shared/src/native.ts";'), /app\/src\/canvas\/stage3d\.ts imports \.\.\/\.\.\/\.\.\/shared\/src\/native\.ts/);
+  await assert.rejects(planted("app/src/main.ts", 'void import(`../../shared/src/native.ts`);'), /app\/src\/main\.ts imports shared\/src\/native\.ts/);
+  await assert.rejects(planted("app/src/kernel.ts", 'void (globalThis as any).__TAURI_INTERNALS__;'), /app\/src\/kernel\.ts names __TAURI/);
+  await assert.rejects(planted("shared/src/names.ts", 'export const reach = () => (globalThis as any).__TAURI_INTERNALS__;'), /shared\/src\/names\.ts names __TAURI/);
+  await assert.rejects(planted("kernel/src/dom.ts", 'export { native } from "../../shared/src/native.ts";'), /kernel\/src\/dom\.ts imports /);
+});
+
+test("nothing of ours reads text as markup, in whichever ring", async () => {
+  for (const [file, code, name] of [
+    ["kernel/src/card.ts", 'document.body.innerHTML = "<b>x</b>";', "innerHTML"],
+    ["app/src/markdown.ts", 'void new DOMParser().parseFromString("<b>x</b>", "text/html");', "DOMParser"],
+    ["kernel/src/card.ts", 'document.execCommand("insertHTML", false, "<b>x</b>");', "insertHTML"],
+    ["shared/src/names.ts", 'export const put = (into: Element, text: string) => into.insertAdjacentHTML("beforeend", text);', "insertAdjacentHTML"],
+  ] as const) await assert.rejects(planted(file, code), new RegExp(`${file.replaceAll(".", "\\.")} names ${name}`));
+});
+
+test("the desktop app has the application a home serves, and its own system document of one page and one script, which holds nothing of a browser's host", async () => {
+  const out = at("../native");
+  const { app } = JSON.parse(await readFile(at("../dist/manifest.json"), "utf8"));
+  const served = app.files.filter((name: string) => !["index.html", "inventory.json"].includes(name));
+  assert.deepEqual((await readdir(out)).sort(), [...served, "OFL.txt", "app.html", "system.html", "system.js"].sort());
+  for (const [name, as] of [...served.map((name: string) => [name, name]), ["app.html", "index.html"]]) assert.deepEqual(await readFile(join(out, name)), await readFile(at(`../dist/${app.root}${as}`)), name);
+  const [page, script] = await Promise.all(["system.html", "system.js"].map((name) => readFile(join(out, name), "utf8"))) as [string, string];
+  assert.match(page, /<script src="system\.js" defer><\/script>/);
+  // The stricter of the two policies it is under says what it may load and whom it may ask.
+  assert.match(page, /content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http:\/\/ipc\.localhost; require-trusted-types-for 'script'"/);
+  for (const name of ["sessionStorage", "localStorage", "WebSocket", "fetch(", "location."]) assert.equal(script.includes(name), false, name);
 });
 
 const files = { kernel: "kernel/src/dom.ts", app: "app/src/kernel.ts", shared: "shared/src/lists.ts" } as const;

@@ -73,6 +73,9 @@ const (
 	// answerWithin bounds the wait for the endpoint's answer to an admit;
 	// no answer is a refusal, and is not remembered.
 	answerWithin = 5 * time.Second
+	// leavesWithin is how long the endpoint has to end a connection that was
+	// ended here.
+	leavesWithin = 5 * time.Second
 	// writeWithin bounds a write or a ping on the control channel; one
 	// that does not finish closes it.
 	writeWithin = 10 * time.Second
@@ -727,7 +730,8 @@ func (s *Service) dialForPeer(ctx context.Context) (*homeConn, error) {
 // homeConn is a connection of peers' requests to the endpoint.
 type homeConn struct {
 	*net.UnixConn
-	s *Service
+	s     *Service
+	ended bool // whether it was closed here; s.mu's
 }
 
 func (c *homeConn) leave() {
@@ -736,9 +740,26 @@ func (c *homeConn) leave() {
 	c.s.mu.Unlock()
 }
 
+// Close ends the connection. The endpoint counts it until it has ended its own
+// side, and so it is one of those that peers share until then: another in its
+// place could be past what the endpoint takes.
 func (c *homeConn) Close() error {
-	defer c.leave()
-	return c.UnixConn.Close()
+	c.s.mu.Lock()
+	was := c.ended
+	c.ended = true
+	c.s.mu.Unlock()
+	if was {
+		return nil
+	}
+	err := c.UnixConn.CloseWrite()
+	go func() {
+		defer c.leave()
+		defer c.UnixConn.Close()
+		defer context.AfterFunc(c.s.ctx, func() { c.UnixConn.Close() })()
+		c.UnixConn.SetReadDeadline(time.Now().Add(leavesWithin))
+		io.Copy(io.Discard, c.UnixConn)
+	}()
+	return err
 }
 
 // fits holds what is open to the shares of what the endpoint takes now: each
@@ -766,10 +787,17 @@ func (s *Service) fits() {
 	s.forward.CloseIdleConnections()
 	s.mu.Lock()
 	over = nil
+	stay := 0
+	for hc := range s.forwards {
+		if !hc.ended {
+			stay++
+		}
+	}
 	for hc := range s.forwards {
 		// One that is still being dialed is looked at once it is open.
-		if len(s.forwards)-len(over) > all && hc.UnixConn != nil {
+		if stay > all && !hc.ended && hc.UnixConn != nil {
 			over = append(over, hc)
+			stay--
 		}
 	}
 	s.mu.Unlock()

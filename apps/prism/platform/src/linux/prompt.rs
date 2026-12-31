@@ -19,7 +19,7 @@ use zbus::names::OwnedUniqueName;
 use zbus::zvariant::Value;
 use zbus::{Connection, Message, blocking};
 
-use super::{asked, connected};
+use super::{ANSWERS_WITHIN, asked, connected};
 
 const SERVICE: &str = "org.freedesktop.PolicyKit1";
 const ROOT: &str = "/org/freedesktop/PolicyKit1/Authority";
@@ -58,7 +58,7 @@ pub struct Prompt(pub Arc<dyn Clock>);
 impl Presence for Prompt {
     fn available(&self) -> PresenceKind {
         let answer = asked(|| {
-            let bus = connected(blocking::connection::Builder::system())?;
+            let bus = connected(blocking::connection::Builder::system(), ANSWERS_WITHIN)?;
             let what = question(bus.unique_name(), May::NotAsk);
             read(&bus.call_method(Some(SERVICE), ROOT, Some(AUTHORITY), CHECK, &what)?)
         });

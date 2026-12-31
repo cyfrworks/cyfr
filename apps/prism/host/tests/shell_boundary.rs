@@ -142,12 +142,8 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
         .cloned()
         .collect();
     assert_eq!(build, set(["frontendDist"]));
-    assert!(
-        !config["build"]["frontendDist"]
-            .as_str()
-            .unwrap()
-            .contains(':')
-    );
+    let documents = "../../../web/prism/native";
+    assert_eq!(config["build"]["frontendDist"], documents);
     // Of the plugins one reads the configuration: the updater, and of that
     // only whose signature it takes, where from, and how it installs.
     let members = |of: Option<&Value>| -> BTreeSet<String> {
@@ -185,10 +181,9 @@ fn a_document_reaches_the_host_alone() {
         "base-uri": "'none'",
     });
     assert_eq!(config["app"]["security"]["csp"], policy);
-    let documents = [MAIN, SYSTEM].map(|label| document_of(label).unwrap());
-    assert!(documents.iter().all(|it| names("documents").contains(*it)));
     // The system document's own is narrower, and both hold there.
-    let system = text(&shell("documents").join(document_of(SYSTEM).unwrap()));
+    let system = document_of(SYSTEM).unwrap();
+    let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
         "default-src 'none'; script-src 'self'; style-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
@@ -308,9 +303,8 @@ fn each_crate_is_built_of_what_was_reviewed() {
             &[
                 "ed25519-dalek +zeroize",
                 "getrandom",
-                "hpke +aes +alloc +nistp",
                 "p256 +ecdsa",
-                "prima +default",
+                "prima +default +websocket",
                 "semver +std",
                 "serde +default +derive",
                 "serde_json +default +raw_value",
@@ -341,7 +335,15 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "platform",
             "dependencies",
             LINUX,
-            &["zbus +blocking-api +tokio"],
+            &[
+                "aes +zeroize",
+                "cbc +block-padding +zeroize",
+                "crypto-bigint",
+                "hkdf",
+                "rustix +process +std",
+                "sha2",
+                "zbus +blocking-api +tokio",
+            ],
         ),
         (
             "platform",
@@ -349,6 +351,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "cfg(windows)",
             &[
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
+                 +Win32_Storage_FileSystem \
                  +Win32_System_DataExchange +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
@@ -621,6 +624,10 @@ fn the_shell_carries_out_what_the_host_decides() {
     assert!(state.contains("env!(\"CYFR_RELEASE\")"));
     for (file, source) in sources() {
         assert!(!source.contains("CARGO_PKG_VERSION"), "{file}");
+        // Registered, each of these has a script of its own in every document.
+        assert!(!source.contains("tauri_plugin_opener::init"), "{file}");
+        assert!(!source.contains("tauri_plugin_opener::Builder"), "{file}");
+        assert!(!source.contains("plugin(tauri_plugin_dialog"), "{file}");
     }
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
     assert!(prism_host::release::declared(&text(&tree)).is_some());
