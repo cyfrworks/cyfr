@@ -7,7 +7,7 @@
 // an ordinary call, and a look-alike of the kernel's own cards settles
 // nothing. What a person picks out on the canvas goes with their next words.
 
-import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
+import { Pictures, UNTYPED, fromBase64, picturedAs, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
@@ -664,13 +664,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       element.replaceChildren(label);
     });
     // A picture is shown as one, and all else as the text it is: nothing in a file is run, followed or drawn as a page.
-    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(isPicture(media_type) ? pictures.show(whole, media_type, name) : el("pre", {}, textOf(whole) ?? "It is no text and no picture this page shows. Save it to open it elsewhere."), label);
+    const picture = picturedAs(media_type, name);
+    const drawn = (whole: Uint8Array<ArrayBuffer>) => {
+      if (picture) return pictures.show(whole, picture, name);
+      const text = textOf(whole);
+      return text === undefined ? el("p", {}, "It is no text and no picture this page shows. Save it to open it elsewhere.") : el("pre", {}, text);
+    };
+    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(drawn(whole), label);
     label.append(show);
     element.append(label);
     // Whoever sent a picture from here sees it at once. What its person asked to be shown before that was known is shown, or on its way.
     const sent = () => {
       const here = sentHere.get(message)?.[index]?.base64;
-      if (here === undefined || !isPicture(media_type) || show.disabled) return;
+      if (here === undefined || !picture || show.disabled) return;
       show.remove();
       shows(fromBase64(here));
     };
@@ -752,7 +758,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
       if (tooBig) return { files: [], why: `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.` };
       if (desk.draft.files.length + withBytes.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
-      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
+      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
       return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
     });
   }

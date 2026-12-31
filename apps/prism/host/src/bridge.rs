@@ -222,8 +222,88 @@ impl Payload {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picked {
     pub name: String,
-    pub media: String,
     pub bytes: Vec<u8>,
+}
+
+/// What a file is by the ending of its name, for each ending that Chrome knows
+/// by itself on every system. It is a hint, as a browser's is: whoever shows a
+/// file goes by what is in it.
+const TYPES: &[(&str, &str)] = &[
+    ("apng", "image/apng"),
+    ("avif", "image/avif"),
+    ("bmp", "image/bmp"),
+    ("css", "text/css"),
+    ("csv", "text/csv"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("eml", "message/rfc822"),
+    ("epub", "application/epub+zip"),
+    ("flac", "audio/flac"),
+    ("gif", "image/gif"),
+    ("gz", "application/gzip"),
+    ("htm", "text/html"),
+    ("html", "text/html"),
+    ("ico", "image/x-icon"),
+    ("ics", "text/calendar"),
+    ("jfif", "image/jpeg"),
+    ("jpe", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("jpg", "image/jpeg"),
+    ("js", "text/javascript"),
+    ("json", "application/json"),
+    ("m4a", "audio/x-m4a"),
+    ("m4v", "video/mp4"),
+    ("md", "text/markdown"),
+    ("mjs", "text/javascript"),
+    ("mkv", "video/matroska"),
+    ("mp3", "audio/mpeg"),
+    ("mp4", "video/mp4"),
+    ("mpeg", "video/mpeg"),
+    ("mpg", "video/mpeg"),
+    ("oga", "audio/ogg"),
+    ("ogg", "audio/ogg"),
+    ("ogv", "video/ogg"),
+    ("opus", "audio/ogg"),
+    ("pdf", "application/pdf"),
+    ("png", "image/png"),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("rtf", "application/rtf"),
+    ("sh", "text/x-sh"),
+    ("svg", "image/svg+xml"),
+    ("tar", "application/x-tar"),
+    ("text", "text/plain"),
+    ("tgz", "application/gzip"),
+    ("tif", "image/tiff"),
+    ("tiff", "image/tiff"),
+    ("txt", "text/plain"),
+    ("wasm", "application/wasm"),
+    ("wav", "audio/wav"),
+    ("weba", "audio/webm"),
+    ("webm", "video/webm"),
+    ("webp", "image/webp"),
+    ("xhtml", "application/xhtml+xml"),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("xml", "text/xml"),
+    ("zip", "application/zip"),
+];
+
+/// The type of a file called `name`, or nothing where its ending tells none, as
+/// a browser says it.
+fn type_of(name: &str) -> &'static str {
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    let known = TYPES.iter().find(|(it, _)| ending.eq_ignore_ascii_case(it));
+    known.map_or("", |(_, media)| media)
 }
 
 /// How a page the application asked for ended.
@@ -444,7 +524,7 @@ impl Bridge {
             Reply::Picked(files) => {
                 let mut picked = Vec::new();
                 for file in files {
-                    picked.push(json!({"name": file.name, "media": file.media,
+                    picked.push(json!({"name": file.name, "media": type_of(&file.name),
                         "size": file.bytes.len(), "bytes": put(&file.bytes)}));
                 }
                 json!({"picked": picked})
