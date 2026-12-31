@@ -662,7 +662,7 @@ impl SignIn {
     }
 
     /// The same for whoever pressed for it, signed in or not: they have the
-    /// account forgotten here, and its key cannot be deleted.
+    /// account forgotten here, and its key was not deleted.
     pub fn check_anyway(&mut self) -> Vec<Act> {
         match (&self.phase, &self.account) {
             (Phase::Idle | Phase::Checking { again: Some(_), .. }, Some(account)) => {

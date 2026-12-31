@@ -241,11 +241,8 @@ impl Homes {
                         let shown = self.surface.finish(page, why, now.steady);
                         self.surfaced(shown, now, acts);
                     }
-                    if why != HolderError::Locked {
-                        let done = self.sign_in.check_anyway();
-                        self.signed(done, now, acts);
-                    }
-                    return;
+                    let done = self.sign_in.check_anyway();
+                    return self.signed(done, now, acts);
                 }
                 let done = self.sign_in.removed();
                 return acts.extend(self.signed_out(done, now));
