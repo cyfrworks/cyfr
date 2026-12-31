@@ -42,8 +42,12 @@ const WINDOWS = {
     return [join(out, "hand.exe")];
   },
   pictured: (hand, file) => hand("picture", file),
-  /** The system's browser asks whether to open the app, and they say yes. */
-  handsOver: (desk) => desk.presses("button", "Open", "msedge"),
+  /** Edge takes the way back for their press alone, and then asks them whether to open the app. */
+  async handsOver(desk) {
+    await desk.presses("link", "Return to the CYFR app", "msedge");
+    await desk.picture("the-way-back");
+    await desk.presses("button", "Open", "msedge");
+  },
   said: () => shell("Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction Ignore | Where-Object Message -Match 'prism|WebView2' | Select-Object -First 5 | Format-List TimeCreated, Message | Out-String").catch(String),
 
   async desk({ desk, hand, scratch, packages }) {

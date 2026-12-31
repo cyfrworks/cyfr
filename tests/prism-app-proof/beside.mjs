@@ -31,9 +31,13 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
 const DEVTOOLS = "127.0.0.1:9222";
 
-/** What the system's browser is shown in place of the account's page. */
+/** What the system's browser is shown in place of the account's page: the way back to the app, which is taken by itself where the browser lets a page do that. */
 const HANDS_ON = `<!doctype html><title>Sign in</title><h1>The account's page is open in another browser</h1><script>
-fetch("/proof/asks", { method: "POST", body: location.hash.slice(1) }).then((answer) => answer.text()).then((link) => location.replace(link));
+fetch("/proof/asks", { method: "POST", body: location.hash.slice(1) }).then((answer) => answer.text()).then((link) => {
+  const back = Object.assign(document.createElement("a"), { href: link, textContent: "Return to the CYFR app" });
+  document.body.append(back);
+  back.click();
+});
 </script>`;
 
 /** Serves the account pages at a port of this computer's, as `accounts`, and gives the system's browser, whose name for itself `isSystems` knows, the page above. */
