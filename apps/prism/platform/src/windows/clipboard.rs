@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-#![allow(unsafe_code)]
-
 use std::io;
 use std::time::Duration;
 
@@ -27,6 +25,10 @@ pub fn copy(text: &str) -> io::Result<()> {
     put(&units).map_err(|why| io::Error::other(why.message()))
 }
 
+#[expect(
+    unsafe_code,
+    reason = "the clipboard is had by the system's calls alone"
+)]
 fn put(units: &[u16]) -> Result<()> {
     // What cannot be held leaves what is there as it is.
     let held = Held::of(units)?;
@@ -43,6 +45,10 @@ fn put(units: &[u16]) -> Result<()> {
 /// The clipboard, open on this thread until it is dropped.
 struct Opened;
 
+#[expect(
+    unsafe_code,
+    reason = "the clipboard is had by the system's calls alone"
+)]
 impl Opened {
     fn new() -> Result<Self> {
         let mut tried = 1;
@@ -58,6 +64,10 @@ impl Opened {
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "the clipboard is had by the system's calls alone"
+)]
 impl Drop for Opened {
     fn drop(&mut self) {
         // SAFETY: this thread opened it.
@@ -68,6 +78,10 @@ impl Drop for Opened {
 /// Memory of the system's, freed unless it is given away.
 struct Held(HGLOBAL);
 
+#[expect(
+    unsafe_code,
+    reason = "the clipboard is had by the system's calls alone"
+)]
 impl Held {
     fn of(units: &[u16]) -> Result<Self> {
         // SAFETY: it takes two numbers.
@@ -87,6 +101,10 @@ impl Held {
     }
 }
 
+#[expect(
+    unsafe_code,
+    reason = "the clipboard is had by the system's calls alone"
+)]
 impl Drop for Held {
     fn drop(&mut self) {
         // SAFETY: it was allocated here, and nobody was given it.

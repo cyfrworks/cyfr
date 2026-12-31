@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-#![allow(unsafe_code)]
-
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[expect(unsafe_code, reason = "a file's attributes are the system's to set")]
 unsafe extern "C" {
     fn setxattr(
         path: *const c_char,
@@ -24,6 +23,7 @@ const NAME: &CStr = c"com.apple.quarantine";
 
 /// The mark a browser puts on what it saves: that it was downloaded, when,
 /// and by which program.
+#[expect(unsafe_code, reason = "a file's attributes are the system's to set")]
 pub fn came_from_elsewhere(path: &Path) -> io::Result<()> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let value = format!("0081;{:08x};CYFR;", now.unwrap_or_default().as_secs());
