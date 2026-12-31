@@ -211,7 +211,7 @@ func presses(_ name: String, _ role: String, _ called: String) throws {
   let found = try until("the \(role) \"\(called)\" of \(name)") {
     things(name).first {
       // A field's name goes on with what stands in it.
-      $0.role == role && ($0.text == called || role == "entry" && $0.text.hasPrefix(called))
+      $0.role == role && ($0.text == called || ["entry", "password text"].contains(role) && $0.text.hasPrefix(called))
     }?.middle
   }
   press(found)
