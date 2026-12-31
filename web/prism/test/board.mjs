@@ -67,12 +67,12 @@ await proof(async (keep) => {
   let mouse = { x: 640, y: 700 };
   let held = 0;
   const send = (type, more = {}) => page.devtools("Input.dispatchMouseEvent", { type, ...mouse, button: held ? "left" : "none", buttons: held, ...more });
-  /** Goes to a place as a hand does: `by` pixels at a time. `each` is asked after every step. */
-  const goes = async (to, each, by = 3) => {
-    const from = mouse;
+  /** Goes to a place as a hand does: `by` pixels at a time, from one whole pixel to another, as every mouse stands on one. `each` is asked after every step. */
+  const goes = async (place, each, by = 3) => {
+    const [from, to] = [mouse, { x: Math.round(place.x), y: Math.round(place.y) }];
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / by));
     for (let nth = 1; nth <= steps; nth++) {
-      mouse = { x: from.x + ((to.x - from.x) * nth) / steps, y: from.y + ((to.y - from.y) * nth) / steps };
+      mouse = { x: Math.round(from.x + ((to.x - from.x) * nth) / steps), y: Math.round(from.y + ((to.y - from.y) * nth) / steps) };
       await send("mouseMoved");
       await each?.();
     }
@@ -83,7 +83,7 @@ await proof(async (keep) => {
   const drags = async (from, by) => {
     await goes(from);
     await presses();
-    await goes({ x: from.x + by.x, y: from.y + by.y });
+    await goes({ x: mouse.x + by.x, y: mouse.y + by.y });
     await lets();
   };
   /** What the home was asked to write, and what was done with a control. */
@@ -169,7 +169,7 @@ await proof(async (keep) => {
   await key("ArrowRight");
   step("the arrow keys pan the board once something was dragged on it");
 
-  // A double click selects all its words, a drag then selects some of them, they are copied, and nothing moves.
+  // A double click selects all its words, a drag then selects some of them, wherever in a word it begins, they are copied, and nothing moves.
   let had = written();
   await goes(await place(of("todo", " .cv-text")));
   await clicks(1);
@@ -181,15 +181,21 @@ await proof(async (keep) => {
     const [first] = words.getClientRects();
     return { x: first.x, y: first.y + first.height / 2, width: first.width };
   });
-  await drags({ x: frame.x + across.x + 1, y: frame.y + across.y }, { x: across.width + 4, y: 0 });
-  const chosen = await selected();
-  assert.ok(chosen.length > 8 && "Order the rooms by Friday".startsWith(chosen.trim()), `"${chosen}" is selected`);
+  // Each a moment after the one before: at once it were the third click of three.
+  let chosen;
+  for (const from of [14, 34, across.width / 2]) {
+    await sleep(600);
+    await drags({ x: frame.x + across.x + from, y: frame.y + across.y }, { x: 34, y: 0 });
+    chosen = await selected();
+    assert.ok(chosen.length > 1 && chosen.length < 12 && "Order the rooms by Friday".includes(chosen), `"${chosen}" is selected from ${from}`);
+  }
   await page.call(APP, () => document.addEventListener("copy", () => void (globalThis.copied = getSelection().toString()), { once: true }));
   await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: 2, commands: ["copy"] });
   await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: 2 });
   assert.equal(await page.call(APP, () => globalThis.copied), chosen);
   assert.equal(written(), had, "nothing was moved");
   // Clicked once more, its words move it again.
+  await sleep(600);
   await clicks();
   await drags(await place(of("todo", " .cv-text"), 0.4), { x: 20, y: 20 });
   await until("the drag at the home", () => written() === had + 1);
@@ -346,6 +352,33 @@ await proof(async (keep) => {
   const { set } = (await until("the text at the home", () => written() === had + 1 && asked("canvas.apply").at(-1))).ops[0];
   assert.deepEqual([set.node, Math.abs(set.rect.x - was.x - 36 / near) <= 1, Math.abs(set.rect.y - was.y - 24 / near) <= 1], ["plan", true, true]);
   step("a finger on the words of an item picks it out, and moves it by the line above it");
+
+  // Picked out before by the line above it, or by a mouse, its words are a finger's all the same: while it is held down on them they may be selected, which this Chrome does under no finger.
+  const bare = async () => {
+    await finger(await place(".cv-stage", 0.97, 0.97), { x: 0, y: 0 });
+    await page.call(APP, () => getSelection().removeAllRanges());
+    await page.waitFor(APP, "nothing picked out", () => document.querySelector(".cv-plane .cv-picked") === null);
+  };
+  for (const [how, picks] of [
+    ["the line above it", async () => finger(await place(of("plan", " > .cv-strip"), 0.3), { x: 0, y: 0 })],
+    ["a mouse", async () => (await goes(await place(of("plan", " p"), 0.3)), await clicks())],
+  ]) {
+    await bare();
+    await picks();
+    await page.waitFor(APP, `the text picked out by ${how}`, isPicked, "plan");
+    await page.devtools("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await place(of("plan", " p"), 0.3)] });
+    await page.waitFor(APP, `words that may be selected once ${how} had picked them out`, () => getComputedStyle(document.querySelector('[data-node="plan"] p')).userSelect === "auto");
+    await page.devtools("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await bare();
+  await goes(await place(of("plan", " > .cv-strip"), 0.3));
+  await clicks();
+  await sleep(600);
+  await goes(await place(of("plan", " p"), 0.3));
+  await clicks(1);
+  await clicks(2);
+  await page.waitFor(APP, "all its words selected by a mouse that had pressed the line above it", () => getSelection().toString().trim() === "Measure the boards, then saw.");
+  step("a finger on the words of an item may select them, and a mouse does by a double click, whatever had picked it out");
 
   // The words and the way on, in the panel beside the board: the way keeps its width.
   home.say({ turn: { id: "t1", state: "failed", why: "key_missing" } });

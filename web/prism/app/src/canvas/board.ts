@@ -1081,9 +1081,16 @@ export function canvasView(options: CanvasOptions): CanvasView {
     // A second finger joins the first wherever it comes down, on a node's own words too.
     const on = nodeOf(event.target);
     if (!gestures.active && keeps(event, on)) {
-      if (on === undefined || selected.includes(on) || quiet(event.target)) return;
-      // A finger on words never moves their node: they are its own once it was there.
-      if (touch) read = on;
+      if (on === undefined || quiet(event.target)) return;
+      // A finger on words never moves their node: from then on they are its own.
+      if (touch) {
+        read = on;
+        const drawn = mounted.get(on);
+        if (drawn) dress(on, drawn.made);
+      }
+      // What a mouse draws across selected words selects anew: of what is still selected it would take hold.
+      else if (selects(on) && event.button === 0 && !event.shiftKey) getSelection()?.removeAllRanges();
+      if (selected.includes(on)) return;
       return choose(on, undefined, undefined, event.shiftKey);
     }
     // A second finger ends what the first one held: the board is pinched, and nothing is moved.
@@ -1099,22 +1106,18 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Placed, made: store.view(one)?.made as number }]] : []))) };
   });
 
-  /** Whether what a mouse let go of just now is a press, and was not drawn across the board or its words. */
-  const isPress = (event: MouseEvent): boolean => {
-    const to = at(event);
-    return !went.touch && Math.hypot(to.x - went.at.x, to.y - went.at.y) < STILL;
-  };
-  // A double click selects all that an item says. From then on its words are the mouse's, until they are pressed once and not drawn across.
+  // A double click selects all that an item says. From then on its words are the mouse's, until one click on them selects nothing.
   stage.addEventListener("dblclick", (event: MouseEvent) => {
-    const on = nodeOf(event.target);
-    if (on === undefined || !isPress(event) || !native(event.target) || keeps(event, on)) return;
+    const [on, to] = [nodeOf(event.target), at(event)];
+    const isDrawn = Math.hypot(to.x - went.at.x, to.y - went.at.y) >= STILL;
+    if (on === undefined || went.touch || isDrawn || !native(event.target) || keeps(event, on)) return;
     read = on;
     choose(on);
     const says = mounted.get(on)?.made.element.querySelector(".cv-content");
     if (says) getSelection()?.selectAllChildren(says);
   });
   stage.addEventListener("click", (event: MouseEvent) => {
-    if (read === undefined || event.detail !== 1 || nodeOf(event.target) !== read || !isPress(event)) return;
+    if (read === undefined || went.touch || event.detail !== 1 || nodeOf(event.target) !== read || getSelection()?.isCollapsed === false) return;
     read = undefined;
     chosen();
   });

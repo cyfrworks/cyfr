@@ -982,7 +982,8 @@ const drags = (stage: Page, target: Page, from: [number, number], to: [number, n
 
 test("a mouse on the words of a node moves it, again and again, also once it was clicked, and selects them by a double click", async (t) => {
   const all: Page[] = [];
-  Object.assign(globalThis, { getSelection: () => ({ selectAllChildren: (of: Page) => void all.push(of) }) });
+  const selection = { isCollapsed: true, selectAllChildren: (of: Page) => void (all.push(of), (selection.isCollapsed = false)), removeAllRanges: () => void (selection.isCollapsed = true) };
+  Object.assign(globalThis, { getSelection: () => selection });
   t.after(() => Reflect.deleteProperty(globalThis, "getSelection"));
   const kinds: NodeView["is"][] = [{ note: { text: "Words" } }, { markdown: { text: "Words" } }, { table: { columns: [{ key: "a" }], rows: [{ key: "r", cells: ["Words"] }] } }, { chart: { title: "Words", series: [{ key: "a", values: [1] }] } }, { image: { asset: "gone" } }];
   for (const is of kinds) {
@@ -1011,6 +1012,9 @@ test("a mouse on the words of a node moves it, again and again, also once it was
     clicks(2);
     assert.deepEqual([selects(), all.at(-1) === node("one").classed("cv-content")[0]], [true, true]);
     drags(stage, words(), [150, 150], [190, 170]);
+    // What was selected was let go of as the mouse went down, and the browser selects what was drawn across.
+    assert.equal(selection.isCollapsed, true);
+    selection.isCollapsed = false;
     pointer(stage, "click", 190, 170, { target: words(), detail: 1 });
     await settle();
     assert.deepEqual([sent().length, selects()], [3, true]);
