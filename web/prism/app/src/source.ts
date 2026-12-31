@@ -8,7 +8,7 @@ import { textOf } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row, untilClosed } from "./parts.ts";
+import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row, untilCancelled } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
 import type { Choice } from "../../shared/src/names.ts";
@@ -240,7 +240,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     edited = at;
     form.setAttribute("open", "");
     open.replaceChildren(form);
-    untilClosed(form, from, empties);
+    untilCancelled(form, from, empties);
     return at;
   }
 

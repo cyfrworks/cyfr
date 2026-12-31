@@ -84,6 +84,8 @@ pub(crate) struct Feed {
     pub(crate) due: Due,
     /// The last time it ran as it is set now, and its run.
     last: Option<Last>,
+    /// Whether a run began that time, though it is kept no more.
+    has_begun: bool,
     /// When it last kept a result, as it is set now.
     kept_at: Option<u64>,
     /// What it was written from: every scope that a turn which set it had
@@ -108,6 +110,7 @@ impl Record for Feed {
             due: triggers::due(&when).ok_or(triggers::CORRUPT)?,
             when,
             last: triggers::last(row)?,
+            has_begun: triggers::number(row, "has_begun")? == Some(1),
             kept_at: triggers::number(row, "result_at")?,
             binding,
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
@@ -126,24 +129,21 @@ impl Feed {
         }
     }
 
-    /// The last time it ran and what came of that, for whoever `op` tells of
-    /// it: they have read what the run had.
-    fn ran(
+    /// The last time it ran and what came of that, with what the run had read:
+    /// whoever is told of it has read that.
+    pub(crate) fn ran(
         &self,
         rows: &impl ScopedRead,
-        op: &Admitted<FeedList>,
-    ) -> Result<Option<feed::Last>, Refusal> {
+    ) -> Result<Option<(feed::Last, ScopeSet)>, arca::StoreError> {
         let Some(Last { at, run }) = self.last else {
             return Ok(None);
         };
         let ran = run.map(|run| rows::view(rows, run)).transpose()?.flatten();
-        if let Some(ran) = &ran {
-            has_read(op, &ran.read_scopes);
-        }
+        let read = ran.as_ref().map(|ran| ran.read_scopes.clone());
         let is_kept = self.kept_at.is_some_and(|kept| kept >= at);
         let came_to = match ran.map(|ran| ran.state) {
-            Some(RunState::Admitted | RunState::Running) => CameTo::Running,
-            Some(RunState::Parked(_)) => CameTo::Waits,
+            // One that asks its person ends with that: nobody watches it.
+            Some(RunState::Admitted | RunState::Running | RunState::Parked(_)) => CameTo::Running,
             // A run is kept only for so long, and what it returned for longer.
             Some(RunState::Ended(RunEnd::Completed(_))) | None if is_kept => CameTo::Kept,
             Some(RunState::Ended(RunEnd::Completed(_))) => CameTo::Unfit,
@@ -151,9 +151,11 @@ impl Feed {
             Some(RunState::Ended(RunEnd::Stopped)) => CameTo::Stopped,
             Some(RunState::Ended(RunEnd::Lapsed)) => CameTo::Lapsed,
             Some(RunState::Ended(RunEnd::Uncertain)) => CameTo::Uncertain,
+            None if self.has_begun => CameTo::Gone,
             None => CameTo::Unstarted,
         };
-        Ok(Some(feed::Last { at, run, came_to }))
+        let last = feed::Last { at, run, came_to };
+        Ok(Some((last, read.unwrap_or_default())))
     }
 
     /// What a turn's person is asked before it is ended.
@@ -601,8 +603,12 @@ impl Feeds<'_> {
             let (found, more) = triggers::page(found);
             let shown = |it: Feed| {
                 let stands = triggers::stands(&opus, tx, &rows, it.id)?;
+                let last = it.ran(&rows)?.map(|(last, read)| {
+                    has_read(&op, &read);
+                    last
+                });
                 Ok(feed::Feed {
-                    last: it.ran(&rows, &op)?,
+                    last,
                     kept_at: it.kept_at,
                     feed: it.id,
                     revision: it.revision,

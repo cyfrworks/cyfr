@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { fault, form, given } from "../src/given.ts";
+import { type Arguments, type Described, fault, form, given, givenOn } from "../src/given.ts";
 import { Missing } from "../src/parts.ts";
 import { type Page, page } from "./page.ts";
 
@@ -81,6 +81,43 @@ test("an argument that is given twice is said, and neither of the two is taken",
   assert.throws(read, (error) => error instanceof Missing && /^url is given twice/.test(error.refusal.message));
   more.value = '{"method": "post"}';
   assert.deepEqual(read(), { method: "post", url: "https://a.example/" });
+});
+
+test("what was typed goes along to another version by its name, from a field into the JSON and back", () => {
+  page();
+  const needs: Described = { name: "api#tell", params: [{ name: "text", type: "string" }, { name: "times", type: { option: "u32" } }] };
+  const may: Described = { name: "api#tell", params: [{ name: "text", type: { option: "string" } }, { name: "times", type: "u32" }] };
+  const controls = ({ elements }: Arguments) => (elements as unknown as Page[]).map((one) => one.tagged("input", "select", "textarea")[0]) as Page[];
+  const fails = ({ read }: Arguments, why: RegExp) => assert.throws(read, (error) => error instanceof Missing && why.test(error.refusal.message));
+  // As it was, and with something typed.
+  for (const typed of [undefined, "bye"]) {
+    const text = typed ?? "hello";
+    const made = given(needs, { text: "hello", times: 2 });
+    if (typed) (controls(made)[0] as Page).value = typed;
+    const other = givenOn(may, made.typed());
+    assert.deepEqual([controls(other).map(({ value }) => value).slice(0, 1), other.read()], [["2"], { text, times: 2 }]);
+    if (typed) (controls(other)[1] as Page).value = JSON.stringify({ text: "typed there" });
+    assert.deepEqual(givenOn(needs, other.typed()).read(), { text: typed ? "typed there" : "hello", times: 2 });
+  }
+  // What is no value yet goes along as it stands, and so does JSON that cannot be read.
+  const half = given(may, undefined);
+  const [times, more] = controls(half) as [Page, Page];
+  times.value = "-1";
+  more.value = '{"text": "a",';
+  const kept = givenOn(needs, half.typed());
+  assert.deepEqual(controls(kept).map(({ value }) => value), ["", '{"text": "a",\n{\n  "times": "-1"\n}']);
+  (controls(kept)[0] as Page).value = "a";
+  fails(kept, /cannot be read/);
+  // What the other has no place for is there and is said, and what was only begun is not taken along.
+  const follows: Described = { name: "api#tell", params: [{ name: "follow", type: { list: "string" } }] };
+  const lost = givenOn(follows, given(needs, { text: "hello" }).typed());
+  fails(lost, /^text is nothing it takes/);
+  assert.deepEqual(givenOn(needs, lost.typed()).read(), { text: "hello" });
+  // A choice that is there no more is no choice of the other's, and is not taken for none.
+  const picks = (...names: string[]): Described => ({ name: "api#tell", params: [{ name: "state", type: { enum: { name: "state", cases: names.map((name) => ({ name })) } } }] });
+  const gone = givenOn(picks("passed"), given(picks("passed", "failed"), { state: "failed" }).typed());
+  fails(gone, /^state/);
+  assert.deepEqual(gone.typed().values["state"] ?? gone.typed().texts["state"], "failed");
 });
 
 test("a text keeps its lines, and one that may itself be none is written so that the two are told apart", () => {

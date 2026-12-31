@@ -7,7 +7,7 @@
 
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
-import { type Child, type View, button, el, focused, focuses, sure } from "./dom.ts";
+import { type Child, type View, button, el, focuses, sure } from "./dom.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -196,7 +196,7 @@ export interface Over {
   refused?(reason: string): string | undefined;
 }
 /** A form, which its page may send as its person does. `before` is said beside what comes of that. */
-export type Form = HTMLElement & { send(before?: string): Promise<void> };
+export type Form = HTMLElement & { send(before?: string): Promise<void>; /** Whoever put it there is told that it was cancelled, and not only folded. */ cancelled?: () => void };
 /** What a form may need beside what it asks for. */
 export interface More<Name extends Operation> {
   /** What it does it to, as the home names that, where there may be such a form for each of several: of the fields that name it, where they do. */
@@ -240,7 +240,7 @@ export interface Listing {
 /** A place on a page for what is chosen there. */
 export interface Detail {
   element: HTMLElement;
-  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. A form that is shown takes all of it with it as it is closed. */
+  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. A form that is shown takes all of it with it as it is cancelled. */
   chooses(of?: string): { shows(...what: Node[]): void; says(sentence: string): void };
   /** The thing `of` is there no more: what stands there of it goes, and what still comes for it is not shown. What is of another stays. */
   ended(of: string): void;
@@ -589,6 +589,10 @@ export class Page implements View {
       folded.open = false;
       focuses(summary);
     };
+    const cancels = () => {
+      close();
+      itself.cancelled?.();
+    };
     // No form element: a sandboxed page submits none.
     const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {
       const about = field.about !== undefined && el("small", {}, field.about);
@@ -604,7 +608,7 @@ export class Page implements View {
         trouble,
         current,
         late,
-        el("div", { class: "form-actions" }, button("Cancel", close), send),
+        el("div", { class: "form-actions" }, button("Cancel", cancels), send),
       ),
     );
     // What was shown is of the thing that was named: another name is another thing.
@@ -628,7 +632,8 @@ export class Page implements View {
       close();
     });
     tell();
-    return Object.assign(folded, { send: run });
+    const itself: Form = Object.assign(folded, { send: run });
+    return itself;
   }
 
   /** A place for what is chosen of a list. What still comes for what was chosen before is neither shown nor said. */
@@ -650,7 +655,7 @@ export class Page implements View {
           if (!isMine()) return;
           element.replaceChildren(...what);
           shown = what.length > 0 ? of : undefined;
-          for (const form of what) if ("send" in form) untilClosed(form as Form, from, empties);
+          for (const form of what) if ("send" in form) untilCancelled(form as Form, from, empties);
         },
         says: (sentence: string) => void (isMine() && this.say(sentence)),
       };
@@ -799,16 +804,15 @@ export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>,
 }
 
 /**
- * Has `form` be there for as long as it stands open, where something else than itself opened it: closed, it would only be
- * a second way to that. `empties` takes it away. Whoever closed it is back at what they opened it `from`.
+ * Has `form` be there until it is cancelled, where something else than itself opened it: left as it was, it would only be a
+ * second way to that. `empties` takes it away, and whoever cancelled it is back at what they opened it `from`. One that is
+ * folded stays, with all that was typed in it.
  */
-export function untilClosed(form: Form, from: Element | null, empties: () => void): void {
-  form.addEventListener("toggle", () => {
-    if (form.hasAttribute("open") || !form.isConnected) return;
-    const isAtIt = form.contains(focused());
+export function untilCancelled(form: Form, from: Element | null, empties: () => void): void {
+  form.cancelled = () => {
     empties();
-    if (isAtIt && from?.isConnected) focuses(from as HTMLElement);
-  });
+    if (from?.isConnected) focuses(from as HTMLElement);
+  };
 }
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */

@@ -288,7 +288,7 @@
                       "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "last": {
                         "at": 9007199254740991,
-                        "came_to": "unstarted",
+                        "came_to": "gone",
                         "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2"
                       },
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

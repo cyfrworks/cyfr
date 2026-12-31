@@ -22,19 +22,19 @@ const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nu
 
 /** Why the last run of a feed brought nothing new, by what it came to. */
 const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
-  waits: "it waits for your answer",
   unfit: "what it returned is not what “Holds to” takes",
   failed: "its last run failed",
   stopped: "its last run was stopped",
-  lapsed: "its last run asked you something, and nobody answered in time",
+  lapsed: "its last run asked you something, and what you always allow holds for its next one",
   uncertain: "how its last run ended is not known",
   unstarted: "its last run could not begin",
+  gone: "how its last run ended is not kept any more",
 };
 /** How a feed stands: one that goes on and brings nothing new says since when, and why. */
 function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
   if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
   const why = BROUGHT_NOTHING[last.came_to];
-  return [last.came_to === "waits" ? pill("Waits for you", "warn") : pill("Not working", "bad"), kept_at === undefined ? `It returned nothing yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
+  return [last.came_to === "lapsed" ? pill("Waits for you", "warn") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
 }
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
@@ -55,9 +55,13 @@ export function automation(ground: Ground): View {
   const page = new Page(ground, "Automation", "See what ran and manage what starts it.", "Press New schedule to have a reagent, or your Aqua, start at times you choose. A feed asks a reagent again and again, and a webhook starts something when another service calls.");
   const ends: (() => void)[] = [];
 
-  // What a schedule last started is a run of this list: they are read again together.
+  // What a schedule or a feed last started is a run of this list: they are read again together.
   let schedules: Listing | undefined;
-  const ran = runs(ground, page, () => void schedules?.again(), ends);
+  let feeds: Listing | undefined;
+  const ran = runs(ground, page, () => {
+    void schedules?.again();
+    void feeds?.again();
+  }, ends);
 
   const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua, under Today" : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */
@@ -138,7 +142,7 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
-  const feeds = page.list(
+  feeds = page.list(
     async (after) => {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
       return { items: feeds.feeds, next: feeds.next };
@@ -187,7 +191,7 @@ export function automation(ground: Ground): View {
     "feed.set",
     [{ name: "name", like: "weather", names: true, about: "What a page reads it by: small letters, digits and hyphens." }, ...kept()],
     fed,
-    () => feeds.again(),
+    () => feeds?.again(),
     "New feed",
     undefined,
     { of: ({ name = "" }) => name },
@@ -272,7 +276,7 @@ export function automation(ground: Ground): View {
   page.hands("webhook.create", ({ title }) => title, reopens);
 
   schedule.classList.add("primary");
-  page.actions(button("Refresh", () => Promise.all([ran, feeds, webhooks].map((list) => list.again()))), schedule);
+  page.actions(button("Refresh", () => Promise.all([ran, webhooks].map((list) => list.again()))), schedule);
   page.add(
     ran.element,
     el(

@@ -604,8 +604,6 @@ pub mod feed {
     pub enum CameTo {
         #[serde(rename = "running")]
         Running,
-        #[serde(rename = "waits")]
-        Waits,
         #[serde(rename = "kept")]
         Kept,
         #[serde(rename = "unfit")]
@@ -620,6 +618,8 @@ pub mod feed {
         Uncertain,
         #[serde(rename = "unstarted")]
         Unstarted,
+        #[serde(rename = "gone")]
+        Gone,
     }
     ::prima::name_only!(CameTo);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

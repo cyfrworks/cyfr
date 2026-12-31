@@ -10,16 +10,17 @@ use prima::digest::Digest;
 use prima::json::Value as Json;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
-use prima::{EntryRef, ScopeSet, ThreadId};
+use prima::{EntryRef, ScopeSet, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{people, work_ended};
 
 use super::*;
+use crate::ops::feed::CameTo;
 use crate::ops::{RunGet, RunGetAnswer, RunHandlers};
 use crate::ports::{Called, RunReaders};
 use crate::runs::{CLAIM_MS, NewRun, Origin, RunState};
-use crate::schedules;
 use crate::triggers::tests::{Folder, Home, fetching};
+use crate::{feeds, schedules};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 const WORKS_WITH: [&str; 4] = ["opus_lines", "opus_pins", "opus_rates", "opus_holds"];
@@ -204,6 +205,16 @@ impl Kept {
         told.await
     }
 
+    /// What the feed `id` says its last run came to, and which that was.
+    async fn came_to(&self, id: StandingId) -> (CameTo, Option<RunId>) {
+        let last = self.home.among(move |rows| {
+            let feed = feeds::find(rows, id)?.unwrap();
+            Ok(feed.ran(rows)?.unwrap().0)
+        });
+        let last = last.await;
+        (last.came_to, last.run)
+    }
+
     /// The run the home's one schedule says it last started.
     async fn last(&self) -> Option<RunId> {
         let (opus, athanor) = (self.home.opus.clone(), self.home.athanor());
@@ -365,6 +376,28 @@ async fn a_tree_that_is_over_is_kept_for_thirty_days() {
     assert_eq!(kept.has(&LEFT, &runs), [false; 5]);
     assert_eq!((kept.stage(root), kept.last().await), (None, None));
     assert!(kept.is_told(goes_on).await);
+}
+
+/// Of a feed whose last run asked its person that is said, and once the run is
+/// kept no more that is, and never that none began.
+#[tokio::test]
+async fn a_feed_says_that_its_last_run_is_kept_no_more_apart_from_one_that_never_began() {
+    let kept = Kept::open().await;
+    let feed = kept.home.places(StandingKind::Feed, fetching()).await;
+    let [run] = kept.home.claims().await[..] else {
+        panic!("one is due")
+    };
+    kept.home.ends(run, RunEnd::Lapsed).await;
+    kept.heard().await;
+    kept.looks().await;
+    assert_eq!(kept.came_to(feed).await, (CameTo::Lapsed, Some(run)));
+
+    kept.clock.advance_ms(KEPT_MS);
+    kept.looks().await;
+    assert_eq!(kept.came_to(feed).await, (CameTo::Gone, None));
+    let none = ["UPDATE opus_feeds SET last_run = NULL".to_owned()];
+    let kept = kept.off_for(0, &none).await;
+    assert_eq!(kept.came_to(feed).await, (CameTo::Unstarted, None));
 }
 
 /// A home that was off for longer than a tree is kept still has what whoever

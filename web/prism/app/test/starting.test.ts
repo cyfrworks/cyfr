@@ -180,10 +180,13 @@ test("a reagent, its version and its function are chosen among those there are, 
   assert.throws(read, refused(/^header is nothing it takes/));
   await set("And with", '{"headers": ["a"]}');
   assert.deepEqual(read()?.input, { headers: ["a"], url: " https://a.example/ " });
-  // Another version may take something else of the same function.
+  // Another version may take something else of the same function. What it does not take is there to be taken out.
   await set("Version", "1.0.0");
-  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address"]]);
+  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address", "And with"]]);
   await set("address", "a.example");
+  assert.deepEqual(JSON.parse(field("And with").value), { headers: ["a"], url: " https://a.example/ " });
+  assert.throws(read, refused(/^headers is nothing it takes/));
+  await set("And with", "{}");
   assert.deepEqual(read(), { entry: "r:local.http:1.0.0", function: "api#fetch", input: { address: "a.example" } });
 });
 
@@ -196,10 +199,13 @@ test("another version keeps the function and what was typed, and one that has ne
   await set("Version", "1.5.0");
   assert.deepEqual([field("Function").value, field("url").value], ["api#fetch", "https://b.example/"]);
   assert.deepEqual(read(), { entry: "r:local.http:1.5.0", function: "api#fetch", input: { url: "https://b.example/", headers: ["a"] } });
-  // The oldest has the function, and calls what it takes by another name.
+  // The oldest has the function, and calls what it takes by another name: what it has no place for is said, and not left out.
   await set("Version", "1.0.0");
   assert.equal(field("Function").value, "api#fetch");
   assert.throws(read, refused(/^address is missing/));
+  await set("address", "a.example");
+  assert.throws(read, refused(/^headers is nothing it takes/));
+  await set("address", "");
   await set("Version", "2.0.0");
   assert.deepEqual(read(), { ...is, input: { url: "https://b.example/", headers: ["a"] } });
   // One without the function says so, and it is there again with one that has it.

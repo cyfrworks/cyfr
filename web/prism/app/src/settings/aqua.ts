@@ -6,7 +6,7 @@
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
-import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilClosed, when } from "../parts.ts";
+import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
 import { reagentAt } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
@@ -216,7 +216,7 @@ export function aqua(ground: Ground, page: Page): void {
     };
     beside.replaceChildren(...ships(one));
     changing.replaceChildren(editor);
-    untilClosed(form, from, () => changing.replaceChildren());
+    untilCancelled(form, from, () => changing.replaceChildren());
   };
   /** What `brain` names one version of a reagent by, where a later one is here: the latest, and as what it `goes` by the one in use, where that is a later one too. */
   const newer = async (brain: Brain | undefined) => {

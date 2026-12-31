@@ -55,7 +55,7 @@ export interface FeedValuesSubject {
   name?: Name;
 }
 
-export type CameTo = "running" | "waits" | "kept" | "unfit" | "failed" | "stopped" | "lapsed" | "uncertain" | "unstarted";
+export type CameTo = "running" | "kept" | "unfit" | "failed" | "stopped" | "lapsed" | "uncertain" | "unstarted" | "gone";
 
 export type CardId = string;
 

@@ -8,7 +8,7 @@
 import { button, el } from "./dom.ts";
 import type { Found } from "./gen/entry.ts";
 import type { Reagent, When } from "./gen/schedule.ts";
-import { type Arguments, type Described, type Typed, fault, given, labelled } from "./given.ts";
+import { type Arguments, type Described, type Typed, given, givenOn, labelled } from "./given.ts";
 import { Choices, type Control, type Field, type Ground, Missing, picker, turns } from "./parts.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
@@ -279,7 +279,7 @@ async function look({ kernel }: Ground, entry: string, receives = false): Promis
   return { version, active: active ?? version, versions: versions.map(({ version }) => version), functions, examples, fills, digest };
 }
 
-/** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent is chosen of no other. Another version of it keeps the function and what that is given, as far as it has them. */
+/** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent is chosen of no other. Another version of it keeps the function and all that this is given: what that version does not take is told before it is sent. */
 export const target = (ground: Ground, { used, receives, pins, optional, shown, seen }: Starting, is?: Reagent): Field => ({
   name: "reagent",
   label: optional ? "A function of a reagent" : "What it runs",
@@ -296,10 +296,10 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
     let typed: Typed | undefined;
     const fill = () => {
       const chosen = looked?.functions.find((one) => one.name === called.value);
-      // Of what another version was given, this one is given what it takes.
-      const fits = ([name, value]: [string, unknown]) => chosen?.params?.some((one) => one.name === name && fault(one.type, value, name) === undefined);
-      filled = chosen && given(chosen, isAnew && was ? Object.fromEntries(Object.entries(was).filter(fits)) : was, looked?.examples[chosen.name]?.[0]?.args, looked?.fills);
-      if (typed) filled?.takes(typed);
+      const example = chosen && looked?.examples[chosen.name]?.[0]?.args;
+      // What was there may be of another version by now.
+      const of = typed ?? (isAnew && was ? { values: was, texts: {} } : undefined);
+      filled = chosen && (of ? givenOn(chosen, of, example, looked?.fills) : given(chosen, was, example, looked?.fills));
       args.replaceChildren(...(filled?.elements ?? []));
     };
     let reading = 0;
@@ -308,9 +308,7 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
     const read = async (kept = called.value) => {
       const [mine, at] = [++reading, version.value];
       const of = entry.read();
-      // What one version does not take is there again with the version that does.
-      const now = filled?.typed();
-      if (now) typed = { own: new Map([...(typed?.own ?? []), ...now.own]), rest: now.rest ?? typed?.rest };
+      typed = filled?.typed() ?? typed;
       [looked, filled] = [undefined, undefined];
       unread.hidden = true;
       seen?.(undefined);
