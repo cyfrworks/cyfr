@@ -2817,6 +2817,7 @@ dependencies = [
  "prism-platform",
  "reqwest",
  "semver",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

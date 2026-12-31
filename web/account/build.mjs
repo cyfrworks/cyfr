@@ -30,7 +30,7 @@ const built = async () => {
     entryPoints: [
       { in: "main.js", out: "account" },
       { in: "sw.js", out: "sw" },
-      ...["new", "sign", "add", "recover", "devices", "publishing"].map((page) => `${page}.html`),
+      ...["new", "sign", "device", "recover", "devices", "publishing"].map((page) => `${page}.html`),
       "account.css",
     ],
     bundle: true,

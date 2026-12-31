@@ -14,6 +14,8 @@ const WORDS = {
   too_large: "This link does not work here.",
   invalid_fragment: "This link does not work here.",
   bad_link: "This link does not work here.",
+  sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+  no_request: "The CYFR app opens this page when you sign in there.",
   bad_config: "This page is not set up correctly. Try again later.",
   gone: "This account no longer exists.",
   not_found: "This account is not known here.",
@@ -60,6 +62,7 @@ export function words(error) {
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
+  if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held

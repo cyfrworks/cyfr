@@ -28,7 +28,7 @@ use prima::device::cert::Certificate;
 use prima::device::proof::LIFETIME_MS as PROOF_MS;
 use prima::device::proof::Proof;
 use prima::device::unlock::REFRESH_INTERVAL_MS;
-use prima::device::wire::{Close, FromDevice, FromHome, Intent, Standing};
+use prima::device::wire::{self, Close, FromDevice, FromHome, Intent, Standing};
 use prima::json::{self, Value};
 use prima::link::PeerKey;
 use prima::{CardId, Class, GateRejection, Ingress, Reason, Refusal};
@@ -175,7 +175,7 @@ where
             let later = channel
                 .retry_after_s
                 .filter(|_| why.code() == Close::TryAgain.code());
-            let reason = later.map(|after| format!("rate_limited; retry_after_s={after}"));
+            let reason = later.map(wire::rate_limited);
             let reason = reason.as_deref().unwrap_or_default();
             let closed = socket::close_with(&mut channel.to, why.code(), reason);
             let _ = right::takes(closed, None, &channel.last).await;
