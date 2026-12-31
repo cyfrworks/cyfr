@@ -53,9 +53,10 @@ apps/prism/
   net/         prism-net    What carries the traffic: each home's /sync, HTTP door, and device channel, and
                             the account service's logs (Not built yet: it reaches nothing).
   platform/    prism-platform   What each system brings, a folder for each: the key store, the lock watch,
-                            and user presence (Not built yet: each folder answers that it has none, and
-                            the client fails closed). The handheld system surface, with Swift (iOS) and
-                            Kotlin (Android), is Not built yet.
+                            and user presence. macOS has the first two, by Swift in swift/. What a folder
+                            has not got (Not built yet) it answers that it has none, and the client fails
+                            closed. The handheld system surface, with Swift (iOS) and Kotlin (Android), is
+                            Not built yet.
   shell/       prism        The Tauri 2 program: desktop windows, capability files, commands, and in
                             src/rest/ a file for each kind of act that is neither a window's, a home's
                             traffic, nor a prompt (updater, sidecar, and mobile gen/apple, gen/android
@@ -86,7 +87,7 @@ web/prism/
 
 - **One edge into the home's workspace.** `prism-host` depends on `prima` by path and on nothing else there. The edge is an entry of the workspace check's roster ([ARCHITECTURE.md](../ARCHITECTURE.md) §2.2), and a change to `prima` runs this workspace's tests.
 - **Locked and reviewed.** `Cargo.lock` is committed and every build passes `--locked`. `deny.toml` admits crates.io alone, no git source, the home workspace's license list, and no open advisory. The lint table and `rust-version` equal the home workspace's; the workspace check compares them. What each crate is built of, on every system and on one, is a reviewed list (`apps/prism/host/tests/shell_boundary.rs`).
-- **Platform code** *(Not built yet)*. Gradle runs with dependency verification and a lockfile. The Swift targets use no third-party package.
+- **Platform code.** The Swift that macOS needs (`platform/swift/`) is compiled by the crate's own build script with Apple's compiler, for the oldest macOS the package is for (`tauri.conf.json`). It uses no package, and a warning ends the build. Gradle, with dependency verification and a lockfile, and Swift for iOS are Not built yet.
 - **The web side.** `package-lock.json` is committed and builds run `npm ci`. `app/`'s runtime dependency list and its build inventory (§5.3) change only by review.
 - **Generated files.** `contracts-gen` writes `apps/prism/host/src/gen/` (the `kernel_only` list, the `door: http` list, the catalog digest). The lane classifier sorts each fragment by its owning family ([VERIFICATION.md](../VERIFICATION.md) §6.1).
 
@@ -469,24 +470,25 @@ The account pages take no part in a grant. Return delivery on each platform is �
 
 ### 4.9 The device key and fresh confirmations
 
-A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. `prism-platform` has the watch and the prompt on Windows. The key store there, and all three elsewhere, are Not built yet: it answers that it has none, and `prism-net` reaches nothing.)*
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. Where a platform is marked below, what fills them is Not built yet: `prism-platform` answers there that it has none. Windows alone has a prompt yet, and `prism-net` reaches nothing.)*
 
-| Platform *(Not built yet)* | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
+| Platform | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
 |---|---|---|---|
-| iOS, macOS | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | — |
-| Android | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
-| Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
-| Linux | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest | `software` | Where there is no keyring the app says so and offers the browser |
+| macOS | Encrypted to a non-exportable Secure Enclave key, this device only, in a file its person alone may read. No keychain has it, so the app needs no entitlement. | `chip` | Every Mac the app is for has an Enclave. One without makes no key: the device is not enrolled |
+| iOS *(Not built yet)* | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | — |
+| Android *(Not built yet)* | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
+| Windows *(Not built yet)* | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
+| Linux *(Not built yet)* | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest | `software` | Where there is no keyring the app says so and offers the browser |
 
-**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` therefore watches the device's state itself *(on Windows; on the others Not built yet)*, and `prism-host` holds the key to it:
+**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Mac's Secure Enclave and a Windows data-protection key each open for their user whether or not the session is locked. `prism-platform` therefore watches the device's state itself, and `prism-host` holds the key to it:
 
 | Platform | What the host watches |
 |---|---|
 | Windows | What the session answers at each call: that it is unlocked, and shown at a screen or to a remote one. Its change notices say when to ask. The machine sleeps from the notice before a suspend until the one after it |
-| macOS | The screen-lock and unlock notifications, sleep and wake, and the session resigning |
-| Linux | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
-| iOS | Protected data becoming unavailable and available |
-| Android | Screen off, user present, and the keyguard's own answer when asked |
+| macOS | The window server, asked at each signature whether the screen is locked and whose session is shown; beside it the screen-lock and unlock notifications, sleep and wake, and the session resigning |
+| Linux *(Not built yet)* | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
+| iOS *(Not built yet)* | Protected data becoming unavailable and available |
+| Android *(Not built yet)* | Screen off, user present, and the keyguard's own answer when asked |
 
 ```rust
 pub trait LockWatch: Send + Sync {
@@ -497,7 +499,7 @@ pub trait LockWatch: Send + Sync {
 
 - **Fail closed.** The holder opens the seed and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and with a watch that cannot be registered nothing is ever signed, with a direct error.
 - **On lock or suspend** `prism-host` cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
-- **Where the platform also refuses**—a Secure Enclave or Keystore key bound to the unlocked device—that is a second wall, not the rule.
+- **Where the platform also refuses**—an iPhone's Secure Enclave key or a Keystore key bound to the unlocked device—that is a second wall, not the rule.
 
 **The seed is open for one signature**, on every platform: unsealed, used, overwritten, with no prompt of the key store's own. So there is nothing to overwrite at a lock, a suspend, a user switch, sign-out, or quit, and nothing for a person to unlock.
 
@@ -547,7 +549,7 @@ pub trait Presence: Send + Sync {
 
 A browser session alone signs nothing.
 
-**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, OAuth codes, and sealing plaintext) on drop. The seed is the platform `Holder`'s to overwrite after each signature, and the session is `prism-net`'s *(both Not built yet)*. No memory page is locked. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap.
+**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, OAuth codes, and sealing plaintext) on drop. The seed is overwritten after each signature, and the session is `prism-net`'s *(Not built yet)*. No memory page is locked. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap.
 
 ### 4.10 Host actions
 
