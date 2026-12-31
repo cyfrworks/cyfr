@@ -278,6 +278,21 @@ async function slice() {
   }
   said("neither home holds a word of the other");
 
+  // ── a picture ───────────────────────────────────────────────
+  // It is picked in the desktop's own window for files, which takes an address
+  // as it is typed, and nothing but its name says what it is.
+  await run("docker", ["exec", "--user", "ada", desk, "convert", "-size", "320x200", "gradient:red-blue", "/home/ada/cat.png"]);
+  await presses("button", "Attach files");
+  await sees("Open");
+  await ada("--pipe", "--wait", "xdotool", "key", "ctrl+l");
+  await ada("--pipe", "--wait", "xdotool", "type", "--delay", "20", "/home/ada/cat.png");
+  await picture("a-picture-is-picked");
+  await ada("--pipe", "--wait", "xdotool", "key", "Return");
+  await sees("Take cat.png off");
+  await presses("button", "Send");
+  await sees("cat.png,");
+  said("a picture is picked in the desktop's own window, and sent");
+
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.
   await goes("work.test");
@@ -287,6 +302,12 @@ async function slice() {
   await sees("Live · work.test");
   await picture("opened-again");
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
+  await goes("home.test");
+  await sees("cat.png,");
+  await presses("button", "Show");
+  await until("the picture", async () => /^image: cat\.png$/m.test(await shows()));
+  await picture("the-picture-that-was-sent");
+  said("the picture that was sent is shown as one in the thread, read from the home");
 
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");

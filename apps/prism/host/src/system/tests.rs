@@ -786,7 +786,14 @@ fn a_document_registers_once_and_without_a_token() {
     assert!(matches!(surface.listen(instance, 0)[..], [Act::Destroy(it)] if it == new));
     // Nor has a page closed by that.
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
-    surface.queue_page(None, Page::Homes { homes: Vec::new() }, 0);
+    surface.queue_page(
+        None,
+        Page::Homes {
+            homes: Vec::new(),
+            account: None,
+        },
+        0,
+    );
     let first = surface.instance().unwrap();
     surface.listen(first, 0);
     let acts = surface.listen(first, 0);
@@ -808,6 +815,7 @@ fn a_document_registers_once_and_without_a_token() {
 fn a_surface_is_made_only_once_the_last_is_gone() {
     let page = || {
         Page::SignIn(SignInPage::Start {
+            accounts: "account.example".into(),
             account: None,
             others: false,
         })
@@ -866,7 +874,10 @@ fn a_surface_that_cannot_be_made_is_given_up() {
     for refuse in refusals {
         let mut surface = Surface::new(Arc::new(FakeDraw::default()));
         let mut acts = surface.card(place("alice"), line(1), 0);
-        let form = Page::Homes { homes: Vec::new() };
+        let form = Page::Homes {
+            homes: Vec::new(),
+            account: None,
+        };
         let (form, _) = surface.queue_page(None, form, 0);
         let (mut now, mut made) = (0, 0);
         loop {
@@ -984,6 +995,7 @@ fn a_window_its_person_closes_is_a_way_out() {
     // A page closes, also one whose submission is being carried out.
     let start = || {
         Page::SignIn(SignInPage::Start {
+            accounts: "account.example".into(),
             account: None,
             others: false,
         })
@@ -1017,6 +1029,7 @@ fn a_window_its_person_closes_is_a_way_out() {
 fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
     desk.page(Page::SignIn(SignInPage::Start {
+        accounts: "account.example".into(),
         account: None,
         others: false,
     }));
@@ -1341,7 +1354,10 @@ fn a_card_this_app_waits_for_is_not_set_aside() {
 
 #[test]
 fn nothing_opens_over_what_is_presented() {
-    let page = || Page::Homes { homes: Vec::new() };
+    let page = || Page::Homes {
+        homes: Vec::new(),
+        account: None,
+    };
     let fact = || {
         vec![Fact {
             label: "To".into(),
@@ -1402,7 +1418,10 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         shown: false,
     }];
     let mut desk = Desk::new();
-    let number = desk.page(Page::Homes { homes });
+    let number = desk.page(Page::Homes {
+        homes,
+        account: None,
+    });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
     assert!(
         desk.submit(show("https://alice.example")).is_empty(),
@@ -1435,6 +1454,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
+        accounts: "account.example".into(),
         account: None,
         others: false,
     }));
@@ -1442,6 +1462,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     let before = desk.token.clone();
     let waiting = Page::SignIn(SignInPage::Waiting {
+        accounts: "account.example".into(),
         name: "Laptop".into(),
         code: "96aa".into(),
     });
@@ -1597,13 +1618,19 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
+        accounts: "account.example".into(),
         account: None,
         others: false,
     }));
     let now = desk.now();
-    let (behind, acts) = desk
-        .surface
-        .queue_page(None, Page::Homes { homes: Vec::new() }, now);
+    let (behind, acts) = desk.surface.queue_page(
+        None,
+        Page::Homes {
+            homes: Vec::new(),
+            account: None,
+        },
+        now,
+    );
     assert!(acts.is_empty());
     let acts = desk.surface.withdraw(behind, now);
     assert_eq!(desk.heard(acts), ["unanswered"]);
@@ -1635,6 +1662,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
     let number = desk.page(Page::SignIn(SignInPage::Start {
+        accounts: "account.example".into(),
         account: None,
         others: false,
     }));

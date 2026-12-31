@@ -407,7 +407,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
 
 /// What there is to say of a home, as its person's list has it.
 pub fn note_of(homes: &Homes, home: &Home) -> Option<Note> {
-    let Page::Homes { homes } = homes.switcher() else {
+    let Page::Homes { homes, .. } = homes.switcher() else {
         return None;
     };
     homes.into_iter().find(|it| it.home == home.as_str())?.note

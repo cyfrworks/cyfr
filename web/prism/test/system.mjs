@@ -135,12 +135,19 @@ async function run(keep, pictures) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
     await arms(name);
     await picture(name);
+    let token = name;
     if (page === first.page) {
       // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
       await press("How to install cyfr");
-      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token: name }]);
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token }]);
+      // The host shows the list again, which says who is signed in and signs them out: no window has a menu yet.
+      token = `${name}-again`;
+      await says({ t: "page", showing: { token, seq: 3, home: null }, page });
+      await arms(token);
+      await press("Sign out");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { sign_out: {} } }, token }]);
     }
-    await says({ t: "close", token: name, why: "replaced" });
+    await says({ t: "close", token, why: "replaced" });
   }
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
