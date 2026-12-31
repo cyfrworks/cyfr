@@ -6,10 +6,10 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import type { Value } from "./gen/feed.ts";
+import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, row, statePill, when } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
@@ -19,6 +19,23 @@ import { TODAY, ownChoices } from "./threads.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
 const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nullable": true} takes anything. {"type": "object", "fields": {"n": {"type": "integer"}}} takes {"n": 1} and no other field. There are string, number, integer, boolean, time, enum, list, object and json.';
+
+/** Why the last run of a feed brought nothing new, by what it came to. */
+const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
+  unfit: "what it returned is not what “Holds to” takes",
+  failed: "its last run failed",
+  stopped: "its last run was stopped",
+  lapsed: "its last run asked you something, and what you always allow holds for its next one",
+  uncertain: "how its last run ended is not known",
+  unstarted: "its last run could not begin",
+  gone: "how its last run ended is not kept any more",
+};
+/** How a feed stands: one that goes on and brings nothing new says since when, and why. */
+function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
+  if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
+  const why = BROUGHT_NOTHING[last.came_to];
+  return [last.came_to === "lapsed" ? pill("Waits for you", "warn") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
+}
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
 async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ digest?: string }> {
@@ -38,9 +55,13 @@ export function automation(ground: Ground): View {
   const page = new Page(ground, "Automation", "See what ran and manage what starts it.", "Press New schedule to have a reagent, or your Aqua, start at times you choose. A feed asks a reagent again and again, and a webhook starts something when another service calls.");
   const ends: (() => void)[] = [];
 
-  // What a schedule last started is a run of this list: they are read again together.
+  // What a schedule or a feed last started is a run of this list: they are read again together.
   let schedules: Listing | undefined;
-  const ran = runs(ground, page, () => void schedules?.again(), ends);
+  let feeds: Listing | undefined;
+  const ran = runs(ground, page, () => {
+    void schedules?.again();
+    void feeds?.again();
+  }, ends);
 
   const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua, under Today" : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */
@@ -121,12 +142,14 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
-  const feeds = page.list(
+  feeds = page.list(
     async (after) => {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
       return { items: feeds.feeds, next: feeds.next };
     },
-    ({ name, revision, label, state, entry, function: starts, every_minutes, last }, again, called) => {
+    (is, again, called) => {
+      const { name, revision, label, state, entry, function: starts, every_minutes, last } = is;
+      const [stands, why] = brings(is);
       const change = async () => {
         const { shows, says } = refreshing.chooses(name);
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
@@ -138,7 +161,8 @@ export function automation(ground: Ground): View {
       };
       return row(
         called,
-        metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
+        metadata(stands, label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`, why !== undefined && el("span", { class: "metadata-detail" }, why)),
+        last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),
         page.act("feed.delete", { name, seen: revision }, () => (refreshing.ended(name), again(), results.again())),
@@ -165,9 +189,9 @@ export function automation(ground: Ground): View {
   ends.push(() => results.end());
   const feed = page.form(
     "feed.set",
-    [{ name: "name", like: "weather", names: true }, ...kept()],
+    [{ name: "name", like: "weather", names: true, about: "What a page reads it by: small letters, digits and hyphens." }, ...kept()],
     fed,
-    () => feeds.again(),
+    () => feeds?.again(),
     "New feed",
     undefined,
     { of: ({ name = "" }) => name },
@@ -252,7 +276,7 @@ export function automation(ground: Ground): View {
   page.hands("webhook.create", ({ title }) => title, reopens);
 
   schedule.classList.add("primary");
-  page.actions(button("Refresh", () => Promise.all([ran, feeds, webhooks].map((list) => list.again()))), schedule);
+  page.actions(button("Refresh", () => Promise.all([ran, webhooks].map((list) => list.again()))), schedule);
   page.add(
     ran.element,
     el(

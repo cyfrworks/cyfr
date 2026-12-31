@@ -53,7 +53,7 @@ source.write {"entry": "r:local.my-thing", "at": 0, "path": "cyfr-manifest.json"
 ```
 
 2. Write the other files the same way, each with `at` the revision the write before it answered. When a write answers `changed`, somebody wrote in between: read again before you go on
-3. Check it: `build.validate` says whether the source can be built, and as which version
+3. Check it: `build.validate` says whether `cyfr-manifest.json` and the names in it are in order, and which version it makes. Only a build shows whether the code is right
 4. Build it. The build goes on after it is answered, and its end is said in this thread as a message, which you answer:
 
 ```

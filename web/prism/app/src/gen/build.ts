@@ -14,7 +14,7 @@ export type BuildCompileAnswer = { asked: { card: CardId } } | { build: Build };
 export type BuildToolchainsArgs = Record<string, never>;
 export type BuildToolchainsAnswer = { toolchains: { toolchains: Array<Offered> } } | { unknown: Record<string, never> };
 
-/** Whether an entry's source can be built. */
+/** Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right. */
 export interface BuildValidateArgs {
   entry: Entry;
 }
@@ -100,7 +100,7 @@ export const turns = {
   "build.validate": {
     "card": "none",
     "effect": "read",
-    "summary": "Whether an entry's source can be built.",
+    "summary": "Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.",
     "title": "Check this source"
   }
 } as const;

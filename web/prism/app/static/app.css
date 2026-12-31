@@ -795,7 +795,7 @@ figure { margin: var(--space-2) 0 0; }
 .page-head { position: sticky; z-index: 4; inset-block-start: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--head); padding: var(--space-1) var(--page-gutter); border-block-end: var(--rule) var(--border-default); background: var(--surface-raised); }
 .sheet > :is(.trouble, .feedback, .handed) { margin: var(--space-4) var(--page-gutter) 0; }
 /* Brought into view, it stands below the head that covers the top of the page. */
-.sheet > .feedback { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
+.sheet > :is(.trouble, .feedback) { scroll-margin-block-start: calc(var(--head) + var(--space-4)); }
 /* A change that was signed for and not made: said before anything else of the page, and above a form with what was sent. */
 .handed { display: grid; gap: var(--space-2); }
 .handed[hidden] { display: none; }

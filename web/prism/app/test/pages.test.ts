@@ -296,6 +296,8 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. Replace changes both."));
   assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another may ask about this one next."));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "https://api.openai.com" });
+  assert.deepEqual([kernel.asked("vault.update"), form(made, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "“Hosts it may be sent to”: write api.openai.com, without https://."]);
   await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("End this credential").click();
@@ -1322,6 +1324,96 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   await twice(made, "End this feed");
   assert.deepEqual(kernel.asked("feed.delete"), [{ name: "weather", seen: 7 }]);
   assert.equal(values(), "");
+});
+
+test("a change that is given up leaves no second way to it, and whoever gave it up is back where they were", async () => {
+  const starts = { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } };
+  const schedule = { schedule: STD, revision: 7, title: "Tick", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts };
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 };
+  for (const [is, title] of [[{ schedule }, "Change Tick"], [{ feed }, "Change Weather"]] as const) {
+    const { made } = await automated(is);
+    for (let time = 0; time < 2; time++) {
+      const change = made.button("Change");
+      change.focus();
+      change.click();
+      for (let turn = 0; turn < 3; turn++) await settle();
+      form(made, title).button("Cancel").click();
+      await settle();
+      assert.equal(form(made, title), undefined, title);
+      assert.equal(document.activeElement, change);
+    }
+  }
+});
+
+test("one of the crew and a file of a source that are left as they were have no second way to them either", async () => {
+  const crew = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." }), shipped: false }] } },
+    "crew.inspect": { crew: { crew: whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." }) } },
+  });
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const source = await ground(home.answers);
+  for (const [view, label, title] of [[settings(crew.ground, "aqua"), "Change", "Change aqua"], [entry(source.ground, "r:local.mine"), "Edit", "Edit src/lib.rs"]] as const) {
+    const made = await shown(view);
+    const opens = made.button(label);
+    for (let time = 0; time < 2; time++) {
+      opens.focus();
+      opens.click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+      // One that is folded is not given up: what was typed is there once it is opened by its heading.
+      const area = () => form(made, title).tagged("textarea")[0] as Page;
+      area().value = "an hour of work";
+      for (const isOpen of [false, true]) {
+        form(made, title).tagged("summary")[0]?.click();
+        await settle();
+        assert.deepEqual([form(made, title).open, area().value], [isOpen, "an hour of work"], title);
+      }
+      form(made, title).button("Cancel").click();
+      await settle();
+      assert.equal(form(made, title), undefined, title);
+      assert.equal(document.activeElement, opens, title);
+    }
+  }
+});
+
+test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
+  const says = async (more: Json) => {
+    const { made } = await automated({ feed: { ...feed, ...more } });
+    const row = rowOf(made, "Weather");
+    return { row, pill: row.classed("pill")[0]?.textContent, why: row.classed("metadata-detail")[0]?.textContent };
+  };
+  const last = (came_to: string) => ({ at: 2_000, run: RUN, came_to });
+  for (const came_to of ["kept", "running"]) assert.deepEqual([(await says({ last: last(came_to) })).pill, (await says({ last: last(came_to) })).why], ["Active", undefined]);
+  const since = `Nothing new since ${when(1_000)}: `;
+  for (const [came_to, pill, why] of [
+    // Nobody watches a run of a feed: it ended as it asked, and an answer that comes later is in time for the next.
+    ["lapsed", "Waits for you", "its last run asked you something, and what you always allow holds for its next one."],
+    ["failed", "Not working", "its last run failed."],
+    ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
+    ["gone", "Not working", "how its last run ended is not kept any more."],
+  ] as const) {
+    const said = await says({ last: last(came_to) });
+    assert.deepEqual([said.pill, said.why], [pill, since + why]);
+    said.row.button("Last run");
+  }
+  assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "Nothing from it yet: its last run could not begin.");
+  // One that is paused is that, whatever its last run came to.
+  assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
+});
+
+test("the row of a feed follows its runs while the page is open", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 3_000, last: { at: 2_000, run: RUN, came_to: "kept" } };
+  const { made, kernel } = await automated({ feed });
+  const pill = () => rowOf(made, "Weather").classed("pill")[0]?.textContent;
+  for (const [came_to, says] of [["failed", "Not working"], ["kept", "Active"]] as const) {
+    feed["last"] = { at: 4_000, run: RUN, came_to };
+    kernel.says("runs.changes", { item: { refresh: false } }, 1);
+    at.mock.timers.tick(1_000);
+    for (let turn = 0; turn < 5; turn++) await turns();
+    assert.equal(pill(), says, came_to);
+  }
 });
 
 test("a form that is older than what it changes stays open with what was typed, and says so", async () => {
@@ -5456,9 +5548,8 @@ test("the words that are taken are those the form shows, whatever a look that wa
   const choice = open.tagged("fieldset")[0]?.tagged("select")[0] as Page;
   choice.value = "release";
   await fill(made, "Change rules", {});
-  // That look is let go of, and the next one finds the second release.
-  open.button("Cancel").click();
-  choice.value = "release";
+  // The form is folded: that look is let go of, and the next one finds the second release.
+  open.tagged("summary")[0]?.click();
   await fill(made, "Change rules", {});
   assert.equal(looks.length, 2);
   looks[1]?.(at(2));
@@ -5601,8 +5692,8 @@ test("a crew member who was changed elsewhere is not saved over unseen: what was
   assert.deepEqual([open.tagged("dt").map((of) => of.textContent), open.tagged("dd").map((of) => of.textContent)], [[labels.text], ["Be thorough."]]);
   assert.throws(() => open.button("Change Ada"));
 
-  // Whoever leaves the form there has agreed to nothing: it is asked anew.
-  open.button("Cancel").click();
+  // Whoever folds the form there has agreed to nothing: it is asked anew.
+  open.tagged("summary")[0]?.click();
   open.open = true;
   await fill(made, "Change Ada", {});
   assert.deepEqual(held, at(4, "Be thorough."));
@@ -6832,7 +6923,7 @@ test("what comes of a press is brought into sight, and what a page reads by itse
   watched(mine);
   mine.button("Check this source").click();
   await turns();
-  assert.deepEqual(seen, ["It can be built as r:local.mine:0.1.0. The version is what cyfr-manifest.json says."]);
+  assert.deepEqual(seen, ["cyfr-manifest.json and the names in it are in order, for r:local.mine:0.1.0. Only a build shows whether the code is right."]);
 });
 
 test("what opens once an answer has come takes the keyboard from no card that came meanwhile", async () => {
@@ -7220,7 +7311,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.2/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.3/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;
@@ -7324,7 +7415,7 @@ test("a source is built as the version its manifest names, and the page says how
   const made = await shown(view);
   made.button("Check this source").click();
   await turns();
-  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
+  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /in order, for r:local\.mine:0\.1\.0\. Only a build/);
   await buildsIn(made);
   await fill(made, "Build this", {});
   assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
