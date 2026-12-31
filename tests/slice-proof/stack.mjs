@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import { X509Certificate, createHash, createHmac, randomBytes } from "node:crypto";
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { inventory, written } from "../../crates/teller/tests/custody-proof/scan.mjs";
@@ -33,15 +34,23 @@ export const PARTS = ["cyfrd", "teller", "locus", "world", "edge"];
  * Runs a program to its end. One that fails ends the proof, unless `check` is
  * false, and is told of by what it was, which part it was for and how it
  * ended: never by what it wrote, nor by all it was told, some of which is a key.
+ * Where one `hears` it, that is told each line of its error stream as it comes,
+ * beside its input, which is then for `hears` to give.
  */
-export async function run(command, args, { input, check = true, ...options } = {}) {
+export async function run(command, args, { input, hears, check = true, ...options } = {}) {
   const child = spawn(command, args.map(String), { stdio: ["pipe", "pipe", "pipe"], ...options });
   const [out, err] = [[], []];
   child.stdout?.on("data", (piece) => out.push(piece));
   child.stderr?.on("data", (piece) => err.push(piece));
   child.stdin?.on("error", () => {});
-  child.stdin?.end(input);
-  const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
+  const goes = async () => {
+    try {
+      if (hears) for await (const line of createInterface({ input: child.stderr })) await hears(line, child.stdin);
+    } finally {
+      child.stdin?.end(input);
+    }
+  };
+  const [code] = await Promise.all([new Promise((resolve, reject) => child.once("error", reject).once("close", resolve)), goes()]);
   const done = { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) };
   const named = args.indexOf("--name");
   const part = named < 0 ? "" : ` for ${args[named + 1]}`;
@@ -83,14 +92,15 @@ async function homes(unheard) {
   return { cyfrd: join(release, "cyfrd"), "cyfr-teller": join(release, "cyfr-teller") };
 }
 
-/** An authority of the proof's own, and one certificate of its for every name. */
-async function certificates(folder) {
+/** One certificate for every name there is, `names` among them, of an authority of the proof's own: the one in the folder `authority`, or else a new one. */
+async function certificates(folder, names, authority) {
   await mkdir(folder);
   const openssl = (...args) => run("openssl", args, { cwd: folder });
   const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
-  await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
-  await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", "/CN=home.test");
-  await writeFile(join(folder, "names"), `subjectAltName=${["home.test", ...OUTSIDE].map((name) => `DNS:${name}`).join(",")}\n`);
+  if (authority) for (const file of ["root.key", "root.crt"]) await copyFile(join(authority, file), join(folder, file));
+  else await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
+  await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", `/CN=${names[0]}`);
+  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set([...names, ...OUTSIDE])].map((name) => `DNS:${name}`).join(",")}\n`);
   await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
   const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
   return {
@@ -100,10 +110,23 @@ async function certificates(folder) {
   };
 }
 
-/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. */
-export async function stack({ kept = false } = {}) {
+/** What each end of the container `name` is with, from now on, in order. It is listened for: of what is over, Docker keeps the last of the whole machine's alone. */
+function endsOf(name) {
+  const ends = [];
+  const told = spawn("docker", ["events", "--since", "1m", "--filter", `container=${name}`, "--filter", "event=die", "--format", '{{index .Actor.Attributes "exitCode"}}'], { stdio: ["ignore", "pipe", "ignore"] });
+  told.once("error", () => {});
+  createInterface({ input: told.stdout }).on("line", (code) => ends.push(Number(code)));
+  // Nothing waits for it, and it goes with whoever listens.
+  told.unref();
+  told.stdout.unref();
+  process.once("exit", () => told.kill());
+  return ends;
+}
+
+/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. The home is at the name `host`, by the id `id`, and asks the account directory at the name `directory`: the world's, or one that whoever asks for another starts beside. Of two, the second takes the first one's `authority`. */
+export async function stack({ kept = false, host = "home.test", id = HOME, directory = "dir.test", authority } = {}) {
   const built = await build();
-  const name = `cyfr-slice-${process.pid}`;
+  const name = `cyfr-slice-${process.pid}-${host.split(".")[0]}`;
   const label = ["--label", `cyfr-slice=${name}`];
   const scratch = await mkdtemp("/var/tmp/cyfr-slice-");
 
@@ -145,7 +168,7 @@ export async function stack({ kept = false } = {}) {
       // The seed as a release lays it out.
       for (const laid of ["entries", "aqua"]) await cp(join(ROOT, "seed", laid), join(scratch, "seed", laid), { recursive: true });
     }
-    const { root, spki } = await certificates(join(scratch, "tls"));
+    const { root, spki } = await certificates(join(scratch, "tls"), [host, directory], authority);
     await run("chmod", ["-R", "a+rX", scratch]);
     const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);
     const volume = (role, at) => ["-v", `${name}-${role}:${at}`];
@@ -164,12 +187,12 @@ export async function stack({ kept = false } = {}) {
     const secret = randomBytes(32).toString("hex");
     const description = {
       version: 1,
-      home_id: HOME,
+      home_id: id,
       folder: "/home/cyfr",
       teller: "/run/teller/teller.sock",
-      directory: "https://dir.test",
+      directory: `https://${directory}`,
       directory_roots: [root],
-      listeners: { home: { socket: "/run/home/http.sock", hosts: ["home.test"] } },
+      listeners: { home: { socket: "/run/home/http.sock", hosts: [host] } },
       prism: "/prism",
       seed: "/seed",
       private_hosts: ["wttr.in", ...KEYED],
@@ -191,8 +214,8 @@ export async function stack({ kept = false } = {}) {
     const script = `
       mkdir -m 0700 /v/locus/homes
       mkdir -m 0755 /v/locus/public
-      node -e 'const { policy, description, known } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description); put("/v/locus/homes/${HOME}.json", known);'
-      chmod 0400 /v/run-home/description.json /v/locus/homes/${HOME}.json
+      node -e 'const { policy, description, known } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description); put("/v/locus/homes/${id}.json", known);'
+      chmod 0400 /v/run-home/description.json /v/locus/homes/${id}.json
       chown -R ${USERS.locus}:${USERS.locus} /v/locus /v/identities && chmod 0711 /v/locus && chmod 0755 /v/identities
       chown -R ${teller}:${teller} /v/teller && chmod 0700 /v/teller
       chown -R ${cyfrd}:${cyfrd} /v/home /v/run-home && chmod 0700 /v/home && chmod 0750 /v/run-home
@@ -204,7 +227,7 @@ export async function stack({ kept = false } = {}) {
     const operator = ["run", "--rm", ...label, "--network", "none", "--user", `${cyfrd}:${cyfrd}`, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
     const told = [...given("built"), ...volume("home", "/home/cyfr"), ...volume("run-home", "/run/home")];
     const setup = await text(docker(...operator, ...told, IMAGE, "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
-    if (!/^https:\/\/home\.test\/setup#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
+    if (!setup.startsWith(`https://${host}/setup#`) || !/#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
 
     /** Starts one part, which holds no right and writes in no place but its own. */
     const start = (role, user, options, ...command) =>
@@ -222,36 +245,63 @@ export async function stack({ kept = false } = {}) {
     // Its standard input is its keeper's, and stays open. It is given its
     // own settings and nothing of this container's.
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
+    const ends = endsOf(`${name}-teller`);
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
-      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller"), ...volume("identities", "/run/cyfr-locus:ro")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd, "--locus-identities", "/run/cyfr-locus/locus.json"),
+      // It ends by itself while nobody asks it anything, and is there again as a deployment has it.
+      start("teller", `${teller}:${teller}`, [...own(4), "--restart", "always", "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller"), ...volume("identities", "/run/cyfr-locus:ro")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd, "--locus-identities", "/run/cyfr-locus/locus.json"),
       // Its status goes where its log does, on a descriptor of its own.
       start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home"), ...volume("identities", "/run/cyfr-locus:ro")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
       // The daemon's own user, let in by the socket's group.
-      start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", "home.test", ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
+      start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", host, ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
     ]);
 
-    /** What `works` comes to while a part stands still. */
-    const still = async (role, works) => {
-      await docker("pause", `${name}-${role}`);
+    /**
+     * What the shell's `reads` writes in a container of its own, given `input`,
+     * while a part stands still, unless that has ended: from when the container
+     * is ready to read until it has read, however long Docker takes to start it
+     * and to clear it away. A home that has not run for some seconds has lost
+     * its lease, and ends. The container is on no network: one that comes or
+     * goes has a browser drop what it is loading.
+     */
+    const still = async (role, options, reads, input) => {
+      const part = `${name}-${role}`;
+      const runs = (await text(docker("inspect", "-f", "{{.State.Running}}", part))) === "true";
+      let stands = false;
+      const hears = async (word, stdin) => {
+        if (word === "ready") {
+          if (runs) await docker("pause", part);
+          stands = runs;
+          stdin.end(input);
+        } else if (word === "read" && stands) {
+          await docker("unpause", part);
+          stands = false;
+        }
+      };
       try {
-        return await works();
+        return await run("docker", ["run", "--rm", "-i", "--network", "none", ...options, IMAGE, "sh", "-c", `echo ready >&2; ${reads} && echo read >&2`], { hears });
       } finally {
-        await docker("unpause", `${name}-${role}`);
+        if (stands) await docker("unpause", part);
       }
     };
     const steer = async (path, body = {}) => (await fetch(`http://${world}:8080${path}`, { method: "POST", body: JSON.stringify(body) })).json();
     const whole = {
       name,
       setup,
-      flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
+      /** What `docker run` is given to start another beside them: it is removed with them, reaches them by their names, and reads the authority and the certificate at `/tls`. */
+      beside: [...label, "--network", `${name}-net`, ...given("tls")],
+      /** Has a container that is beside another home be beside this one too, under the name `alias` where it has one. */
+      joins: (container, alias) => docker("network", "connect", ...(alias ? ["--alias", alias] : []), `${name}-net`, container),
+      authority: join(scratch, "tls"),
+      flags: [`--host-resolver-rules=MAP ${host} ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
       remove,
       /** How a part stands, how much it wrote and which of `wanted`, by name: never what it wrote. */
       async report(role, wanted) {
         const stands = await text(docker("inspect", "-f", "{{.State.Status}}, exit {{.State.ExitCode}}{{if .State.OOMKilled}}, out of memory{{end}}", `${name}-${role}`));
         const log = await whole.log(role);
         const lines = log.toString().split("\n").length - 1;
-        return `${role}: ${stands}; it wrote ${lines} lines, ${log.length} bytes; ${heldIn(log, wanted).join(", ") || "no secret"} in them`;
+        const before = role === "teller" && ends.length > 0 ? `, having ended with ${ends.join(", ")}` : "";
+        return `${role}: ${stands}${before}; it wrote ${lines} lines, ${log.length} bytes; ${heldIn(log, wanted).join(", ") || "no secret"} in them`;
       },
       /** All a part wrote. */
       async log(role) {
@@ -259,6 +309,12 @@ export async function stack({ kept = false } = {}) {
         const { code, stdout, stderr } = await run("docker", ["logs", `${name}-${role}`], { check: false });
         if (code !== 0) throw new Error(`the log of ${role} was not collected: exit ${code}`);
         return Buffer.concat([stdout, stderr]);
+      },
+      /** Fails unless each end the teller had was one by itself, for want of anything asked of it. It is started again whatever it ended by, so nothing else need show that it dies over and over. */
+      async rested() {
+        const starts = async () => Number(await text(docker("inspect", "-f", "{{.RestartCount}}", `${name}-teller`)));
+        await until("an end of the teller for each time it was started again", async () => ends.length >= (await starts()));
+        if (ends.some((code) => code !== 0)) throw new Error(`the teller ended with ${ends.join(", ")}, and was to end with 0 alone`);
       },
       /** The world's requests so far, and what is done to it. */
       asked: () => steer("/asked"),
@@ -276,14 +332,12 @@ export async function stack({ kept = false } = {}) {
       },
       /** What of `wanted` the first process of a part holds in its memory, all of it read while it stands still. */
       async memory(role, wanted) {
-        const look = ["run", "--rm", "-i", "--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof"), IMAGE, "node", "/proof/scan.mjs", 1];
-        return JSON.parse(await text(still(role, () => run("docker", look, { input: written(wanted) }))));
+        const options = ["--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof")];
+        return JSON.parse(await text(still(role, options, "node /proof/scan.mjs 1", written(wanted))));
       },
       /** Every file of the home's folder, one after another, all of them read while the home stands still or has ended: a log that is written to as it is read is not read whole. */
       async folder() {
-        const reads = () => docker("run", "--rm", ...volume("home", "/v:ro"), IMAGE, "tar", "-C", "/v", "-cf", "-", ".");
-        const running = await text(docker("inspect", "-f", "{{.State.Running}}", `${name}-cyfrd`));
-        return (await (running === "true" ? still("cyfrd", reads) : reads())).stdout;
+        return (await still("cyfrd", volume("home", "/v:ro"), "cat && tar -C /v -cf - .")).stdout;
       },
       /** Asks the home to end, and answers what it ended with. */
       async stop() {
