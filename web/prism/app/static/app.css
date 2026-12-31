@@ -951,6 +951,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .manage .form-panel { inset-block-start: calc(100% + 2px); inset-inline-end: var(--space-2); width: min(20rem, 100% - 2 * var(--space-2)); margin: 0; }
 .source, .log { width: 100%; font: 13px/1.5 var(--font-mono); }
 .log { max-height: 24rem; }
+/* Each block of a long log is laid out by itself, and the others stay as they are. */
+.log > span { display: block; }
 .markdown { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; }
 .markdown > * + * { margin-block-start: var(--space-3); }
 /* A page's head stands over what is brought into view. */

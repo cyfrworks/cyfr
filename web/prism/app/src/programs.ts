@@ -12,6 +12,7 @@ import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
+import { written } from "./written.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
@@ -492,13 +493,12 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       typed.value = "";
     });
     let begun = "";
+    const log = written(shown);
     const write = (text: string) => {
-      // The last of it is what is looked at: a program may write for days.
       const whole = begun + text;
       // What moves the cursor, or ends a line, may come in two pieces: its beginning waits for the rest.
       begun = /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]{0,4096})?|\r)$/.exec(whole)?.[0] ?? "";
-      shown.textContent = `${shown.textContent}${plain(whole.slice(0, whole.length - begun.length))}`.slice(-200_000);
-      shown.scrollTop = shown.scrollHeight;
+      log.write(plain(whole.slice(0, whole.length - begun.length)));
     };
     const refused = refusals(program, of === undefined ? {} : { of });
     let over = false;
@@ -531,16 +531,17 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
     let anew = false;
     const output = reading(kernel, "this terminal", "program.output", { program, session }, {
-      item(written) {
-        if (anew && !("ended" in written)) {
-          shown.textContent = begun = "";
+      item(said) {
+        if (anew && !("ended" in said)) {
+          log.clear();
+          begun = "";
           reads = new TextDecoder();
         }
         anew = false;
-        if ("base64" in written) write(reads.decode(fromBase64(written.base64), { stream: true }));
-        else if ("missed" in written) write(`\n[${written.missed} bytes were written too fast to show]\n`);
+        if ("base64" in said) write(reads.decode(fromBase64(said.base64), { stream: true }));
+        else if ("missed" in said) write(`\n[${said.missed} bytes were written too fast to show]\n`);
         else {
-          write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
+          write(`\n[It ended${said.ended.reason ? `: ${said.ended.reason}` : ""}]\n`);
           over = typed.disabled = true;
           owes();
           void list.again();
