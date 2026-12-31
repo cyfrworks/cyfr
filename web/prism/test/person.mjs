@@ -89,12 +89,12 @@ export function say(text) {
   document.querySelector(".composer button.send").click();
 }
 
-/** What is done in `page` at the home whose kernel document's address matches `kernel`. */
-export function person(page, kernel) {
+/** What is done in `page` at the home whose kernel document's address matches `kernel`. The button that signs on the account's page has the id `signs`. */
+export function person(page, kernel, signs = "sign") {
   /** Signs on the account's page, and waits to be back at the home's kernel document. */
   async function sign() {
-    await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
-    await page.call(ACCOUNT, () => void setTimeout(() => document.getElementById("sign").click()));
+    await page.waitFor(ACCOUNT, "the account's sign page", (signs) => document.getElementById(signs)?.checkVisibility(), signs);
+    await page.call(ACCOUNT, (signs) => void setTimeout(() => document.getElementById(signs).click()), signs);
     await page.waitFor(kernel, "the application, back from signing", () => location.pathname === "/" && document.querySelector("iframe[src^='/_app/']") !== null);
   }
 

@@ -32,9 +32,9 @@ function pick(...names) {
   }
 }
 
-/** What is done in `page` at the home whose kernel document's address matches `kernel`. */
-export function person(page, kernel) {
-  const { sign, answer } = prisms(page, kernel);
+/** What is done in `page` at the home whose kernel document's address matches `kernel`, and signed by the button `signs` of the account's page. */
+export function person(page, kernel, signs) {
+  const { sign, answer } = prisms(page, kernel, signs);
   const threadView = () => page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
 
   /** Stores a credential that may be sent to `hosts` by `methods`, through the application's button, the kernel's form and a signature. */
