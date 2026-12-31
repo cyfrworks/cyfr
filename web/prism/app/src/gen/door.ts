@@ -113,7 +113,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {},
-      "title": "People"
+      "title": "Looked at who is here"
     }
   },
   "door.promote": {

@@ -864,7 +864,7 @@ async fn a_person_reads_what_was_decided_of_their_calls_and_nothing_that_was_ask
     assert_eq!(all[0]["why"], json!(told));
     assert_eq!(
         (&all[0]["came_to"], &all[0]["title"]),
-        (&json!("refused"), &json!("People"))
+        (&json!("refused"), &json!("Looked at who is here"))
     );
     assert_eq!(
         (&all[1]["admitted"], &all[1]["actor"]),

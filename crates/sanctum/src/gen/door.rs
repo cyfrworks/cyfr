@@ -329,7 +329,7 @@ pub mod door {
             as_written: &[],
             summary: "Who may come into this CYFR, and who is in it.",
             args_schema: None,
-            title: "People",
+            title: "Looked at who is here",
             sentence: None,
         };
         type Args = DoorListArgs;

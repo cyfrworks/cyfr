@@ -60,7 +60,7 @@ operations:
           more: { type: boolean }
     comes_to: { people: done, rules: done, invitations: done }
     words:
-      title: People
+      title: Looked at who is here
 
   # One commit ends everything the person had here: sessions, devices,
   # seats, cards and shares, those that others made with them by name among
