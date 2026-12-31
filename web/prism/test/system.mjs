@@ -308,8 +308,8 @@ async function run(keep, pictures) {
     assert.deepEqual(await call(() => {
       const says = document.querySelector("dialog[open] .answers .status");
       const { top, bottom } = says.getBoundingClientRect();
-      return [says.getAttribute("role"), top >= 0 && bottom <= innerHeight];
-    }), ["status", true], form);
+      return [says.getAttribute("role"), top >= 0 && bottom <= innerHeight, bottom - top, says.checkVisibility()];
+    }), ["status", true, 0, true], form);
     await picture(`form-${form}`);
     return token;
   };
