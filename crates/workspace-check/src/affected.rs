@@ -217,6 +217,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/compose-proof/tailscale-standin/proof.sh",
             "tests/contain-test.sh",
             "tests/containerd-image-store-test.sh",
+            "contracts/vectors/app_packages.json",
             "contracts/vectors/release_manifest.json",
             "tests/handle-proof/front.sh",
             "tests/heavy-check-test.sh",

@@ -593,7 +593,8 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         run: |
           set -euo pipefail
-          check=(apps/prism/package/linux/check.sh packages/*."$PACKAGE")
+          trusts=$(python3 -I scripts/release/app.py trusts)
+          check=(apps/prism/package/linux/check.sh packages/*."$PACKAGE" "$trusts")
           if [ -z "$IMAGE" ]; then
             sudo "${check[@]}"
           else

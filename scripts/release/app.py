@@ -30,6 +30,9 @@ for set-out, and FOLDER has the systems that released.json lets in. Anywhere
 else it is the test key, which anybody can make from the words below, and
 FOLDER has every system. The test key is never taken for the release's own.
 
+What each file is called, for the app that looks for it too, is said in
+contracts/vectors/app_packages.json, for one version.
+
 The signatures are minisign's, as the app's updater reads them, and OpenSSL
 makes and verifies what is in them.
 
@@ -40,16 +43,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 PACKAGE = ROOT / "apps/prism/package"
-DOWNLOADS = "https://github.com/cyfrworks/cyfr/releases/download"
-# Each system the app is for: what a person calls it, the files it is installed
-# from, the one an update is, and what the updater calls the system. On Linux
-# the system's own package manager updates, by a package a person fetched.
+NAMES = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
+# Each system the app is for, as a person calls it.
 SYSTEMS = {
-    "macos-arm64": ("macOS, on Apple silicon", [".dmg"], ".app.tar.gz", "darwin-aarch64"),
-    "windows-x64": ("Windows, on x64", [".exe"], ".exe", "windows-x86_64"),
-    "windows-arm64": ("Windows, on Arm", [".exe"], ".exe", "windows-aarch64"),
-    "linux-amd64": ("Linux, on x64", [".deb", ".rpm"], None, None),
-    "linux-arm64": ("Linux, on Arm", [".deb", ".rpm"], None, None),
+    "macos-arm64": "macOS, on Apple silicon",
+    "windows-x64": "Windows, on x64",
+    "windows-arm64": "Windows, on Arm",
+    "linux-amd64": "Linux, on x64",
+    "linux-arm64": "Linux, on Arm",
 }
 # An Ed25519 key as PKCS #8 has it, before its 32 bytes.
 SECRET, PUBLIC = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
@@ -180,17 +181,22 @@ def windows_signature(path):
 
 
 def named(system, of):
-    """What a release has for a system: each file by its ending."""
-    _, installed, update, _ = SYSTEMS[system]
-    return {ending: f"CYFR-{of}-{system}{ending}" for ending in dict.fromkeys([*installed, *filter(None, [update])])}
+    """What a release has for a system: the files it is installed from, and the
+    ones an update is, by what latest.json calls each."""
+    its = next(it for it in NAMES["systems"] if it["system"] == system)
+    now = lambda name: name.replace(NAMES["version"], of)
+    return [now(name) for name in its["installed"]], {target: now(name) for target, name in its["updates"].items()}
+
+
+def every(system, of):
+    installed, updates = named(system, of)
+    return list(dict.fromkeys([*installed, *updates.values()]))
 
 
 def latest(of, signatures):
     """What the app reads an update from: Tauri's updater has the form of it."""
-    platforms = {}
-    for system, signature in signatures.items():
-        _, _, update, target = SYSTEMS[system]
-        platforms[target] = {"signature": signature, "url": f"{DOWNLOADS}/{of}/{named(system, of)[update]}"}
+    updates = {target: name for system in carried() for target, name in named(system, of)[1].items()}
+    platforms = {target: {"signature": signatures[name], "url": f"{NAMES['downloads']}/{of}/{name}"} for target, name in updates.items()}
     return json.dumps({"version": of, "platforms": platforms}, indent=2) + "\n"
 
 
@@ -202,14 +208,15 @@ def set_out(packages, folder):
     signatures = {}
     for system in carried():
         there = sorted(it.name for it in (packages / f"cyfr-{system}").iterdir())
-        for ending, name in named(system, of).items():
+        for name in every(system, of):
+            ending = name.partition(system)[2]
             found = [it for it in there if it.endswith(ending)]
             if len(found) != 1:
                 raise Refused(f"cyfr-{system} has {len(found)} files that end in {ending}, not one")
             there.remove(found[0])
             shutil.copyfile(packages / f"cyfr-{system}" / found[0], folder / name)
-            if ending == SYSTEMS[system][2]:
-                signatures[system] = sign(key, folder / name, of)
+            if name in named(system, of)[1].values():
+                signatures[name] = sign(key, folder / name, of)
         if there:
             raise Refused(f"cyfr-{system} has {', '.join(there)}, which is no package of it")
     (folder / "latest.json").write_text(latest(of, signatures))
@@ -217,20 +224,18 @@ def set_out(packages, folder):
 
 def held(folder):
     of, signatures = version(), {}
-    want = {"latest.json", *(name for system in carried() for name in named(system, of).values())}
+    want = {"latest.json", *(name for system in carried() for name in every(system, of))}
     apart = want ^ {it.name for it in folder.iterdir()}
     if apart:
         raise Refused(f"{', '.join(sorted(apart))}: in the folder, or in what a release is to have, and not in both")
     said = (folder / "latest.json").read_text()
     for system in carried():
-        _, _, update, target = SYSTEMS[system]
-        if update:
-            name = named(system, of)[update]
+        for target, name in named(system, of)[1].items():
             try:
-                signatures[system] = json.loads(said)["platforms"][target]["signature"]
+                signatures[name] = json.loads(said)["platforms"][target]["signature"]
             except (KeyError, TypeError, ValueError):
                 raise Refused(f"latest.json has no signature of {name}")
-            verify(trusted(), folder / name, of, signatures[system])
+            verify(trusted(), folder / name, of, signatures[name])
             if for_release() and name.endswith(".exe") and TRIAL in windows_signature(folder / name):
                 raise Refused(f"{name} is signed by the certificate of the trial")
     if said != latest(of, signatures):
@@ -240,8 +245,8 @@ def held(folder):
 def note(folder):
     of, said = version(), released()
     print("## The CYFR app\n")
-    for system, (name, installed, _, _) in SYSTEMS.items():
-        files = [named(system, of)[ending] for ending in installed]
+    for system, name in SYSTEMS.items():
+        files, _ = named(system, of)
         if not (folder / files[0]).exists():
             print(f"- **{name}:** not in this release. {said[system]}")
             continue
