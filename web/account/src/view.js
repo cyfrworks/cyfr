@@ -15,6 +15,7 @@ const WORDS = {
   invalid_fragment: "This link does not work here.",
   bad_link: "This link does not work here.",
   sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+  ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
   no_request: "The CYFR app opens this page when you sign in there.",
   bad_config: "This page is not set up correctly. Try again later.",
   gone: "This account no longer exists.",

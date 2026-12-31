@@ -44,13 +44,13 @@ import {made} from "../made.js"
 import {appendOnce, deviceAdded, here, namedByPasskey, showAccount, shownName} from "./common.js"
 import {$, attempt, focusOn, only, say, saidOnWays, showWays, words} from "../view.js"
 
-/** The request the page was opened with: throws `no_request` where there is none, and `bad_link` for one that does not read. */
-export async function readDevice(text) {
+/** The request the page was opened with, read at `now`: throws `no_request` where there is none, `ends_too_late` for one that is none of the app's by its end, and `bad_link` for one that does not read. */
+export async function readDevice(text, now) {
   if (text === "") refuse("no_request")
   try {
-    return await readRequest(parseFragment(text))
-  } catch (_error) {
-    return refuse("bad_link")
+    return await readRequest(parseFragment(text), now)
+  } catch (error) {
+    return refuse(error.reason === "ends_too_late" ? "ends_too_late" : "bad_link")
   }
 }
 
@@ -140,7 +140,7 @@ export async function run(doc, env) {
     back.focus()
   }
   try {
-    request = await readDevice(env.location.hash.slice(1))
+    request = await readDevice(env.location.hash.slice(1), env.now())
     if (isOver(request, env.now())) return ends("over", noneLink(request))
     place = await here(env)
   } catch (error) {
@@ -149,7 +149,8 @@ export async function run(doc, env) {
     return
   }
   const code = grouped(shortCode(request.device.kid))
-  for (const id of ["device-name", "lets-in"]) $(doc, id).textContent = request.name
+  // Whoever wrote the link wrote it: it stands here alone, under a label, and in no sentence.
+  $(doc, "device-name").textContent = request.name
   $(doc, "device-code").textContent = code
   for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env.location.hash.slice(1)}`)
   let own = made(env.tab).of(request.attempt)

@@ -139,7 +139,7 @@ export async function run(doc, env) {
   const device = params.get("device")
   try {
     if (device !== null) {
-      app = await readDevice(device)
+      app = await readDevice(device, env.now())
       if (isOver(app, env.now())) {
         showWayToApp(doc, app)
         refuse("sign_in_over")

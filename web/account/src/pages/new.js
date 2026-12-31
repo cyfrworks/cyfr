@@ -277,7 +277,7 @@ export async function run(doc, env) {
   let request = null
   let creation
   try {
-    if (device !== null) app = await readDevice(device)
+    if (device !== null) app = await readDevice(device, env.now())
     if (params.get("request")) request = readRequest(parseFragment(params.get("request")))
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)

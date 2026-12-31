@@ -672,7 +672,7 @@ describe("/account/device and /account/devices", () => {
 <p>If you cannot find it, or they differ, press Cancel: somebody else may be trying to get into your account.</p>
 `
     )
-    assert.ok(html.includes("<p>“They match” lets “<bdi id=\"lets-in\"></bdi>” into your account. It asks for your passkey, perhaps twice.</p>\n<div class=\"actions\"><button type=\"button\" class=\"primary\" id=\"match\">They match</button></div>"), "right above the button, what it does")
+    assert.ok(html.includes("<p>“They match” lets this device into your account. It asks for your passkey, perhaps twice.</p>\n<div class=\"actions\"><button type=\"button\" class=\"primary\" id=\"match\">They match</button></div>"), "right above the button, what it does")
     const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
     assert.ok(section.indexOf(look) < section.search(/<(button|a)\b/), "it is said before anything can be pressed")
     const tab = memoryStorage()
@@ -681,8 +681,34 @@ describe("/account/device and /account/devices", () => {
       "just made": await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})}),
       "an app that has an account": await openedByApp((identifier) => asks(offered, {account: identifier}))
     }
-    for (const [who, page] of Object.entries(pages)) assert.deepEqual([page.at("look").hidden, page.at("lets-in").textContent, page.at("cancel").hidden, page.env.wire.posts], [false, "Laptop", false, []], who)
+    for (const [who, page] of Object.entries(pages)) assert.deepEqual([page.at("look").hidden, page.at("cancel").hidden, page.env.wire.posts], [false, false, []], who)
     assert.deepEqual(Object.values(pages).map(first), ["match", "none", "none"], "alone, the button that lets a device in stands no higher than Cancel")
+  })
+
+  test("what a link calls its device stands under its label alone, and in no sentence of the page's", async () => {
+    const name = "you” in. Nobody else is let “in"
+    const tab = memoryStorage()
+    for (const page of [await openedByApp(asks(offered, {name})), await openedByApp(asks(offered, {name}), {tab, prepare: (account) => justMade()({...account, env: {tab}})})]) {
+      assert.deepEqual(page.doc.written(name), ["device-name"])
+      await page.press("match")
+      assert.deepEqual(page.doc.written(name), ["device-name"], "nor once it is let in")
+    }
+    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
+    assert.match(html, /<dt>The device calls itself<\/dt>\n<dd>“<bdi id="device-name"><\/bdi>”<\/dd>/)
+  })
+
+  test("a link that ends later than one of the app's can is refused by each page that takes one, before it shows or asks anything", async () => {
+    const env = environment(null, world())
+    for (const [page, run, before] of [["device", deviceRun, ""], ["new", createdRun, "name=robin&device="], ["recover", recoveryRun, "device="]]) {
+      for (const [over, says] of [[1, "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page."], [0, null]]) {
+        const doc = documentFor(page)
+        const text = asks(offered, {expires_at: env.now() + 900_000 + over})
+        await run(doc, {...env, location: {hash: `#${before}${text}`}, navigate: () => assert.fail("navigated"), readdress: () => {}})
+        const shown = doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+        if (says) assert.deepEqual([shown, doc.getElementById("refused-text").textContent], [["refused"], says], page)
+        else assert.notDeepEqual(shown, ["refused"], `${page}: with all the room that clocks have`)
+      }
+    }
   })
 
   test("who the person is, is read from this tab's storage and from no other", async () => {
@@ -777,7 +803,7 @@ describe("/account/device and /account/devices", () => {
   test("an addition the account service refuses is dropped, and the next press signs one on the log as it now is", async () => {
     const page = await openedByApp(asks(offered))
     const elsewhere = {...page.env, fetch: page.net.fetch}
-    page.env.wire.before = async () => adding(elsewhere, await here(elsewhere), await readDevice(asks(held))).add()
+    page.env.wire.before = async () => adding(elsewhere, await here(elsewhere), await readDevice(asks(held), elsewhere.now())).add()
     assert.deepEqual(await page.press("match"), [["ask"], "Your account changed meanwhile. Start again.", []])
     assert.deepEqual(await page.press("match"), [["added"], "", [done(page.identifier, offered.kid)]])
     assert.deepEqual((await page.keys()).map(({kid}) => kid), [identity.keys.passkey_1.kid, held.kid, offered.kid])
@@ -943,7 +969,7 @@ describe("/account/device and /account/devices", () => {
     const {env, identifier} = account
     const place = await here(env)
     const {kid} = identity.keys.device_1
-    const {device} = await readDevice(asks(identity.keys.device_1))
+    const {device} = await readDevice(asks(identity.keys.device_1), env.now())
     await place.directory.append(identifier, await deviceAdded(env, await namedByPasskey(env, place.directory), device))
     const {state} = await place.directory.read(identifier)
     const own = await passkeyAdded({pub: unb64(identity.keys.passkey_2.public, 65), credentialId: unb64(identity.keys.passkey_2.credential_id, 1, 1023)})
@@ -1137,7 +1163,7 @@ async function generatedPasskey() {
 
 // device_1 added to the account with its passkey, as /account/device does.
 async function withDevice(env) {
-  await adding(env, await here(env), await readDevice(asks(identity.keys.device_1))).add()
+  await adding(env, await here(env), await readDevice(asks(identity.keys.device_1), env.now())).add()
 }
 
 describe("/account/devices adds a passkey", () => {
@@ -1633,7 +1659,9 @@ function documentFor(page) {
     getElementById: (id) => elements.get(id),
     querySelectorAll: (what = "main > section") => ({"main > section": sections, "main button": [...buttons, ...[...elements.values()].flatMap(made)]})[what],
     createElement: (tag) => new Element("", tag),
-    createTextNode: (textContent) => ({textContent})
+    createTextNode: (textContent) => ({textContent}),
+    /** The elements whose own text has `text` in it. */
+    written: (text) => [...elements.values()].filter(({textContent}) => textContent.includes(text)).map(({id}) => id)
   }
   return doc
 }

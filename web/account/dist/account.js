@@ -583,6 +583,9 @@
     showWayToApp: () => showWayToApp
   });
 
+  // ../../../contracts/vectors/native_sign_in.json
+  var native_sign_in_default = { limits: { attempt_ms: 6e5, clock_ms: 3e5, kept_ms: 864e5, attempt_bytes: 32, name_bytes: 64 } };
+
   // native_sign_in.js
   var VERSION = 1;
   var ATTEMPT_BYTES = 32;
@@ -593,7 +596,8 @@
   var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
   var grouped = (code) => code.match(/.{4}/g).join(" ");
   var isName = (name) => typeof name === "string" && name !== "" && utf8(name).length <= MAX_NAME_BYTES && !/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(name);
-  async function readRequest(map) {
+  var LONGEST_MS = native_sign_in_default.limits.attempt_ms + native_sign_in_default.limits.clock_ms;
+  async function readRequest(map, now) {
     if (!isObject(map)) invalid("request");
     fields(map, FIELDS, ["account", "known"]);
     check(map, "v", (v) => v === VERSION);
@@ -606,6 +610,7 @@
     check(map, "expires_at", isMs);
     if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier);
     if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
+    if (!(map.expires_at - now <= LONGEST_MS)) refuse("ends_too_late");
     return { attempt: map.attempt, name: map.name, device, expiresAt: map.expires_at, account: map.account, known: map.known };
   }
   var doneLink = ({ attempt: attempt2 }, { account, kid: kid2 }) => `run.cyfr.app:/account/done?attempt=${attempt2}&account=${account}&kid=${kid2}`;
@@ -1093,6 +1098,7 @@
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
     sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
+    ends_too_late: "The CYFR app did not just make this link. Start again in the app. If you did not start there, close this page.",
     no_request: "The CYFR app opens this page when you sign in there.",
     bad_config: "This page is not set up correctly. Try again later.",
     gone: "This account no longer exists.",
@@ -1425,12 +1431,12 @@
   }
 
   // pages/device.js
-  async function readDevice(text) {
+  async function readDevice(text, now) {
     if (text === "") refuse("no_request");
     try {
-      return await readRequest(parseFragment(text));
-    } catch (_error) {
-      return refuse("bad_link");
+      return await readRequest(parseFragment(text), now);
+    } catch (error) {
+      return refuse(error.reason === "ends_too_late" ? "ends_too_late" : "bad_link");
     }
   }
   function goToDevice(env2, text, request, account) {
@@ -1506,7 +1512,7 @@
       back.focus();
     };
     try {
-      request = await readDevice(env2.location.hash.slice(1));
+      request = await readDevice(env2.location.hash.slice(1), env2.now());
       if (isOver(request, env2.now())) return ends("over", noneLink(request));
       place = await here(env2);
     } catch (error) {
@@ -1515,7 +1521,7 @@
       return;
     }
     const code = grouped(shortCode(request.device.kid));
-    for (const id of ["device-name", "lets-in"]) $(doc, id).textContent = request.name;
+    $(doc, "device-name").textContent = request.name;
     $(doc, "device-code").textContent = code;
     for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env2.location.hash.slice(1)}`);
     let own = made(env2.tab).of(request.attempt);
@@ -2113,7 +2119,7 @@
     let request = null;
     let creation;
     try {
-      if (device !== null) app = await readDevice(device);
+      if (device !== null) app = await readDevice(device, env2.now());
       if (params.get("request")) request = readRequest2(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
@@ -2482,7 +2488,7 @@
     const device = params.get("device");
     try {
       if (device !== null) {
-        app = await readDevice(device);
+        app = await readDevice(device, env2.now());
         if (isOver(app, env2.now())) {
           showWayToApp(doc, app);
           refuse("sign_in_over");
