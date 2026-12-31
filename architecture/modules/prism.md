@@ -228,8 +228,7 @@ type FromSystem =
 | `share` | `subject: {kind, ref, name}`, `people: {person, name}[]`, `threads: {thread, title}[]` | `audience`: `{person}`, `{thread}`, or `{everyone: {}}` |
 | `security` | `devices`, `answers`, `suspended`: each `{id, name, facts: Fact[]}[]`; `may_invite: boolean` | `act`: `{settle_device: {id, verdict}}`, `{readmit: {id}}`, `{forget: {id}}`, `{broaden: {id}}`, `{reenable: {id}}`, `{invite: {}}`, or `{sign_out: {}}` |
 | `homes` | `homes: {home, name, origin, state, waiting, shown}[]`: each home's connection state, how many of its cards wait, and which one the application shows | `act`: `{show: {home}}`, `{add: {address}}`, `{rename: {home, name}}`, or `{remove: {home}}` |
-| `unlock` | `with: "pin" \| "passphrase"` | `secret` |
-| `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, `{confirm: {}}`, or `{recover: {code}}` |
+| `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, or `{confirm: {}}` |
 | `update` | `step: "asks"`, with `this` and `newer`, the two releases, `older` and `unknown`, homes by their names, and `why`, what came of it before, or null; `"fetching"` or `"installing"`, with `newer`; `"fetched"`, with `newer` and the `command` by which its person installs it | Nothing beside `page`: at `asks` to begin, at `fetched` to have the command on the clipboard. At the other two nothing is taken, and the page is only closed |
 
 | Bound | Value |
@@ -237,7 +236,6 @@ type FromSystem =
 | A name; an address | 80; 2,048 characters |
 | `hosts`, `paths`, `methods` | 16 entries each, of at most 253, 2,048, and 8 characters |
 | `fields` | 16 entries; a `key` of at most 64 characters; a `value` of at most 16,384 |
-| A PIN; a passphrase | Exactly six digits; exactly six words |
 | Any list the host gives | 200 entries |
 
 A `submit` that is not its page's shape, names another page than the one presented, or passes a bound is not taken: nothing is called, the token stays live, and the host answers `say`, naming the field. A `submit` that is taken spends the token. The browser host needs no such port: its kernel document renders the same card and page modules in its own realm.
@@ -417,7 +415,7 @@ A **presentation** is one showing of one card, page, or question. The host owns 
 
 ### 4.7 Host pages and secrets
 
-Host pages are not cards. Entering a secret, pairing a chat, choosing a share's audience, the Security page (where its person is signed in, devices, standing answers, suspended items, invitations, sign-out), unlocking the key, and the list of homes are pages of the system document. While the Security page is open it follows `session.changes`, and reads where its person is signed in again whenever that says so. Submitting one makes an ordinary call through the Gate, which raises a `FreshConfirmation` when required. An invitation's link is shown once, on a page that says it lets in one person, whoever signs in with it first, that it is to be sent privately, and until when it works. The page warns where the home's address is one that only its own computer answers at, `localhost` and every name under it among them, and copies the link at a press.
+Host pages are not cards. Entering a secret, pairing a chat, choosing a share's audience, the Security page (where its person is signed in, devices, standing answers, suspended items, invitations, sign-out), and the list of homes are pages of the system document. While the Security page is open it follows `session.changes`, and reads where its person is signed in again whenever that says so. Submitting one makes an ordinary call through the Gate, which raises a `FreshConfirmation` when required. An invitation's link is shown once, on a page that says it lets in one person, whoever signs in with it first, that it is to be sent privately, and until when it works. The page warns where the home's address is one that only its own computer answers at, `localhost` and every name under it among them, and copies the link at a press.
 
 **`kernel_only` operations**—`system.settle`, `system.cards`, `vault.intake`, `vault.put`, `vault.authorize`, and every other the catalog marks—are called only by a host's own code, from a generated list embedded in each host.
 

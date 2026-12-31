@@ -38,7 +38,6 @@ pub(crate) fn submitted(shell: &Shell, page: u64, submit: Submit) {
         | Submit::Security(_)
         | Submit::Share(_)
         | Submit::SignIn(_)
-        | Submit::Unlock(_)
         // The host has it begun itself.
         | Submit::Update => {
             shell.with(|homes, now| homes.finish(page, Err(unavailable()), now));

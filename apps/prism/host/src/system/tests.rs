@@ -3,7 +3,7 @@
 
 use serde_json::{Value as Json, json};
 
-use super::page::{HomeRow, SignInPage, UnlockWith};
+use super::page::{HomeRow, SignInPage};
 use super::*;
 use crate::keys::{HolderError, Presence as _};
 use crate::lock::DeviceState;
@@ -705,9 +705,7 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::Unlock {
-        with: UnlockWith::Pin,
-    };
+    let page = || Page::SignIn(SignInPage::Start);
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -807,9 +805,7 @@ fn a_dismissed_card_comes_back_and_a_dismissed_page_is_closed() {
     );
     assert_ne!(desk.token, token);
     let mut desk = Desk::new();
-    desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    desk.page(Page::SignIn(SignInPage::Start));
     let token = desk.token.clone();
     let heard = desk.respond(json!({"t": "closed", "token": token}));
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -891,7 +887,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     desk.arm();
     assert_eq!(desk.submit(show("https://bob.example")), ["say home"]);
     assert_eq!(
-        desk.submit(json!({"page": "unlock", "secret": "123456"})),
+        desk.submit(json!({"page": "sign_in", "act": {"start": {}}})),
         ["say page"]
     );
     assert_eq!(
@@ -993,9 +989,7 @@ fn the_document_is_told_what_the_port_says() {
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    let number = desk.page(Page::SignIn(SignInPage::Start));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1030,12 +1024,10 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    let number = desk.page(Page::SignIn(SignInPage::Start));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
-    desk.submit(json!({"page": "unlock", "secret": "123456"}));
+    desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     // What is being carried out is not interrupted: it goes after.
     assert!(owned(&mut desk).is_empty());
     desk.card("alice", line(1));
