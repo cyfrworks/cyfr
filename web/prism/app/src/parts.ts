@@ -245,10 +245,10 @@ export interface Detail {
 }
 
 export class Page implements View {
-  readonly #returns: (() => unknown)[] = [];
-  #lost = false;
   readonly element: HTMLElement;
   readonly ground: Ground;
+  /** It shows more of the home than what it lists, and that is read only as the page is opened. */
+  shows = false;
   /** Is told of each refusal of what this page asks for, first: one it takes up is said nowhere else. */
   refused?: (why: Refused) => boolean;
   readonly #actions = el("div", { class: "page-actions", hidden: "" });
@@ -258,6 +258,8 @@ export class Page implements View {
   readonly #handed = el("div", { class: "handed", role: "status", hidden: "" });
   /** What looks whether a call was handed back, for each this page says it of. */
   readonly #hands: (() => void)[] = [];
+  /** The lists that were ever made for this page. */
+  readonly #lists: Listing[] = [];
   /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
   readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -305,6 +307,13 @@ export class Page implements View {
   feedback(sentence: string): void {
     this.#trouble.textContent = "";
     this.#feedback.textContent = sentence;
+  }
+
+  /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight wherever on the page they pressed. */
+  arrived(sentence: string, on: HTMLElement): void {
+    this.feedback("");
+    this.#feedback.replaceChildren(`${sentence} `, on);
+    this.#feedback.scrollIntoView?.({ block: "nearest" });
   }
 
   /** Does something, and says why where it was not done. Resolves to what came of it, or nothing. */
@@ -620,13 +629,10 @@ export class Page implements View {
     return { element, chooses };
   }
 
-  /** Has `run` done each time the home is back that was out of reach, or that began again: what the page shows may be of before. */
-  returns(run: () => unknown): void {
-    this.#returns.push(run);
-  }
-  reach(live: boolean, restarted: boolean): void {
-    if (live && (this.#lost || restarted)) for (const run of this.#returns) run();
-    this.#lost = !live;
+  anew(): boolean {
+    const there = this.#lists.filter(({ element }) => element.isConnected);
+    for (const { again } of there) void again();
+    return there.length > 0 && !this.shows;
   }
 
   /**
@@ -688,8 +694,10 @@ export class Page implements View {
     };
     const message = el("span", { role: "status" });
     const actions = el("div", { class: "list-actions" }, el("div", { class: "list-error" }, message, retry), more);
+    const made = { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
+    this.#lists.push(made);
     void read();
-    return { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
+    return made;
   }
 }
 

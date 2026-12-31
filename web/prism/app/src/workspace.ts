@@ -6,7 +6,7 @@
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
-import type { Handed, Home, Transport } from "./bridge.ts";
+import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
 import { type View, button, el, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
@@ -16,8 +16,9 @@ import { Kernel } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
 import { People } from "./people.ts";
-import type { Place } from "./places.ts";
+import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
+import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
 import { why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
@@ -31,6 +32,11 @@ const FORMS: Record<string, [place: Place, called: string]> = {
   "webhook.create": AUTOMATION,
   "toolserver.create": SERVERS,
   "toolserver.update": SERVERS,
+};
+/** The place that a page is by the name a host has of it. */
+const placeOf = (page: PageName): Place => {
+  const section = SECTIONS.find((name) => page === `settings.${name}`);
+  return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
 };
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
   ["Threads", "threads", { page: "thread" }],
@@ -62,11 +68,11 @@ export function workspace(transport: Transport): void {
   let handed: Handed | undefined;
   /** The session it is, by its epoch: a home that began again in it is the same. */
   let session: number | undefined;
-  /** The page that is shown, and whether its person typed or chose anything there. */
+  /** The page that is shown, and whether its person typed, chose or pressed anything there. */
   let at: Place | undefined;
-  let isTyped = false;
+  let isUsed = false;
   const kernel = new Kernel(transport, {
-    home(home, { draft, page, refused, restarted }) {
+    home(home, { draft, page, entry, signed, refused, restarted }) {
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
       if (handed && home.epoch !== session) {
@@ -92,15 +98,16 @@ export function workspace(transport: Transport): void {
       if (live && !wasLive && people.me) threads.back();
       if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
-      const was = PAGES.find(([, , place]) => place.page === page)?.[2];
-      if (was) first = was;
+      if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
+      // What its person signed for is done, or the home is back that was out of reach or began again: what the page shows may be of before.
+      if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
       handed = refused;
       const [place, called] = from;
       if (!people.me) first = place;
-      else if (!isAt(place) && !isTyped) go(place, true);
+      else if (!isAt(place) && !isUsed) go(place, true);
       else {
         shown?.handed?.();
         if (!isAt(place)) trouble.textContent = `Your change was not made. It is kept at the top of ${called}.`;
@@ -116,7 +123,8 @@ export function workspace(transport: Transport): void {
   const drafts = new Drafts(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
-  for (const typed of ["input", "change"]) main.addEventListener(typed, () => void (isTyped = true));
+  // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
+  for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
   const people = new People(kernel);
   const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
   const ground: Ground = {
@@ -165,8 +173,8 @@ export function workspace(transport: Transport): void {
     drawer(false);
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
-    kernel.page(place.page);
-    [at, isTyped] = [place, false];
+    kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
+    [at, isUsed] = [place, false];
     shown = view(place);
     main.replaceChildren(shown.element);
     // What the page that was left said of anyone is let go of, with the page.
@@ -175,6 +183,24 @@ export function workspace(transport: Transport): void {
     threads.show(place);
     main.scrollTop = 0;
     if (focus) main.focus({ preventScroll: true });
+  }
+
+  /**
+   * Reads the page anew that is open. Where its person typed or pressed something, or is in it by the keyboard, that
+   * stays, and only what the page lists is read anew. A thread and a run hear of what is new by themselves.
+   */
+  function rereads(): void {
+    if (!people.me || !at || !shown || at.page === "thread" || (at.page === "automation" && at.run !== undefined)) return;
+    const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
+    if (isUsed || (focused !== main && main.contains(focused))) {
+      if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
+      return;
+    }
+    go(at);
+    // Whoever had scrolled down stays there, while what was there comes again.
+    if (top === 0) return;
+    shown.element.style.minHeight = `${tall}px`;
+    main.scrollTop = top;
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */

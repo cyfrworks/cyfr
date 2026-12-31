@@ -97,11 +97,12 @@ textarea {
   gap: 6px;
 }
 
-/* What a change signs, a label and its values a row. A request that carries
-   none takes no room for them. */
+/* What a change signs, a label and its values a row: the label takes two
+   fifths of it at the most and wraps there. A request that carries none takes
+   no room for them. */
 .facts {
   display: grid;
-  grid-template-columns: minmax(6rem, auto) 1fr;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   gap: 6px 16px;
   margin: 0 0 16px;
 }
@@ -122,6 +123,33 @@ textarea {
 .facts bdi {
   display: block;
   white-space: pre-wrap;
+}
+
+/* On a narrow page a label stands above its values, which have all of it. */
+@media (max-width: 34rem) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .facts dt {
+    font-size: 0.92rem;
+  }
+
+  .facts dd {
+    margin-bottom: 10px;
+  }
+}
+
+/* What to do, one after another. */
+.steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  overflow-wrap: anywhere;
+}
+
+.steps li {
+  margin-bottom: 8px;
 }
 
 footer {

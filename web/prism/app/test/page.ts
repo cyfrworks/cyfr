@@ -141,6 +141,11 @@ export class Page {
     this.toggleAttribute("open", on);
   }
 
+  /** Whether `other` is this or in it. */
+  contains(other: Page | null | undefined): boolean {
+    for (let one = other ?? undefined; one; one = one.parentElement) if (one === this) return true;
+    return false;
+  }
   get isConnected(): boolean {
     return this.parentElement?.isConnected ?? !this.#isOut;
   }
@@ -237,8 +242,8 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    // What is filled in is heard of by all it is in.
-    const heard = type === "input" || type === "change";
+    // What is filled in or pressed is heard of by all it is in.
+    const heard = type === "input" || type === "change" || type === "click";
     for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {

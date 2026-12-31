@@ -10,9 +10,9 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
+import { AT_WORK, Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
-import { Forms } from "./forms.ts";
+import { Forms, RECONNECTS } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Outcome, type Posted, type Ready, Sync } from "./sync.ts";
@@ -59,13 +59,15 @@ const DEAD = {
   setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
   invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
 } as const;
+/** What the bar says while what was signed for is at work, in one word so that nothing under it moves on a narrow page. */
+const WORKS = "Working…";
 /** Why the home lets in nobody of an account whose recovery code mends it, which its pages are for. */
 const MENDED = "account_spoiled";
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
 const AGAIN = "That did not sign you in. Try again.";
 /** Whether `outcome` is the home's own no to a call that was signed for: from where it reads a call on, or before that for being too busy or closing. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
 const isRefused = (outcome: Outcome): boolean =>
-  "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
+  "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== AT_WORK;
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
 const CHECKED = "Whether it is still good is checked once you are signed in.";
 /** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
@@ -180,6 +182,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let again: unknown;
   let soon = 0;
   let signed = "";
+  /** What its person signed to publish, until the application that asked for it is on a page: it opens on that entry, which its person left to sign. */
+  let published: { entry: string; from: string } | undefined;
+  /** Something that was signed for is at work, and whether it is a publication. */
+  let working: { publishes: boolean } | undefined;
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
   /** The link this tab kept the word of, until the home says whether somebody is signed in: a tab's storage may come back from a browser's memory with a word that was used since. */
@@ -202,7 +208,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
-        handed = undefined;
+        handed = published = undefined;
+        works();
         reading++;
         browser.clock.cancel(again);
         soon = 0;
@@ -234,7 +241,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signOut.disabled = !is;
         shown?.assets.connected(is);
         if (!is) shown?.tell(home());
-        status.textContent = is ? notice : "Reconnecting…";
+        status.textContent = is ? (working ? WORKS : notice) : RECONNECTS;
+        if (working) forms.works({ ...working, lost: !is });
         if (is) notice = unsigned = "";
       },
       post: (path, body, headers) => browser.post(path, body, { headers }),
@@ -379,20 +387,38 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown?.tell(home());
     watch();
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
+    if (handoff) published = confirmations.publishes(handoff.card);
     load();
     if (handoff) {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
+      if (confirmations.holds(card)) works({ publishes: confirmations.publishes(card) !== undefined });
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
-        // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
-        if (asked && from !== undefined && "refusal" in outcome && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
+        works();
+        if ("refusal" in outcome) {
+          // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
+          if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
+        } else if (asked) {
+          // It is done, and may have changed what the application read as it was loaded meanwhile, whoever asked for it.
+          shown?.tell({ ...home(), signed: true });
+        }
         forms.done(asked, outcome, title);
+        forms.rests();
         hand();
         layer.raise();
       });
     }
+  }
+
+  /** Has the bar say whether what was signed for is at work. While it is, the kernel's word of it stands over the page, and its person begins nothing else. */
+  function works(is?: { publishes: boolean }): void {
+    working = is;
+    if (is) {
+      status.textContent = WORKS;
+      forms.works({ ...is, lost: false });
+    } else if (status.textContent === WORKS) status.textContent = "";
   }
 
   /** Reads the cards that wait, on the lane that needs no credit. */
@@ -457,7 +483,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
   function keep(said: Page): void {
-    place = said;
+    [place, published] = [said, undefined];
     try {
       browser.store.setItem(PAGE, said);
     } catch {}
@@ -480,7 +506,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       quiet();
       if (taken) unload("epoch_over");
     }
-    hand();
+    // One that another is loaded in the place of now hears of nothing more.
+    if (wanted === shown?.hash) hand();
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
@@ -509,7 +536,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(place === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
     hand();
   }

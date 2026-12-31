@@ -12,7 +12,7 @@ import { preview } from "./files.ts";
 import type { Origin } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
-import { published } from "./published.ts";
+import { got, published, unversioned } from "./published.ts";
 import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
 import { starting } from "./starts.ts";
@@ -56,7 +56,7 @@ const REMADE = "This version was removed and made again meanwhile. This is what 
 /** What a copy of an entry is, by the kind of entry. */
 const COPIED = "It has a name of your own and stays as it is until you change it.";
 const COPIED_REAGENT = "It has a name of your own and does what this one does. A copy brings no source: to change what it does, you write its source.";
-const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
+const at = (entry: string, version: string) => `${unversioned(entry)}:${version}`;
 
 /** What of `defaults` may be changed, and how that is written. */
 function changeable(defaults: Record<string, unknown>): string {
@@ -111,7 +111,7 @@ export function entries(ground: Ground): View {
     ({ name, digest }) => row(name, el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
     "This CYFR has no build toolchains.",
   );
-  const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), () => found.again(), "Get an entry from a registry");
+  const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), (done) => (got(page, done), found.again()), "Get an entry from a registry");
   pull.classList.add("primary");
   const own = ({ kind, name }: Record<string, string>) => {
     if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name ?? "")) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");
@@ -161,7 +161,7 @@ export function entries(ground: Ground): View {
       part("Toolchains", toolchains.element),
     ),
   );
-  return { element: page.element, end: () => clearTimeout(waits) };
+  return { element: page.element, anew: () => page.anew(), end: () => clearTimeout(waits) };
 }
 
 /** What to do first on the page of an entry, by its kind and whether a version of it is in use. */
@@ -230,7 +230,7 @@ export function entry(ground: Ground, named: string): View {
       waits = { digest, field };
       signing.replaceChildren(
         el("p", { role: "status" }, says),
-        el("p", {}, "Its digest, which is what you sign: ", el("code", {}, digest)),
+        el("p", {}, "The release’s digest, which is what you sign: ", el("code", {}, digest)),
         el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
         el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),
         field,
@@ -255,7 +255,7 @@ export function entry(ground: Ground, named: string): View {
       }
       if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is another release by now${pasted === "" ? "" : ", so what you pasted signs the one before and was taken out"}. Sign this one with the key the namespace is held to, on your own machine:`) };
       if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} is signed before it is published: this namespace is held to a key here. Sign it with that key, on your own machine:`) };
-      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. ${words("entry.publish").sentence} Your CYFR asks you to sign for it, on a card that says the same.`;
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it, on a card that says the same.`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {
@@ -286,7 +286,7 @@ export function entry(ground: Ground, named: string): View {
         version === active && pill("In use"),
         el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
-        el("code", { title: digest }, `${digest.slice(0, 19)}…`),
+        el("span", {}, "Stored as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),

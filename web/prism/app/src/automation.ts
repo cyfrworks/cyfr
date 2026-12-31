@@ -261,6 +261,7 @@ export function automation(ground: Ground): View {
   return {
     element: page.element,
     handed: () => page.handed(),
+    anew: () => page.anew(),
     end() {
       for (const end of ends) end();
     },

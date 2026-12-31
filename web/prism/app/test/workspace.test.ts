@@ -27,7 +27,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}) {
   const body = page();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
@@ -46,9 +46,9 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
   const says = (msg: Json) => tells({ epoch, msg });
-  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } = {}) => {
+  const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, draft: more.draft, page: more.page, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -83,7 +83,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     tells({ epoch: under, msg });
   }
   workspace(portTransport(port));
-  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }) });
+  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }), ...first });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -99,6 +99,154 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const press = async (label: string, within: Page = body) => (within.button(label).click(), turns());
   return { body, moves, says, tells, home, posted, asked, reading, heading, press, turns, draft: () => keptDraft };
 }
+
+test("whoever comes back from signing for a publication is on the page of the entry, whichever version of it was published", async () => {
+  /** The heading of the page the workspace opens on, where the host's first word says so. */
+  const opens = async (first: Json) => {
+    const on = await opened(1200, {}, undefined, undefined, first);
+    return on.heading();
+  };
+  assert.equal(await opens({ page: "entries", entry: "r:alice.weather:1.0.0" }), "r:alice.weather");
+  assert.equal(await opens({ page: "entries" }), "Entries");
+  // An entry is of the page of entries alone, and what is no text is none.
+  assert.equal(await opens({ page: "files", entry: "r:alice.weather:1.0.0" }), "Files");
+  assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
+});
+
+test("whoever left a section of the settings to sign is back in it, and the host is told each by its name", async () => {
+  for (const [section, title] of [["registries", "Registries"], ["shares", "Shares"], ["credentials", "Credentials"]] as const) {
+    const on = await opened(1200, {}, undefined, undefined, { page: `settings.${section}` });
+    assert.equal(on.heading(), title);
+    assert.deepEqual(on.posted.filter(({ t }) => t === "page").map(({ page }) => page), [`settings.${section}`]);
+    await on.press("Devices");
+    assert.equal(on.posted.findLast(({ t }) => t === "page")?.page, "settings.devices");
+  }
+  // One there is none of is no page: it opens as it ever does.
+  assert.equal((await opened(1200, {}, undefined, undefined, { page: "settings.security" })).heading(), "Today");
+});
+
+test("what somebody pressed on a page is answered there, though the page is told meanwhile to read anew", async () => {
+  const at = "https://registry.cyfr.run";
+  let answers: (value: unknown) => void = () => {};
+  const on = await opened(1200, {
+    "entry.pull": () => new Promise((resolve) => (answers = resolve)),
+    "registry.inspect": { registries: { revision: 1, registries: [], namespaces: [], defaults: { revision: 1, registries: [at], namespaces: [] } } },
+    "registry.search": { published: { registry: at, entries: [{ entry: "r:alice.weather:1.0.0", description: "Weather" }] } },
+  }, undefined, undefined, { page: "entries" });
+  await on.press("Get");
+  const looked = on.asked("entry.search").length;
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.equal(on.asked("entry.search").length, looked + 1, "its list is read anew where it stands");
+  answers({ pulled: { entry: "r:alice.weather:1.0.0", registry: at, digest: "", signed: false } });
+  await on.turns();
+  assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
+});
+
+/** What `on` asked the home for, from its `from`-th message on, each once. */
+const asks = (on: Awaited<ReturnType<typeof opened>>, from = 0) => new Set(on.posted.slice(from).flatMap(({ t, op, args }) => (t === "op" && !["athanor.get", "shared_thread.everyone"].includes(op) ? [`${op} ${Object.keys(args).join()}`] : [])));
+const LOST = "This page may still show what was there before. Open it again to see what is there now.";
+
+test("once the home is back that was out of reach, or began again, every page reads anew all it had read, and where something was typed or pressed it keeps that and reads its lists", async () => {
+  const pages = ["entries", "automation", "files", "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home"];
+  /** Those that show more of the home than they list, and say so where they are not read anew whole. */
+  const shows = ["settings.appearance", "settings.registries", "settings.usage", "settings.home"];
+  for (const page of pages) {
+    for (const activation of ["act_1", "act_2"]) {
+      const on = await opened(1200, {}, undefined, undefined, { page });
+      const [heading, first, from] = [on.heading(), asks(on), on.posted.length];
+      on.home("lost");
+      await on.turns();
+      on.home("live", { activation });
+      await on.turns();
+      const again = asks(on, from);
+      // The threads are the strip's to read. What a page keeps for as long as it is open, as the look, is read by whoever keeps it.
+      const missing = [...first].filter((one) => !again.has(one) && !/^(thread|shared_thread|canvas)\./.test(one));
+      assert.deepEqual([on.heading(), missing], [heading, []], `${page} ${activation}`);
+    }
+    const used = await opened(1200, {}, undefined, undefined, { page });
+    const shown = used.body.classed("page")[0]?.children[0] as Page;
+    shown.dispatch("change");
+    const from = used.posted.length;
+    used.home("lost");
+    await used.turns();
+    used.home("live");
+    await used.turns();
+    assert.equal(used.body.classed("page")[0]?.children[0], shown, `${page} stays`);
+    assert.equal(used.body.textContent.includes(LOST), shows.includes(page), page);
+    if (!shows.includes(page)) assert.ok(asks(used, from).size > 0, page);
+  }
+});
+
+test("a token that was made and whose answer was lost with the connection is on the page its person is sent to", async () => {
+  let channels: Json[] = [];
+  const on = await opened(1200, { "channel.list": () => ({ channels: { channels, more: false } }) }, undefined, undefined, { page: "settings.chats" });
+  assert.equal(on.body.textContent.includes("my script"), false);
+  channels = [{ channel: `chn_${THREAD.slice(4)}`, label: "my script", platform: "external", state: "active", last: 1 }];
+  on.home("lost");
+  await on.turns();
+  on.home("live");
+  await on.turns();
+  assert.ok(on.body.textContent.includes("my script"));
+});
+
+test("a page that is read anew keeps its person where they had scrolled to, and where the keyboard is it is not made anew", async () => {
+  const on = await opened(1200, {}, undefined, undefined, { page: "settings.credentials" });
+  const main = on.body.classed("page")[0] as Page;
+  const back = async () => {
+    on.home("lost");
+    await on.turns();
+    on.home("live");
+    await on.turns();
+  };
+  const first = main.children[0];
+  main.scrollTop = 340;
+  await back();
+  assert.deepEqual([main.children[0] === first, main.scrollTop], [false, 340]);
+  const second = main.children[0];
+  main.button("Add a credential").focus();
+  await back();
+  assert.equal(main.children[0], second);
+});
+
+test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
+  assert.ok(on.body.textContent.includes("You stored none."));
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
+  // Where something is typed the page stays, and what it lists is read anew where it stands.
+  const types = async (label: string, field: number) => {
+    await on.press(label);
+    const typed = on.body.classed("page")[0]?.tagged("input")[field] as Page;
+    typed.value = "my-draft";
+    typed.dispatch("input");
+    return typed;
+  };
+  const signs = async () => {
+    on.home("live", { signed: true });
+    await on.turns();
+  };
+  const listed = () => on.asked("webhook.list").length;
+  const draft = await types("Automation", 0);
+  const before = listed();
+  await signs();
+  assert.deepEqual([draft.isConnected, draft.value, listed()], [true, "my-draft", before + 1]);
+  // A page that is no list and holds what was typed says that it is as before.
+  const BEFORE = "This page may still show what was there before. Open it again to see what is there now.";
+  assert.equal(on.body.textContent.includes(BEFORE), false);
+  await on.press("Settings");
+  const kept = await types("Registries", 0);
+  await signs();
+  assert.deepEqual([kept.isConnected, kept.value, on.body.textContent.includes(BEFORE)], [true, "my-draft", true]);
+  await on.press("Threads");
+  const thread = on.body.classed("page")[0]?.children[0];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.equal(on.body.classed("page")[0]?.children[0], thread);
+});
 
 test("a call that is handed back takes its person to the page of its form, which says so at its top and fills nothing in by itself, until it is let go, and what is no call is handed to nobody", async () => {
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "You have a server called that already." };
