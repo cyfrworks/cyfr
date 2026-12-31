@@ -147,6 +147,7 @@ pub enum Class {
 - `Class` alone determines the HTTP status code, MCP error code, and guest `types.error` variant via three total functions pinned to `guest_error.json` and `mcp_wire.json`.
 - `message` is a human-readable sentence for end users. It never includes a type name, filesystem path, or debug representation.
 - `Uncertain` is never converted into a failure or a success by any layer above the one that raised it.
+- `Class::is_trouble` names the classes that are trouble of the home's own, which may pass. A refusal of one of them that was made before the call's owner had it says nothing of what became of the call (`GateRejection::says_nothing`), and the call can be made again under its key. The home and the native host both go by that one rule.
 - Step-up confirmation replies carry the raised `CardId` in a typed Gate/wire confirmation envelope alongside `Class::ConfirmationRequired` ([sanctum.md](sanctum.md) §4.10), preserving the closed 16-variant `Class` enum.
 
 ### 3.3 Secrets

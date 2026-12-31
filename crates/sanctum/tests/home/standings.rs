@@ -220,6 +220,28 @@ impl Home {
     }
 }
 
+/// A call of what is made once that names no card only asks for its card: for
+/// the same one each time, and nothing is made. What makes it is the call that
+/// names the card, and no second one of that does.
+#[tokio::test]
+async fn what_is_made_once_asks_for_its_card_as_often_as_it_is_called() {
+    let home = home();
+    let me = home.alice().await;
+    let args = json!({ "label": "A script" });
+    let card = asked(home.creates(&me, keyed("k", args.clone())).await);
+    let again = asked(home.creates(&me, keyed("k", args.clone())).await);
+    assert_eq!(again, card);
+    answer(home.signs(&me, &alice(), card).await);
+    let signed = || RawCall {
+        idem: Some("k".to_owned()),
+        ..with(card, args.clone())
+    };
+    let made = answer(home.creates(&me, signed()).await);
+    assert!(made["created"]["token"].is_string());
+    let (class, reason, _) = why(home.creates(&me, signed()).await);
+    assert_eq!((class, &*reason), (Class::Conflict, "already_answered"));
+}
+
 /// Of the kinds a domain keeps, each from its making to its end: every move
 /// raises its row's revision and ends what it started, and everything else
 /// that is asked leaves the row as it was.

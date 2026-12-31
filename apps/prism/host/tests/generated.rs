@@ -94,6 +94,7 @@ fn an_operation_is_as_the_catalog_says_or_is_none() {
             kernel_only: is_kernels(it),
             http,
             replay,
+            signed: it.get("fresh").is_some(),
         };
         assert_eq!((held.name, *held), (name, says));
     }

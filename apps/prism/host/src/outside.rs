@@ -168,8 +168,8 @@ impl Tries {
     }
 }
 
-/// How long until a home that was lost is gone to again: twice as long each
-/// time, until one held.
+/// How long until a home that was lost is gone to again, or is asked again what
+/// it said nothing of: twice as long each time, until one held.
 #[derive(Debug, Default)]
 pub(crate) struct Retry(u32);
 
@@ -180,8 +180,13 @@ impl Retry {
     /// Between half the wait and all of it: hosts a home dropped together do
     /// not all come back at once.
     pub(crate) fn next(&mut self, draw: &dyn Draw) -> Millis {
-        let wait = (Self::FIRST_MS << self.0).min(Self::LAST_MS);
-        if wait < Self::LAST_MS {
+        self.grows(draw, Self::LAST_MS)
+    }
+
+    /// The same, of what may wait up to `most`.
+    pub(crate) fn grows(&mut self, draw: &dyn Draw, most: Millis) -> Millis {
+        let wait = (Self::FIRST_MS << self.0).min(most);
+        if wait < most {
             self.0 += 1;
         }
         let [drawn] = draw.bytes::<1>();
