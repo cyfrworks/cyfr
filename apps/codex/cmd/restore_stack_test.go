@@ -17,14 +17,27 @@ import (
 	"github.com/cyfr/codex/internal/access"
 )
 
+// endsStalls has each run through the stack that begins from here on be ended
+// once it has made no progress within stall. It is called right before the run
+// that makes none: one that does its work may take a while to begin.
+func endsStalls(t *testing.T, stall time.Duration) {
+	saved := stackReadStall
+	stackReadStall = stall
+	t.Cleanup(func() { stackReadStall = saved })
+}
+
+// writesStall has the stack's writes take nothing, and be ended for that, from
+// where the restore looks a last time before the first of them.
+func (r *restoreScenario) writesStall() {
+	r.answer("write.stall", "")
+	endsStalls(r.t, 300*time.Millisecond)
+}
+
 // A write that takes nothing for the stall bound is ended, its container
 // removed, and the restore fails with the stack stopped and barred.
 func TestARestoreWhoseWriteStallsIsEnded(t *testing.T) {
-	saved := stackReadStall
-	stackReadStall = 300 * time.Millisecond
-	t.Cleanup(func() { stackReadStall = saved })
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
-	r.answer("write.stall", "")
+	r.engine.owner = func() error { r.writesStall(); return nil }
 	out, err := r.restore(true)
 	if err == nil || !strings.Contains(err.Error(), "the stack's write of its storage made no progress for 300ms, so it was ended") {
 		t.Fatalf("restore answered %v\n%s", err, out)
@@ -91,12 +104,10 @@ func (t *trickle) Read(b []byte) (int, error) {
 
 // A write that keeps taking its standard input but gives nothing back, as
 // tar writing the storage does, is not ended as stalled: the bytes it
-// takes are its progress.
+// takes are its progress. All of them take half as long again as the bound.
 func TestAWriteThatTakesItsInputIsNotStalled(t *testing.T) {
-	saved := stackReadStall
-	stackReadStall = 300 * time.Millisecond
-	t.Cleanup(func() { stackReadStall = saved })
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	endsStalls(t, time.Second)
 	e, err := openEngine(r.project)
 	if err != nil {
 		t.Fatal(err)
@@ -118,10 +129,8 @@ func TestAWriteThatTakesItsInputIsNotStalled(t *testing.T) {
 // ended as stalled within its bound: ending the run closes the pipe the
 // docker call is blocked reading.
 func TestAWriteWhoseProducerStopsIsEnded(t *testing.T) {
-	saved := stackReadStall
-	stackReadStall = 300 * time.Millisecond
-	t.Cleanup(func() { stackReadStall = saved })
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	endsStalls(t, 300*time.Millisecond)
 	e, err := openEngine(r.project)
 	if err != nil {
 		t.Fatal(err)

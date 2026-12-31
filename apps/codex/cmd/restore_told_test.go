@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -117,9 +116,6 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 			r.t.Error(err)
 		}
 	}
-	saved := stackReadStall
-	stackReadStall = 300 * time.Millisecond
-	t.Cleanup(func() { stackReadStall = saved })
 	type way struct {
 		does  func(r *restoreScenario, stop func())
 		tells []string
@@ -156,7 +152,7 @@ func TestARestoreSaysWhatIsSoOnceItHasStoppedTheStack(t *testing.T) {
 			return errors.New("refused; nothing was changed")
 		}), []string{"refused" + asItWas + ". Its bar on starting could not be taken away ("}, "and start the stack again with 'cyfr up'", false, false},
 
-		"a part that is not written": {last(func(r *restoreScenario, _ func()) error { r.answer("write.stall", ""); return nil }),
+		"a part that is not written": {last(func(r *restoreScenario, _ func()) error { r.writesStall(); return nil }),
 			[]string{"Putting the snapshot back failed: ", ".\nThe stack is left stopped and is not declared restored, and it stays barred from starting. The files of CYFR's folder are the snapshot's. Fix the cause and run 'cyfr restore "}, "' again, which puts every part back from the start", false, false},
 		"not declared": {as("mark", "x"),
 			[]string{"Every part of the snapshot is back, but the restore could not be declared: ", ".\nThe stack is left stopped, and it stays barred from starting. Fix the cause and run 'cyfr restore "}, barFrom, false, false},
