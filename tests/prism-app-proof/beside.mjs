@@ -26,12 +26,11 @@ import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
 import { machine } from "./machine.mjs";
+import { TOO_SLOW } from "./stores.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
 const DEVTOOLS = "127.0.0.1:9222";
-/** What the app says of a change that its home was too slow for. */
-export const TOO_SLOW = "That took too long.";
 
 /** What the system's browser is shown in place of the account's page: the way back to the app, which is taken by itself where the browser lets a page do that. */
 const HANDS_ON = `<!doctype html><title>Sign in</title><h1>The account's page is open in another browser</h1><script>
