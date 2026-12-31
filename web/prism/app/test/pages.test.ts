@@ -5326,9 +5326,12 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   const [said, below] = [made.classed("said")[0] as Page, made.classed("said-below")[0] as Page];
   says("m1", 1, OTHER_PERSON);
   await shown(view);
-  // Scrolled back, far from the end.
-  Object.assign(said, { scrollHeight: 900, scrollTop: 0, clientHeight: 300 });
-  said.dispatch("scroll");
+  // Scrolled back from the end, far from it.
+  Object.assign(said, { scrollHeight: 900, clientHeight: 300 });
+  for (const scrollTop of [600, 0]) {
+    said.scrollTop = scrollTop;
+    said.dispatch("scroll");
+  }
   assert.equal(below.hidden, true, "nothing came since the end was in view");
   says("m2", 2, OTHER_PERSON);
   await shown(view);
@@ -5352,6 +5355,84 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   assert.deepEqual([said.scrollTop, below.hidden], [0, false]);
   below.click();
   assert.equal(said.scrollTop, 900);
+  view.end?.();
+});
+
+/** A thread of three lines on the screen, of a page that is `tall`, whose lines and own box get another height as they are told to. */
+async function laidOut() {
+  const { ground: on, kernel } = await ground();
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+  const made = await shown(view);
+  const said = made.classed("said")[0] as Page;
+  let [tall, top] = [300, 0];
+  Object.defineProperty(said, "scrollHeight", { get: () => Math.max(tall, said.clientHeight) });
+  Object.defineProperty(said, "scrollTop", { get: () => top, set: (to: number) => (top = Math.max(0, Math.min(to, said.scrollHeight - said.clientHeight))) });
+  said.clientHeight = 300;
+  const says = async (seq: number, more: number) => {
+    tall += more;
+    kernel.says(SHARED, { message: { id: fixtureId("msg", seq), body: "a line", at: 1, author: { person: OTHER_PERSON } } }, seq);
+    await shown(view);
+  };
+  for (const seq of [1, 2, 3]) await says(seq, 200);
+  const line = () => said.children.at(-1) as Page;
+  /** Its reader scrolls, or the browser says that the thread was. */
+  const scrolls = (to = top) => ((said.scrollTop = to), said.dispatch("scroll"));
+  /** Something in a line gets its height, which the browser tells before it draws it. */
+  const grows = (by: number, tells = true) => ((tall += by), tells && line().dispatch("resized"));
+  return { view, made, said, says, scrolls, grows, line, isAtEnd: () => top === tall - said.clientHeight, below: made.classed("said-below")[0] as Page, at: () => top };
+}
+
+test("a thread that is read at its end stays there as something in it gets its height later", async () => {
+  const { view, said, says, scrolls, grows, line, isAtEnd, below } = await laidOut();
+  assert.equal(isAtEnd(), true);
+  // A picture has its height once it is read, and an answer is laid out in pieces.
+  for (const by of [160, 20, 400]) {
+    grows(by);
+    assert.equal(isAtEnd(), true, `${by} more`);
+  }
+  // What the page scrolled is told only now, as a line has grown already: nobody went up.
+  await says(4, 50);
+  grows(160, false);
+  scrolls();
+  line().dispatch("resized");
+  assert.equal(isAtEnd(), true, "the word of an older scroll comes between");
+  // What comes next is at the end too, and says of nothing that it is below.
+  grows(160, false);
+  await says(5, 50);
+  assert.deepEqual([isAtEnd(), below.hidden], [true, true]);
+  // The box that is written in takes some of its room.
+  said.clientHeight = 200;
+  said.dispatch("resized");
+  assert.equal(isAtEnd(), true, "the thread itself is made smaller");
+  // Out of sight it has no size, and once it is back it is at its end.
+  said.clientHeight = 0;
+  said.dispatch("resized");
+  said.clientHeight = 200;
+  said.dispatch("resized");
+  assert.equal(isAtEnd(), true);
+  view.end?.();
+});
+
+test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {
+  const { view, says, scrolls, grows, isAtEnd, below, at } = await laidOut();
+  scrolls(250);
+  grows(160);
+  assert.equal(at(), 250);
+  await says(4, 50);
+  grows(400);
+  assert.deepEqual([at(), below.hidden], [250, false]);
+  // Nor does going down some of the way bring them to the end.
+  scrolls(300);
+  grows(20);
+  assert.equal(at(), 300);
+  below.click();
+  assert.equal(isAtEnd(), true);
+  grows(160);
+  assert.equal(isAtEnd(), true, "they followed the way to the end");
+  scrolls(100);
+  scrolls(100_000);
+  grows(20);
+  assert.equal(isAtEnd(), true, "or scrolled there");
   view.end?.();
 });
 

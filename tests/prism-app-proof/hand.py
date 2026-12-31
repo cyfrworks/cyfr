@@ -11,7 +11,7 @@
 #   hand.py sees PROGRAM TEXT                   waits until it shows TEXT
 #   hand.py presses PROGRAM ROLE NAME           presses what is called NAME
 #   hand.py types PROGRAM ROLE NAME TEXT        presses it and types TEXT
-#   hand.py measures PROGRAM ROLE NAME          how wide and how high what is called NAME is
+#   hand.py measures PROGRAM ROLE NAME          where what is called NAME begins, and how wide and high it is
 #   hand.py scrolls PROGRAM                     turns the wheel over its dialog, to its end
 import subprocess
 import sys
@@ -132,7 +132,7 @@ def main(does, name, *rest):
         def look():
             of = next((it for it, is_, text in lines(name) if (is_, text) == (role, called)), None)
             box = of and of.get_extents(Atspi.CoordType.SCREEN)
-            return box and (box.width, box.height)
+            return box and (box.x, box.y, box.width, box.height)
 
         print(*until(f"the {role} {called!r} of {name}", look))
     elif does == "scrolls":

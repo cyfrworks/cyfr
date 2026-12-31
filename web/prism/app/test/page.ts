@@ -291,7 +291,17 @@ export function page(): Page {
     innerHeight: 800,
     requestAnimationFrame: (run: (at: number) => void) => void setImmediate(() => run(performance.now())),
     ResizeObserver: class {
-      observe(): void {}
+      readonly #hears = () => this.told();
+      readonly told: () => void;
+      constructor(told: () => void) {
+        this.told = told;
+      }
+      observe(on: Page): void {
+        on.addEventListener("resized", this.#hears);
+      }
+      unobserve(on: Page): void {
+        on.removeEventListener("resized", this.#hears);
+      }
       disconnect(): void {}
     },
     addEventListener: defaultView.addEventListener.bind(defaultView),
