@@ -170,7 +170,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
         runs && page.act("registry.defaults", everyones({ namespaces: defaults.namespaces.filter((one) => one !== of) }), read, "Remove"),
       ),
     );
-    const placeForAll = runs && defaults.registries.length > 0 && page.form("registry.defaults", placing(defaults.registries), (filled) => everyones(placedIn(defaults.namespaces, filled)), read, "Choose where a namespace comes from for everyone", "A key you give here is held to first, whatever anyone here chose. One that is listed already is changed, its key too.");
+    const placeForAll = runs && defaults.registries.length > 0 && page.form("registry.defaults", placing(defaults.registries), (filled) => everyones(placedIn(defaults.namespaces, filled)), read, "Choose the default registry for a namespace", "What people here have already stays in use. Whoever placed it themselves still gets it from there, held to your key. One that is listed already is changed, its key too.");
     const offer = runs && page.form("registry.offer", [{ name: "address", like: "https://registry.example" }], ({ address }) => ({ address }), read);
     shown.replaceChildren(
       part("Your registries",
@@ -184,7 +184,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
         defaultRows.length > 0 ? el("div", { class: "rows" }, ...defaultRows) : empty("There are none. Whoever gets an entry chooses a registry first."),
         offer,
         (defaultPlaces.length > 0 || placeForAll) && el("h3", {}, "Namespaces"),
-        defaultPlaces.length > 0 ? el("div", { class: "rows" }, ...defaultPlaces) : placeForAll && empty("None is placed. Each comes from the first registry."),
+        defaultPlaces.length > 0 ? el("div", { class: "rows" }, ...defaultPlaces) : placeForAll && empty("None is placed. Each comes from the first registry, unless somebody placed it themselves."),
         placeForAll,
       ),
     );

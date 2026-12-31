@@ -37,7 +37,7 @@ const HELD: Record<string, Json> = {
       more: false,
     },
   },
-  "schedule.list": { schedules: { schedules: [{ schedule: fixtureId("std", 11), title: "Morning", state: "paused" }, { schedule: fixtureId("std", 12), title: "Evening", state: "active" }, { schedule: fixtureId("std", 13), title: "Once", state: "over" }] } },
+  "schedule.list": { schedules: { schedules: [{ schedule: fixtureId("std", 11), title: "Morning", state: "paused" }, { schedule: fixtureId("std", 12), title: "Evening", state: "active" }, { schedule: fixtureId("std", 13), title: "Once", state: "over" }, { schedule: fixtureId("std", 18), title: "Long ago", state: "paused", when: { at: 1 } }, { schedule: fixtureId("std", 19), title: "Next century", state: "paused", when: { at: 4_102_444_800_000 } }] } },
   "feed.list": { feeds: { feeds: [{ feed: fixtureId("std", 14), name: "weather", label: "Weather", state: "paused" }, { feed: fixtureId("std", 15), name: "news", label: "News", state: "active" }] } },
   "webhook.list": { webhooks: { webhooks: [{ webhook: fixtureId("std", 16), title: "Pushes", state: "paused" }, { webhook: fixtureId("std", 17), title: "Orders", state: "active" }] } },
   "athanor.get": { athanor: { administrator: true } },
@@ -119,6 +119,8 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Old bot 88, suspended while its athanor was archived", ["Let it allow once", "Go on"]],
       ["Never paired suspended by a restore", ["Let it allow once"]],
       ["Morning schedule, paused", ["Use again"]],
+      // One whose one time has passed starts nothing any more, and is not there.
+      ["Next century schedule, paused", ["Use again"]],
       ["Weather feed, paused", ["Use again"]],
       ["Pushes webhook, paused", ["Use again"]],
       ["OpenAI suspended", ["Use again"]],
@@ -217,6 +219,18 @@ test("what could not be read is said, and is not shown as nothing", async () => 
   const refusal = { class: "unavailable", reason: "busy", message: "Busy.", stage: "handler" };
   assert.equal((await shown()).status(), "");
   for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "schedule.list", "feed.list", "webhook.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
+});
+
+test("a list that could not be read is said where it would stand, beside what was read, and never as none", async () => {
+  const said = async (answers: Record<string, Json>) => {
+    const { page } = await shown(answers);
+    return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => /^(None|Nothing)|could not be read\.$/.test(words));
+  };
+  const nothing = { "schedule.list": { ok: { schedules: { schedules: [] } } }, "feed.list": { ok: { feeds: { feeds: [] } } }, "webhook.list": { ok: { webhooks: { webhooks: [] } } } };
+  assert.deepEqual(await said(nothing), ["None."]);
+  assert.deepEqual(await said({ ...nothing, "webhook.list": refusal }), ["Your webhooks could not be read."]);
+  assert.deepEqual(await said({ "webhook.list": refusal, "feed.list": refusal }), ["Your feeds could not be read.", "Your webhooks could not be read."]);
+  for (const [op, words] of [["pairing.waiting", "Who asks to sign in"], ["session.list", "Your devices"], ["system.answers", "Your answers"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} could not be read.`]);
 });
 
 test("the page is not shown over what came while it was read", async () => {

@@ -37,18 +37,22 @@ function turns(channel: unknown, state: unknown, reason: unknown, paired: boolea
   return [["Go on", "channel.update", { channel, paused: false }]];
 }
 
-/** What is paused of the schedules, feeds and webhooks `listed`, as rows of `row`. No list says why: whatever paused one, a signature has it act again. */
+/** Whether `one` starts something once, at a time that has passed: it starts nothing any more. */
+const isOver = ({ when }: Record<string, unknown>) => isObject(when) && typeof when.at === "number" && when.at <= Date.now();
+
+/** What is paused of the schedules, feeds and webhooks `listed`, and has something left to start, as rows of `row`. No list says why: whatever paused one, a signature has it act again. */
 function paused(kind: string, listed: readonly Record<string, unknown>[] | undefined, row: (of: unknown, name: unknown, stands: string, acts: Act[]) => Row): Row[] {
-  return (listed ?? []).filter(({ state }) => state === "paused").map((one) => row(one[kind], one.title ?? one.label, ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
+  return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], one.title ?? one.label, ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
 }
 
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
 type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement };
 
-/** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. */
-function part(title: string, rows: readonly Row[], none: string, seen?: (words: string) => string): HTMLElement[] {
+/** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. What of it was `unread` is said, and is never taken for nothing. */
+function part(title: string, rows: readonly Row[], none: string, unread: readonly (string | false)[], seen?: (words: string) => string): HTMLElement[] {
   const names = apart(rows.map(({ of, name }) => [String(of), String(name)]), [], seen);
-  return [el("h3", {}, title), ...(rows.length > 0 ? rows.map(({ made }, nth) => made(names[nth]?.[1] ?? "")) : [el("p", {}, none)])];
+  const missing = unread.filter((one) => one !== false).map((one) => el("p", {}, `${one} could not be read.`));
+  return [el("h3", {}, title), ...rows.map(({ made }, nth) => made(names[nth]?.[1] ?? "")), ...missing, ...(rows.length + missing.length > 0 ? [] : [el("p", {}, none)])];
 }
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
@@ -110,16 +114,16 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   });
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, name, " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
-  const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
-    ...part("Devices", devices, "None waits."),
+  const filled = forms.ask("Security", "What may act for you here.", [
+    ...part("Devices", devices, "None waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     // The home spells out what an answer is about, as on the card: every space of it counts.
-    ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
-    ...part("Chats", reaching, "None reaches your Aqua."),
-    ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None."),
-    ...part("Credentials a restore suspended", suspended, "None."),
+    ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
+    ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
+    ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
+    ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
   ], undefined, called);
-  // What could not be read is said, and never shown as nothing.
+  // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled;
 }

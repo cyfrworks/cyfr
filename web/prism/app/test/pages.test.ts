@@ -335,6 +335,60 @@ test("what is open for a thing goes as that thing is ended, and what is open for
   }
 });
 
+test("what was asked for and did not come takes nothing from what is open, and neither does its end", async () => {
+  const [ONE, OTHER] = [fixtureId("std", 1), fixtureId("std", 2)];
+  const schedule = (id: string) => ({ schedule: id, revision: 1, title: id === ONE ? "Morning" : "Evening", state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 } });
+  for (const isLate of [false, true]) {
+    let comes = () => {};
+    const { ground: on } = await ground({
+      "schedule.list": { schedules: { schedules: [schedule(ONE), schedule(OTHER)] } },
+      "schedule.inspect": ({ schedule: id }: Json) => {
+        const is = { schedule: { ...schedule(id), exact: true, starts: { thread: { thread: THREAD, note: "Look" } } } };
+        if (id === ONE) return is;
+        return isLate ? new Promise((resolve) => (comes = () => resolve(is))) : refusal("busy", "Try again in a moment.");
+      },
+      "schedule.delete": ({ schedule: id }: Json) => ({ deleted: { schedule: id } }),
+    });
+    const made = await shown(automation(on));
+    const press = async (name: string, label: string) => {
+      (made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page).button(label).click();
+      await turns();
+    };
+    const ends = async (name: string) => {
+      await press(name, "End this schedule");
+      await press(name, "End this schedule: press again");
+    };
+    const open = () => made.tagged("summary").map(({ textContent }) => textContent).filter((title) => /^Change (Morning|Evening)$/.test(title));
+    await press("Morning", "Change");
+    const title = form(made, "Change Morning").tagged("input")[0] as Page;
+    title.value = "Typed";
+    await press("Evening", "Change");
+    await ends("Evening");
+    comes();
+    await turns();
+    assert.deepEqual([open(), title.value, title.isConnected], [["Change Morning"], "Typed", true]);
+    await ends("Morning");
+    assert.deepEqual(open(), []);
+  }
+});
+
+test("a credential that was ended elsewhere since the page read it is not changed: that is said, its row is read anew, and what is open for another stays", async () => {
+  let ended = false;
+  const key = (n: number, name: string, state = "live") => ({ entry: fixtureId("ent", n), name, kind: "api_key", hosts: ["a.example"], default: false, disclosable: false, revision: 1, state });
+  const { ground: on, kernel } = await ground({ "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: key(entry === fixtureId("ent", 1) ? 1 : 2, entry === fixtureId("ent", 1) ? "Old" : "New", ended && entry === fixtureId("ent", 1) ? "revoked" : "live") } } : { entries: { entries: [key(1, "Old", ended ? "revoked" : "live"), key(2, "New")], more: false } }) });
+  const made = await shown(settings(on, "credentials"));
+  const row = (name: string) => made.classed("row").find((held) => held.tagged("strong")[0]?.textContent === name) as Page;
+  row("New").button("Change").click();
+  await turns();
+  ended = true;
+  row("Old").button("Change").click();
+  await turns();
+  assert.deepEqual(made.tagged("summary").map(({ textContent }) => textContent).filter((title) => /^Change /.test(title)), ["Change “New”"]);
+  assert.ok(made.classed("trouble").some(({ textContent }) => textContent === "“Old” was ended, and is not changed any more."));
+  assert.deepEqual(row("Old").tagged("button"), []);
+  assert.deepEqual(kernel.asked("vault.update"), []);
+});
+
 test("what a credential holds is replaced in the kernel's form, and code is kept from it on the page", async () => {
   const listed = { entry: fixtureId("ent", 1), name: " OpenAI ", kind: "api_key", hosts: ["api.openai.com"], default: false, disclosable: true, revision: 1, state: "live" };
   const account = { ...listed, entry: fixtureId("ent", 2), name: "Mail", kind: "oauth", disclosable: false };
@@ -585,7 +639,7 @@ test("where there is a limit on what a person keeps, the page says what goes onc
 });
 
 test("what a person may keep is read and typed in gigabytes, and goes back to the byte where nobody changed it", async () => {
-  for (const [bytes, said] of [[50_000_000_000, "50"], [1_500_000_000, "1.5"], [1000, "0.000001"], [9_007_199_254_740_991, "9,007,199.25474099"]] as const) {
+  for (const [bytes, said] of [[50_000_000_000, "50"], [1_500_000_000, "1.5"], [1000, "0.000001"], [9_007_199_254_740_991, "9,007,199.254740991"], [0, "0"], [1, "0.000000001"], [10_000_000_000, "10"]] as const) {
     const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: bytes, seats_per_thread: 5 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
     const made = await shown(settings(on, "home"));
     const label = "Gigabytes a person may keep";
@@ -595,6 +649,17 @@ test("what a person may keep is read and typed in gigabytes, and goes back to th
     await fill(made, title, { [label]: "2.5" });
     assert.deepEqual(kernel.asked("settings.update").map(({ caps }) => caps), [{ athanor_bytes: bytes, seats_per_thread: 6 }, { athanor_bytes: 2_500_000_000, seats_per_thread: 5 }]);
   }
+  // What is typed is what is kept, to the last byte there is a digit for: anything else is not sent.
+  const typed = async (text: string) => {
+    const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: 50 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
+    const made = await shown(settings(on, "home"));
+    const title = words("settings.update").title;
+    await fill(made, title, { "Gigabytes a person may keep": text });
+    return kernel.asked("settings.update")[0]?.caps.athanor_bytes ?? form(made, title).classed("trouble")[0]?.textContent;
+  };
+  for (const [text, bytes] of [["9007199.254740988", 9_007_199_254_740_988], ["0.1", 100_000_000], [".5", 500_000_000], ["5.", 5_000_000_000], ["1.2300000000000", 1_230_000_000], ["0", 0]] as const) assert.equal(await typed(text), bytes, text);
+  for (const text of ["0.0000000001", "1e3", "-1", "."]) assert.equal(await typed(text), "Say how many gigabytes in digits, with nine at the most behind the point.", text);
+  assert.equal(await typed("9007199.254740992"), "That is more gigabytes than can be said here. Leave it empty for no limit.");
 });
 
 test("what others share is said of now: whoever had something shared with them before is not told that they never did", async () => {
@@ -6648,7 +6713,7 @@ test("a registry is used with a credential chosen by its name, and nobody types 
 
 test("whoever administers a CYFR holds a namespace to a key for everyone, at the revision they saw, and nobody else is offered that", async () => {
   const [AT, OTHER] = ["https://registry.example", "https://other.example"];
-  const TITLE = "Choose where a namespace comes from for everyone";
+  const TITLE = "Choose the default registry for a namespace";
   const KEY = "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----";
   const bob = { namespace: "bob", registry: OTHER, signer: "another key" };
   // Their own choices are left out of it, and it is made of the default registries alone.

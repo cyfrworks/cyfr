@@ -219,10 +219,16 @@ export function credentials(ground: Ground, page: Page): void {
     const { shows, says } = details.chooses(entry);
     const answer = await page.does(() => kernel.call("vault.list", { entry }), undefined, says);
     if (!answer || !("entry" in answer)) return;
-    const { name, kind, provider, destination, placement, disclosable, default: first } = answer.entry.entry;
+    const { name, kind, provider, destination, placement, disclosable, default: first, state } = answer.entry.entry;
+    // It was ended since its row was read: what is open for another stays.
+    if (state === "revoked") {
+      details.ended(entry);
+      page.say(`${quoted(called)} was ended, and is not changed any more.`);
+      return void again();
+    }
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", about: "What you always allowed with another may ask about this one next.", value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, of those it may now, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
+      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another may ask about this one next." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, of those it may now, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
       (filled) => {
         const narrowed = destination && { ...destination, hosts: byWords.read(filled.hosts, destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths) };
         if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay: with none named it could go anywhere on those servers.");

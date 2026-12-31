@@ -5,7 +5,7 @@
 
 import { el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
-import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+import { type Ground, Missing, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 
@@ -28,8 +28,20 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
   return row(title ?? "Something this CYFR does not know", el("span", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
 }
 
-/** What a person keeps is counted in bytes, and said and typed in gigabytes. */
-const GB = 1e9;
+/** What a person keeps is counted in bytes, and said and typed in gigabytes: by their digits, since no number of a browser's holds every one of them. */
+const DIGITS = 9;
+const gigabytes = (bytes: number): string => {
+  const digits = String(bytes).padStart(DIGITS + 1, "0");
+  return `${digits.slice(0, -DIGITS)}.${digits.slice(-DIGITS)}`.replace(/\.?0+$/, "");
+};
+function bytesOf(typed: string): number {
+  const [, whole = "", rest = ""] = /^(\d*)\.?(\d*)$/.exec(typed) ?? [];
+  const kept = rest.replace(/0+$/, "");
+  if (whole + rest === "" || kept.length > DIGITS) throw new Missing("Say how many gigabytes in digits, with nine at the most behind the point.");
+  const bytes = Number(whole + kept.padEnd(DIGITS, "0"));
+  if (!Number.isSafeInteger(bytes)) throw new Missing("That is more gigabytes than can be said here. Leave it empty for no limit.");
+  return bytes;
+}
 
 /** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
 function limits({ kernel }: Ground, page: Page): HTMLElement {
@@ -44,15 +56,15 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
     const { caps: held, revision } = answer.settings;
     const { athanor_bytes: most } = held;
     over.hidden = most === undefined;
-    const shown: typeof held = { ...held, ...(most === undefined ? {} : { athanor_bytes: most / GB }) };
+    const shown = { ...held, ...(most === undefined ? {} : { athanor_bytes: gigabytes(most) }) };
     const limits = Object.entries(names).map(([name, label]) => ({ name, label, value: shown[name as keyof typeof names] }));
-    const said = limits.map(({ label, value }) => row(label, value === undefined ? "No limit" : value.toLocaleString(undefined, { maximumFractionDigits: 9 })));
+    const digits = new Intl.NumberFormat(undefined, { maximumFractionDigits: DIGITS });
+    const said = limits.map(({ label, value }) => row(label, value === undefined ? "No limit" : digits.format(value as `${number}`)));
     const change = page.form(
       "settings.update",
-      limits.map(({ name, label, value }) => ({ name, label, kind: "number" as const, optional: true, ...(value === undefined ? {} : { value }) })),
+      limits.map(({ name, label, value }) => ({ name, label, kind: "number" as const, optional: true, ...(name === "athanor_bytes" ? { exact: true } : {}), ...(value === undefined ? {} : { value }) })),
       ({ athanor_bytes: typed, ...others }) => ({
-        // What nobody changed goes back to the byte.
-        caps: { ...others, ...(typed === undefined ? {} : { athanor_bytes: typed === shown.athanor_bytes ? most : Math.round(typed * GB) }) },
+        caps: { ...others, ...(typed === undefined ? {} : { athanor_bytes: bytesOf(typed) }) },
         revision,
       }),
       read,
