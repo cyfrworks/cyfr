@@ -637,7 +637,6 @@ impl Opus {
     ) -> Step<(Option<String>, bool)> {
         let live = of.live(tx, false)?;
         let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
-        Self::still(&live, stored, (&path, guarded.digest), tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
         let stands = standing(line.as_ref(), guarded.digest);
         Ok(((stands == Standing::Decide).then_some(path), live.holder))
