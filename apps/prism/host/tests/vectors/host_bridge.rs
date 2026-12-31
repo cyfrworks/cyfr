@@ -25,6 +25,7 @@ use prism_host::links::MAX_ADDRESS_CHARS;
 use prism_host::outside::{Clock as _, Now};
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
+use prism_host::saving::{name_of, weighs};
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
 use prism_host::testkit::{
@@ -257,6 +258,7 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         "unread",
         "sizes",
         "picks",
+        "saves",
         "answers",
         "framing",
         "exchanges",
@@ -313,6 +315,11 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
             "{}",
             case["why"]
         );
+    }
+    for case in vectors.cases("saves") {
+        let path = case["path"].as_str().unwrap();
+        assert_eq!(case["name"], name_of(path), "{path}");
+        assert_eq!(case["weighs"], weighs(case["size"].as_u64().unwrap()));
     }
 }
 
@@ -611,9 +618,6 @@ impl Host {
                 Act::Copy { asker, text } => self
                     .did
                     .push(json!({"copy": text.0, "for": [asker.generation, asker.id]})),
-                Act::GiveUp { asker } => self
-                    .did
-                    .push(json!({"gives_up": true, "for": [asker.generation, asker.id]})),
                 Act::ToSystem { told, .. } => {
                     let told = read_json(&told.write());
                     if let Some(token) = told.pointer("/showing/token") {

@@ -4,21 +4,216 @@
 //! A file of the person's saved in the system's own window. The application
 //! is told that it was, and never where.
 
-use prism_host::bridge::Saved;
-use prism_host::realm::Asker;
-use prism_host::refusals::Fault;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
+use prism_host::bridge::Reply;
+use prism_host::realm::Asker;
+use tauri::Manager as _;
+use tauri_plugin_dialog::FilePath;
+
+use super::{dialog, undone};
 use crate::Shell;
 
-/// Reads the file, and has its person asked by its name and its size.
-pub(crate) fn ask(shell: &Shell, asker: Asker, _saved: &Saved) {
-    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
+/// Where the person said that the one file being saved goes.
+#[derive(Default)]
+pub(super) struct Said(Mutex<Option<(Asker, Place)>>);
+
+impl Said {
+    fn keep(&self, asker: Asker, place: Place) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((asker, place));
+    }
+
+    fn take(&self, asker: Asker) -> Option<Place> {
+        let mut said = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        said.take_if(|(of, _)| *of == asker).map(|(_, place)| place)
+    }
 }
 
-/// The person said yes.
-pub(crate) fn agreed(shell: &Shell, asker: Asker) {
-    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
+/// Has the person say where a file of this name goes. Before it takes the
+/// place of another, the system's window asks them.
+pub(crate) fn ask(shell: &Shell, asker: Asker, name: &str) {
+    dialog::choose(
+        shell,
+        asker,
+        |files, then| files.set_file_name(name).save_file(then),
+        move |shell, chosen: Option<FilePath>| {
+            let Some(chosen) = chosen else {
+                shell.with(|homes, _| homes.replied(asker, Ok(Reply::Cancelled)));
+                return;
+            };
+            if let Ok(path) = chosen.into_path() {
+                let place = Place::now(path);
+                shell.app().state::<Said>().keep(asker, place);
+            }
+            shell.with(|homes, now| homes.placed(asker, now));
+        },
+    );
 }
 
-/// Whoever asked asks no more.
-pub(crate) fn give_up(_shell: &Shell, _asker: Asker) {}
+/// All of it is here.
+pub(crate) fn write(shell: &Shell, asker: Asker, bytes: Vec<u8>) {
+    let place = shell.app().state::<Said>().take(asker);
+    shell.answer(asker, move || {
+        let saved = place.is_some_and(|place| place.write(&bytes).is_ok());
+        saved.then_some(Reply::Saved).ok_or_else(|| {
+            undone(
+                "not_saved",
+                "This computer could not save the file there. Nothing was saved.",
+            )
+        })
+    });
+}
+
+struct Place {
+    path: PathBuf,
+    /// Whether a file was there as the person said so, which they were then
+    /// asked about.
+    replaces: bool,
+}
+
+impl Place {
+    fn now(path: PathBuf) -> Self {
+        let replaces = path.exists();
+        Self { path, replaces }
+    }
+
+    /// Writes all of `bytes` there, or leaves what is there as it is. A file
+    /// that came there since the person was asked is not theirs to lose.
+    fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        // Of a link, what it leads to is replaced, and it stays one.
+        let path = if self.replaces {
+            fs::canonicalize(&self.path)?
+        } else {
+            self.path.clone()
+        };
+        if self.replaces && !path.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let part = Part::write(folder, bytes)?;
+        if self.replaces {
+            return part.becomes(&path);
+        }
+        // The name is taken first, which nothing does over another's file.
+        File::create_new(&path)?;
+        part.becomes(&path).inspect_err(|_| {
+            let _ = fs::remove_file(&path);
+        })
+    }
+}
+
+/// All of a file beside where it goes, and so on the same disk. It is gone
+/// again unless it takes its place.
+struct Part(PathBuf);
+
+impl Part {
+    fn write(folder: &Path, bytes: &[u8]) -> io::Result<Self> {
+        let (part, mut file) = Self::new(folder)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        // A disk that keeps no such mark saves the file all the same, as a
+        // browser does.
+        #[cfg(not(target_os = "linux"))]
+        let _ = prism_platform::came_from_elsewhere(&part.0);
+        Ok(part)
+    }
+
+    fn new(folder: &Path) -> io::Result<(Self, File)> {
+        const TRIES: u32 = 100;
+        let mut opens = OpenOptions::new();
+        opens.write(true).create_new(true);
+        for nth in 0..TRIES {
+            let name = format!(".cyfr-{}-{nth}.part", std::process::id());
+            let part = folder.join(name);
+            match opens.open(&part) {
+                Ok(file) => return Ok((Self(part), file)),
+                Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(why) => return Err(why),
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+
+    fn becomes(self, path: &Path) -> io::Result<()> {
+        fs::rename(&self.0, path)
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        // One that took its place is there no more under this name.
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::Folder;
+    use super::*;
+
+    fn names(folder: &Folder) -> Vec<String> {
+        let entries = fs::read_dir(&folder.0).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_is_there_whole_and_nothing_beside_it() {
+        let folder = Folder::new("saved");
+        let path = folder.0.join("a.md");
+        Place::now(path.clone()).write(b"one").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one");
+        // Their person was asked before it takes the place of the first.
+        Place::now(path.clone()).write(b"").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"");
+        assert_eq!(names(&folder), ["a.md"]);
+    }
+
+    #[test]
+    fn what_came_there_since_is_not_written_over() {
+        let folder = Folder::new("since");
+        let path = folder.0.join("a.md");
+        let place = Place::now(path.clone());
+        fs::write(&path, b"another's").unwrap();
+        assert!(place.write(b"one").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"another's");
+        assert_eq!(names(&folder), ["a.md"]);
+    }
+
+    #[test]
+    fn what_cannot_be_written_leaves_nothing() {
+        let folder = Folder::new("nowhere");
+        assert!(Place::now(folder.0.join("no/a.md")).write(b"one").is_err());
+        assert!(Place::now(folder.0.clone()).write(b"one").is_err());
+        assert_eq!(names(&folder), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_link_leads_to_is_replaced_and_the_link_stays() {
+        let folder = Folder::new("link");
+        let (real, link) = (folder.0.join("real"), folder.0.join("link"));
+        fs::write(&real, b"old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        Place::now(link.clone()).write(b"new").unwrap();
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn a_place_is_of_whoever_was_asked() {
+        let asker = |id| Asker { generation: 1, id };
+        let said = Said::default();
+        said.keep(asker(1), Place::now(PathBuf::from("a")));
+        assert!(said.take(asker(2)).is_none());
+        assert!(said.take(asker(1)).is_some());
+        assert!(said.take(asker(1)).is_none());
+    }
+}

@@ -564,14 +564,16 @@ A browser session alone signs nothing.
 |---|---|---|
 | `open_link` | Shows the hostname in the kernel bar; opens with `noopener` after a click there | Asks on the system surface naming the hostname; opens in the default browser |
 | `copy` | Writes plain text after a click in the kernel bar | Writes plain text to the clipboard |
-| `download` | Asks at the press, with *Cancel* there at once; reads the file itself, says its name and size, and offers *Save* then; saves under the home's filename | The same, through the operating system's save panel or share sheet |
+| `download` | Asks at the press, with *Cancel* there at once; reads the file itself, says its name and size, and offers *Save* then; saves under the home's filename | Reads the first piece itself, and asks on the system surface with the name and size it says; then the operating system's save panel, under the home's filename |
 | `pick` | Opens the browser file picker after a click in the kernel bar | Opens the operating system's picker |
 
 No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`.
 
-What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address, `not_copied` where its clipboard cannot be had, `not_read` where a picked file cannot be read. The native host calls the framework's opener and its file windows and registers neither: registered, each would run a script in every document.
+What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address, `not_copied` where its clipboard cannot be had, `not_read` where a picked file cannot be read, `not_saved` where a file cannot be written where its person said. The native host calls the framework's opener and its file windows and registers neither: registered, each would run a script in every document.
 
 The native host has one of the system's file windows open at a time, over the application's, and answers what asks for another `question_open`. It reads what was picked only within the bounds of §3.1, and only plain files. That window knows a file by its ending alone, so it shows every file unless each entry of `accept` is one, as `.png`; and `media` is empty.
+
+**A file is saved whole or not at all.** Either host reads it of the home itself, one revision of it, and saves it once it has all of it; the native host reads on once its person said where it goes, and saves one file at a time. It writes the file beside its place and then moves it there. Over another it does so only where the system's panel asked its person: a file that came there since is left, and nothing is saved. Where the system has one, what is saved carries the mark of what was downloaded, so that a program somebody attached is not run without a word. A file's name loses what a screen or a disk reads as more than letters, by the same cases on both hosts (`saves` of `host_bridge.json`).
 
 ### 4.11 Assets
 

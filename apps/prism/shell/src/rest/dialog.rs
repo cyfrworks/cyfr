@@ -41,7 +41,7 @@ impl Open {
     }
 }
 
-pub(crate) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+pub(super) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
     app.manage(Open::default());
     tauri_plugin_dialog::init().initialize(app, Default::default())
 }

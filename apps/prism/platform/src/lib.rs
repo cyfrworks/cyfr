@@ -43,8 +43,43 @@ pub fn copy(text: &str) -> std::io::Result<()> {
     system::copy(text)
 }
 
+/// Marks the file at `path` as one that came from elsewhere, so that the
+/// system asks its person before it is run. Linux has no such mark.
+#[cfg(not(target_os = "linux"))]
+pub fn came_from_elsewhere(path: &Path) -> std::io::Result<()> {
+    system::came_from_elsewhere(path)
+}
+
 #[cfg(all(test, not(target_os = "linux")))]
 mod tests {
+    /// Read back by the system's own program.
+    #[test]
+    fn what_came_from_elsewhere_says_so() {
+        let path = std::env::temp_dir().join(format!("cyfr-mark-{}", std::process::id()));
+        std::fs::write(&path, "one").unwrap();
+        super::came_from_elsewhere(&path).unwrap();
+        let mut reads = if cfg!(windows) {
+            let mut reads = Command::new("powershell");
+            reads.args([
+                "-NoProfile",
+                "-Command",
+                "Get-Content -Stream Zone.Identifier -LiteralPath $env:MARKED",
+            ]);
+            reads
+        } else {
+            let mut reads = Command::new("/usr/bin/xattr");
+            reads.args(["-p", "com.apple.quarantine"]).arg(&path);
+            reads
+        };
+        let read = reads.env("MARKED", &path).output().unwrap().stdout;
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let read = String::from_utf8(read).unwrap();
+        let mark = if cfg!(windows) { "ZoneId=3" } else { "0081;" };
+        assert!(read.contains(mark), "{read:?}");
+        assert_eq!(bytes, b"one");
+    }
+
     use std::process::Command;
 
     /// Read back by the system's own program, as the next one to paste has it.

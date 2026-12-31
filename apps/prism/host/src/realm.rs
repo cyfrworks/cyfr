@@ -28,8 +28,7 @@ use zeroize::Zeroizing;
 
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
-    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, PageName, Payload,
-    Refused, Reply, Saved,
+    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
 use crate::catalog::Catalog;
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -39,6 +38,7 @@ use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
 use crate::refusals::Fault;
+use crate::saving::Saving;
 use crate::signin::{self, SignIn};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Older, Owner, Reading, State, Sync};
@@ -133,15 +133,17 @@ pub enum Act {
         asker: Asker,
         text: Text,
     },
-    /// Reads the file from the home, and has its person asked by
-    /// `Homes::ask_download` before it is saved.
+    /// Has its person say where the file is saved, which has this name unless
+    /// they give it another. `Homes::placed` is told once they did, and
+    /// `Homes::replied` where they did not.
     Save {
         asker: Asker,
-        saved: Saved,
+        name: String,
     },
-    /// The person said yes to that question.
-    Agreed {
+    /// Writes the file where they said, all of it or nothing.
+    Write {
         asker: Asker,
+        bytes: Vec<u8>,
     },
     /// Has the person pick files of theirs.
     Pick {
@@ -154,10 +156,6 @@ pub enum Act {
     Browse {
         asker: Asker,
         page: Address,
-    },
-    /// Whoever asked for this asks no more.
-    GiveUp {
-        asker: Asker,
     },
     /// A page was sent that this does not carry out itself. `Homes::finish`
     /// is told what came of it.
@@ -208,6 +206,8 @@ enum Errands {
     Intake(u64),
     Put(u64),
     SettleDevice(u64),
+    /// A piece of the file that is being saved.
+    Piece(Asker),
     /// A call its person signed for, once its page has closed.
     Signed,
 }
@@ -267,6 +267,9 @@ struct Realm {
     listed: Option<(BTreeSet<ThreadRef>, String)>,
     /// What it was told last of its home, and of the host's asking.
     told: [String; 2],
+    /// The one file that is being saved, until whoever asked is answered:
+    /// what the home said of it, until it is handed on whole.
+    saving: Option<(Asker, Option<Saving>)>,
 }
 
 enum Main {
@@ -647,6 +650,7 @@ impl Homes {
             if begins {
                 let over = realm.bridge.raise(epoch);
                 realm.says(over, acts);
+                realm.saving = None;
             }
             realm.bridge.enable();
             let asked = realm.broker.connected(now.steady);
@@ -941,6 +945,7 @@ impl Homes {
                 Ok(_) => self.stored(page, FormEnd::Done, now, acts),
                 Err(why) => self.not_stored(page, why, now, acts),
             },
+            Errands::Piece(asker) => self.took_piece(home, asker, answer, now, acts),
             // What it was signed for stands otherwise by now: it waits for the
             // card that says how.
             Errands::Signed => {
@@ -1032,10 +1037,11 @@ impl Homes {
                 } => self.submitted(number, home, submit, now, acts),
                 system::Act::Answered { number, yes } => {
                     if let Some(Opened::Question { asker, link }) = self.opened.remove(&number) {
-                        match (yes, link) {
-                            (true, Some(page)) => acts.push(Act::Browse { asker, page }),
-                            (true, None) => acts.push(Act::Agreed { asker }),
-                            (false, _) => self.reply(asker, &Reply::Cancelled, acts),
+                        let saves = self.saving(asker).and_then(|it| it.name());
+                        match (yes, link, saves.map(str::to_owned)) {
+                            (true, Some(page), _) => acts.push(Act::Browse { asker, page }),
+                            (true, None, Some(name)) => acts.push(Act::Save { asker, name }),
+                            (_, _, _) => self.reply(asker, &Reply::Cancelled, acts),
                         }
                     }
                 }
@@ -1351,6 +1357,7 @@ impl Homes {
             covers: BTreeMap::new(),
             listed: None,
             told: [String::new(), String::new()],
+            saving: None,
         };
         realm.bridge.raise(enrolled.epoch);
         if enrolled.sync.state() == State::Mismatch {
@@ -1558,7 +1565,8 @@ impl Homes {
                 let closed = self.surface.withdraw(number, now.steady);
                 self.surfaced(closed, now, acts);
             }
-            None => acts.push(Act::GiveUp { asker }),
+            // Whatever is done for it still ends as one nobody asked for.
+            None => drop(self.asker_realm(asker)),
         }
     }
 
@@ -1587,7 +1595,7 @@ impl Homes {
                 self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
             }
             HostAct::Copy(text) => acts.push(Act::Copy { asker, text }),
-            HostAct::Download(saved) => acts.push(Act::Save { asker, saved }),
+            HostAct::Download(saved) => self.save(home, asker, saved, now, acts),
             HostAct::Pick { accept, many } => acts.push(Act::Pick {
                 asker,
                 accept,
@@ -1646,25 +1654,73 @@ impl Homes {
         acts
     }
 
-    /// Asks the person before a file of `size` bytes is saved, by its name
-    /// and its size. One larger than is saved is refused unasked.
-    pub fn ask_download(
+    // ----- A file, from its home to its person's own disk.
+
+    /// Reads the first piece, which says what the file is called and how
+    /// large it is. One is saved at a time.
+    fn save(&mut self, home: &Home, asker: Asker, of: Saved, now: Now, acts: &mut Vec<Act>) {
+        let Some(realm) = self.realm_mut() else {
+            return;
+        };
+        if realm.saving.is_some() {
+            self.refuse(asker, Fault::Busy, acts);
+            return;
+        }
+        realm.saving = Some((asker, Some(Saving::new(of))));
+        self.reads(home, asker, now, acts);
+    }
+
+    fn saving(&mut self, asker: Asker) -> Option<&mut Saving> {
+        let (of, saving) = self.realm_mut()?.saving.as_mut()?;
+        saving.as_mut().filter(|_| *of == asker)
+    }
+
+    /// Reads the next piece, or hands the file on where it is whole.
+    fn reads(&mut self, home: &Home, asker: Asker, now: Now, acts: &mut Vec<Act>) {
+        let Some(saving) = self.saving(asker) else {
+            return;
+        };
+        if let Some((op, args)) = saving.next() {
+            let put = self.fresh(&args);
+            self.run(home, Errands::Piece(asker), (op, put), now, acts);
+        } else if let Some(realm) = self.realm_mut()
+            && let Some(saving) = realm.saving.as_mut().and_then(|(_, it)| it.take())
+        {
+            let bytes = saving.whole();
+            acts.push(Act::Write { asker, bytes });
+        }
+    }
+
+    /// The person is asked with what the first piece said. The rest is read
+    /// once they said where it goes.
+    fn took_piece(
         &mut self,
+        home: &Home,
         asker: Asker,
-        size: u64,
-        facts: Vec<Fact>,
+        answer: Answer,
         now: Now,
-    ) -> Vec<Act> {
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(saving) = self.saving(asker) else {
+            return;
+        };
+        let is_first = saving.name().is_none();
+        if let Err(refusal) = answer.and_then(|piece| saving.take(&piece)) {
+            self.turned_down(asker, refusal, acts);
+        } else if is_first {
+            let asks = (Asks::Download, saving.facts());
+            self.question(home, asker, asks, None, now, acts);
+        } else {
+            self.reads(home, asker, now, acts);
+        }
+    }
+
+    /// The person said where the file goes.
+    pub fn placed(&mut self, asker: Asker, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if let Some(home) = self.home_of(asker) {
-            if size > MAX_DOWNLOAD_BYTES {
-                self.refuse(asker, Fault::TooLarge, &mut acts);
-            } else {
-                let asks = (Asks::Download, facts);
-                self.question(&home, asker, asks, None, now, &mut acts);
-            }
+            self.reads(&home, asker, now, &mut acts);
         }
-        self.tell(&mut acts);
         acts
     }
 
@@ -1703,14 +1759,16 @@ impl Homes {
         let mut acts = Vec::new();
         match came {
             Ok(reply) => self.reply(asker, &reply, &mut acts),
-            Err(refusal) => {
-                if let Some(realm) = self.asker_realm(asker) {
-                    let ret = realm.bridge.answer(asker.id, &Err(refusal));
-                    realm.says(ret, &mut acts);
-                }
-            }
+            Err(refusal) => self.turned_down(asker, refusal, &mut acts),
         }
         acts
+    }
+
+    fn turned_down(&mut self, asker: Asker, refusal: GateRejection, acts: &mut Vec<Act>) {
+        if let Some(realm) = self.asker_realm(asker) {
+            let ret = realm.bridge.answer(asker.id, &Err(refusal));
+            realm.says(ret, acts);
+        }
     }
 
     fn reply(&mut self, asker: Asker, reply: &Reply, acts: &mut Vec<Act>) {
@@ -1721,15 +1779,18 @@ impl Homes {
     }
 
     fn refuse(&mut self, asker: Asker, fault: Fault, acts: &mut Vec<Act>) {
-        if let Some(realm) = self.asker_realm(asker) {
-            let ret = realm.bridge.refuse(asker.id, fault);
-            realm.says(ret, acts);
-        }
+        self.turned_down(asker, fault.rejection(), acts);
     }
 
+    /// The realm of `asker`, whose request ends here, and with it what was
+    /// saved for it.
     fn asker_realm(&mut self, asker: Asker) -> Option<&mut Realm> {
-        self.realm_mut()
-            .filter(|realm| realm.generation == asker.generation)
+        let mut realm = self.realm_mut();
+        let its = realm
+            .as_mut()
+            .filter(|realm| realm.generation == asker.generation)?;
+        its.saving.take_if(|(of, _)| *of == asker);
+        realm
     }
 
     /// Tells the application its home, and that the host is asking, where
