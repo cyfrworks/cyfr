@@ -234,7 +234,7 @@ test("the way on has the focus where it gives nothing away, a field where there 
   for (const [message, has] of [
     [signIn({ step: "start" }), "Sign in"],
     [signIn({ step: "failed", why: "expired" }), "Try again"],
-    [signIn({ step: "start", account: alice.account }), "Sign in"],
+    [signIn({ step: "start", account: alice.account }), `Sign in as @${alice.account.name}`],
     // Whose account it is, is said by whoever read it: Return neither says so nor calls the sign-in off.
     [signIn({ step: "confirm_account", account: alice.account }), "the dialog"],
     [signIn({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }), "the dialog"],
@@ -278,7 +278,7 @@ test("an account is forgotten here once its person says so again, and the page s
 
 test("an app that has an account says which, and begins with another where its person asks for that", async () => {
   const { shows, button, form, answered, says } = surfaced();
-  for (const [page, begins] of [[{ step: "start" }, "Sign in"], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {
+  for (const [page, begins] of [[{ step: "start" }, `Sign in as @${alice.account.name}`], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {
     const taken = takes((it) => it.page === "sign_in" && it.step === page.step && it.account);
     for (const [label, act] of [[begins, "start"], ["Use another account", "another"]] as const) {
       const token = shows({ t: "page", page: { page: "sign_in", ...page, account: alice.account } }, null);
@@ -326,7 +326,7 @@ test("what is typed of a CYFR stays while the list becomes another one, until th
 test("the list says what there is to know of a home, and what its person can do about it", async () => {
   const { shows, button, form, answered } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
-  const said = [/waits for you to let this computer in\. It says: This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\./, /did not let this computer in\. It says: This CYFR lets nobody in\./, /lets this computer in no more/, /is no CYFR/, /account elsewhere/, /This app is older/, /older than this app\. Update it with “cyfr update”/, /do not match/, /cannot let this computer in now, and is asked again\. It says: Your account's keys/, /certificate is none that this computer trusts/, /stopped again and again on this computer/];
+  const said = [/waits for you to let this computer in\. It says: This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\./, /did not let this computer in\. It says: This CYFR lets nobody in\./, /This CYFR no longer lets this computer in\./, /What answers at this address is no CYFR\./, /account elsewhere/, /This app is older/, /older than this app\. Update it with “cyfr update”/, /do not match/, /cannot let this computer in now, and is asked again\. It says: Your account's keys/, /certificate is none that this computer trusts/, /stopped again and again on this computer/];
   const acts = ["Open in browser", "Ask again", "Ask again", "Ask again", "Open in browser", "Open in browser", "Open in browser", "Open in browser", undefined, undefined, "Open again"];
   assert.equal(page.homes.length, said.length);
   for (const [nth, row] of page.homes.entries()) {
@@ -367,7 +367,7 @@ test("a home is renamed and removed on a page of its own, and whoever goes back 
 test("whoever has no CYFR yet is told how one begins", () => {
   const { shows, form } = surfaced();
   shows({ t: "page", page: { page: "homes", homes: [] } }, null);
-  assert.match(form().textContent, /Run “cyfr up” on the computer where your CYFR is to live, and paste the link it prints\./);
+  assert.match(form().textContent, /Paste a CYFR’s address, or a link you were invited by\. For a new one, run “cyfr up” on the computer where it is to live, and paste the link it prints\./);
 });
 
 test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {
@@ -446,7 +446,7 @@ test("what the host says is over is only read, and its one key waits for the gua
   shows({ t: "page", page: { page: "notice", notice: "not_kept" } }, null);
   assert.match(form().textContent, /was not saved.*tries again/);
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
-  assert.match(form().textContent, /That account was not connected.*Connect it again from its credential\./);
+  assert.match(form().textContent, /That account was not connected.*Connect it again under Settings, Credentials\./);
   assert.equal((form().elements[0] as FakeElement).hidden, true);
 });
 

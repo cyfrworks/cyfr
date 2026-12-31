@@ -198,14 +198,14 @@ async function run(keep, pictures) {
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "long" }]);
   await says({ t: "close", token: "long", why: "answered" });
   // What a card would send is part of what is read: a long one makes the card long, and is no box of its own to scroll.
-  const payload = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of what would be sent`).join("\n");
+  const payload = [...Array.from({ length: 60 }, (_, at) => `line ${at + 1} of what would be sent`), "x".repeat(200)].join("\n");
   await says({ t: "card", showing: { token: "sent", seq: 4, home: alice }, card: { ...card, kind: "ask", title: "Send an email", payload, verdicts: ["deny", "allow_once"] } });
   await arms("sent");
   assert.deepEqual(await foot(), [3, "More below. Read to the end first."]);
   assert.deepEqual(await call(() => {
     const [dialog, pre] = [document.querySelector("dialog[open]"), document.querySelector("dialog[open] pre")];
-    return [pre.scrollHeight <= pre.clientHeight + 1, dialog.scrollHeight > dialog.clientHeight, pre.tabIndex];
-  }), [true, true, 0]);
+    return [pre.scrollHeight <= pre.clientHeight + 1, dialog.scrollHeight > dialog.clientHeight, pre.scrollWidth <= pre.clientWidth];
+  }), [true, true, true]);
   await says({ t: "close", token: "sent", why: "replaced" });
   step("a card longer than the window keeps its answers in view and still, takes no approving one before it was read to its end, and counts what it would send as part of it");
 

@@ -183,8 +183,8 @@ export class CardDialog {
       el("p", { id: "card-sentence" }, card.sentence ?? ""),
       ...(again ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),
       el("dl", {}, ...facts),
-      // What would be sent is read in the card's own length, down to its end: a line too wide for the card scrolls sideways, by the keyboard too.
-      ...(card.payload ? [el("pre", { class: "untrusted", tabindex: "0" }, card.payload)] : []),
+      // What would be sent is read in the card's own length, down to its end, and a line too wide for the card is broken.
+      ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
       this.#status,
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
       el("div", { class: "answers" }, ...buttons, ...later, this.#more),
