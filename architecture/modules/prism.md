@@ -569,7 +569,9 @@ A browser session alone signs nothing.
 
 No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`.
 
-What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address. The native host calls the opener and registers it nowhere: registered, it would run a script in every document.
+What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address, `not_read` where a picked file cannot be read. The native host calls the framework's opener and its file windows and registers neither: registered, each would run a script in every document.
+
+The native host has one of the system's file windows open at a time, over the application's, and answers what asks for another `question_open`. It reads what was picked only within the bounds of §3.1, and only plain files. That window knows a file by its ending alone, so it shows every file unless each entry of `accept` is one, as `.png`; and `media` is empty.
 
 ### 4.11 Assets
 

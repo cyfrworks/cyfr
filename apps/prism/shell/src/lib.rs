@@ -40,6 +40,7 @@ pub fn run() {
         .setup(|app| {
             let platform = prism_platform::open(&app.path().app_local_data_dir()?);
             let kept = store::read();
+            rest::dialog::begin(app.handle())?;
             app.manage(Shell::new(app.handle().clone(), platform, &kept));
             app.state::<Shell>().begin(kept.pending);
             Ok(())

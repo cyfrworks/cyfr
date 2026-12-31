@@ -6,6 +6,7 @@
 
 pub(crate) mod account;
 pub(crate) mod copy;
+pub(crate) mod dialog;
 pub(crate) mod grants;
 pub(crate) mod homes;
 pub(crate) mod open;

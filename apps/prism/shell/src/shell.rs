@@ -139,6 +139,10 @@ impl Shell {
         }
     }
 
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
     pub(crate) fn network(&self) -> &Network {
         &self.network
     }
