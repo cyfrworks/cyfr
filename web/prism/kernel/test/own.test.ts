@@ -37,6 +37,9 @@ const HELD: Record<string, Json> = {
       more: false,
     },
   },
+  "schedule.list": { schedules: { schedules: [{ schedule: fixtureId("std", 11), title: "Morning", state: "paused" }, { schedule: fixtureId("std", 12), title: "Evening", state: "active" }, { schedule: fixtureId("std", 13), title: "Once", state: "over" }] } },
+  "feed.list": { feeds: { feeds: [{ feed: fixtureId("std", 14), name: "weather", label: "Weather", state: "paused" }, { feed: fixtureId("std", 15), name: "news", label: "News", state: "active" }] } },
+  "webhook.list": { webhooks: { webhooks: [{ webhook: fixtureId("std", 16), title: "Pushes", state: "paused" }, { webhook: fixtureId("std", 17), title: "Orders", state: "active" }] } },
   "athanor.get": { athanor: { administrator: true } },
 };
 /** What a home says that does not do what it is asked just now. */
@@ -48,8 +51,8 @@ const ANSWERS = [
   { answer: "a3", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
 ];
 
-/** The page over a home that answers as `HELD` does, unless `answers` says otherwise. */
-async function shown(answers: Record<string, Json> = {}, may = () => true) {
+/** The page over a home that answers as `HELD` does, unless `answers` says otherwise, or `says` of one call. */
+async function shown(answers: Record<string, Json> = {}, may = () => true, says: (asked: Json) => Json | undefined = () => undefined) {
   fakeDocument();
   const { sync, home } = wired();
   sync.start();
@@ -66,7 +69,8 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
       asked.push(...more);
       for (const { id, op, args } of more) {
         const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
-        const outcome = answers[op] ?? { ok: op === "system.answers" ? paged : (HELD[op] ?? { done: {} }) };
+        const said = says({ op, args });
+        const outcome = answers[op] ?? { ok: said ?? (op === "system.answers" ? paged : (HELD[op] ?? { done: {} })) };
         home.say({ t: "ret", id, ...outcome });
       }
       await settle();
@@ -114,6 +118,9 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Another chat app suspended while you were kept out", ["Let it allow once", "Go on"]],
       ["Old bot 88, suspended while its athanor was archived", ["Let it allow once", "Go on"]],
       ["Never paired suspended by a restore", ["Let it allow once"]],
+      ["Morning schedule, paused", ["Use again"]],
+      ["Weather feed, paused", ["Use again"]],
+      ["Pushes webhook, paused", ["Use again"]],
       ["OpenAI suspended", ["Use again"]],
     ],
   );
@@ -132,6 +139,9 @@ test("each thing is done by the one operation it says, on that thing", async () 
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
     ["OpenAI", "Use again", ["system.reenable", { item: fixtureId("ent", 1) }]],
+    ["Morning", "Use again", ["system.reenable", { item: fixtureId("std", 11) }]],
+    ["Weather", "Use again", ["system.reenable", { item: fixtureId("std", 14) }]],
+    ["Pushes", "Use again", ["system.reenable", { item: fixtureId("std", 16) }]],
     ["Telegram", "Use again", ["system.reenable", { item: fixtureId("std", 1) }]],
     ["Telegram", "Let it allow once", ["channel.update", { channel: fixtureId("std", 1), allow_once: true }]],
     ["Matrix", "Use again", ["system.reenable", { item: fixtureId("std", 2) }]],
@@ -167,6 +177,17 @@ test("what was done is said, what was refused says why, and what waits for a sig
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);
 });
 
+test("every page of what is paused is read: each list goes on from what its home names next", async () => {
+  const { rows, home } = await shown({}, () => true, ({ op, args }) => {
+    if (op === "feed.list") return { feeds: args.after ? { feeds: [{ feed: fixtureId("std", 22), name: "b", label: "Later feed", state: "paused" }] } : { feeds: [{ feed: fixtureId("std", 21), name: "a", label: "First feed", state: "paused" }], next: "a" } };
+    if (op === "webhook.list") return { webhooks: args.after ? { webhooks: [{ webhook: fixtureId("std", 24), title: "Later hook", state: "paused" }] } : { webhooks: [{ webhook: fixtureId("std", 23), title: "First hook", state: "active" }], next: fixtureId("std", 23) } };
+    return undefined;
+  });
+  const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => /(feed|hook)/.test(words ?? ""));
+  assert.deepEqual(said, ["First feed feed, paused", "Later feed feed, paused", "Later hook webhook, paused"]);
+  assert.deepEqual(home.sent.filter(({ op, args }) => /^(feed|webhook)\.list$/.test(op) && args.after).map(({ op, args }) => [op, args.after]), [["feed.list", "a"], ["webhook.list", fixtureId("std", 23)]]);
+});
+
 test("a chat that ended is not there, one that never sent its code is not had to go on whatever suspended it, and with no chat the page says so", async () => {
   const { rows } = await shown();
   const of = (name: string) => rows().find((row) => row.textContent.startsWith(name))?.querySelectorAll("button").map((made) => made.textContent);
@@ -185,7 +206,7 @@ test("a chat's change is said when it is done, says why when it is refused, and 
   const slack = refused.rows().find((row) => row.textContent.startsWith("Slack"));
   assert.deepEqual([refused.status(), slack?.querySelectorAll("button").map((made) => [made.textContent, made.disabled])], ["That chat has ended.", [["Stop it allowing once", false], ["Go on", false]]]);
   const card = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD };
-  for (const [row, label, op] of [["Discord", "Let it allow once", "channel.update"], ["Telegram", "Use again", "system.reenable"]] as const) {
+  for (const [row, label, op] of [["Discord", "Let it allow once", "channel.update"], ["Telegram", "Use again", "system.reenable"], ["Pushes", "Use again", "system.reenable"]] as const) {
     const signs = await shown({ [op]: { refusal: card } });
     await signs.press(row, label);
     assert.deepEqual([signs.status(), signs.page.open, signs.rows().some((made) => made.textContent.endsWith(": done."))], ["", true, false], label);
@@ -195,7 +216,7 @@ test("a chat's change is said when it is done, says why when it is refused, and 
 test("what could not be read is said, and is not shown as nothing", async () => {
   const refusal = { class: "unavailable", reason: "busy", message: "Busy.", stage: "handler" };
   assert.equal((await shown()).status(), "");
-  for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
+  for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "schedule.list", "feed.list", "webhook.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
 });
 
 test("the page is not shown over what came while it was read", async () => {

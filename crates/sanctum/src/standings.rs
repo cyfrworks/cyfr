@@ -56,7 +56,7 @@ const NOT_THEIRS_TO_GIVE: Refusal = Refusal::new(
 const UNSIGNED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("standing_needs_confirmation"),
-    "A restore suspended this. It acts again once you confirm it.",
+    "A restore suspended this. Open Security and press Use again.",
 );
 const MADE_BY_ITS_OWN: Refusal = Refusal::new(
     Class::InvalidArgument,

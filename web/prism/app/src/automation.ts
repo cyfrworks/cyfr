@@ -174,7 +174,7 @@ export function automation(ground: Ground): View {
     },
     ({ webhook, state, path, starts: what, last }, again, called) => row(
       called,
-      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`),
+      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`, state === "paused" && `Open Security in the CYFR bar and press Use again.${"reagent" in what ? ` ${what.reagent} has to be in use.` : ""}`),
       button("Copy its path", () => ground.asks.copy(path)),
       page.act("webhook.delete", { webhook }, again),
     ),

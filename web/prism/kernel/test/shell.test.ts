@@ -1574,6 +1574,9 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
     "vault.list": { entries: { entries: [], more: false } },
     "channel.list": { channels: { channels: [channel], more: false } },
+    "schedule.list": { schedules: { schedules: [] } },
+    "feed.list": { feeds: { feeds: [] } },
+    "webhook.list": { webhooks: { webhooks: [] } },
     "system.answers": { answers: { answers: [], more: false } },
   };
   let read = kernel.home.sent.length;

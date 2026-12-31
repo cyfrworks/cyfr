@@ -1700,6 +1700,17 @@ test("a run that returned its error is told from one that did what it was asked,
   assert.deepEqual(gone.at(-1), { page: "thread", thread: THREAD });
 });
 
+test("a webhook that is paused says where it is used again, and what has to be in use for that", async () => {
+  const hook = (n: number, title: string, state: string, starts: Json) => ({ webhook: fixtureId("std", n), title, state, starts, path: `/hooks/${n}` });
+  const { ground: on } = await ground({ "webhook.list": { webhooks: { webhooks: [hook(1, "Pushes", "paused", { reagent: "r:local.hook" }), hook(2, "Letters", "paused", { thread: THREAD }), hook(3, "Orders", "active", { reagent: "r:local.hook" })] } } });
+  const made = await shown(automation(on));
+  const says = (title: string) => made.classed("row").find((row) => row.textContent.startsWith(title))?.textContent ?? "";
+  const WHERE = "Open Security in the CYFR bar and press Use again.";
+  assert.ok(says("Pushes").includes(`${WHERE} r:local.hook has to be in use.`));
+  assert.ok(says("Letters").includes(WHERE) && !says("Letters").includes("has to be in use"));
+  assert.equal(says("Orders").includes("Security"), false);
+});
+
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
   let last = fixtureId("exec", 6);
   const { ground: on, kernel, gone } = await ground({

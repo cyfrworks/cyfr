@@ -3,8 +3,9 @@
 
 // The kernel's own page: what lets something act for its person, and only
 // the kernel may change. Which devices sign in as them, what they answered
-// for good, which chats reach their Aqua and what each may allow, what a
-// restore suspended, and who is invited. It is opened from the kernel's
+// for good, which chats reach their Aqua and what each may allow, what
+// starts by itself and is paused, what a restore suspended, and who is
+// invited. It is opened from the kernel's
 // bar, or as the application asks, which learns no more of it than how it
 // ended.
 
@@ -34,6 +35,11 @@ function turns(channel: unknown, state: unknown, reason: unknown, paired: boolea
   // What a restore suspended is given back under a signature.
   if (reason === "restore") return [["Use again", "system.reenable", { item: channel }]];
   return [["Go on", "channel.update", { channel, paused: false }]];
+}
+
+/** What is paused of the schedules, feeds and webhooks `listed`, as rows of `row`. No list says why: whatever paused one, a signature has it act again. */
+function paused(kind: string, listed: readonly Record<string, unknown>[] | undefined, row: (of: unknown, name: unknown, stands: string, acts: Act[]) => Row): Row[] {
+  return (listed ?? []).filter(({ state }) => state === "paused").map((one) => row(one[kind], one.title ?? one.label, ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
 }
 
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
@@ -68,12 +74,15 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     return made;
   } });
 
-  const [waiting, known, answers, entries, chats, me] = await Promise.all([
+  const [waiting, known, answers, entries, chats, schedules, feeds, webhooks, me] = await Promise.all([
     calls.list("pairing.waiting", "waiting", "device", "devices"),
     calls.list("session.list", "listed", "device", "devices"),
     calls.list("system.answers", "answers", "answer"),
     calls.list("vault.list", "entries", "entry"),
     calls.list("channel.list", "channels", "channel"),
+    calls.list("schedule.list", "schedules", "schedule"),
+    calls.list("feed.list", "feeds", "name"),
+    calls.list("webhook.list", "webhooks", "webhook"),
     calls.call("athanor.get", {}),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
@@ -106,10 +115,11 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
     ...part("Chats", reaching, "None reaches your Aqua."),
+    ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None."),
     ...part("Credentials a restore suspended", suspended, "None."),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
   ], undefined, called);
   // What could not be read is said, and never shown as nothing.
-  if (!waiting || !known || !answers || !entries || !chats || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled;
 }

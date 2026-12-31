@@ -84,6 +84,7 @@ test("on the Security page only what takes something away is done before the lin
     ["Pause", "channel.update", true],
     ["Use again", "system.reenable", false],
     ["Go on", "channel.update", false],
+    ["Use again", "system.reenable", false],
     ["Refuse", "pairing.settle", true],
     ["Let in", "pairing.settle", false],
     ["Remove", "pairing.remove", true],
