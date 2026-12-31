@@ -58,7 +58,7 @@ export type ToSurface =
   | { t: "say"; token: string; field?: string; refusal: Rejection }
   /** What a form's call came to, by the number it was made under. */
   | ({ t: "ret"; token: string; id: number } & Outcome)
-  /** What the form follows said something, or cannot be heard for now. Of a card: whether its home is out of reach. */
+  /** What the form follows said something, or cannot be heard for now. */
   | { t: "changes"; token: string; lost: boolean }
   | { t: "close"; token: string; why: Why };
 
