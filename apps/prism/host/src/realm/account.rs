@@ -22,12 +22,12 @@ use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::wire::Raw;
 
-/// What a step is on the page, in an app that is `account`'s. A failure is
-/// said by its name: the page has the words.
-fn page_of(step: Step, account: Option<&Account>) -> SignInPage {
+/// What a step is on the page, in an app that is `account`'s and has homes of
+/// `others` too or not. A failure is said by its name: the page has the words.
+fn page_of(step: Step, account: Option<&Account>, others: bool) -> SignInPage {
     let account = account.map(AccountFace::from);
     match step {
-        Step::Start => SignInPage::Start { account },
+        Step::Start => SignInPage::Start { account, others },
         Step::Waiting { name, code } => SignInPage::Waiting { name, code },
         Step::ConfirmAccount(account) => SignInPage::ConfirmAccount {
             account: (&account).into(),
@@ -48,6 +48,7 @@ fn page_of(step: Step, account: Option<&Account>) -> SignInPage {
             }
             .to_owned(),
             account,
+            others,
         },
     }
 }
@@ -152,7 +153,11 @@ impl Homes {
             Some(_) => Step::Failed(Failure::LockUnwatched),
             None => self.step.clone(),
         };
-        Page::SignIn(page_of(step, self.sign_in.account()))
+        Page::SignIn(page_of(
+            step,
+            self.sign_in.account(),
+            self.kept.has_others(),
+        ))
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -215,6 +220,14 @@ impl Homes {
             SignInAct::Another => self
                 .sign_in
                 .start_another(&self.device, &*self.draw, now.wall),
+            SignInAct::Forget => {
+                let done = self.sign_in.removed();
+                return acts.extend(self.signed_out(done, now));
+            }
+            SignInAct::ForgetOthers => {
+                self.keeps(Kept::leave_others, acts);
+                Vec::new()
+            }
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
             SignInAct::Confirm => self.sign_in.confirm(now.wall),
         };

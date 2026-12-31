@@ -77,6 +77,8 @@ const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, 
 const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */
 const NOT_FINISHED = ["That account was not connected", "Connect it again from its credential."] as const;
+/** What is said once where what changed could not be written on the computer. */
+const NOT_KEPT = ["Your last change was not saved", "This app could not write it on this computer, whose disk may be full. It tries again while it is open. If that fails too, the change is gone the next time you open it."] as const;
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
@@ -207,17 +209,44 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   const goes = (mine: Presented, form: FormDialog, label: string, submit: Submission) =>
     guard.button(label, () => mine.taken || void sends(mine, submit).then((outcome) => void ("refusal" in outcome && (form.status.textContent = outcome.refusal.message))));
 
+  /** Asks its person for more before the page `mine` sends something, in that page's place. Where they keep it, `again` shows the page as it was: neither is the end of it. */
+  function aside(mine: Presented, form: FormDialog, again: () => void, title: string, sentence: string, fields: HTMLElement[], submit: () => Submission, yes: string, no: string): void {
+    // What the host tells again is shown again, though it is as it was.
+    const told = mine.page ?? "";
+    delete mine.page;
+    void form.ask(title, sentence, fields, () => sends(mine, submit()), { sends: yes, closes: no }).then(({ state }) => {
+      if (state !== "closed" || mine !== now) return;
+      mine.page = told;
+      again();
+    });
+  }
+
   function signIn(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "sign_in" }>): void {
     const act = (act: Extract<Submission, { page: "sign_in" }>["act"]) => sends(mine, { page: "sign_in", act });
     // Whoever leaves a sign-in that is under way calls it off.
     if (page.step === "waiting" || page.step === "confirm_account") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
-    /** The account this app has, and what begins with another. */
-    const held = (its: AccountFace | undefined) => (its ? [el("p", { class: "account" }, account(its.id, its.name)), goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } })] : []);
+    const again = () => signIn(mine, form, page);
+    /** The account this app has, what begins with another, and what has any of them forgotten here. */
+    const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
+      const forget = its && `Forget ${account(its.id, its.name)} on this computer?`;
+      return [
+        ...(forget ? [
+          el("p", { class: "account" }, account(its.id, its.name)),
+          el("div", { class: "beside" },
+            goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
+            guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. They and your account list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
+        ] : []),
+        ...(others ? [
+          el("p", {}, "The CYFRs of another account are kept on this computer too."),
+          guard.button("Forget them", () => aside(mine, form, again, "Forget the other accounts on this computer?", "This app forgets their CYFRs. Nothing in them changes.", [], () => ({ page: "sign_in", act: { forget_others: {} } }), "Forget", "Keep")),
+        ] : []),
+      ];
+    };
     switch (page.step) {
       case "start":
-        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page.account), () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
+        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page), () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
       case "failed":
-        return void form.ask("You are not signed in", FAILED[page.why], held(page.account), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
+        return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
       case "waiting":
         return void form.ask("Go on in your browser", "Its page shows the same name and the same code as here. Go on there only if both are the same.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
       case "confirm_account":
@@ -227,43 +256,34 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   function homes(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "homes" }>): void {
     type Act = Extract<Submission, { page: "homes" }>["act"];
-    const does = (act: Act) => sends(mine, { page: "homes", act });
+    const does = (act: Act): Submission => ({ page: "homes", act });
+    const again = () => homes(mine, form, page);
     // What is typed there stays while the list becomes another one, but for a CYFR that came of it.
     const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "https://" });
     if (adding && page.homes.length <= adding.homes) address.value = adding.address.value || adding.typed;
     adding = { address, homes: page.homes.length, typed: "" };
-    // What is asked of one home takes the list's place, and the list its own again: neither is the end of the page.
-    const aside = (title: string, sentence: string, fields: HTMLElement[], act: () => Act, sends: string, closes: string) => {
-      // The list told again is shown again, though it is as it was.
-      const told = mine.page ?? "";
-      delete mine.page;
-      void form.ask(title, sentence, fields, () => does(act()), { sends, closes }).then(({ state }) => {
-        if (state !== "closed" || mine !== now) return;
-        mine.page = told;
-        homes(mine, form, page);
-      });
-    };
     const row = ({ home, name, origin, state, note, waiting, shown }: HomeRow) => {
       const [is, of] = Object.entries(note ?? {})[0] ?? [];
       const [said, may] = NOTES[is ?? ""] ?? [];
       const says = (of as { says?: string } | undefined)?.says;
-      const key = (label: string, act: Act) => goes(mine, form, label, { page: "homes", act });
+      const key = (label: string, act: Act) => goes(mine, form, label, does(act));
       const browser = () => key("Open in browser", { browse: { home } });
       const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
         el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
         ...opens,
-        guard.button("Rename", () => aside(`Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => ({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
-        guard.button("Remove", () => aside(`Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => ({ remove: { home } }), "Remove", "Keep")));
+        guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
+        guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep")));
     };
     const first = "Run “cyfr up” on the computer where your CYFR is to live, and paste the link it prints.";
-    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => does({ add: { address: address.value.trim() } }), { sends: "Add", closes: "Close" });
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
+    if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
     const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }

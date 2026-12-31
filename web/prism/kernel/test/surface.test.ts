@@ -212,6 +212,8 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
   assert.deepEqual(yes, of("confirm_account").get("confirm"));
+  const [nameless] = await step({ step: "confirm_account", account: { id: alice.account.id } }, "This is me");
+  assert.ok(nameless.includes("(…593fabb5)") && !nameless.includes("@"), nameless);
   assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
@@ -248,6 +250,28 @@ test("the way on has the focus where it gives nothing away, a field where there 
     const it = document.activeElement;
     assert.equal(it === form() ? "the dialog" : it?.tagName.toLowerCase() === "input" ? "a field" : it?.textContent, has, JSON.stringify(message));
   }
+});
+
+test("an account is forgotten here once its person says so again, and the page stands where they keep it", async () => {
+  const { shows, button, form, answered, labels, wait } = surfaced();
+  for (const [label, act, says] of [["Forget this account", "forget", /@alice.*its CYFRs and the key it signed in with/], ["Forget them", "forget_others", /the other accounts.*their CYFRs/]] as const) {
+    const page = vectors.pages.map((it: Json) => it.page).find((it: Json) => it.page === "sign_in" && it.others);
+    const token = shows({ t: "page", page }, null);
+    const all = labels();
+    button(label).click();
+    assert.match(form().textContent, says);
+    button("Keep").click();
+    await settle();
+    assert.deepEqual([labels(), answered.length], [all, 0]);
+    wait(GUARD_MS);
+    button(label).click();
+    wait(GUARD_MS);
+    button("Forget").click();
+    await settle();
+    assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { [act]: {} } }, token }]);
+  }
+  shows({ t: "page", page: { page: "sign_in", step: "start" } }, null);
+  assert.deepEqual(labels(), ["Close", "Sign in"]);
 });
 
 test("an app that has an account says which, and begins with another where its person asks for that", async () => {
@@ -417,6 +441,8 @@ test("what the host says is over is only read, and its one key waits for the gua
   assert.match(form().textContent, /Your answer was not taken.*This card has expired\..*Card.*Send/);
   assert.doesNotMatch(form().textContent, /somewhere else/);
   // One of no home stands under no line.
+  shows({ t: "page", page: { page: "notice", notice: "not_kept" } }, null);
+  assert.match(form().textContent, /was not saved.*tries again/);
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
   assert.match(form().textContent, /That account was not connected.*Connect it again from its credential\./);
   assert.equal((form().elements[0] as FakeElement).hidden, true);
