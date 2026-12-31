@@ -197,7 +197,12 @@ impl Homes {
             Line::Device => self.at_the_door(home, now, |channel, device| {
                 channel.text(text, device, now.steady)
             }),
-            Line::Sync => self.with(home, now, |sync| sync.text(text, now.steady)),
+            Line::Sync => {
+                let mut acts = self.with(home, now, |sync| sync.text(text, now.steady));
+                // It may have said which release it is.
+                acts.extend(self.newer_again(now));
+                acts
+            }
         }
     }
 

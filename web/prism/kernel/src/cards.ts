@@ -78,7 +78,11 @@ export class SystemLayer {
     const card = readCard(item);
     if (!card) return;
     // A card nobody was watching (`left`) waits for its answer as an open one does. One with no answer here is not asked.
-    if ((card.state === "open" || card.state === "left") && card.verdicts.length > 0) this.#waiting.set(card.card, card);
+    if ((card.state === "open" || card.state === "left") && card.verdicts.length > 0) {
+      // What is to be signed and was begun elsewhere, in the app or in another tab, does not come up by itself: it starts set aside, counted, and may be signed here once its person takes it up.
+      if (!this.#waiting.has(card.card) && card.verdicts.includes("sign") && !this.#answers.own(card)) this.#aside.add(card.card);
+      this.#waiting.set(card.card, card);
+    }
     else {
       this.#waiting.delete(card.card);
       // A card that is over is set aside no more.

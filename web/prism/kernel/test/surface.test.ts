@@ -222,6 +222,8 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
   // Each reason a computer has for it is said, with what to do about it.
   assert.match((await step({ step: "failed", why: "key_locked" }, "Close"))[0], /keyring is locked\. Unlock it, then try again\./);
+  // Who has no keyring that will do is told so, and that the browser is the way.
+  assert.match((await step({ step: "failed", why: "no_key" }, "Close"))[0], /no keyring that this app can keep your key in.*Use CYFR in your browser\./);
   assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
@@ -453,6 +455,69 @@ test("a card that stands for one its person signed says that nothing was done", 
   shows({ t: "card", card: fresh, own: true, again: true });
   assert.match(card.textContent, /Nothing was done: something changed since you signed/);
   assert.deepEqual(labels(), ["Cancel", "Sign"]);
+});
+
+test("an update is asked with the CYFRs it would not open, and shown while it is fetched and put in place", async () => {
+  const { shows, form, button, answered, labels } = surfaced();
+  const update = { t: "submit", submit: { page: "update" } };
+  const step = async (page: Json, label: string) => {
+    const token = shows({ t: "page", page: { page: "update", ...page } }, null);
+    const [said, keys] = [form().textContent, labels()];
+    button(label).click();
+    await settle();
+    const { token: _, ...last } = answered.findLast((answer) => answer.token === token) ?? {};
+    return [said, keys, last] as [string, string[], Json];
+  };
+  const asks = { step: "asks", this: "2.1.0", newer: "2.2.0", older: ["Alice", "Carol"], unknown: ["Bob"], why: null };
+  const [said, keys, begun] = await step(asks, "Update");
+  assert.match(said, /Update CYFR\?Version 2\.2\.0 is ready\. You have 2\.1\.0\.It may not open these until they are updated: Alice, Carol\.These have not said their version yet: Bob\./);
+  assert.deepEqual([keys, begun], [["Not now", "Update"], update]);
+  // Where every CYFR is of it, none is named, and what came of it before is said.
+  const [again, , later] = await step({ ...asks, older: [], unknown: [], why: "It could not be fetched. Nothing was changed." }, "Not now");
+  assert.doesNotMatch(again, /may not open|have not said/);
+  assert.match(again, /It could not be fetched\. Nothing was changed\./);
+  assert.deepEqual(later, { t: "closed" });
+  // While it goes on there is nothing to send, and it is only closed.
+  const [fetching, only, stopped] = await step({ step: "fetching", newer: "2.2.0" }, "Cancel");
+  assert.match(fetching, /Fetching CYFR 2\.2\.0….*nothing is changed/);
+  assert.deepEqual([only, stopped], [["Cancel"], { t: "closed" }]);
+  // As it is put in place nothing closes it: the app ends by itself, and the host would only show it again.
+  shows({ t: "page", page: { page: "update", step: "installing", newer: "2.2.0" } }, null);
+  assert.match(form().textContent, /Installing CYFR 2\.2\.0….*starts again by itself/);
+  assert.deepEqual(labels(), []);
+  // Where the system installs it, its command is shown whole, and copied by the host.
+  const [fetched, copies, copied] = await step({ step: "fetched", newer: "2.2.0", command: "sudo apt install /home/alice/it.deb" }, "Copy");
+  assert.match(fetched, /CYFR 2\.2\.0 is ready to install.*sudo apt install \/home\/alice\/it\.deb/);
+  assert.deepEqual([copies, copied], [["Close", "Copy"], update]);
+});
+
+test("an app that is locked because the keyring is says so, and has the keyring asked again at a press", async () => {
+  const { shows, says, form, button, answered, labels } = surfaced();
+  const row = { home: alice.origin, name: "Alice", origin: alice.origin, state: "locked", waiting: 0, shown: true };
+  // Locked as the computer is, it names no keyring and offers nothing for it.
+  shows({ t: "page", page: { page: "homes", homes: [row] } }, null);
+  assert.match(form().textContent, /locked, as this computer is/);
+  assert.deepEqual(labels(), ["Rename", "Remove", "Close", "Add"]);
+  const token = shows({ t: "page", page: { page: "homes", homes: [{ ...row, state: "key_locked" }] } }, null);
+  assert.match(form().textContent, /This computer’s keyring is locked\. Unlock it to go on\..*Alice https:\/\/alice\.example, your keyring is locked/);
+  assert.deepEqual(labels(), ["Unlock keyring", "Rename", "Remove", "Close", "Add"]);
+  button("Unlock keyring").click();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token });
+  // One asking is on its way: no second is sent before the host has said what became of it.
+  button("Unlock keyring").click();
+  assert.equal(answered.filter((answer) => answer.token === token).length, 1);
+  says({ t: "say", token, refusal: { ...refusal, message: "Your keyring did not open." } });
+  await settle();
+  assert.match(form().textContent, /Your keyring did not open\./);
+});
+
+test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {
+  const { shows, card, form } = surfaced();
+  const nameless = { id: alice.account.id };
+  shows({ t: "card", card: line }, { ...alice, account: nameless });
+  assert.equal((card.elements[0] as FakeElement).textContent, "Alice https://alice.example (…593fabb5)");
+  shows({ t: "page", page: { page: "sign_in", step: "confirm_account", account: nameless } }, null);
+  assert.ok(form().textContent.includes("(…593fabb5)") && !form().textContent.includes("@"), form().textContent);
 });
 
 test("a page there is nothing to show of is closed as it comes", () => {

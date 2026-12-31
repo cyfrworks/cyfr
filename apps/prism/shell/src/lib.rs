@@ -45,10 +45,16 @@ pub fn run() {
         sandbox::begin();
         press::begin();
     }
+    let context = tauri::generate_context!();
+    let installs = update::installs(&context);
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.
     #[cfg(not(target_os = "macos"))]
     let app = app.plugin(links::one_program());
+    let app = match installs {
+        Some(_) => app.plugin(tauri_plugin_updater::Builder::new().build()),
+        None => app,
+    };
     #[cfg(target_os = "macos")]
     let app = app.on_web_content_process_terminate(|webview| windows::ended(&webview.window()));
     let app = app
@@ -63,7 +69,7 @@ pub fn run() {
             commands::system_call,
         ])
         .on_menu_event(|app, event| menu::pressed(app, &event))
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "linux")]
             {
                 app.wry_plugin(contexts::Contexts);
@@ -86,9 +92,12 @@ pub fn run() {
                 account,
             ));
             app.state::<Shell>().begin(kept);
+            if let Some(by) = installs {
+                update::watch(app.handle().clone(), by);
+            }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the program can be started");
     app.run(|app, event| match event {
         // The framework ends a program that has no window. This one has none

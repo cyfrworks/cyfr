@@ -144,6 +144,50 @@ async function run(keep, pictures) {
   await picture("homes-refused");
   step("a page takes what is typed at once, sends it, and keeps it where the host does not take it");
 
+  const headers = Array.from({ length: 24 }, (_, at) => ({ label: `Header ${at + 1}`, value: `value-${at + 1} `.repeat(6), untrusted: true }));
+  await says({ t: "card", showing: { token: "long", seq: 4, home: alice }, card: { ...card, title: "Send a long request", facts: headers, verdicts: ["deny", "allow_once", "allow_always"] } });
+  await arms("long");
+  /** How many of its answers are in the window, and what it says of the rest of it. */
+  const foot = () => call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    const seen = [...dialog.querySelectorAll(".answers button")].filter((made) => made.getBoundingClientRect().bottom <= innerHeight && made.getBoundingClientRect().top >= 0);
+    return [seen.length, dialog.querySelector(".more").textContent];
+  });
+  assert.deepEqual(await foot(), [4, "More below. Read to the end first."]);
+  /** Where *Deny* stands in the window, and what the guard holds back. */
+  const stood = () => call(() => {
+    const deny = [...document.querySelectorAll("dialog[open] button")].find((made) => made.textContent === "Deny");
+    return [Math.round(deny.getBoundingClientRect().y), document.body.getAttribute("data-held")];
+  });
+  const before = await stood();
+  assert.equal(before[1], "", "the guard is over");
+  await picture("card-long");
+  await press("Allow once");
+  assert.notEqual((await asked()).at(-1)[1].token, "long", "it was not read to its end");
+  await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  assert.deepEqual(await foot(), [4, ""]);
+  assert.deepEqual(await stood(), before, "no answer moved as the word that there is more went, and none waits anew");
+  await picture("card-long-read");
+  await sleep(450);
+  await press("Allow once");
+  assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "long" }]);
+  await says({ t: "close", token: "long", why: "answered" });
+  // What a card would send is part of what is read: a long one makes the card long, and is no box of its own to scroll.
+  const payload = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of what would be sent`).join("\n");
+  await says({ t: "card", showing: { token: "sent", seq: 4, home: alice }, card: { ...card, kind: "ask", title: "Send an email", payload, verdicts: ["deny", "allow_once"] } });
+  await arms("sent");
+  assert.deepEqual(await foot(), [3, "More below. Read to the end first."]);
+  assert.deepEqual(await call(() => {
+    const [dialog, pre] = [document.querySelector("dialog[open]"), document.querySelector("dialog[open] pre")];
+    return [pre.scrollHeight <= pre.clientHeight + 1, dialog.scrollHeight > dialog.clientHeight, pre.tabIndex];
+  }), [true, true, 0]);
+  await says({ t: "close", token: "sent", why: "replaced" });
+  step("a card longer than the window keeps its answers in view and still, takes no approving one before it was read to its end, and counts what it would send as part of it");
+
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
@@ -162,6 +206,32 @@ async function run(keep, pictures) {
   await picture("not-finished");
   await says({ t: "close", token: "unfinished", why: "answered" });
   step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
+
+  await says({ t: "page", showing: { token: "keyring", seq: 5, home: null }, page: { ...list, homes: list.homes.map((row) => ({ ...row, state: "key_locked" })) } });
+  await arms("keyring");
+  await picture("homes-keyring");
+  await press("Unlock keyring");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token: "keyring" }]);
+  await says({ t: "close", token: "keyring", why: "answered" });
+  step("an app that is locked because the keyring is names it, and has it asked again at a press");
+
+  const updates = [
+    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], why: null }],
+    ["fetching", { newer: "2.2.0" }],
+    ["installing", { newer: "2.2.0" }],
+    ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
+  ];
+  for (const [step, with_] of updates) {
+    const token = `update-${step}`;
+    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "update", step, ...with_ } });
+    await arms(token);
+    await picture(`update-${step}`);
+    await says({ t: "close", token, why: "replaced" });
+  }
+  await press("Copy");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "update" }, token: "update-fetched" }]);
+  await says({ t: "close", token: "update-fetched", why: "answered" });
+  step("an update is asked, fetched and put in place on one page, and its command is copied by the host");
 
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));

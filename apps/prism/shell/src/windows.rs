@@ -5,11 +5,21 @@
 //! embedded document that it never leaves, and keeps nothing: its store is
 //! made with it and goes with it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager as _, Resource, UserAttentionType, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 
 use crate::Shell;
+
+/// Whether the window CYFR asks in had the keyboard as it was to go. It is
+/// noted before the window is taken away: a platform says that a window
+/// lost the focus before it says that the window is gone.
+static ASKING_HAD_FOCUS: AtomicBool = AtomicBool::new(false);
 
 const TITLE: &str = "CYFR";
 /// The title while something is there that the person has not seen. It stands
@@ -72,14 +82,25 @@ pub(crate) fn make<R: Resource>(
     if label == MAIN {
         window = window.menu(crate::menu::bar(app)?);
     }
+    // CYFR takes the keyboard from no other program: where it is not the one
+    // in front, what it asks opens without the focus, and the system is
+    // asked to call for its person's attention.
+    let calls = label == SYSTEM && !is_in_front(app);
     if label == SYSTEM {
-        window = window.inner_size(520.0, 640.0).resizable(false).center();
+        window = window
+            .inner_size(520.0, 640.0)
+            .resizable(false)
+            .center()
+            .focused(!calls);
         if let Some(main) = app.get_webview_window(MAIN) {
             window = window.parent(&main)?;
         }
     }
     let window = window.build()?;
     window.resources_table().add(made);
+    if calls {
+        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+    }
     #[cfg(target_os = "linux")]
     {
         dying(&window)?;
@@ -102,6 +123,9 @@ pub(crate) fn make<R: Resource>(
             WindowEvent::Focused(true) if label == MAIN => {
                 shell.with(|homes, now| homes.wake(now));
             }
+            // Its person closes what asks: the keyboard is theirs to have
+            // back in the application.
+            WindowEvent::CloseRequested { .. } => leaves(&app),
             WindowEvent::Focused(_)
             | WindowEvent::Moved(_)
             | WindowEvent::Resized(_)
@@ -114,6 +138,21 @@ pub(crate) fn make<R: Resource>(
         }
     });
     Ok(())
+}
+
+/// Whether CYFR is the program its person is at: the application's window
+/// has the focus, or there is none, as at a start.
+fn is_in_front(app: &AppHandle) -> bool {
+    let main = app.get_webview_window(MAIN);
+    main.is_none_or(|main| main.is_focused().unwrap_or(true))
+}
+
+/// The window CYFR asks in is about to go. Whether it has the keyboard is
+/// noted now, for `arrange` to give it back to the application.
+pub(crate) fn leaves(app: &AppHandle) {
+    let system = app.get_webview_window(SYSTEM);
+    let had = system.is_some_and(|system| system.is_focused().unwrap_or(false));
+    ASKING_HAD_FOCUS.store(had, Ordering::Release);
 }
 
 /// The process of a page ended by itself, or never began. Its window goes: it
@@ -183,11 +222,19 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
         let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
             return;
         };
-        let _ = window.unminimize();
+        // On Linux a start may come with no press of anybody's: a window that
+        // was put away stays so then, and the desktop is told.
         #[cfg(target_os = "linux")]
-        if let Ok(window) = window.gtk_window() {
-            crate::press::front(&window, press.as_deref());
+        {
+            if press.is_some() {
+                let _ = window.unminimize();
+            }
+            if let Ok(window) = window.gtk_window() {
+                crate::press::front(&window, press.as_deref());
+            }
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = window.unminimize();
         // The start that was pressed for handed on its right to the front.
         #[cfg(windows)]
         if let Ok(window) = window.hwnd() {
@@ -207,9 +254,16 @@ pub(crate) fn arrange(app: &AppHandle) {
         return;
     };
     let system = app.get_webview_window(SYSTEM);
+    // A window that is disabled may lose the focus by that: who has it is
+    // asked first.
+    let had = main.is_focused().unwrap_or(false);
     let _ = main.set_enabled(system.is_none());
+    // The keyboard goes from one of CYFR's windows to the other, and is
+    // taken from no other program: what asks has it where the application
+    // had it, and gives it back where it had it itself.
     let _ = match system {
-        Some(system) => system.set_focus(),
-        None => main.set_focus(),
+        Some(system) if had => system.set_focus(),
+        None if ASKING_HAD_FOCUS.swap(false, Ordering::AcqRel) => main.set_focus(),
+        Some(_) | None => Ok(()),
     };
 }
