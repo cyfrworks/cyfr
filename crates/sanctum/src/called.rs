@@ -10,11 +10,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use prima::identity::directory::Name;
 use prima::words::{time, titled};
 use prima::{PersonId, SharedThreadId};
 
 use crate::deck::shortened;
-use crate::names::Name;
 use crate::rows::{EntryRow, Kept, ThreadKind, ThreadState};
 use crate::shares::shareable;
 use crate::tables::Rows;
