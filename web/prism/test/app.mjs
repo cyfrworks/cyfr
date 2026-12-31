@@ -334,7 +334,7 @@ await proof(async (keep) => {
   step("a picture of the person's own is shown from its bytes, at an address of the page's own");
 
   // Whoever pressed far down a page is brought to what came of it, and the head of the page lies over none of that.
-  const covered = await page.call(APP, () => {
+  const under = await page.call(APP, () => {
     const [sheet, scrolled] = [document.querySelector(".sheet"), document.querySelector(".page")];
     const long = sheet.appendChild(Object.assign(document.createElement("div"), { style: "height: 3000px" }));
     const found = [".trouble", ".feedback"].filter((line) => {
@@ -349,7 +349,7 @@ await proof(async (keep) => {
     long.remove();
     return found;
   });
-  assert.deepEqual(covered, []);
+  assert.deepEqual(under, []);
   step("what came of a press stands below the head of the page, whether it went well or not");
 
   // ── the canvas, in the thread itself ────────────────────

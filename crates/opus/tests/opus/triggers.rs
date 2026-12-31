@@ -1116,7 +1116,8 @@ async fn a_feed_says_what_its_last_run_came_to_and_when_it_last_kept_a_result() 
             assert_eq!(closed.ok(), value(output));
         } else {
             let args = json!({ "run": run });
-            let stopped = asks!(&home, &me(&home), RunStop, args, RunHandlers::stop);
+            let stopped: Result<RunStopAnswer, GateRejection> =
+                asks!(&home, &me(&home), RunStop, args, RunHandlers::stop);
             assert_eq!(stopped.unwrap(), RunStopAnswer::Stopped { run });
         }
         if came_to == CameTo::Kept {
