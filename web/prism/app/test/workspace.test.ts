@@ -123,7 +123,7 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
-  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label"), ways(app)[0]?.getAttribute("aria-haspopup")], [["HHome", "Live"], "Home, your CYFRs", "menu"]);
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live"], "Home, your CYFRs"]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });

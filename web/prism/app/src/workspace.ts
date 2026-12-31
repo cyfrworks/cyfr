@@ -219,8 +219,8 @@ export function workspace(transport: Transport): void {
     asked.catch((error) => void ((error instanceof Refused && error.refusal.class === "uncertain") || says(error)));
   };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
-  // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know.
-  const homes: HTMLElement = button("", () => opens(homes, kernel.form("homes")), { class: "home-way", "aria-haspopup": "menu" });
+  // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know. It says of itself that it is a button and no more: WebKit calls one with a menu a list to choose from, on Linux.
+  const homes: HTMLElement = button("", () => opens(homes, kernel.form("homes")), { class: "home-way" });
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
   const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail);
   heads();
