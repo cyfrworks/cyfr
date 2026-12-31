@@ -30,10 +30,10 @@ use crate::bridge::FormEnd;
 use crate::channel::Door;
 use crate::kept::{Client, Kept};
 use crate::links::is_this_computer;
-use crate::outside::Now;
+use crate::outside::{Millis, Now};
 use crate::refusals::refused;
 use crate::sync::{Older, frame};
-use crate::system::page::{HomeRow, Note, Page};
+use crate::system::page::{HomeRow, Note, Notice, Page};
 use crate::way::{Astray, Way};
 
 /// A home that is gone to for the page of this number.
@@ -54,6 +54,9 @@ fn called(home: &Home) -> String {
         home.host().to_owned()
     }
 }
+
+/// How long until what could not be written is tried again.
+const KEEP_AGAIN_MS: Millis = 30_000;
 
 /// The most characters of a home's own words that are shown.
 const MAX_SAID_CHARS: usize = 200;
@@ -96,6 +99,25 @@ impl Homes {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
+            acts.push(Act::Keep(Box::new(self.kept.clone())));
+        }
+    }
+
+    /// Whether what was last to be kept could be written. Where it could not
+    /// its person is told, once, and it is tried again.
+    pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
+        let is_known = self.unkept.is_some();
+        self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
+        if is_kept || is_known {
+            return Vec::new();
+        }
+        self.says(Notice::NotKept, now)
+    }
+
+    /// Has what could not be written tried again once it is time.
+    pub(super) fn keeps_again(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if let Some(at) = self.unkept.as_mut().filter(|at| now.steady >= **at) {
+            *at = now.steady + KEEP_AGAIN_MS;
             acts.push(Act::Keep(Box::new(self.kept.clone())));
         }
     }
@@ -430,6 +452,7 @@ impl Homes {
         self.homes.retain(|it| it.home != *home);
         if shown {
             let next = self.listed().next().map(|(_, it)| it.home.clone());
+            self.keeps(|kept| kept.shown.clone_from(&next), &mut acts);
             self.leave(next, now, &mut acts);
         }
         self.show_rows(now, &mut acts);

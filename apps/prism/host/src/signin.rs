@@ -862,8 +862,8 @@ impl SignIn {
         vec![Act::Remember(account.clone())]
     }
 
-    /// The account's log lists the device's key no more: the device is
-    /// nobody's.
+    /// The account's log lists the device's key no more, or its person has
+    /// the account forgotten here: the device is nobody's.
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;

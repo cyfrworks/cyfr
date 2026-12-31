@@ -753,6 +753,101 @@ fn a_home_is_renamed_and_removed_from_the_list() {
     assert!(app.homes.surface.is_open());
 }
 
+/// The person has Carol's home by their first account, and signed out of
+/// that. Bob is signed in after them, with a home of his own, and out again.
+fn after_two() -> App {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    app.signs_in("another", &mut FakeLog::new(2), "bob");
+    app.adds("https://bob.example");
+    assert_eq!(app.homes.shown(), None, "the window before is going");
+    let (gone, now) = (app.homes.generation, app.now());
+    let acts = app.homes.main_gone(gone, now);
+    app.done(acts);
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    app
+}
+
+/// What is written for the next start.
+fn written(app: &App) -> String {
+    app.kept.as_ref().unwrap().write()
+}
+
+#[test]
+fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
+    let both = ["https://bob.example", CAROL];
+    let mut app = after_two();
+    assert!(both.iter().all(|it| written(&app).contains(it)));
+    assert_eq!(app.shown["page"]["others"], true);
+    assert_eq!(app.shown["page"]["account"]["name"], "bob");
+    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+    // Neither his home, which was shown last, nor his key is here any more.
+    let kept = written(&app);
+    assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");
+    assert_eq!(app.holder.holds(), Holds::Nothing);
+    let start = json!({"page": "sign_in", "step": "start", "others": true});
+    assert_eq!(app.shown["page"], start);
+    app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
+    assert_eq!(*app.kept.as_ref().unwrap(), Kept::default());
+    let start = json!({"page": "sign_in", "step": "start"});
+    assert_eq!(app.shown["page"], start);
+
+    let mut app = after_two();
+    app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
+    let kept = written(&app);
+    assert!(!kept.contains("carol") && kept.contains(both[0]), "{kept}");
+    assert_eq!(app.shown["page"]["account"]["name"], "bob");
+    assert_eq!(app.shown["page"].get("others"), None);
+    assert_eq!(app.holder.holds(), Holds::Own);
+}
+
+#[test]
+fn a_home_that_is_removed_is_named_nowhere_any_more() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.adds(CAROL);
+    let now = app.now();
+    let acts = app.homes.main_gone(app.homes.generation, now);
+    app.done(acts);
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    let acts = app.homes.remove(&origin("carol"), now);
+    app.done(acts);
+    assert!(!written(&app).contains("carol"), "{}", written(&app));
+    // The one that is shown in its place is the last one from here on.
+    let shown = app.kept.as_ref().unwrap().shown.clone();
+    assert_eq!(shown, Some(origin("alice")));
+}
+
+#[test]
+fn what_could_not_be_written_is_told_once_and_tried_again() {
+    let mut app = App::live();
+    let keeps = |acts: &[Act]| acts.iter().any(|act| matches!(act, Act::Keep(_)));
+    let now = app.now();
+    let acts = app.homes.was_kept(false, now);
+    app.done(acts);
+    let says = json!({"page": "notice", "notice": "not_kept"});
+    assert_eq!(app.shown["page"], says);
+    app.closes();
+    for _ in 0..2 {
+        assert!(app.homes.due(app.now()).is_some());
+        app.clock.pass(29_000);
+        assert!(!keeps(&app.homes.tick(app.now())));
+        app.clock.pass(1_000);
+        assert!(keeps(&app.homes.tick(app.now())));
+        assert!(!keeps(&app.homes.tick(app.now())), "each time once");
+        assert!(app.homes.was_kept(false, app.now()).is_empty());
+    }
+    // It could be, and the next that cannot is told again.
+    assert!(app.homes.was_kept(true, app.now()).is_empty());
+    app.clock.pass(60_000);
+    assert!(!keeps(&app.homes.tick(app.now())));
+    assert!(!app.homes.was_kept(false, app.now()).is_empty());
+}
+
 #[test]
 fn no_home_is_told_of_another() {
     let mut app = App::asks_to_add(Lets::In);

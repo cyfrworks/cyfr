@@ -223,6 +223,28 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
+test("an account is forgotten here once its person says so again, and the page stands where they keep it", async () => {
+  const { shows, button, form, answered, labels, wait } = surfaced();
+  for (const [label, act, says] of [["Forget this account", "forget", /@alice.*its CYFRs and the key it signed in with/], ["Forget them", "forget_others", /the other accounts.*their CYFRs/]] as const) {
+    const page = vectors.pages.map((it: Json) => it.page).find((it: Json) => it.page === "sign_in" && it.others);
+    const token = shows({ t: "page", page }, null);
+    const all = labels();
+    button(label).click();
+    assert.match(form().textContent, says);
+    button("Keep").click();
+    await settle();
+    assert.deepEqual([labels(), answered.length], [all, 0]);
+    wait(GUARD_MS);
+    button(label).click();
+    wait(GUARD_MS);
+    button("Forget").click();
+    await settle();
+    assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { [act]: {} } }, token }]);
+  }
+  shows({ t: "page", page: { page: "sign_in", step: "start" } }, null);
+  assert.deepEqual(labels(), ["Close", "Sign in"]);
+});
+
 test("an app that has an account says which, and begins with another where its person asks for that", async () => {
   const { shows, button, form, answered, says } = surfaced();
   for (const [page, begins] of [[{ step: "start" }, "Sign in"], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {
@@ -390,6 +412,8 @@ test("what the host says is over is only read, and its one key waits for the gua
   assert.match(form().textContent, /Your answer was not taken.*This card has expired\..*Card.*Send/);
   assert.doesNotMatch(form().textContent, /somewhere else/);
   // One of no home stands under no line.
+  shows({ t: "page", page: { page: "notice", notice: "not_kept" } }, null);
+  assert.match(form().textContent, /was not saved.*tries again/);
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
   assert.match(form().textContent, /That account was not connected.*Connect it again from its credential\./);
   assert.equal((form().elements[0] as FakeElement).hidden, true);

@@ -328,7 +328,7 @@ pub trait Holder: Send + Sync {
     /// Destroys the pending key, and never the device's own.
     fn destroy_pending(&self) -> Result<(), HolderError>;
     /// Destroys the device's own key. Only its account's log listing it no
-    /// more is a reason to.
+    /// more is a reason to, or its person having the account forgotten here.
     fn destroy_device(&self) -> Result<(), HolderError>;
     /// Signs what `lock::Keys` admits, and is called by nothing else.
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
