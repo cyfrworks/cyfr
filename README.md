@@ -540,12 +540,21 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch.
 
-To verify a download by hand, the CYFR app's too:
+To check a download by hand, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/). Then download `checksums.txt` and `checksums.txt.sigstore.json` from the same release into the folder your file is in, and open a terminal there. On Windows, that is Git Bash.
+
+Say which release it is, as `VERSION=0.5.0`, and copy the line of your file:
+
+| Your file | Its line |
+|---|---|
+| The CYFR app for macOS | `FILE=CYFR-$VERSION-macos-arm64.dmg` |
+| The CYFR app for Windows | `FILE=CYFR-$VERSION-windows-x64.exe` |
+| The CYFR app for Ubuntu or Debian | `FILE=CYFR-$VERSION-linux-amd64.deb` |
+| The CYFR app for Fedora | `FILE=CYFR-$VERSION-linux-amd64.rpm` |
+| `cyfr` for Linux | `FILE=cyfr_${VERSION}_linux_amd64.tar.gz` |
+
+On a Windows or Linux computer with an Arm processor, write `arm64` for `x64` or `amd64`. Then run this, on a Mac with `shasum -a 256` for `sha256sum`:
 
 ```bash
-VERSION=<version>                          # the release you downloaded
-FILE=cyfr_${VERSION}_linux_amd64.tar.gz    # the file, beside checksums.txt
-
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -553,6 +562,8 @@ cosign verify-blob \
   checksums.txt &&
 awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
 ```
+
+The file is CYFR's if it says `Verified OK`, and then your file's name and `OK`.
 
 ### Verifying the browser kernel a CYFR serves
 
