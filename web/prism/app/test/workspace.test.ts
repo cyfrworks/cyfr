@@ -735,7 +735,7 @@ test("an acknowledgement clears the sent draft after the composer was closed", a
   await openedHere.press("Send");
   await openedHere.press("Files");
   assert.equal(openedHere.heading(), "Files");
-  assert.deepEqual([openedHere.draft(), openedHere.asked("message.send")], [held([THREAD, "already sent"]), [{ thread: THREAD, body: "already sent" }]]);
+  assert.deepEqual([openedHere.draft(), openedHere.asked("message.send")], [JSON.stringify([[THREAD, "already sent", false, true]]), [{ thread: THREAD, body: "already sent" }]]);
 
   ack.resolve({ sent: { message: "m1", seq: 1, thread: THREAD } });
   await openedHere.turns();
@@ -1345,19 +1345,21 @@ test("the connection is cut before the answer, and the home is back in a new ses
   assert.equal(at.body.textContent.includes("may or may not"), false);
 });
 
-test("a session ends while the home is in reach: what its host takes no more never left, waits where it is seen, and is said in the next session by itself", async () => {
-  let nth = 0;
-  const at = await opened(1200, { "message.send": () => (++nth === 1 ? new Promise(() => {}) : sent(nth)) });
-  const { type, unsent, said } = reach(at);
-  type("Line one");
-  await at.press("Send");
-  at.tells({ epoch: 1, msg: { t: "ret", id: reach(at).sends()[0]?.id, refusal: { class: "stale", reason: "epoch_over", message: "This session is over.", stage: "surface" } } });
-  await at.turns();
-  assert.deepEqual([said().length, at.body.classed("trouble").map(({ textContent }) => textContent).join("")], [1, ""]);
-  at.home("live", { epoch: 2 });
-  await at.turns();
-  const [[, first], [, second]] = said() as [[string, string], [string, string]];
-  assert.deepEqual([unsent(), said().length, second], [[], 2, first]);
+test("a session ends while the home is in reach: what its host took no more never left, whether it said so or dropped it unanswered, and is said in the next session by itself", async () => {
+  for (const how of ["refused", "dropped"]) {
+    let nth = 0;
+    const at = await opened(1200, { "message.send": () => (++nth === 1 ? new Promise(() => {}) : sent(nth)) });
+    const { type, unsent, said, sends } = reach(at);
+    type("Line one");
+    await at.press("Send");
+    if (how === "refused") at.tells({ epoch: 1, msg: { t: "ret", id: sends()[0]?.id, refusal: { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" } } });
+    await at.turns();
+    assert.deepEqual([said().length, at.body.classed("trouble").map(({ textContent }) => textContent).join("")], [1, ""], how);
+    at.home("live", { epoch: 2 });
+    await at.turns();
+    const [[, first], [, second]] = said() as [[string, string], [string, string]];
+    assert.deepEqual([unsent(), said().length, second], [[], 2, first], how);
+  }
 });
 
 test("an answer that is lost while the home stayed in reach is said as it is: nobody knows whether that was sent, and it is not sent again by itself", async () => {

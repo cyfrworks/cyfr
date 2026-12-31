@@ -54,11 +54,11 @@ test("the host is given the words, and whom they are for, of all that is not sai
   drafts.at("one").write(words("see this", { files }));
   drafts.at("two").write(words("", { files }));
   assert.equal(held(), '[["one","see this",false]]');
-  // On its way it is held still: whoever loads the page again before it is answered finds it.
+  // On its way it is held still, with that it has left: whoever loads the page again before it is answered finds it, and is told that nobody knows.
   let answer!: (outcome: Outcome) => void;
   const sending = drafts.at("one").send(() => new Promise((resolve) => (answer = resolve)));
   drafts.at("one").write(words("and this", { aside: true }));
-  assert.equal(held(), '[["one","see this",false],["one","and this",true]]');
+  assert.equal(held(), '[["one","see this",false,true],["one","and this",true]]');
   answer({ message: "m1" });
   await sending;
   assert.equal(held(), '[["one","and this",true]]');
@@ -333,6 +333,33 @@ test("one that its host took no more, in a session that was over, never left: it
   drafts.reach(true, true);
   await settled();
   assert.deepEqual([asked.length, desk.going, desk.draft], [1, [], words("not after all")]);
+});
+
+test("one that had left as the application was loaded anew comes back as one of which nobody knows whether it was sent, and one that waited as one that was not", async () => {
+  const { drafts, held: hosted } = host();
+  const desk = drafts.at("one");
+  const { say } = home();
+  desk.write(words("on its way"));
+  void desk.send(say);
+  await settled();
+  drafts.reach(false, false);
+  desk.write(words("waits"));
+  void desk.send(say);
+  await settled();
+  const held = hosted();
+  assert.deepEqual(JSON.parse(held), [["one", "on its way", false, true], ["one", "waits", false]]);
+  // The next application has what the host held, and no answer to wait for.
+  const next = host().drafts;
+  next.restore(held);
+  assert.deepEqual([next.at("one").draft, next.at("one").unsent, next.at("one").last], [words("waits"), [{ draft: words("on its way"), why: UNKNOWN, lost: true }], undefined]);
+  // Where it is what is written on, the box says so.
+  const alone = host().drafts;
+  alone.restore(JSON.stringify([["one", "on its way", false, true]]));
+  assert.deepEqual([alone.at("one").draft, alone.at("one").unsent, alone.at("one").last], [words("on its way"), [], { why: UNKNOWN }]);
+  // What another release held in a way this one does not read is not taken for it.
+  const other = host().drafts;
+  other.restore(JSON.stringify([["one", "odd", false, "yes"], ["one", "plain", false]]));
+  assert.deepEqual([other.at("one").draft, other.at("one").unsent], [words("plain"), []]);
 });
 
 test("one whose answer is lost again and again goes on under its key for as long as the connection is what lost it", async () => {

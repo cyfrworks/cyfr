@@ -66,6 +66,9 @@ const TAKEN_BACK = "You took this back before it was sent.";
 /** What is said of one whose answer was lost while the home stayed in reach: the home itself does not know. */
 export const UNKNOWN = "Your CYFR's answer was lost. Look whether it stands in the thread before you send it again.";
 
+/** One of which nobody knows whether it was sent. */
+const unknown = (draft: Draft): Unsent => ({ draft, why: UNKNOWN, lost: true });
+
 /** In which order the words of drafts were written, whatever became of them since. */
 const written = new WeakMap<Draft, number>();
 let writes = 0;
@@ -187,7 +190,7 @@ export class Desk {
       if ("why" in outcome && outcome.lost && turned) continue;
       this.#ends(one, outcome);
       if (!("why" in outcome)) this.asked = outcome.asked;
-      else if (this.gives({ draft: one.draft, why: outcome.lost ? UNKNOWN : outcome.why, ...(outcome.lost && { lost: true }) })) this.last = outcome.lost ? { why: UNKNOWN } : outcome;
+      else if (this.gives(outcome.lost ? unknown(one.draft) : { draft: one.draft, why: outcome.why })) this.last = { why: outcome.lost ? UNKNOWN : outcome.why };
       this.#tells();
     }
     this.#saying = false;
@@ -238,10 +241,10 @@ export class Desk {
     this.without();
   }
 
-  /** All that is not said yet. */
+  /** All that is not said yet, or is not known to be: of one that has left nobody knows until its home has answered. */
   held(): Unsent[] {
-    const lies = [...this.going.map(({ draft }) => draft), this.draft].filter((draft) => !isBlank(draft));
-    return [...lies.map((draft) => ({ draft, why: EARLIER })), ...this.unsent];
+    const lies = [...this.going, { draft: this.draft, left: false }].filter(({ draft }) => !isBlank(draft));
+    return [...lies.map(({ draft, left }) => (left ? unknown(draft) : { draft, why: EARLIER })), ...this.unsent];
   }
 
   #tells(): void {
@@ -277,10 +280,13 @@ export class Drafts {
   /** Takes up what the host held. Another release of the application may have written it, in a way this one does not read. */
   restore(held: string): void {
     this.#given = held;
-    const drafts = read(held).map(([thread, text, aside]) => ({ thread, draft: { text, aside, files: [] } as Draft }));
+    const drafts = read(held).map(([thread, text, aside, left]) => ({ thread, left, draft: { text, aside, files: [] } as Draft }));
     for (const { draft } of drafts) written.set(draft, ++writes);
-    // What was written last is written on, and what else there is of its thread lies apart.
-    for (const { thread, draft } of drafts.reverse()) this.at(thread).gives({ draft, why: EARLIER });
+    // What was written last is written on, and what else there is of its thread lies apart. One that had left says so wherever it lies.
+    for (const { thread, left, draft } of drafts.reverse()) {
+      const desk = this.at(thread);
+      if (desk.gives(left ? unknown(draft) : { draft, why: EARLIER }) && left) desk.last = { why: UNKNOWN };
+    }
   }
 
   /** The desk of `thread`. */
@@ -318,9 +324,9 @@ export class Drafts {
 
   /** Has the host hold the words of all of them, or as many as it holds: whichever was written longest ago gives way, on its way, given back or not. */
   #hold(): void {
-    const all = [...this.#desks].flatMap(([thread, desk]) => desk.held().map(({ draft }) => ({ thread, draft }))).filter(({ draft }) => draft.text !== "");
+    const all = [...this.#desks].flatMap(([thread, desk]) => desk.held().map(({ draft, lost }) => ({ thread, draft, lost }))).filter(({ draft }) => draft.text !== "");
     all.sort((one, other) => (written.get(one.draft) ?? 0) - (written.get(other.draft) ?? 0));
-    const held = all.map(({ thread, draft }): Held => [thread, draft.text, draft.aside]);
+    const held = all.map(({ thread, draft, lost }): Held => (lost ? [thread, draft.text, draft.aside, true] : [thread, draft.text, draft.aside]));
     for (;;) {
       const words = held.length > 0 ? JSON.stringify(held) : "";
       if (words === this.#given || this.#kernel.draft(words)) return void (this.#given = words);
@@ -333,13 +339,13 @@ const DAY = "today ";
 /** The name of the desk of the thread of `day`, until it is known which that is. */
 export const dayOf = (day: number): string => `${DAY}${day}`;
 
-/** A draft as the host holds it: its thread, its words, and whether they are for the person's own Aqua alone. */
-type Held = [thread: string, text: string, aside: boolean];
+/** A draft as the host holds it: its thread, its words, whether they are for the person's own Aqua alone, and of one that had left, that nobody knows whether it was sent. */
+type Held = [thread: string, text: string, aside: boolean, left?: true];
 
 function read(held: string): Held[] {
   try {
     const all: unknown = JSON.parse(held);
-    return Array.isArray(all) ? all.filter((one): one is Held => Array.isArray(one) && one.length === 3 && typeof one[0] === "string" && typeof one[1] === "string" && typeof one[2] === "boolean") : [];
+    return Array.isArray(all) ? all.filter((one): one is Held => Array.isArray(one) && (one.length === 3 || (one.length === 4 && one[3] === true)) && typeof one[0] === "string" && typeof one[1] === "string" && typeof one[2] === "boolean") : [];
   } catch {
     return [];
   }
