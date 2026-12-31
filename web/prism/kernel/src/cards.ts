@@ -63,7 +63,9 @@ export interface Watched {
 }
 
 /** How often a guard looks whether its window has the focus: often enough that it never runs out while the window does not. */
-const LOOK_MS = GUARD_MS / 8;
+export const LOOK_MS = GUARD_MS / 8;
+/** How many looks may be missed before what went on meanwhile counts as not looked at. */
+const UNSEEN = 4;
 
 /** The one press there is: what went down on a control, and what it presses. */
 interface Press {
@@ -122,6 +124,8 @@ export class Guard {
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
   #away = false;
+  /** When the guard last looked, once it watches a page. */
+  #looked: number | undefined;
   /** Hears whenever something begins to be held back, or the line comes to say who is signed in. That the guard's time is over is told to nobody. */
   shows: () => void = () => {};
   readonly #now: () => number;
@@ -175,6 +179,8 @@ export class Guard {
     const listed = () => (this.#writing as Element | null | undefined)?.tagName?.toLowerCase() === "select";
     /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
     const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
+      // The guard's time counts only while the guard looks. A browser slows the timers of a page that is not seen, and what went on meanwhile was not looked at: where the last look is longer ago than a few of them, all waits anew from this press.
+      if (this.#looked !== undefined && this.#now() - this.#looked > LOOK_MS * UNSEEN) look();
       this.#up = undefined;
       this.#press = this.#press ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
     };
@@ -232,10 +238,11 @@ export class Guard {
     for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
     /** Looks whether the window has the focus. */
     const look = () => {
-      const was = this.#away;
-      this.#away = away();
-      if (was || this.#away) this.arm();
+      const [was, last, now] = [this.#away, this.#looked, this.#now()];
+      [this.#away, this.#looked] = [away(), now];
+      if (was || this.#away || (last !== undefined && now - last > LOOK_MS * UNSEEN)) this.arm();
     };
+    this.#looked = this.#now();
     page.addEventListener("blur", () => {
       // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
       if (this.#press?.button === undefined) this.#press = undefined;

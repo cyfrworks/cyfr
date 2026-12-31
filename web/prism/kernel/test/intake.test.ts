@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
-import { GUARD_MS, Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard, LOOK_MS } from "../src/cards.ts";
 import { Confirmations, ELSEWHERE_DONE } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
@@ -550,7 +550,8 @@ test("Enter on a list of a form is that list's own: a browser that sends the for
   const { forms, button } = forms_(() => performance.now());
   const document = globalThis.document as unknown as FakeDocument;
   const page = document.createElement("window");
-  forms.guard.watch(watchedBy(page), () => false);
+  const window = watchedBy(page);
+  forms.guard.watch(window, () => false);
   const keys = hand(page);
   const list = document.createElement("select");
   let asked = 0;
@@ -558,7 +559,11 @@ test("Enter on a list of a form is that list's own: a browser that sends the for
   const key = button("Continue");
   const sent = async () => (await settle(), asked);
   const now = performance.now();
-  mock.method(performance, "now", () => now + GUARD_MS);
+  // The guard's time goes by, in which it looks as often as in a window that is seen.
+  for (let gone = LOOK_MS; gone <= GUARD_MS; gone += LOOK_MS) {
+    mock.method(performance, "now", () => now + gone);
+    window.look();
+  }
   // The key is left to its browser, which opens the list or chooses in it. Where it sends the form with it, by a click on its key that no pointer made, that is no press.
   const went = keys.enter(list, false, key);
   assert.deepEqual([went.defaultPrevented, await sent()], [false, 0]);
@@ -581,7 +586,8 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
   t.after(() => mock.restoreAll());
   const { forms, dialog, button } = forms_(() => performance.now());
   const page = (globalThis.document as unknown as FakeDocument).createElement("window");
-  forms.guard.watch(watchedBy(page), () => false);
+  const window = watchedBy(page);
+  forms.guard.watch(window, () => false);
   const keys = hand(page);
   const what = (globalThis.document as unknown as FakeDocument).createElement("input");
   what.setAttribute("required", "");
@@ -595,7 +601,11 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
   key.click();
   assert.equal(await sent(), 0);
   const now = performance.now();
-  mock.method(performance, "now", () => now + GUARD_MS);
+  // The guard's time goes by, in which it looks as often as in a window that is seen.
+  for (let gone = LOOK_MS; gone <= GUARD_MS; gone += LOOK_MS) {
+    mock.method(performance, "now", () => now + gone);
+    window.look();
+  }
   // Enter that was down before it sends nothing either, however long it is held.
   keys.enter(what, true, key);
   keys.enter(what, true, key);
