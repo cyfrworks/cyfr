@@ -265,6 +265,8 @@ struct Realm {
     home: Home,
     /// How often its page was loaded anew.
     load: u64,
+    /// Whether its window says that something is unread.
+    unread: bool,
     bridge: Bridge,
     broker: Broker,
     /// Whether its document has handed over its channel.
@@ -367,6 +369,9 @@ pub struct Homes {
     main: Main,
     tries: Tries,
     generation: u64,
+    /// The last number of a realm before this one's for what it read of its
+    /// assets.
+    pieces: u64,
     opened: BTreeMap<u64, Opened>,
     /// The last number given to a call of the host's own. The cards of each
     /// home are read as none.
@@ -430,6 +435,7 @@ impl Homes {
             main: Main::None,
             tries: Tries::default(),
             generation: 0,
+            pieces: 0,
             opened: BTreeMap::new(),
             last: 0,
         }
@@ -739,6 +745,8 @@ impl Homes {
             realm.covers.clear();
             let over = realm.bridge.over();
             realm.says(over, acts);
+            // Its application says so again in the next session.
+            realm.marks(false, acts);
         }
     }
 
@@ -1483,6 +1491,7 @@ impl Homes {
             broker,
             ..
         } = realm;
+        self.pieces = broker.last();
         for piece in broker.close() {
             if let assets::Act::Abort { piece } = piece {
                 acts.push(Act::Net {
@@ -1535,8 +1544,9 @@ impl Homes {
             generation: self.generation,
             home: enrolled.home.clone(),
             load,
+            unread: false,
             bridge: Bridge::new(self.catalog),
-            broker: Broker::new(self.room),
+            broker: Broker::new(self.room, self.pieces),
             listens: false,
             calls: BTreeMap::new(),
             covers: BTreeMap::new(),
@@ -1626,11 +1636,11 @@ impl Homes {
             return Err(Fault::EpochOver);
         };
         match std::mem::replace(&mut self.main, Main::None) {
-            Main::Shown(realm) if realm.generation == generation && realm.listens => {
-                let next = self.page_of(at, realm.load + 1, now);
+            Main::Shown(mut realm) if realm.generation == generation && realm.listens => {
+                realm.marks(false, &mut acts);
+                let load = realm.load + 1;
                 self.end_realm(*realm, now, &mut acts);
-                self.main = Main::Shown(Box::new(next));
-                acts.push(Act::Unread(false));
+                self.main = Main::Shown(Box::new(self.page_of(at, load, now)));
             }
             main => self.main = main,
         }
@@ -1734,7 +1744,7 @@ impl Homes {
                 Vec::new()
             }
             FromApp::Unread(unread) => {
-                acts.push(Act::Unread(unread));
+                realm.marks(unread, acts);
                 Vec::new()
             }
             FromApp::Host { id, act } => {
@@ -2039,6 +2049,14 @@ fn says(enrolled: &Enrolled, state: State) -> HomeSays<'_> {
 }
 
 impl Realm {
+    /// Has its window say whether something is `unread`, where it says
+    /// otherwise.
+    fn marks(&mut self, unread: bool, acts: &mut Vec<Act>) {
+        if std::mem::replace(&mut self.unread, unread) != unread {
+            acts.push(Act::Unread(unread));
+        }
+    }
+
     /// Whether `asker` is of the page that is there now.
     fn is_asked_by(&self, asker: Asker) -> bool {
         matches!(asker, Asker::App { generation, load, .. }

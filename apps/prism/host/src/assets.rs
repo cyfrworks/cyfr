@@ -242,7 +242,9 @@ pub struct Broker {
 }
 
 impl Broker {
-    pub fn new(room: usize) -> Self {
+    /// One whose numbers go on from `last`, the last that a broker before it
+    /// gave: what is still on its way for that one is nothing of this one's.
+    pub fn new(room: usize, last: u64) -> Self {
         Self {
             room,
             live: false,
@@ -251,7 +253,7 @@ impl Broker {
             covers: BTreeMap::new(),
             grants: HashSet::new(),
             kept: HashMap::new(),
-            last: 0,
+            last,
         }
     }
 
@@ -591,6 +593,11 @@ impl Broker {
             };
             self.kept.remove(&blob);
         }
+    }
+
+    /// The last number it gave.
+    pub fn last(&self) -> u64 {
+        self.last
     }
 
     /// The realm ends, and everything it had here with it.
