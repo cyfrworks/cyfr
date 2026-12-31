@@ -93,7 +93,7 @@ async function said(page, { timeoutMs = 60_000 } = {}) {
 
 /**
  * Signs the card the kernel shows with the passkey, on the account's page, and comes back: what the card said, what
- * the sign page asked, and what the kernel says of how it ended.
+ * the sign page asked and the facts below it.
  */
 async function signs(page, keys, home, name) {
   const card = page.locator("dialog.system[open]");
@@ -110,10 +110,10 @@ async function signs(page, keys, home, name) {
   }, { timeoutMs: 60_000, stepMs: 100, what: "the card to send its person to sign" });
   await page.locator("#use-passkey").waitFor({ timeout: 60_000 });
   if (name) await pictures(page, `${name}-sign`);
-  const { what, returned, error } = await usePasskey(page, keys);
+  const { what, facts, returned, error } = await usePasskey(page, keys);
   assert.equal(returned, true, error ?? "the sign page did not return");
   await page.waitForURL((url) => url.origin === home.origin, { timeout: 60_000 });
-  return { shown, what };
+  return { shown, what, facts };
 }
 
 async function main(browser) {
@@ -267,8 +267,9 @@ async function main(browser) {
     }
     await app(page).locator("button.sure").click();
     const signed = await signs(page, author.keys, A, name);
-    // The account's page asks for the same, by its name.
-    assert.match(signed.what, /^Publish this r:proof\.[a-z]+:\S+$/);
+    // The account's page asks for the same, and names it below.
+    assert.equal(signed.what, "Publish this");
+    assert.ok(signed.facts.some(([, ...lines]) => lines.some((line) => /^r:proof\.[a-z]+:\S+$/.test(line))), `the page does not say which version: ${JSON.stringify(signed.facts)}`);
     const ended = await said(page);
     if (name) await pictures(page, `${name}-ended`);
     await shuts(page);
