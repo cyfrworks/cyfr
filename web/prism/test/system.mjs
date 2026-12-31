@@ -144,6 +144,32 @@ async function run(keep, pictures) {
   await picture("homes-refused");
   step("a page takes what is typed at once, sends it, and keeps it where the host does not take it");
 
+  const headers = Array.from({ length: 24 }, (_, at) => ({ label: `Header ${at + 1}`, value: `value-${at + 1} `.repeat(6), untrusted: true }));
+  await says({ t: "card", showing: { token: "long", seq: 4, home: alice }, card: { ...card, title: "Send a long request", facts: headers, verdicts: ["deny", "allow_once", "allow_always"] } });
+  await arms("long");
+  /** How many of its answers are in the window, and what it says of the rest of it. */
+  const foot = () => call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    const seen = [...dialog.querySelectorAll(".answers button")].filter((made) => made.getBoundingClientRect().bottom <= innerHeight && made.getBoundingClientRect().top >= 0);
+    return [seen.length, dialog.querySelector(".more").textContent];
+  });
+  assert.deepEqual(await foot(), [4, "More below. Read to the end first."]);
+  await picture("card-long");
+  await press("Allow once");
+  assert.notEqual((await asked()).at(-1)[1].token, "long", "it was not read to its end");
+  await call(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.scrollTop = dialog.scrollHeight;
+  });
+  await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
+  assert.deepEqual(await foot(), [4, ""]);
+  await picture("card-long-read");
+  await sleep(450);
+  await press("Allow once");
+  assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "long" }]);
+  await says({ t: "close", token: "long", why: "answered" });
+  step("a card longer than the window keeps its answers in view, and takes no approving one before it was read to its end");
+
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");

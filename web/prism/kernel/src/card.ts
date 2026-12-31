@@ -69,6 +69,9 @@ export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 
 /** What a card says once its time is over: the longest of all it says of its time. */
 const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
 
+/** What a card longer than its window says until its person has had its end before them. */
+const MORE = "More below. Read to the end first.";
+
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
 
@@ -130,11 +133,17 @@ export class CardDialog {
   /** How often the card was shown this moment: what scrolls it now is its browser, on the way to what has the focus. */
   #settling = 0;
   #busy = false;
+  /** Whether the end of the card has been before its person. Until it has, nothing that approves is taken: the answers stay in sight while the card scrolls, and what is agreed to is read first. */
+  #read = true;
+  /** Says that there is more to read, in the row of the answers. */
+  readonly #more = el("p", { class: "more", role: "status" });
 
   constructor(asker: Asker) {
     this.#asker = asker;
     this.dialog.addEventListener("scroll", () => {
-      if (this.dialog.open && !this.#settling) this.#at = this.dialog.scrollTop;
+      if (!this.dialog.open || this.#settling) return;
+      this.#at = this.dialog.scrollTop;
+      this.#reads();
     });
     // Only an answer closes a card. A browser closes one all the same when Escape is pressed again, or before
     // anything else was: a card that is still asked is shown again as it closes, its approving answers waiting anew.
@@ -154,6 +163,7 @@ export class CardDialog {
   show(card: Card, { again, aside }: { again: boolean; aside: boolean }): void {
     this.#card = card;
     this.#busy = false;
+    this.#read = false;
     this.passes();
 
     this.#status = el("p", { class: "status", role: "status" });
@@ -175,7 +185,7 @@ export class CardDialog {
       ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
       this.#status,
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
-      el("div", { class: "answers" }, ...buttons, ...later),
+      el("div", { class: "answers" }, ...buttons, ...later, this.#more),
       this.notice,
     ];
     // A card longer than its window is read from its beginning.
@@ -230,15 +240,26 @@ export class CardDialog {
     this.#at = at;
     this.#settling++;
     put();
+    this.#reads();
     setTimeout(put, 0);
     requestAnimationFrame(() => {
       put();
       this.#settling--;
+      this.#reads();
     });
   }
 
+  /** Looks whether the end of the card is before its person now. Once it was, it has been read. */
+  #reads(): void {
+    const { scrollTop, clientHeight, scrollHeight } = this.dialog;
+    if (scrollTop + clientHeight >= scrollHeight - 1) this.#read = true;
+    this.#more.textContent = this.#read ? "" : MORE;
+    if (this.#read) this.dialog.removeAttribute("data-unread");
+    else this.dialog.setAttribute("data-unread", "");
+  }
+
   #answer(card: Card, verdict: Verdict): void {
-    if (this.#busy) return;
+    if (this.#busy || (!safe(verdict) && !this.#read)) return;
     this.#busy = true;
     this.#asker.answered(card, verdict);
   }
