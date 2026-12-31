@@ -275,6 +275,25 @@ async fn a_card_that_was_called_off_says_where_and_what_is_so_still() {
     }
 }
 
+/// Where its person was quicker elsewhere, a card that nobody answered says how
+/// the device stands now, and nothing that is asked elsewhere ends it before its
+/// time.
+#[tokio::test]
+async fn a_removal_that_was_done_elsewhere_says_how_the_device_stands_now() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let card = asked(home.asks_removal(&it.browser, raw(it.named())).await);
+    let shown = home.card(&it.browser, card).await;
+    home.removes_device(&it.here, &it.stolen).await;
+    let again = refusal_of(home.asks_removal(&it.here, raw(it.named())).await);
+    assert_eq!(again.reason.as_str(), "device_not_found");
+    assert_eq!(home.card(&it.browser, card).await, shown);
+    home.clock.advance_ms(5 * MINUTE_MS);
+    let told = home.told_of(&it.browser, card).await;
+    let says = format!("\u{201c}{STOLEN}\u{201d} is not let in here.");
+    assert_eq!(told.last().unwrap().undone, Some(says));
+}
+
 /// The words of the refusal a device is told that says hello.
 async fn turned_away(home: &Home, account: &Account) -> String {
     let refused = home.says_hello_as(account, "any name").await;

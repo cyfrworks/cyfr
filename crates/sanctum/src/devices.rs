@@ -748,18 +748,27 @@ fn let_in_by(rows: &Rows<'_, '_>, device: &DeviceRow) -> Kept<Option<Also>> {
     Ok(Some(Also::says("let_in", "Let in from it", said)))
 }
 
-/// How the device stands still that the change of `record` was for, which nobody
-/// signed. Nothing for any other change.
-pub(crate) fn stands_still(record: &Record) -> Option<String> {
+/// How the device stands that the change of `record` was for, which nobody
+/// signed: as it did, unless its person did the same elsewhere meanwhile.
+/// Nothing for any other change.
+pub(crate) fn stands_now(rows: &Rows<'_, '_>, record: &Record) -> Kept<Option<String>> {
+    let removes = record.operation == PairingRemove::NAME;
+    if !removes && record.operation != PairingReadmit::NAME {
+        return Ok(None);
+    }
     let name = match record.preview.details.get("name") {
         Some(Detail::Text(name)) => quoted(name),
         Some(_) | None => "This device".to_owned(),
     };
-    match &record.operation {
-        of if *of == PairingRemove::NAME => Some(format!("{name} is still let in here.")),
-        of if *of == PairingReadmit::NAME => Some(format!("{name} is still not let in here.")),
-        _ => None,
-    }
+    let named = record.preview.resource.as_deref();
+    let device = match named.and_then(|kid| Digest::parse(kid).ok()) {
+        Some(kid) => rows.device(&kid)?,
+        None => None,
+    };
+    let is_in = device.is_some_and(|it| it.state == DeviceState::Admitted);
+    let still = if is_in == removes { "still " } else { "" };
+    let not = if is_in { "" } else { "not " };
+    Ok(Some(format!("{name} is {still}{not}let in here.")))
 }
 
 /// Whether the change of `record` is signed for with a passkey alone, as its

@@ -1068,7 +1068,9 @@ pub(crate) fn item(
                 Purpose::Confirm { title: None, .. } | Purpose::SignIn => String::new(),
             };
             let is_signed = row.verdict == Some(Verdict::Sign);
-            undone = (!waits(row) && !is_signed).then(|| undone_of(&record));
+            if !waits(row) && !is_signed {
+                undone = Some(undone_of(rows, &record)?);
+            }
             let signs = may.contains(&Verdict::Sign);
             (
                 system::CardKind::FreshConfirmation,
@@ -1110,10 +1112,10 @@ pub(crate) fn item(
     })
 }
 
-/// What is so still, since nobody signed for the change of `record`.
-fn undone_of(record: &Record) -> String {
-    let stands = devices::stands_still(record);
-    stands.unwrap_or_else(|| "Nothing was changed.".to_owned())
+/// What is so now that nobody signed for the change of `record`.
+fn undone_of(rows: &Rows<'_, '_>, record: &Record) -> Kept<String> {
+    let stands = devices::stands_now(rows, record)?;
+    Ok(stands.unwrap_or_else(|| "Nothing was changed.".to_owned()))
 }
 
 /// What is said on a card of a line or an ask beside its title, where it
@@ -3372,7 +3374,7 @@ pub(crate) fn settle(
 ) -> Result<Result<u64, Refusal>, Refusal> {
     let found = &admission.basis.found;
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    let own = |row: &CardRow| row.athanor == found.athanor && is_asked_of(row, found);
+    let own = |row: &CardRow| row.athanor == found.athanor;
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
         let row = current(&rows, row, now)?;
         // One that was left for its person outlives whoever asked.
