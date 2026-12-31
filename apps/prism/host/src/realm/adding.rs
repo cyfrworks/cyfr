@@ -30,6 +30,7 @@ use crate::bridge::FormEnd;
 use crate::channel::Door;
 use crate::kept::{Client, Kept};
 use crate::links::is_this_computer;
+use crate::lock::DeviceState;
 use crate::outside::{Millis, Now};
 use crate::refusals::refused;
 use crate::sync::{Older, frame};
@@ -175,6 +176,16 @@ impl Homes {
             self.forgets(&before.home, now, acts);
         }
         let why_not = match Way::parse(pasted) {
+            // Of a computer that is open nobody is told to unlock it. The
+            // press that adds asks for the keyring itself: with no CYFR yet
+            // there is no row to ask from.
+            Ok(_) if self.keys.state() == DeviceState::KeyLocked => {
+                self.keys.asks_to_open();
+                not_added(
+                    "key_locked",
+                    "This computer’s keyring is locked, so nothing can be added. Unlock it and try again.",
+                )
+            }
             Ok(_) if !self.keys.is_unlocked() => not_added(
                 "locked",
                 "This computer counts as locked, so nothing can be added. Unlock it and try again.",
@@ -427,6 +438,15 @@ impl Homes {
             shown.extend(self.surface.finish(number, told, now.steady));
         }
         self.surfaced(shown, now, acts);
+    }
+
+    /// The list follows how each home stands, where it is open: it is shown
+    /// anew as a row of it comes to say something else.
+    pub(super) fn follow_rows(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let rows = self.switcher();
+        if self.surface.page(|page| *page == rows).is_none() {
+            self.show_rows(now, acts);
+        }
     }
 
     pub fn rename(&mut self, home: &Home, name: &str, now: Now) -> Vec<Act> {

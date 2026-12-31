@@ -63,6 +63,24 @@ fn put(text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The command by which a person installs a newer release where the app does
+/// not. They pressed for it on the system surface, which the host held to its
+/// guard: no window is looked at here.
+pub(crate) fn command(shell: &Shell, page: u64, command: &str) {
+    let (app, command) = (shell.app().clone(), command.to_owned());
+    // The clipboard is the thread's that has the windows.
+    let _ = shell.app().run_on_main_thread(move || {
+        let came = put(&command).map_err(|_| {
+            undone(
+                "not_copied",
+                "This computer did not let that be copied. Nothing was copied.",
+            )
+        });
+        let shell = app.state::<Shell>();
+        shell.with(|homes, now| homes.command_copied(page, came, now));
+    });
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::process::{Command, Stdio};

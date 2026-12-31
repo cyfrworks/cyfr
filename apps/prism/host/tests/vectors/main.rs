@@ -8,6 +8,7 @@ mod catalog_digest;
 mod host_bridge;
 mod native_sign_in;
 mod oauth_return;
+mod release_selection;
 mod system_port;
 
 use prima::json::{Value, read};
