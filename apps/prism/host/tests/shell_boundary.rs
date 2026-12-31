@@ -321,14 +321,22 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "",
             &["prism-host +default", "zeroize +alloc"],
         ),
-        ("platform", "dependencies", LINUX, &["zbus +tokio"]),
+        (
+            "platform",
+            "dependencies",
+            LINUX,
+            &["zbus +blocking-api +tokio"],
+        ),
         (
             "platform",
             "dependencies",
             "cfg(windows)",
             &[
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
-                 +Win32_System_Power +Win32_System_RemoteDesktop",
+                 +Win32_System_DataExchange +Win32_System_Memory \
+                 +Win32_System_Power +Win32_System_RemoteDesktop \
+                 +Win32_System_TpmBaseServices +Win32_System_WinRT \
+                 +Win32_UI_WindowsAndMessaging +std",
             ],
         ),
         (
@@ -341,6 +349,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "prism-platform +default",
                 "reqwest +rustls-no-provider",
                 "semver +std",
+                "serde_json +default +raw_value",
                 "tauri +common-controls-v6 +wry",
                 "tauri-plugin-dialog +gtk3",
                 "tauri-plugin-opener",

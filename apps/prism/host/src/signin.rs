@@ -21,10 +21,12 @@
 
 use std::sync::Arc;
 
+use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::sign_in::fragment;
 use prima::identity::{Entry, Identifier, Key, State};
 use prima::json::{Members, Value, object};
+use prima::words::titled;
 
 use crate::curves::Curves;
 use crate::keys::{Holder, PublicKey};
@@ -43,6 +45,9 @@ const FIRST_RETRY_MS: Millis = 250;
 const LAST_RETRY_MS: Millis = 8_000;
 
 const VERSION: u64 = 1;
+
+/// What a computer is called whose own name shows nobody anything.
+const UNNAMED: &str = "This computer";
 
 /// Where the account pages take a request.
 const DEVICE_PATH: &str = "/account/device";
@@ -253,6 +258,18 @@ fn grouped(code: &str) -> String {
     groups.join(" ")
 }
 
+/// What a computer called `written` calls itself to the account pages: on one
+/// line, with nothing in it that nobody sees, and no longer than a device's
+/// name is.
+pub fn device_name(written: &str) -> String {
+    let mut name = titled(written).unwrap_or_else(|| UNNAMED.to_owned());
+    while !is_name(&name) {
+        name.pop();
+        name.truncate(name.trim_end().len());
+    }
+    name
+}
+
 impl SignIn {
     /// `origin` is the account pages' own.
     pub fn new(holder: Arc<dyn Holder>, origin: &str, account: Option<Account>) -> Self {
@@ -325,8 +342,8 @@ impl SignIn {
         self.ends(Step::Start, now)
     }
 
-    /// The person begins, on a device called `name`.
-    pub fn start(&mut self, name: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+    /// The person begins, on a computer called `written`.
+    pub fn start(&mut self, written: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         match &mut self.phase {
             Phase::Idle if self.account.as_ref().is_some_and(|it| it.signed_in) => {
                 return Vec::new();
@@ -355,6 +372,7 @@ impl SignIn {
             kid: key.kid(),
             account: self.account.as_ref().map(|it| it.identifier),
         };
+        let name = device_name(written);
         let code = code_of(&pending.kid);
         let mut request = Members::from([
             ("v".to_owned(), VERSION.into()),
@@ -365,9 +383,13 @@ impl SignIn {
             ),
             ("kid".to_owned(), pending.kid.to_string().as_str().into()),
             ("code".to_owned(), code.as_str().into()),
-            ("name".to_owned(), name.into()),
+            ("name".to_owned(), name.as_str().into()),
             ("holder_kind".to_owned(), self.holder.kind().name().into()),
+            ("expires_at".to_owned(), attempt.expires_at.into()),
         ]);
+        if let Some(account) = &pending.account {
+            request.insert("account".to_owned(), account.to_string().as_str().into());
+        }
         if let Some(known) = self.known_kid() {
             request.insert("known".to_owned(), known.to_string().as_str().into());
         }
@@ -377,7 +399,7 @@ impl SignIn {
         vec![
             Act::Keep(pending),
             Act::Show(Step::Waiting {
-                name: name.to_owned(),
+                name,
                 code: grouped(&code),
             }),
             Act::Open(Text(url)),
