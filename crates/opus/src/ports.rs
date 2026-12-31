@@ -5,6 +5,7 @@
 //! is in.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use arca::AthanorRead;
 use prima::locus::identity::Identities;
@@ -17,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
-use crate::{EgressPolicy, Programs, toolservers, webhooks};
+use crate::{EgressPolicy, Programs, toolservers, triggers, webhooks};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -234,6 +235,14 @@ impl Fences {
     }
 }
 
+/// What a thread is called where a note in it is asked about.
+pub enum Called {
+    /// The day it is of: nothing is said in it after that.
+    Daily(String),
+    /// What its person titled it.
+    Titled(String),
+}
+
 /// Who waits for how a run ended, beside whoever hears of ends from the outbox:
 /// what it returned is kept until they have it. Their threads have names, which
 /// it says as well. `aqua` implements it.
@@ -247,7 +256,7 @@ pub trait RunReaders: Send + Sync {
         &self,
         rows: &AthanorRead<'_, '_>,
         thread: ThreadId,
-    ) -> Result<Option<String>, Refusal>;
+    ) -> Result<Option<Called>, Refusal>;
 }
 
 /// The tools outside servers offer, as each last declared them.
@@ -267,6 +276,8 @@ impl ToolProxy for ToolTable {
 /// What a person defined here, as their rows have it, and where it may be.
 pub struct DefinitionTable {
     pub egress: EgressPolicy,
+    /// Whose threads a schedule or a webhook may write in, which have names.
+    pub readers: Arc<dyn RunReaders>,
 }
 
 impl Definitions for DefinitionTable {
@@ -278,7 +289,12 @@ impl Definitions for DefinitionTable {
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
         fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
-        webhooks::may_be_made(rows, operation, args)?;
+        if let Some(shown) = webhooks::shows(&*self.readers, rows, operation, args)? {
+            return Ok(shown);
+        }
+        if let Some(shown) = triggers::goes_on(&*self.readers, rows, operation, args)? {
+            return Ok(shown);
+        }
         let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
         let shown = match shown {
             None => Programs::shows(&self.egress, rows, operation, args, lost, fits)?,
@@ -292,6 +308,6 @@ impl Definitions for DefinitionTable {
         rows: &AthanorRead<'_, '_>,
         standing: StandingId,
     ) -> Result<Option<String>, Refusal> {
-        Ok(crate::triggers::called(rows, standing)?)
+        Ok(triggers::called(rows, standing)?)
     }
 }

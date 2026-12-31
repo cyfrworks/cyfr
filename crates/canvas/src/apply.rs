@@ -596,7 +596,7 @@ fn said(
     Ok(Said {
         by: call.actor(),
         fence,
-        manifest: asking::aqua(ScopeId::Athanor(own)),
+        code: asking::aqua(ScopeId::Athanor(own)),
         read_scopes,
         digest: drawn.digest().ok_or(INTERNAL)?,
     })
@@ -626,11 +626,12 @@ fn asks(
         by: said.by,
         fence: said.fence,
         number: asking::number(question, is_used_up)?,
-        manifest: said.manifest,
+        code: said.code,
         entry: None,
         digest: said.digest,
         kind,
         facts,
+        until: None,
     };
     let why = match cards.check(tx, line) {
         Ok(Asking::Asked(card)) => return Ok(card),

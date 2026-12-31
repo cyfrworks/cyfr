@@ -19,6 +19,7 @@ use serde_json::value::to_raw_value;
 
 use crate::files::home::{Home, live_home, shipped_home};
 use crate::ops::{ScheduleHandlers, ScheduleSet};
+use crate::ports::Called;
 use crate::tables::{ADD_TOOL, ADD_TOOL_SERVER, FEEDS, SCHEDULES};
 use crate::triggers::tests::{counts, every_minute, noting, places, shipped};
 use crate::{feeds, schedules};
@@ -380,7 +381,7 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
             &was[0].1,
             [
                 ("Called", "Mornings"),
-                ("When", "0 8 * * 1-5 at UTC-03:30"),
+                ("When", "Monday to Friday at 08:00, UTC-03:30 (0 8 * * 1-5)"),
                 ("Starts", &noted),
                 ("Says", "Good morning"),
             ]
@@ -1076,6 +1077,83 @@ async fn a_home_whose_disk_is_nearly_full_takes_no_new_yes_and_uses_one_there_wa
     }
 }
 
+/// An answer for good to a note under Today is for that place and for no thread
+/// of a day: it holds on every day, and one to the thread of some day holds for
+/// that alone. A day's thread is named by none that is set from now on, and one
+/// that was set for it before stays so.
+#[tokio::test]
+async fn an_answer_for_today_is_for_every_day_and_for_no_day_s_own_thread() {
+    let mut home = shipped_home().await;
+    let turn = home.turn(home.sender);
+    let day = ThreadId::mint(1, [6; 10]);
+    let set = |title: &str, of: serde_json::Value| {
+        let mut note = json!({ "note": "Water the plants" });
+        note.as_object_mut()
+            .unwrap()
+            .extend(of.as_object().unwrap().clone());
+        json!({ "title": title, "when": every_minute(), "starts": { "thread": note } })
+    };
+    let (days, today) = (json!({ "thread": day }), json!({}));
+    // As one was set, and allowed for good, before a day's thread was told
+    // from any other.
+    home.opus.readers = std::sync::Arc::new(Calls(vec![(day, "Daily".to_owned())]));
+    let card = home
+        .is_asked(&turn, "schedule.set", set("Then", days.clone()))
+        .await;
+    home.says(card, Verdict::AllowAlways).await.unwrap();
+    let then = home
+        .does(&turn, "schedule.set", set("Then", days.clone()))
+        .await;
+    let then = then.unwrap()["set"].take();
+
+    home.opus.readers = std::sync::Arc::new(OfADay(day));
+    let card = home
+        .is_asked(&turn, "schedule.set", set("Mornings", today.clone()))
+        .await;
+    let facts = home.cards().await.pop().unwrap().facts;
+    assert_eq!(said(facts.clone(), "Starts"), "A note in Today");
+    let always = facts.iter().find(|it| it.label == "Always allows").unwrap();
+    assert_eq!(always.value, "Schedule this: a note in Today");
+    home.says(card, Verdict::AllowAlways).await.unwrap();
+    for title in ["Mornings", "Evenings"] {
+        let made = home.does(&turn, "schedule.set", set(title, today.clone()));
+        assert!(made.await.unwrap()["set"].is_object());
+    }
+    let refused = home.is_refused(&turn, "schedule.set", set("Another", days.clone()));
+    assert_eq!(refused.await, "thread_of_a_day");
+
+    // Its person calls the one from before something else. It goes where it did.
+    let me = by_device(home.sender);
+    let mut renamed = set("Since", days);
+    renamed["schedule"] = then["schedule"].clone();
+    renamed["seen"] = then["revision"].clone();
+    renamed["seen_paused"] = json!(false);
+    home.does(&me, "schedule.set", renamed).await.unwrap();
+    let kept = home.rows(home.sender, |rows| {
+        let kept: Vec<schedules::Schedule> = crate::triggers::after(rows, SCHEDULES, "")?;
+        Ok(kept.into_iter().find(|it| it.title == "Since"))
+    });
+    let kept = kept.await.unwrap().unwrap();
+    let crate::ops::schedule::Starts::Thread(note) = kept.starts else {
+        panic!("it says a note")
+    };
+    assert_eq!(note.thread, Some(day));
+}
+
+/// The one thread there is, which is of a day.
+struct OfADay(ThreadId);
+
+impl crate::ports::RunReaders for OfADay {
+    fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<Called>, Refusal> {
+        let daily = Called::Daily("Daily, 2026-12-31".to_owned());
+        Ok((thread == self.0).then_some(daily))
+    }
+}
+
 /// What each thread is called. One does not read, and any other is nobody's.
 struct Calls(Vec<(ThreadId, String)>);
 
@@ -1084,12 +1162,12 @@ impl crate::ports::RunReaders for Calls {
         Ok(false)
     }
 
-    fn called(&self, _: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<String>, Refusal> {
+    fn called(&self, _: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<Called>, Refusal> {
         if thread == ThreadId::mint(1, [4; 10]) {
             return Err(crate::rows::CORRUPT.into());
         }
         let known = self.0.iter().find(|(it, _)| *it == thread);
-        Ok(known.map(|(_, called)| called.clone()))
+        Ok(known.map(|(_, called)| Called::Titled(called.clone())))
     }
 }
 

@@ -34,6 +34,9 @@ const told = ({ name, text, tools, brain, retired }: Whole): [label: string, val
   return name === RULES ? [said] : [said, [labels.tools ?? "", tools?.join(", ") ?? AS_IT_COMES], [labels.brain ?? "", brain ? thinksWhole(brain) : AS_IT_COMES], [labels.retired ?? "", retired ? "Yes" : "No"]];
 };
 
+/** How a service of its person's own is asked, by the one reagent that asks as it does. */
+const ELSEWHERE = 'To ask another service that answers as OpenAI does, open r:local.openai under Entries, where a version of it is in use, press Change its defaults, and write {"base_url": "https://models.example.com"}, with https and no port. It adds /v1/responses and /v1/models to that. Then add a key for that host under Credentials. All that uses r:local.openai asks there from then on.';
+
 /** What comes of a change, as it is said before it is made. */
 const COMES = {
   aqua: "Your Aqua goes by this from your next message on. What you leave as CYFR comes with it follows each new release. What you choose stays yours. It thinks with the one you choose, a model or a program, and with the other no more. Another program begins with a model, an effort and an access of its own.",
@@ -68,7 +71,7 @@ const thinking = (ground: Ground, release: string, brain?: Brain, named?: () => 
   void programs.offer(() => programChoices(ground, "brain"));
   return [
     { name: "thinks", kind: "choice", label: words("crew.set").labels.brain ?? "", options: [["release", release], ["model", "A model"], ["program", "A program of yours"]], value: !brain ? "release" : "model" in brain ? "model" : "program" },
-    { name: "reagent", label: "For a model: the reagent that asks it", optional: true, make: reagentAt(ground, brain && "model" in brain ? brain.model.reagent : undefined) },
+    { name: "reagent", label: "For a model: the reagent that asks it", optional: true, about: ELSEWHERE, make: reagentAt(ground, brain && "model" in brain ? brain.model.reagent : undefined) },
     { name: "model", label: "Which model", optional: true, like: "gpt-5.2", ...(named && { wrote: named }), ...(brain ? { value: ("model" in brain ? brain.model.model : brain.program.model) ?? "" } : {}) },
     { name: "program", label: "For a program: its name", optional: true, kind: "pick", choices: programs, ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
   ];
@@ -193,12 +196,13 @@ export function aqua(ground: Ground, page: Page): void {
           if (answer && (await shows())) page.say(`${name} or the words CYFR comes with changed since this was shown, and nothing was done.`);
           return false;
         });
+      const theirs = [text !== undefined && "what you wrote", tools && "the tools you chose", brain && "your choice of what it thinks with"].filter((one) => !!one).join(", ").replace(/, ([^,]*)$/, " and $1");
       return [
         el("section", { class: "ships" },
           ...(text === undefined ? [] : [el("h3", {}, offered ? "A release has brought new words" : "The words CYFR comes with"), el("pre", {}, release.text)]),
           el("div", { class: "acts" },
-            text !== undefined && button("Take these words", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) })),
-            (tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({})),
+            text !== undefined && sure("Take these words", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) }), { comes: "You lose what you wrote." }),
+            (tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({}), { comes: `You lose ${theirs}.` }),
           ),
         ),
       ];
@@ -317,7 +321,7 @@ export function aqua(ground: Ground, page: Page): void {
   );
   const rules = page.list(
     async () => ({ items: [await look(RULES)] }),
-    ({ offered }, again) => row("What they are all told", offered && pill("New words", "good"), button("Change the rules", () => change(RULES, again))),
+    ({ text, offered }, again) => row("What they are all told", el("span", { class: "setting-meta" }, offered && pill("New words", "good"), text === undefined ? AS_IT_COMES : "Your own words"), button("Change the rules", () => change(RULES, again))),
     "There are no rules.",
   );
   const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, ...thinking(ground, AS_IT_COMES), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...chosen(filled), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
@@ -331,16 +335,18 @@ export function aqua(ground: Ground, page: Page): void {
     ({ note, body }) => [note, body],
   );
   const about = el("input", { type: "search", placeholder: "Find by what it is about", "aria-label": "Find what is remembered" });
+  /** What is looked for in what the list shows. */
+  let asked = "";
   const memory = page.list(
     async (before) => {
-      const asked = about.value.trim();
+      asked = about.value.trim();
       if (asked !== "") return { items: (await kernel.call("memory.recall", { about: asked })).recalled.memories };
       const { memories, next } = (await kernel.call("memory.list", before ? { before: Number(before) } : {})).remembered;
       return { items: memories, next: next === undefined ? undefined : String(next) };
     },
     ({ memory: named, kind, at, thread }, again, called) =>
       row(called, [REMEMBERED[kind], when(at), thread && "of a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
-    "Your Aqua hasn’t kept any memories here.",
+    () => (asked === "" ? "Your Aqua hasn’t kept any memories here." : "Nothing remembered matches that."),
     ({ memory, text }) => [memory, text],
   );
   about.addEventListener("change", () => void memory.again());

@@ -128,7 +128,7 @@ async fn a_program_is_given_the_whole_scroll_that_ships() {
     uses(&home.compendium, home.athanor(), &scrolls)
         .await
         .unwrap();
-    let folder = seed().join("entries/local/s/cyfr/1.2.0");
+    let folder = seed().join("entries/local/s/cyfr/1.2.1");
     let name = home.opens_with_scrolls().await.expect("it has a set");
     let archive = home.archive(name);
     let holds = |part: &[u8]| archive.windows(part.len()).any(|it| it == part);

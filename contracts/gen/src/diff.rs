@@ -596,7 +596,7 @@ $defs:
             added.contains(&"authority  added    table fresh".to_owned()),
             "{added:?}"
         );
-        assert_eq!(added.len(), 14);
+        assert_eq!(added.len(), 15);
         let removed = since(&then, &none);
         assert!(removed.contains(&"authority  removed  table settlements".to_owned()));
     }

@@ -501,7 +501,6 @@ mod tests {
             caller: Some(Digest::of(&[number])),
             line: format!("credential:{}", share(of)),
             kind: "credential".to_owned(),
-            allow: true,
             entry: Some(entry(of)),
             share: Some(share(of)),
             thread: None,

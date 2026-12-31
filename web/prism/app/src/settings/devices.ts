@@ -30,6 +30,6 @@ export function devices(ground: Ground, page: Page): void {
   page.add(
     part("Paired devices", list.element),
     part("Pairing requests", el("p", { class: "quiet" }, "Open Security in the CYFR bar to answer a pairing request."), waiting.element),
-    part("Active sessions", sessions),
+    part("Active sessions", el("p", { class: "quiet" }, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days."), sessions),
   );
 }

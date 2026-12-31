@@ -253,9 +253,11 @@ impl SystemHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<SystemAnswersAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
-            let athanor = call.enter(tx)?.athanor();
+            let grant = call.enter(tx)?;
+            let (rows, own) = (core.rows(tx), tx.athanor(&grant));
             let after = call.args().after.as_deref().unwrap_or_default();
-            let (answers, more) = deck::answers(&core.rows(tx), athanor, after, tx.now().0)?;
+            let (answers, more) =
+                deck::answers(&core, (&rows, grant.athanor(), &own), after, tx.now().0)?;
             Ok(SystemAnswersAnswer::Answers { answers, more })
         }))
     }

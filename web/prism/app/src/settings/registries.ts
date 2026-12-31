@@ -28,9 +28,9 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
   const runsIt = (asked: Promise<Me>) => asked.then((me) => me.administrator, () => false);
   const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
   const shown = el("div", { class: "setting-panels" }, loading);
-  const read = () => reads(runsIt(viewer.ask()));
-  const reads = async (administers: Promise<boolean>) => {
-    const found = await page.does(() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries could not be read.");
+  const read = () => reads(runsIt(viewer.ask()), "does");
+  const reads = async (administers: Promise<boolean>, as: "does" | "reads") => {
+    const found = await page[as](() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries could not be read.");
     loading.remove();
     if (!found) return;
     const [{ registries: { revision, registries, namespaces, defaults } }, credentials, runs] = found;
@@ -132,15 +132,14 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
         page.act("registry.set", own({ namespaces: namespaces.filter((one) => one !== of) }), read, "Remove"),
       ),
     );
-    const signer: Field = { name: "signer", kind: "long", optional: true, label: "Public key that has to have signed it, if any", like: "-----BEGIN PUBLIC KEY-----" };
-    const place = page.form(
-      "registry.set",
-      [{ name: "namespace", label: "Namespace", like: "example" }, { name: "registry", kind: "choice", label: "Registry", options: addresses.map((address) => [address, address]) }, signer],
-      ({ namespace, registry, signer }) => own({ namespaces: put(namespaces, { namespace, registry, ...(signer ? { signer } : {}) }) }),
-      read,
-      "Choose where a namespace comes from",
-      "One that is listed already is changed, its key too.",
-    );
+    /** What is filled in of where a namespace comes from: one of `addresses`, and the key it is held to. */
+    const placing = (addresses: string[]): Field[] => [
+      { name: "namespace", label: "Namespace", like: "example" },
+      { name: "registry", kind: "choice", label: "Registry", options: addresses.map((address) => [address, address]) },
+      { name: "signer", kind: "long", optional: true, label: "Public key that has to have signed it, if any", like: "-----BEGIN PUBLIC KEY-----" },
+    ];
+    const placedIn = (all: Namespace[], { namespace, registry, signer }: Record<string, any>) => ({ namespaces: put(all, { namespace, registry, ...(signer ? { signer } : {}) }) });
+    const place = page.form("registry.set", placing(addresses), (filled) => own(placedIn(namespaces, filled)), read, "Choose where a namespace comes from", "One that is listed already is changed, its key too.");
 
     const everyones = (change: Partial<RegistryDefaultsArgs>) => ({ seen: defaults.revision, registries: defaults.registries, namespaces: defaults.namespaces, ...change });
     const defaultRows = defaults.registries.map((address, at) => {
@@ -171,6 +170,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
         runs && page.act("registry.defaults", everyones({ namespaces: defaults.namespaces.filter((one) => one !== of) }), read, "Remove"),
       ),
     );
+    const placeForAll = runs && defaults.registries.length > 0 && page.form("registry.defaults", placing(defaults.registries), (filled) => everyones(placedIn(defaults.namespaces, filled)), read, "Choose the default registry for a namespace", "What people here have already stays in use. Whoever placed it themselves still gets it from there, held to your key. One that is listed already is changed, its key too.");
     const offer = runs && page.form("registry.offer", [{ name: "address", like: "https://registry.example" }], ({ address }) => ({ address }), read);
     shown.replaceChildren(
       part("Your registries",
@@ -183,13 +183,14 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
       part("Default registries",
         defaultRows.length > 0 ? el("div", { class: "rows" }, ...defaultRows) : empty("There are none. Whoever gets an entry chooses a registry first."),
         offer,
-        defaultPlaces.length > 0 && el("h3", {}, "Namespaces"),
-        defaultPlaces.length > 0 && el("div", { class: "rows" }, ...defaultPlaces),
+        (defaultPlaces.length > 0 || placeForAll) && el("h3", {}, "Namespaces"),
+        defaultPlaces.length > 0 ? el("div", { class: "rows" }, ...defaultPlaces) : placeForAll && empty("None is placed. Each comes from the first registry, unless somebody placed it themselves."),
+        placeForAll,
       ),
     );
   };
   page.add(shown);
-  void reads(runsIt(viewer.first));
+  void reads(runsIt(viewer.first), "reads");
 }
 
 /** `all` with `one` in the place of the one of its name, or last. */

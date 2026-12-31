@@ -9,7 +9,7 @@ import { button, el } from "./dom.ts";
 import type { Found } from "./gen/entry.ts";
 import type { Reagent, When } from "./gen/schedule.ts";
 import { type Arguments, type Described, given, labelled } from "./given.ts";
-import { Choices, type Control, type Field, type Ground, Missing, picker } from "./parts.ts";
+import { Choices, type Control, type Field, type Ground, Missing, picker, turns } from "./parts.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
 /** The first of what an entry says of itself, as long as a line has room for. */
@@ -39,6 +39,24 @@ export function usedReagents(ground: Ground): Choices {
   void used.offer(() => reagents(ground, ({ entry, active }) => active && entry));
   return used;
 }
+
+/** The function that whoever thinks with a model asks it by. */
+const CHAT = "model:chat/chat@1.0.0#chat";
+/** How many reagents are looked at beside each other: the calls of a page have only so many places. */
+const LOOKS = 8;
+
+/** Runs `jobs`, a few beside each other, and those that one of them puts behind the rest. */
+async function each(jobs: (() => Promise<void>)[]): Promise<void> {
+  let next = 0;
+  const works = async () => {
+    while (next < jobs.length) await jobs[next++]?.();
+  };
+  await Promise.all(Array.from({ length: LOOKS }, works));
+}
+
+/** Whether `entry` can be asked for a model at just that version. One that could not be looked at can, as far as anyone knows. */
+const asksModel = (kernel: Ground["kernel"], entry: string, version: string): Promise<boolean> =>
+  functionsOf(kernel, `${entry}:${version}`, false).then(({ functions }) => functions.some(({ name }) => name === CHAT), () => true);
 
 /** What is said of no version by itself, where the one in use is asked each time. */
 const IN_USE = "Whichever is in use";
@@ -86,29 +104,56 @@ function versioned(used: Choices, is: string, none: (entry?: string) => string, 
   };
 }
 
-/** What a person chooses of a reagent that is asked by its name: which, and at which version. One that is switched off is asked by a version that is named alone. Reads as that name, and as the very one it `is` while nobody changes it. */
+/**
+ * What a person chooses of a reagent that asks a model: which, and at which version. Only what can be asked for one is
+ * there to choose, each as it is known, and the one it `is` whatever that does. Where none is in use, or the one that is
+ * asks no model, it is asked by a version that is named alone. Reads as that name, and as the very one it `is` while
+ * nobody changes it.
+ */
 export const reagentAt = (ground: Ground, is = "") => (): Control => {
-  const held = new Choices("You have no reagent with a version. Get one under Entries first.");
-  /** Those that are switched off, as the home said last. */
-  const off = new Set<string>();
+  const { kernel } = ground;
+  const held = new Choices("You have no reagent that asks a model. Get one under Entries first.");
+  /** The one it is, by its name alone. */
+  const began = is.split(":").slice(0, 2).join(":");
+  /** Those that are asked by a version that is named alone, and why. */
+  const named = new Map<string, string>();
+  const stands = (entry: string, active: string | undefined, isModel: boolean) => {
+    if (active === undefined) named.set(entry, `${entry} is switched off.`);
+    else if (!isModel) named.set(entry, `The version of ${entry} that is in use asks no model.`);
+    else named.delete(entry);
+  };
   let isAnew = false;
   const unread = el("span", { class: "unread", hidden: "" }, el("span", { role: "status" }, "Its versions could not be read."), button("Try again", () => read()));
-  let reading = 0;
+  const looking = el("small", { role: "status", hidden: "" }, "Looking for others…");
+  const inspects = async (entry: string) => {
+    const found = await kernel.call("entry.inspect", { entry }).catch(() => undefined);
+    return found && "entry" in found ? found.entry : undefined;
+  };
+  const turn = turns();
   const read = async () => {
-    const [mine, of] = [++reading, entry.read()];
+    const [isLast, of] = [turn(), entry.read()];
     unread.hidden = true;
     if (of === undefined) return;
-    const found = await ground.kernel.call("entry.inspect", { entry: of }).catch(() => undefined);
+    const inspected = await inspects(of);
     // What comes late is of what is chosen no more.
-    if (mine !== reading) return;
-    const inspected = found && "entry" in found ? found.entry : undefined;
+    if (!isLast()) return;
     unread.hidden = inspected !== undefined;
     if (!inspected) return;
-    if (inspected.active) off.delete(of);
-    else off.add(of);
-    offers(inspected.versions.map(({ version }) => version));
+    const { active, versions } = inspected;
+    // Another may be in use than as the list was read.
+    const isModel = active !== undefined && (await asksModel(kernel, of, active));
+    if (!isLast()) return;
+    stands(of, active, isModel);
+    const can = new Set<string>();
+    const shows = () => offers(versions.map(({ version }) => version).filter((version) => can.has(version)));
+    shows();
+    await each(versions.map(({ version }) => async () => {
+      if (!(version === active ? isModel : await asksModel(kernel, of, version)) || !isLast()) return;
+      can.add(version);
+      shows();
+    }));
   };
-  const { entry, version, offers, clear } = versioned(held, is, (of) => (of !== undefined && off.has(of) ? "Choose one of its versions" : IN_USE), { optional: true, chose() {
+  const { entry, version, offers, clear } = versioned(held, is, (of) => (of !== undefined && named.has(of) ? "Choose one of its versions" : IN_USE), { optional: true, chose() {
     isAnew = true;
     void read();
   } });
@@ -118,16 +163,56 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
     void read();
   };
   begins();
-  void held.offer(() => reagents(ground, ({ entry, active, origin }) => {
-    if (active || origin === undefined) return active && entry;
-    off.add(entry);
-    return `${entry}, switched off`;
-  }));
+  const list = turns();
+  void held.offer(async () => {
+    const isLast = list();
+    const active = new Map<string, string>();
+    const found = await reagents(ground, (one) => {
+      if (one.active) active.set(one.entry, one.active);
+      else if (one.origin !== undefined) named.set(one.entry, `${one.entry} is switched off.`);
+      else return undefined;
+      return one.active ? one.entry : `${one.entry}, switched off`;
+    });
+    const can = new Set([began]);
+    const now = () => found.filter(([entry]) => can.has(entry));
+    // The list is there with the first of them, and grows with each other one.
+    return new Promise((resolve) => {
+      const keeps = (entry: string) => {
+        if (!isLast()) return;
+        can.add(entry);
+        resolve(now);
+        held.anew();
+      };
+      const jobs: (() => Promise<void>)[] = [];
+      /** Any version may be named. They are looked at once each reagent was, as it is in use. */
+      const byVersion = (entry: string) => async () => {
+        const inspected = await inspects(entry);
+        for (const { version } of inspected?.versions ?? []) if (version !== active.get(entry) && (await asksModel(kernel, entry, version))) return keeps(entry);
+        if (!inspected) keeps(entry);
+      };
+      for (const [entry] of found) {
+        if (entry === began) continue;
+        const used = active.get(entry);
+        jobs.push(used === undefined ? byVersion(entry) : async () => {
+          if (await asksModel(kernel, entry, used)) return keeps(entry);
+          stands(entry, used, false);
+          jobs.push(byVersion(entry));
+        });
+      }
+      if (now().length > 0) resolve(now);
+      looking.hidden = false;
+      void each(jobs).then(() => {
+        if (isLast()) looking.hidden = true;
+        resolve(now);
+      });
+    });
+  });
   return {
-    element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), unread),
+    element: el("div", { class: "target" }, labelled("Reagent", entry.element, looking), labelled("Version", version), unread),
     wants() {
       const of = isAnew && version.value === "" ? entry.read() : undefined;
-      return of !== undefined && off.has(of) ? `${of} is switched off. Choose which of its versions is asked.` : undefined;
+      const why = of !== undefined && named.get(of);
+      return why ? `${why} Choose which of its versions is asked.` : undefined;
     },
     read: () => (isAnew ? [entry.read(), version.value].filter(Boolean).join(":") : is) || undefined,
     clear: begins,

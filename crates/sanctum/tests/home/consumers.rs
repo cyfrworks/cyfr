@@ -11,9 +11,8 @@ use prima::teller::SessionOwner;
 use prima::{Generation, Revision};
 use sanctum::testing::{archive, athanor_kept, entry_changed, sealed, shown_to, work_ended};
 use sanctum::{
-    ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated, EntryDeactivated,
-    EntryRemoved, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion, RUN_ENDED, Reader,
-    RunEnded, TURN_ENDED, TurnEnded,
+    ENTRY_ACTIVATED, EntryActivated, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion,
+    RUN_ENDED, Reader, RunEnded, TURN_ENDED, TurnEnded,
 };
 use serde::Serialize;
 
@@ -37,29 +36,35 @@ impl Statements for Others {
 
 const OTHERS: DomainSpec = DomainSpec::of::<Others>().emitting(&[
     ENTRY_ACTIVATED,
-    ENTRY_DEACTIVATED,
-    ENTRY_REMOVED,
     RUN_ENDED,
     PROGRAM_SESSION_ENDED,
     TURN_ENDED,
 ]);
 
-/// The one reagent and whichever manifest is its active version's.
-struct Active(Mutex<Option<Digest>>);
+/// The one reagent, at whichever version of it is used.
+struct Active(Mutex<Option<Code>>);
 
 impl EntryFacts for Active {
-    fn manifest(
+    fn in_use(
         &self,
         _rows: &AthanorRead<'_, '_>,
         _entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
+    ) -> Result<Option<Code>, Refusal> {
         Ok(*self.0.lock().unwrap())
+    }
+
+    fn makers(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
     }
 }
 
 /// A home that hears what others owe.
 fn hearing() -> (Home, Arc<Active>) {
-    let active = Arc::new(Active(Mutex::new(Some(manifest()))));
+    let active = Arc::new(Active(Mutex::new(Some(version("1.0.0", true)))));
     let entries = active.clone();
     let directory = Directory::holding(&[&alice(), &bob()]);
     let home = home_of_parts(None, directory, |parts| {
@@ -96,111 +101,70 @@ async fn waiting(home: &Home, me: &Caller) -> BTreeSet<CardId> {
     home.waiting(me).await.iter().map(|it| it.card).collect()
 }
 
-/// A line of the code whose manifest is `manifest`.
-fn of_code(me: &Caller, number: u64, host: &str, manifest: Digest) -> Line {
+/// The version `number` of the one reagent, which somebody chose or nobody did.
+fn version(number: &str, is_chosen: bool) -> Code {
+    Code {
+        manifest: Digest::of(number.as_bytes()),
+        tool: is_chosen.then(manifest),
+        is_own: false,
+    }
+}
+
+/// A line of `code`.
+fn of_code(me: &Caller, number: u64, host: &str, code: Code) -> Line {
     let line = http(RunId::mint(1, [1; 10]), person_of(me), number, "");
     Line {
-        manifest,
-        kind: LineKind::Http {
-            host: host.to_owned(),
-        },
+        code,
+        kind: gets(host),
         ..line
     }
 }
 
-async fn allowed(home: &Home, line: Line) -> bool {
-    matches!(home.checks(line).await, Checked::Allowed(_))
+fn activated(now: Code, replaced: Option<Code>) -> EntryActivated {
+    EntryActivated {
+        entry: EntryRef::parse(WEATHER).unwrap(),
+        manifest: now.manifest,
+        replaced: replaced.map(|code| code.manifest),
+    }
 }
 
+/// Another version is used from now on. What the one before waits for is
+/// withdrawn, unless that is used again by then, and nothing of any other's is.
+/// What its tool is always allowed stays.
 #[tokio::test]
-async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
-    let entry = EntryRef::parse(WEATHER).unwrap();
-    let other = Digest::of(b"another entry's manifest");
-    let next = Digest::of(b"the next version's");
+async fn a_version_that_was_replaced_waits_for_nothing() {
     let (home, active) = hearing();
     let home = &home;
     let me = home.alice().await;
-    let (mut number, mut nth) = (0, 0);
-    // The version there is is replaced, and the next one is switched off, and
-    // then removed.
-    for (how, now) in [
-        ("replaced", manifest()),
-        ("switched off", next),
-        ("removed", next),
-    ] {
-        if how == "removed" {
-            *active.0.lock().unwrap() = Some(next);
-        }
-        let other = Digest::of(format!("{other}, {how}").as_bytes());
-        // The old code and another entry's each have an answer for good, a
-        // card that waits and one that was left.
-        let (mut of_old, mut of_other) = (BTreeSet::new(), BTreeSet::new());
-        let before = waiting(home, &me).await;
-        for (code, cards) in [(now, &mut of_old), (other, &mut of_other)] {
-            for (host, then) in [
-                ("always.example", "allow"),
-                ("open.example", ""),
-                ("left.example", "leave"),
-            ] {
-                number += 1;
-                let card = asked_card(home.checks(of_code(&me, number, host, code)).await);
-                if then == "allow" {
-                    answer(home.says(&me, card, "allow_always").await);
-                    continue;
-                }
-                cards.insert(card);
-                if then == "leave" {
-                    let given = home.sanctum.cards();
-                    let left = move |tx: &arca::WriteTx<'_>| given.leave(tx, card);
-                    let store = home.sanctum.store();
-                    store.write(Lane::Normal, left).await.unwrap();
-                }
-            }
-        }
-        of_other.extend(before);
-        let all: BTreeSet<_> = of_old.union(&of_other).copied().collect();
-        assert_eq!(waiting(home, &me).await, all);
+    let (old, next) = (version("1.0.0", true), version("2.0.0", true));
+    let other = Code::whole(Digest::of(b"another entry's"));
+    let always = asked_card(home.checks(of_code(&me, 1, "always.example", old)).await);
+    answer(home.says(&me, always, "allow_always").await);
+    let mut asked = Vec::new();
+    for (number, code) in [(2, old), (3, old), (4, next), (5, other)] {
+        let line = of_code(&me, number, "open.example", code);
+        asked.push(asked_card(home.checks(line).await));
+    }
+    let of_others = BTreeSet::from([asked[2], asked[3]]);
+    let left = asked[0];
+    let cards = home.sanctum.cards();
+    let leaves = move |tx: &arca::WriteTx<'_>| cards.leave(tx, left);
+    let store = home.sanctum.store();
+    store.write(Lane::Normal, leaves).await.unwrap();
+    let all: BTreeSet<_> = asked.into_iter().collect();
 
-        // A record of what is active all the same takes nothing away.
-        let replaced = EntryActivated {
-            entry: entry.clone(),
-            manifest: next,
-            replaced: Some(now),
-        };
-        nth += 1;
-        owed(home, &me, nth, ENTRY_ACTIVATED, &replaced).await;
-        heard(home).await;
-        assert_eq!(waiting(home, &me).await, all);
-        number += 1;
-        assert!(allowed(home, of_code(&me, number, "always.example", now)).await);
+    // It is the one that is used, whatever the record says.
+    owed(home, &me, 1, ENTRY_ACTIVATED, activated(next, Some(old))).await;
+    heard(home).await;
+    assert_eq!(waiting(home, &me).await, all);
 
-        nth += 1;
-        if how == "switched off" {
-            *active.0.lock().unwrap() = None;
-            let off = EntryDeactivated {
-                entry: entry.unversioned(),
-                manifest: now,
-            };
-            owed(home, &me, nth, ENTRY_DEACTIVATED, &off).await;
-        } else if how == "removed" {
-            *active.0.lock().unwrap() = None;
-            let gone = EntryRemoved {
-                entry: entry.unversioned(),
-                manifests: vec![manifest(), next],
-            };
-            owed(home, &me, nth, ENTRY_REMOVED, &gone).await;
-        } else {
-            *active.0.lock().unwrap() = Some(next);
-            owed(home, &me, nth, ENTRY_ACTIVATED, &replaced).await;
-        }
-        heard(home).await;
-        assert_eq!(waiting(home, &me).await, of_other, "{how}");
-        // It asks anew, and nobody else does.
-        number += 2;
-        let anew = of_code(&me, number - 1, "always.example", now);
-        let card = asked_card(home.checks(anew).await);
-        answer(home.says(&me, card, "deny").await);
-        assert!(allowed(home, of_code(&me, number, "always.example", other)).await);
+    *active.0.lock().unwrap() = Some(next);
+    owed(home, &me, 2, ENTRY_ACTIVATED, activated(next, Some(old))).await;
+    heard(home).await;
+    assert_eq!(waiting(home, &me).await, of_others);
+    for (number, code) in [(6, old), (7, next)] {
+        let line = of_code(&me, number, "always.example", code);
+        assert!(matches!(home.checks(line).await, Checked::Allowed(_)));
     }
 }
 
@@ -208,13 +172,10 @@ async fn code_that_is_no_longer_active_keeps_no_answer_and_asks_nothing() {
 async fn an_entry_of_an_archived_athanor_is_cleaned_up_all_the_same() {
     let home = &hearing().0;
     let me = home.alice().await;
-    let card = home.checks(of_code(&me, 1, "open.example", manifest()));
-    asked_card(card.await);
-    let gone = EntryRemoved {
-        entry: EntryRef::parse(WEATHER).unwrap(),
-        manifests: vec![manifest()],
-    };
-    owed(home, &me, 1, ENTRY_REMOVED, &gone).await;
+    let old = version("0.9.0", true);
+    asked_card(home.checks(of_code(&me, 1, "open.example", old)).await);
+    let next = activated(version("1.0.0", true), Some(old));
+    owed(home, &me, 1, ENTRY_ACTIVATED, &next).await;
     let before = home.owed();
     archive(&home.sanctum, person_of(&me)).await;
     heard(home).await;
@@ -353,11 +314,8 @@ async fn sanctums_own_consumers_pass_each_record_they_are_owed() {
     let sanctum = &home.sanctum;
     assert_eq!(entry_changed(sanctum).await, Ok(Delivery::Idle));
     assert_eq!(work_ended(sanctum).await, Ok(Delivery::Idle));
-    let gone = EntryRemoved {
-        entry: EntryRef::parse(WEATHER).unwrap(),
-        manifests: vec![manifest()],
-    };
-    owed(&home, &me, 1, ENTRY_REMOVED, &gone).await;
+    let next = activated(version("1.0.0", true), None);
+    owed(&home, &me, 1, ENTRY_ACTIVATED, &next).await;
     let passed = entry_changed(sanctum).await;
     assert!(matches!(passed, Ok(Delivery::Passed(_))), "{passed:?}");
     assert_eq!(entry_changed(sanctum).await, Ok(Delivery::Idle));

@@ -58,11 +58,8 @@ const HEARD: &[(&str, &[&str])] = &[
     ("sanctum.authority.reduced", &["sanctum.witness"]),
     ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
-    (
-        "compendium.entry.deactivated",
-        &["opus.entry", "sanctum.entry"],
-    ),
-    ("compendium.entry.removed", &["opus.entry", "sanctum.entry"]),
+    ("compendium.entry.deactivated", &["opus.entry"]),
+    ("compendium.entry.removed", &["opus.entry"]),
     ("compendium.build.ended", &["aqua.work"]),
     (
         "opus.run.ended",
@@ -612,8 +609,8 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
             "\0\u{4}\u{3}abc",
         ),
         (
-            "r:local.files:1.0.3",
-            "entries/local/r/files/1.0.3/wit/files.wit",
+            "r:local.files:1.0.4",
+            "entries/local/r/files/1.0.4/wit/files.wit",
             "// One more.\n",
         ),
     ] {
@@ -752,7 +749,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 
     let [mine, _] = both;
     let blobs = store.blobs(Arc::new(NoQuota));
-    let root = shipped.join("entries/local/s/cyfr/1.2.0");
+    let root = shipped.join("entries/local/s/cyfr/1.2.1");
     let (mut folders, mut kept) = (vec![root.join("skills")], 0);
     while let Some(within) = folders.pop() {
         for item in std::fs::read_dir(within).unwrap() {
@@ -796,7 +793,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 /// How often the scroll that ships is in use in the home in `folder`, and
 /// whether `mine` is told all that it was, and this release's soul.
 fn has_scroll_and_is_told(folder: &Folder, mine: prima::AthanorId) -> (usize, bool) {
-    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.0'";
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.1'";
     let told = [
         "name = 'ada' AND text = 'You count twice.'",
         "name = 'rules' AND text = 'Be kind.'",

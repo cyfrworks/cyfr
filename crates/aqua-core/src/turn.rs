@@ -13,7 +13,7 @@ use crate::Widening;
 use crate::brain::to_model;
 use crate::cards::CardEdit;
 use crate::parse::{Parsed, THREAD, parse};
-use crate::words::{Picture, Pointed};
+use crate::words::{Picture, Pointed, Sight};
 
 /// A thread turns run in. A shared thread is none of these: no turn runs in
 /// one.
@@ -248,10 +248,16 @@ pub enum Message {
         /// What they point at with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         points: Option<Pointed>,
+        /// When it was sent, in the home's words. None where that was not kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent: Option<String>,
     },
     /// What the home says: a schedule's note, or what a card was settled as.
     Note {
         body: String,
+        /// When it was sent, in the home's words. None where that was not kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent: Option<String>,
     },
     /// What the home puts beside the next trigger for the brain to read.
     Context {
@@ -271,6 +277,26 @@ impl Message {
     pub fn starts_exchange(&self) -> bool {
         matches!(self, Self::Person { .. } | Self::Note { .. })
     }
+
+    /// What it says, without who said it, and beside that, each by itself, what
+    /// its person points at with it and when it was sent. It is the same each
+    /// time it is told, so what stands after it is told after the same.
+    pub fn said(&self) -> Vec<String> {
+        match self {
+            Self::Person {
+                body, points, sent, ..
+            } => {
+                let points = points.iter().map(Pointed::told);
+                let said = std::iter::once(body.clone()).chain(points);
+                said.chain(sent.clone()).collect()
+            }
+            Self::Note { body, sent } => {
+                std::iter::once(body.clone()).chain(sent.clone()).collect()
+            }
+            Self::Context { body } | Self::Aqua { body, .. } => vec![body.clone()],
+            Self::Tool { outcome, .. } => vec![outcome.told(Sight::Older).0],
+        }
+    }
 }
 
 /// Whose it is and never what it says.
@@ -278,7 +304,7 @@ impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Person { id, body, .. } => write!(f, "{id} of {} bytes", body.len()),
-            Self::Note { body } => write!(f, "a note of {} bytes", body.len()),
+            Self::Note { body, .. } => write!(f, "a note of {} bytes", body.len()),
             Self::Context { body } => write!(f, "context of {} bytes", body.len()),
             Self::Aqua { body, calls } => {
                 write!(
@@ -389,6 +415,9 @@ pub enum Settlement {
 pub struct ScheduleNote {
     pub schedule: String,
     pub body: String,
+    /// When it fired, in the home's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<String>,
 }
 
 prima::lengths_only! {
@@ -657,7 +686,8 @@ impl TurnState {
                 self.ask()
             }
             TurnEvent::ScheduleFired(note) if idle => {
-                self.transcript.0.push(Message::Note { body: note.body });
+                let (body, sent) = (note.body, note.sent);
+                self.transcript.0.push(Message::Note { body, sent });
                 self.ask()
             }
             TurnEvent::CardSettled { call, outcome } if idle => self.goes_on_from(&call, outcome),

@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 
 import { Cell } from "../release-boot/fixture.mjs";
-import { MODELS, REAGENT, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs.mjs";
+import { MODELS, REAGENT, TOOL, HOST, Runner, facts, keysOf, refusedFor, world } from "./runs.mjs";
 
 const [folder, asked] = process.argv.slice(2);
 const step = (what) => console.log(`ok  ${what}`);
@@ -22,7 +22,7 @@ const session = await cell.signsIn("alice");
 const [bob, alice] = [await Runner.of(await cell.signsIn("bob")), await Runner.of(session)];
 const KEYS = keysOf("work", "home", "own", "elsewhere");
 const called = world(asked, KEYS);
-const standing = async () => (await session.call("system.answers", {})).answers.answers.map(({ about, caller, line, verdict }) => ({ about, caller, line, verdict }));
+const standing = async () => (await session.call("system.answers", {})).answers.answers.map(({ about, caller, line }) => ({ about, caller, line }));
 
 try {
   // credentials
@@ -74,21 +74,32 @@ try {
   const other = await alice.runs("allow_always");
   assert.ok(facts(other.card, "Credential").includes("OpenAI Work"));
   assert.deepEqual(facts(other.card, "Not used, and would fit"), ["“OpenAI Home”, “A key of my own”"]);
-  assert.deepEqual(facts(other.card, "Always allows"), [`Use “OpenAI Work” at ${HOST}`]);
+  assert.deepEqual(facts(other.card, "Always allows"), [`Use “OpenAI Work” at ${HOST}, for GET requests`]);
   assert.deepEqual(called(), ["work"]);
   step("default: the credential its person says is used first is the one the next card names, and the one that is sent");
 
   // allow_always
-  const kept = [{ about: `Use “OpenAI Work” at ${HOST}`, caller: REAGENT, line: "credential", verdict: "allow" }];
+  const kept = [{ about: `Use “OpenAI Work” at ${HOST}, for GET requests`, caller: TOOL, line: "credential" }];
   assert.deepEqual(await standing(), kept);
   await alice.runs();
   assert.deepEqual(called(), ["work"]);
-  // The answer names a credential. Another that comes first now is not it.
+  // The answer names a credential. With none marked, another that comes first
+  // by its name changes nothing.
   await session.call("vault.update", { entry: work, default: false });
-  await session.call("vault.update", { entry: home, default: true });
   await alice.runs();
   assert.deepEqual([called(), await standing()], [["work"], kept]);
-  step("allow_always: the same reagent uses that one again and asks nobody, whichever is used first since");
+  step("allow_always: the same reagent uses that one again and asks nobody");
+
+  // first
+  await session.call("vault.update", { entry: home, default: true });
+  const first = await alice.runs("deny");
+  assert.ok(facts(first.card, "Credential").includes("OpenAI Home"));
+  assert.deepEqual(facts(first.card, "Not used, and would fit"), ["“OpenAI Work”, “A key of my own”"]);
+  assert.deepEqual([called(), await standing()], [[], kept]);
+  await session.call("vault.update", { entry: home, default: false });
+  await alice.runs();
+  assert.deepEqual([called(), await standing()], [["work"], kept]);
+  step("first: one its person says is used first is asked about before the one they always allow, and neither is sent until they say yes");
 
   // forget
   const { answers } = await session.call("system.answers", {});

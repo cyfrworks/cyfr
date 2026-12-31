@@ -786,6 +786,85 @@ async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
     }
 }
 
+/// Whoever replaces what a chat goes by is shown that chat: it goes on with a
+/// token its bridge can use, and with what its platform signs with, and stops
+/// with a token that goes elsewhere.
+#[tokio::test]
+async fn a_replaced_token_names_the_chats_that_go_by_it() {
+    let on = "Webhooks and chats that go on with it";
+    let stops = "Webhooks and chats that stop until you set them up again";
+    for (platform, kept) in [
+        (Platform::Telegram, vec![(BOT, "chat")]),
+        (Platform::Slack, vec![(BOT, "chat"), (OPENER, "chat")]),
+        (Platform::WhatsApp, vec![(BOT, "chat"), (SIGNER, "signing")]),
+    ] {
+        let home = home_that_carries(chats());
+        let me = home.bound_for(platform).await;
+        let chat = home.asks_to_pair(&me, platform).await.channel;
+        let named = Some(format!("{} chat ({chat})", platform.name()));
+        let says = async |put: Value| {
+            let card = asked(home.put(&me, raw(put)).await);
+            let facts = home.card(&me, card).await.facts;
+            [on, stops].map(|label| {
+                let said = facts.iter().find(|fact| fact.label == label);
+                said.map(|fact| fact.value.clone())
+            })
+        };
+        for (entry, kind) in kept {
+            let mut put = a_key("New", kind, entry, 2);
+            if kind == "signing" {
+                put.as_object_mut().unwrap().remove("destination");
+                assert_eq!(says(put).await, [named.clone(), None], "{platform:?}");
+                continue;
+            }
+            put["placement"] = json!(read_at(platform).as_str());
+            assert_eq!(
+                says(put.clone()).await,
+                [None, named.clone()],
+                "{platform:?}"
+            );
+            put["destination"] = bound(platform)[usize::from(entry == OPENER)].take();
+            assert_eq!(
+                says(put.clone()).await,
+                [named.clone(), None],
+                "{platform:?}"
+            );
+            put["placement"] = json!("x-note: {}");
+            assert_eq!(says(put).await, [None, named.clone()], "{platform:?}");
+        }
+    }
+}
+
+/// A chat that goes by two tokens goes on with a new one only while the other
+/// serves it: one that is silent for want of that is not said to go on, nor to
+/// stop.
+#[tokio::test]
+async fn a_chat_that_lacks_its_other_token_is_not_said_to_go_on() {
+    let home = home_that_carries(chats());
+    let platform = Platform::Slack;
+    let me = home.bound_for(platform).await;
+    let chat = home.asks_to_pair(&me, platform).await.channel;
+    for (kept, broken) in [(BOT, OPENER), (OPENER, BOT)] {
+        let mut put = a_key("New", "chat", kept, 2);
+        put["destination"] = bound(platform)[0].take();
+        put["placement"] = json!(read_at(platform).as_str());
+        let says = async || {
+            let card = asked(home.put(&me, raw(put.clone())).await);
+            let facts = home.card(&me, card).await.facts;
+            answer(home.says(&me, card, "cancel").await);
+            let named = chat.to_string();
+            let of_it = facts.iter().find(|fact| fact.value.contains(&named));
+            of_it.map(|fact| fact.label.clone())
+        };
+        let on = Some("Webhooks and chats that go on with it".to_owned());
+        assert_eq!(says().await, on, "{kept}");
+        let broken = EntryId::parse(broken).unwrap();
+        testing::places(&home.sanctum, broken, None).await;
+        assert_eq!(says().await, None, "{kept}");
+        testing::places(&home.sanctum, broken, Some(read_at(platform))).await;
+    }
+}
+
 /// WhatsApp asks whether an address is the chat's with the token it was
 /// given, and with nothing else. It may ask again for as long as the chat is
 /// there.

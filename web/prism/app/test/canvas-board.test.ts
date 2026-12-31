@@ -16,13 +16,13 @@ import { fixtureDigest } from "../../test/fixture-names.ts";
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { HIDDEN_MS, LOSSES, RESTORE_MS, type Frame, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
-import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
+import type { Acted, Asset, CanvasPort, Form, Kinds, NodeView, Pointing } from "../src/canvas/types.ts";
 import { Cards } from "../src/cards.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { Card, EDGE } from "./card.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, page } from "./page.ts";
+import { Page, comesToFront, page } from "./page.ts";
 
 const NAMES: Record<string, string> = { per_me: "You", per_ana: "Ana", per_ben: "Ben" };
 const at = (x: number, y: number, w: number, h: number) => ({ rect: { x, y, w, h } });
@@ -135,6 +135,10 @@ interface Opened {
   held: { as: "desk" | "hand" };
   /** Each picture that was drawn onto a canvas, in order: onto which, and from where to where. */
   copied: { onto: Page; from: unknown[] }[];
+  /** Every word that was painted onto a canvas, in order: onto which, and where. */
+  painted: { onto: Page; says: string; x: number; y: number }[];
+  /** Every rectangle that was filled on a canvas, in order: on which, and from where to where across it. */
+  filled: { onto: Page; x: number; w: number }[];
   /** Runs what waits for the next repaint. */
   frame(): void;
   node(id: string): Page;
@@ -144,10 +148,12 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   page();
   // A canvas here takes every call a painter makes of it, and keeps what was drawn onto it from another.
   const copied: Opened["copied"] = [];
+  const painted: Opened["painted"] = [];
+  const filled: Opened["filled"] = [];
   const create = document.createElement.bind(document);
   document.createElement = ((tag: string) => {
     const made = create(tag) as unknown as Page;
-    const ink = new Proxy({}, { get: (_, call) => (call === "drawImage" ? (_from: unknown, ...from: unknown[]) => void copied.push({ onto: made, from }) : call === "measureText" ? () => ({ width: 0 }) : () => {}), set: () => true });
+    const ink = new Proxy({}, { get: (_, call) => (call === "drawImage" ? (_from: unknown, ...from: unknown[]) => void copied.push({ onto: made, from }) : call === "fillText" ? (says: string, x: number, y: number) => void painted.push({ onto: made, says, x, y }) : call === "fillRect" ? (x: number, _y: number, w: number) => void filled.push({ onto: made, x, w }) : call === "measureText" ? (says: string) => ({ width: says.length * 6 }) : () => {}), set: () => true });
     if (tag === "canvas") Object.assign(made, { getContext: () => ink });
     return made;
   }) as never;
@@ -198,7 +204,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     if (!found) throw new Error(`${id} is not mounted`);
     return found;
   };
-  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
+  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, painted, filled, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
 }
 /** A canvas with one scene on it, whose person may walk it another way, over what loads its 3D. */
 async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], worlds: string[]): Promise<{ root: Page; made: CanvasView }> {
@@ -402,6 +408,18 @@ test("the focus comes back to the control only for who stayed at Add", async () 
   }
 });
 
+test("a note that is written while a card of the kernel's has the keyboard leaves it there: the control has the focus once the page does", async () => {
+  const written = later<unknown>();
+  const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+  const { add, summary, adding } = await adds(root, "Plan");
+  comesToFront(false);
+  written.resolve(APPLIED);
+  await settle(8);
+  assert.deepEqual([adding.open, document.activeElement], [false, add]);
+  comesToFront(true);
+  assert.equal(document.activeElement, summary);
+});
+
 test("a note and a drag go to the home one after the other, in either order, and the note waits for its own answer", async () => {
   const rings = () => [view("ring", { shape: { form: "ellipse" } }, at(100, 100, 160, 96))];
   const drags = (stage: Page) => {
@@ -451,6 +469,43 @@ test("a note added at the edge of the board stays within its reach on both axes"
     await settle(8);
     assert.deepEqual(home.asked("canvas.apply")[0]?.ops[0].add.rect, { x: placed, y: placed, w: 200, h: 200 });
   }
+});
+
+test("a note that is added takes the free place nearest to the middle, and is looked at where that is out of sight", async () => {
+  const note = (id: string, x: number, y: number, w = 200, h = 200) => view(id, { note: { text: id } }, at(x, y, w, h));
+  const placed = async (nodes: NodeView[]) => {
+    const { root, home, made } = await canvas(nodes, { answers: { "canvas.apply": APPLIED } });
+    await adds(root, "One more");
+    const { x, y } = home.asked("canvas.apply")[0]?.ops[0].add.rect;
+    return [x, y, made.camera.x, made.camera.y];
+  };
+  // The middle of what is looked at is 500 by 300. A note lies there: the next goes beside it, 32 from it, the third to its other side, and the fourth below.
+  assert.deepEqual(await placed([]), [400, 200, 500, 300]);
+  assert.deepEqual(await placed([note("a", 400, 200)]), [632, 200, 500, 300]);
+  assert.deepEqual(await placed([note("a", 400, 200), note("b", 632, 200)]), [168, 200, 500, 300]);
+  assert.deepEqual(await placed([note("a", 400, 200), note("b", 632, 200), note("c", 168, 200)]), [400, 432, 500, 300]);
+  // One that is hidden takes no place, and one that lies a little aside leaves less to go.
+  assert.deepEqual(await placed([{ ...note("a", 400, 200), hidden: true }]), [400, 200, 500, 300]);
+  assert.deepEqual(await placed([note("a", 520, 200)]), [288, 200, 500, 300]);
+  // All that is seen is taken: the board goes to where the note is.
+  assert.deepEqual(await placed([note("wall", -2000, -1000, 5000, 2000)]), [400, 1032, 500, 1132]);
+});
+
+test("a board that is taken from edge to edge has a new note in the middle", async () => {
+  const { root, home } = await canvas(Array.from({ length: 100 }, (_, nth) => view(`w${nth}`, { note: { text: "w" } }, at((nth % 10) * 200_000 - 1_000_000, Math.floor(nth / 10) * 200_000 - 1_000_000, 200_000, 200_000))), { answers: { "canvas.apply": APPLIED } });
+  await adds(root, "One more");
+  assert.deepEqual(home.asked("canvas.apply")[0]?.ops[0].add.rect, { x: 400, y: 200, w: 200, h: 200 });
+});
+
+test("Fit shows all of the board beside and beneath what floats over it", async () => {
+  const { root, made } = await canvas([view("a", { note: { text: "a" } }, at(0, 0, 900, 700))]);
+  (root.classed("cv-bar")[0] as Page).rect = { x: 112, y: 12, width: 600, height: 88 };
+  root.button("Fit").click();
+  // The line above the note is a part of it.
+  const [low, high] = [made.camera.toScreen({ x: 0, y: -26 }, { width: 1000, height: 600 }), made.camera.toScreen({ x: 900, y: 700 }, { width: 1000, height: 600 })];
+  assert.ok(low.x >= 112 && low.y >= 100 && high.x <= 1000 && high.y <= 600, JSON.stringify([low, high]));
+  // It is in the middle of what is left.
+  assert.deepEqual([low.x + high.x, low.y + high.y].map(Math.round), [1112, 700]);
 });
 
 test("who drew a node and who sees it stand in a strip outside what the node itself says", async () => {
@@ -919,6 +974,109 @@ test("when the home goes out of reach every other screen is cleared at once, and
 
 const pointer = (stage: Page, type: string, x: number, y: number, more: object = {}) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage, ...more });
 const ring = (more: Partial<NodeView> = {}) => view("ring", { shape: { form: "ellipse" } }, { ...at(100, 100, 160, 96), ...more });
+
+/** The mouse on what a node says: it goes down there, to `to`, and up again. */
+const drags = (stage: Page, target: Page, from: [number, number], to: [number, number], more: object = {}) => {
+  for (const [type, [x, y]] of [["pointerdown", from], ["pointermove", to], ["pointerup", to]] as const) pointer(stage, type, x, y, { target, ...more });
+};
+
+test("a mouse on the words of a node moves it, again and again, until the node was pressed: then the words are the mouse's", async () => {
+  const kinds: NodeView["is"][] = [{ note: { text: "Words" } }, { markdown: { text: "Words" } }, { table: { columns: [{ key: "a" }], rows: [{ key: "r", cells: ["Words"] }] } }, { chart: { title: "Words", series: [{ key: "a", values: [1] }] } }, { image: { asset: "gone" } }];
+  for (const is of kinds) {
+    const { home, stage, node, made } = await canvas([view("one", is, at(100, 100, 200, 100))], { answers: { "canvas.apply": { changed: { revision: 4, newer: [], more: 0 } } } });
+    const words = () => (node("one").classed("cv-content")[0] as Page).all.at(-1) as Page;
+    const sent = () => home.asked("canvas.apply").map(({ ops }) => ops[0].set.rect.x);
+    drags(stage, words(), [150, 150], [190, 170]);
+    await settle();
+    drags(stage, words(), [150, 150], [130, 170]);
+    await settle();
+    assert.deepEqual([sent(), node("one").classList.contains("cv-selects"), made.pointing()?.nodes], [[140, 80], false, ["one"]], Object.keys(is)[0]);
+    // Pressed, and not moved.
+    drags(stage, words(), [150, 150], [151, 150]);
+    assert.equal(node("one").classList.contains("cv-selects"), true);
+    drags(stage, words(), [150, 150], [190, 170]);
+    await settle();
+    assert.equal(sent().length, 2);
+    // By what is no word of it, it is still moved, and its words move it again.
+    drags(stage, node("one").classed("cv-strip")[0] as Page, [150, 90], [160, 90]);
+    drags(stage, words(), [150, 150], [170, 150]);
+    await settle(4);
+    assert.deepEqual([sent().slice(2), node("one").classList.contains("cv-selects")], [[110, 130], false]);
+  }
+});
+
+test("a control, a scrollbar and a locked node keep the mouse, and a finger on words moves nothing", async () => {
+  const [face, answers] = [fixtureDigest(1), { "canvas.apply": APPLIED }];
+  const nodes = [lunch(face), view("wide", { slider: { label: "Wide", value: 4 } }, { ...at(500, 40, 200, 60), face }), view("on", { toggle: { label: "On" } }, { ...at(500, 140, 200, 60), face }), view("go", { button: { label: "Go" } }, { ...at(500, 240, 200, 60), face }), view("fixed", { note: { text: "Words" } }, { ...at(500, 340, 200, 100), locked: true }), view("long", { note: { text: "Words" } }, at(500, 480, 200, 100))];
+  const { home, stage, node, made } = await canvas(nodes, { answers });
+  for (const id of ["lunch", "wide", "on", "go", "fixed"]) for (const target of [node(id).classed("cv-content")[0] as Page, ...(node(id).classed("cv-content")[0] as Page).all]) drags(stage, target, [600, 100], [640, 130]);
+  const content = node("long").classed("cv-content")[0] as Page;
+  Object.assign(content, { clientWidth: 185, clientHeight: 100 });
+  drags(stage, content, [692, 500], [692, 540], { offsetX: 192, offsetY: 20 });
+  drags(stage, content, [600, 500], [640, 540], { button: 2, offsetX: 100, offsetY: 20 });
+  drags(stage, content, [600, 500], [640, 540], { pointerType: "touch", offsetX: 100, offsetY: 20 });
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply"), made.camera.x, made.camera.y], [[], 500, 300]);
+  // Beside the scrollbar the same words move it, once nothing is picked out.
+  drags(stage, stage, [900, 50], [900, 50]);
+  drags(stage, content, [600, 500], [640, 540], { offsetX: 100, offsetY: 20 });
+  await settle();
+  assert.deepEqual(home.asked("canvas.apply").map(({ ops }) => ops), [[{ set: { node: "long", rect: { x: 540, y: 520, w: 200, h: 100 } } }]]);
+});
+
+test("an item is removed by its line, or by Delete once it is picked out on the board or in the outline, and Undo is there once there is something to take back", async () => {
+  const taken = (home: FakeHome) => home.asked("canvas.apply").map(({ ops }) => ops.map((op: { remove: string }) => op.remove));
+  const { home, root, stage, node } = await canvas([view("a", { note: { text: "A" } }, at(100, 100, 100, 100)), view("ring", { shape: { form: "ellipse" } }, at(500, 100, 100, 100)), view("ring2", { shape: { form: "ellipse" } }, at(650, 100, 100, 100)), view("fixed", { note: { text: "F" } }, { ...at(850, 100, 100, 100), locked: true }), lunch(fixtureDigest(1))], { answers: { "canvas.apply": APPLIED } });
+  assert.equal(root.button("Undo").disabled, true);
+  // One that is locked offers nothing.
+  assert.equal(node("fixed").classed("cv-remove").length, 0);
+  // Nothing is picked out: Delete is nobody's.
+  stage.dispatch("keydown", { key: "Delete" });
+  const element = root as Page;
+  const deletes = (target: Page, key = "Delete") => element.dispatch("keydown", { key, target });
+  deletes(stage);
+  await settle();
+  assert.deepEqual(taken(home), []);
+  node("a").button("Remove A").click();
+  await settle();
+  assert.deepEqual([taken(home), document.activeElement], [[["a"]], stage]);
+  // Several that are only painted, by a Mac's Delete.
+  drags(stage, stage, [450, 50], [800, 250]);
+  deletes(stage, "Backspace");
+  await settle();
+  assert.deepEqual(taken(home)[1], ["ring", "ring2"]);
+  // Where a person types, or at a button, it is that one's own.
+  deletes(node("lunch").tagged("input")[0] as Page);
+  deletes(root.button("Fit"));
+  deletes(root.classed("cv-add")[0]?.tagged("textarea")[0] as Page);
+  await settle();
+  assert.equal(taken(home).length, 2);
+  deletes(root.classed("cv-outline")[0]?.tagged("ul")[0] as Page);
+  await settle();
+  assert.equal(taken(home).length, 3);
+
+  // What a hand just did here is there to be taken back.
+  assert.equal(root.button("Undo").disabled, false);
+  root.button("Undo").click();
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply").at(-1)?.ops, root.button("Undo").disabled], [[{ undo: 5 }], true]);
+});
+
+test("a mouse that takes hold of one of several that are picked out moves them all, and one that left the board before it moved holds nothing", async () => {
+  const { home, stage, node, made } = await canvas([view("a", { note: { text: "A" } }, at(100, 100, 100, 100)), view("b", { note: { text: "B" } }, at(300, 100, 100, 100))], { answers: { "canvas.apply": APPLIED } });
+  const words = (id: string) => node(id).classed("cv-text")[0] as Page;
+  drags(stage, stage, [50, 50], [450, 250]);
+  assert.deepEqual(made.pointing()?.nodes, ["a", "b"]);
+  drags(stage, words("b"), [350, 150], [360, 170]);
+  await settle();
+  assert.deepEqual(home.asked("canvas.apply")[0]?.ops.map(({ set }: { set: { node: string; rect: { x: number; y: number } } }) => [set.node, set.rect.x, set.rect.y]), [["a", 110, 120], ["b", 310, 120]]);
+  pointer(stage, "pointerdown", 150, 150, { target: words("a") });
+  pointer(stage, "pointermove", 152, 150, { target: words("a") });
+  stage.dispatch("pointerleave", { pointerId: 1, pointerType: "mouse" });
+  pointer(stage, "pointermove", 400, 400);
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply").length, made.store.view("a")?.rect?.x], [1, 110]);
+});
 
 test("a hand that holds a node lets go of nothing once the node is another of its name", async () => {
   const { home, made, stage } = await canvas([ring()], { answers: { "canvas.apply": { applied: { revision: 9, replaced: [], more: 0 } } } });
@@ -1396,6 +1554,70 @@ test("a chart is drawn only while it is on the screen, and of one that reaches p
   } finally {
     Reflect.deleteProperty(globalThis, "devicePixelRatio");
   }
+});
+
+test("a chart says its names along the foot and round figures at the side, as far as they fit, and what its colours stand for", async () => {
+  /** What is painted of a chart whose ground is `width` by `height`: the figures at its side, and the names along its foot. */
+  const says = async (chart: Kinds["chart"], width: number, height: number) => {
+    const { root, frame, painted } = await canvas([view("one", { chart }, at(0, 0, 480, 320))]);
+    const { plot, surface } = plotted(root)[0] as { plot: Page; surface: Page };
+    plot.rect = { x: 20, y: 60, width, height };
+    frame();
+    const mine = painted.filter(({ onto }) => onto === surface);
+    const names = new Set(chart.along ?? []);
+    const isName = (one: string) => names.has(one) || one.endsWith("…");
+    return { figures: mine.filter(({ says }) => !isName(says)).map(({ says }) => says), names: mine.filter(({ says }) => isName(says)), legend: root.classed("cv-legend").flatMap((legend) => legend.tagged("li").map(({ textContent }) => textContent)) };
+  };
+  const names = ({ names }: { names: { says: string }[] }) => names.map(({ says }) => says);
+  const week: Kinds["chart"] = { drawn_as: "bar", along: ["Mon", "Tue", "Wed", "Thu", "Fri"], series: [{ key: "v", label: "Visitors", values: [12, 18, 9, 15, 22] }] };
+  const desk = await says(week, 448, 240);
+  assert.deepEqual([desk.figures, names(desk), desk.legend], [["0", "5", "10", "15", "20", "25"], week.along, []]);
+  // Each stands within the chart, and none on the one before.
+  const spans = desk.names.map(({ says, x }) => [x - says.length * 3, x + says.length * 3] as const);
+  assert.ok(spans.every(([left, right], nth) => left >= (spans[nth - 1]?.[1] ?? 0) && right <= 448));
+
+  const costs: Kinds["chart"] = { drawn_as: "line", unit: "EUR", decimals: 2, along: ["January", "February", "March", "April", "May", "June"], series: [{ key: "wood", label: "Wood", values: [125_000, 98_000, 143_000, 90_000, 110_000, 170_000] }, { key: "glue", values: [-13_100, 28_000] }] };
+  const wide = await says(costs, 448, 240);
+  assert.deepEqual([wide.figures, names(wide), wide.legend], [["-500 EUR", "0 EUR", "500 EUR", "1000 EUR", "1500 EUR", "2000 EUR"], costs.along, ["Wood", "glue"]]);
+  // With less room there are fewer of both, and last neither.
+  const narrow = await says(costs, 200, 120);
+  assert.deepEqual([narrow.figures, names(narrow)], [["-1000", "0", "1000", "2000"], ["January", "March", "May"]]);
+  const least = await says(costs, 60, 60);
+  assert.deepEqual([least.figures, names(least)], [[], []]);
+  // Figures that need their digits keep them, and names that are too long are cut.
+  assert.deepEqual((await says({ drawn_as: "bar", decimals: 1, series: [{ key: "a", values: [3, 11] }] }, 448, 240)).figures, ["0.0", "0.5", "1.0", "1.5"]);
+  assert.deepEqual(names(await says({ drawn_as: "bar", along: ["Everything that was bought", "Glue"], series: [{ key: "a", values: [3, 11] }] }, 200, 240)), ["Everything…", "Glue"]);
+
+  const day = await says({ drawn_as: "pie", unit: "h", decimals: 1, series: [{ key: "sleep", label: "Sleep", values: [75] }, { key: "work", values: [80] }] }, 448, 240);
+  assert.deepEqual([day.figures, day.legend], [[], ["Sleep: 7.5 h", "work: 8.0 h"]]);
+});
+
+test("bars of many series stay within the place of their own name", async () => {
+  const [names, series] = [30, 8];
+  const { root, frame, filled } = await canvas([view("one", { chart: { drawn_as: "bar", series: Array.from({ length: series }, (_, nth) => ({ key: `s${nth}`, values: Array(names).fill(9) })) } }, at(0, 0, 480, 320))]);
+  const { plot, surface } = plotted(root)[0] as { plot: Page; surface: Page };
+  plot.rect = { x: 20, y: 60, width: 400, height: 240 };
+  frame();
+  const bars = filled.filter(({ onto }) => onto === surface).map(({ x, w }) => [x, x + w] as const).sort(([one], [other]) => one - other);
+  assert.equal(bars.length, names * series);
+  // None lies on another, and between two groups more is free than between two bars.
+  const free = bars.slice(1).map(([left], nth) => left - (bars[nth]?.[1] as number));
+  assert.ok(free.every((gap) => gap > 0));
+  const between = free.filter((_, nth) => (nth + 1) % series === 0);
+  assert.ok(Math.min(...between) > Math.max(...free.filter((_, nth) => (nth + 1) % series !== 0)));
+});
+
+test("a pie that no slice could show gives its figures, and a chart without any says so", async () => {
+  const says = async (chart: Kinds["chart"]) => {
+    const { node } = await canvas([view("one", { chart }, at(0, 0, 480, 320))]);
+    const one = node("one");
+    return [words(one, "cv-placeholder"), one.tagged("td").map(({ textContent }) => textContent), one.classed("cv-plot").length, one.classed("cv-read").length];
+  };
+  const pie = (...values: number[]): Kinds["chart"] => ({ drawn_as: "pie", series: values.map((value, nth) => ({ key: `p${nth}`, values: [value] })) });
+  assert.deepEqual(await says(pie(8, -3)), [["These figures cannot be drawn as a pie."], ["8", "-3"], 0, 0]);
+  assert.deepEqual(await says(pie(0, 0)), [["These figures cannot be drawn as a pie."], ["0", "0"], 0, 0]);
+  assert.deepEqual((await says(pie(8, 0)))[2], 1);
+  for (const drawn_as of ["bar", "pie", "line"] as const) assert.deepEqual(await says({ drawn_as, series: [{ key: "a", values: [] }, { key: "b" }] }), [["This chart has no figures yet."], [], 0, 0]);
 });
 
 test("what a node holds is let go of once: as it is drawn anew, as it goes, and as the canvas ends", async () => {
@@ -2304,6 +2526,20 @@ test("what is still being made when the context is lost, or when the canvas ends
   loading.resolve(undefined);
   await settle(8);
   assert.deepEqual([late.drawing.count("dispose"), late.drawing.count("set")], [1, 0]);
+});
+
+test("once the last scene leaves the view the stage is drawn empty, and nothing of it stays behind the board", async () => {
+  const { made, drawing, root, node, frame } = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  (node("yard").classed("cv-content")[0] as Page).rect = { x: 40, y: 40, width: 640, height: 400 };
+  made.resize();
+  frame();
+  const drawn = () => (drawing.did.findLast(([what]) => what === "frame")?.[1] as unknown[]).length;
+  assert.equal(drawn(), 1);
+  made.camera.zoom = 0.2;
+  root.button("Zoom out").click();
+  frame();
+  assert.equal(drawn(), 0);
 });
 
 test("a scene that cannot be put together is a labeled refusal, and holds nothing", async () => {

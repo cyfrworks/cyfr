@@ -13,7 +13,7 @@ const PAPERS: [&str; 4] = [
     "CONTRIBUTING.md",
     "FAIR_SOURCE.md",
     "README.md",
-    "seed/entries/local/s/cyfr/1.2.0/skills/builder/references/reagent-guide.md",
+    "seed/entries/local/s/cyfr/1.2.1/skills/builder/references/reagent-guide.md",
 ];
 
 const MADE: [&str; 4] = ["target", "node_modules", "dist", "data"];

@@ -1426,6 +1426,102 @@ async fn a_standings_secret_is_the_one_its_rows_name() {
     assert_eq!(home.teller.asked().len(), 1);
 }
 
+/// Whoever replaces a signing secret is shown each webhook whose senders sign
+/// with it, by its title: it goes on with the new one, whether it acts or is
+/// paused, or stops where the new one signs nothing. One that has ended, and one
+/// that another secret signs for, are on no card. The signature is for just
+/// those.
+#[tokio::test]
+async fn a_replaced_signing_secret_names_the_webhooks_it_signs_for() {
+    let home = home();
+    let me = home.alice().await;
+    let person = person_of(&me);
+    let kind = CredentialKind::Signing;
+    for (entry, name) in [(KEY, "Signs"), (BOT, "Other")] {
+        testing::store(&home.sanctum, person, kind, lendable(name, entry, 1)).await;
+    }
+    let webhook = async |title: &str, entry: &str| {
+        let id = home
+            .mints(person, sanctum::authority::StandingKind::Webhook)
+            .await;
+        let entry = EntryId::parse(entry).unwrap();
+        let bound = home.own(person, move |tx, standings, me| {
+            standings.sign_with(tx, me, id, entry)
+        });
+        bound.await.unwrap();
+        let mut called = home.open.called.lock().unwrap();
+        called.insert(id, title.to_owned());
+        id
+    };
+    let pushes = webhook("Pushes", KEY).await;
+    let paused = webhook("Issues", KEY).await;
+    home.suspends(person, paused).await.unwrap();
+    let ended = webhook("Ended", KEY).await;
+    let gone = home.own(person, move |tx, standings, me| {
+        standings.revoke(tx, me, ended)
+    });
+    gone.await.unwrap();
+    webhook("Another's", BOT).await;
+
+    let stores = |kind: &str| {
+        let mut put = a_key("Signs", kind, KEY, 2);
+        if kind == "signing" {
+            put.as_object_mut().unwrap().remove("destination");
+        }
+        put
+    };
+    let on = "Webhooks and chats that go on with it";
+    let stops = "Webhooks and chats that stop until you set them up again";
+    let named = format!("Webhook “Issues” ({paused}), Webhook “Pushes” ({pushes})");
+    let says = async |card| {
+        let facts = home.card(&me, card).await.facts;
+        [on, stops].map(|label| {
+            let said = facts.iter().find(|fact| fact.label == label);
+            said.map(|fact| fact.value.clone())
+        })
+    };
+    let card = asked(home.put(&me, raw(stores("chat"))).await);
+    assert_eq!(says(card).await, [None, Some(named.clone())]);
+    let card = asked(home.put(&me, raw(stores("signing"))).await);
+    assert_eq!(says(card).await, [Some(named.clone()), None]);
+
+    // One that was made since is on another card, and was on none before.
+    answer(home.signs(&me, &alice(), card).await);
+    let since = webhook("Since", KEY).await;
+    let again = asked(home.put(&me, with(card, stores("signing"))).await);
+    assert_ne!(again, card);
+    let named = format!("{named}, Webhook “Since” ({since})");
+    assert_eq!(says(again).await, [Some(named), None]);
+    answer(home.signs(&me, &alice(), again).await);
+    home.seals();
+    answer(home.put(&me, with(again, stores("signing"))).await);
+
+    // However many there are it can be replaced: as many as there is room for
+    // are named, and the rest are counted.
+    for number in 0..80 {
+        webhook(&format!("Hook {number}"), KEY).await;
+    }
+    let mut third = stores("signing");
+    third["revision"] = json!(3);
+    let card = asked(home.put(&me, raw(third.clone())).await);
+    let facts = home.card(&me, card).await.facts;
+    let said = facts.iter().filter(|fact| fact.label == on);
+    let said: Vec<_> = said.map(|fact| fact.value.as_str()).collect();
+    let said = said.join(", ");
+    let (named, more) = said.rsplit_once(", ").unwrap();
+    let named = named.split("), ").count();
+    assert!(named > 20, "{said}");
+    assert_eq!(more, format!("{} more", 83 - named));
+    // It is for every one of them, also for one it only counted.
+    answer(home.signs(&me, &alice(), card).await);
+    webhook("Late", KEY).await;
+    let again = asked(home.put(&me, with(card, third.clone())).await);
+    assert_ne!(again, card);
+    answer(home.signs(&me, &alice(), again).await);
+    home.seals();
+    answer(home.put(&me, with(again, third)).await);
+}
+
 #[tokio::test]
 async fn a_standing_whose_secret_ended_is_signed_for_by_nothing() {
     let home = home();

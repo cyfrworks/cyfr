@@ -34,7 +34,7 @@ use prima::teller::{
 use prima::{
     Activation, Actor, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
 };
-use sanctum::cards::{Allowed, Checked, Line, LineKind, To};
+use sanctum::cards::{Allowed, Checked, Code, Line, LineKind, To};
 use sanctum::testing::{AllowGate, FakeCustody, FakeKept, Parts, custody as jobs, people};
 use sanctum::{
     Attach, Custody, Floor, GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient,
@@ -208,11 +208,12 @@ fn line(number: u64, kind: LineKind) -> Line {
         by: Actor::Person(people().seated[0]),
         fence: Generation::FIRST,
         number,
-        manifest: Digest::of(b"manifest"),
+        code: Code::whole(Digest::of(b"manifest")),
         entry: None,
         digest: Digest::of(b"what is about to be done"),
         kind,
         facts: Vec::new(),
+        until: None,
     }
 }
 

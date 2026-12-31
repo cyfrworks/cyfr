@@ -295,6 +295,8 @@ export class Viewports {
     this.#release(scene, shown);
     unsurfaced(this.ledger, shown.poster);
     for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
+    // Where the last one was, nothing is drawn over it but the empty stage.
+    if (this.#shown.size === 0) this.#ask();
   }
 
   /** Calls off reads when the home is lost and resumes interrupted scenes when it returns. */

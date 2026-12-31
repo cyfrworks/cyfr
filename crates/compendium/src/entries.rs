@@ -15,7 +15,7 @@ use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
-use sanctum::cards::Fact;
+use sanctum::cards::{Code, Fact, ToolVersion};
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
@@ -29,7 +29,7 @@ use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, number};
 use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
-use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_ENTRY, DROP_VERSIONS, FORKS};
+use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_CHOSEN, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
     Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
 };
@@ -95,8 +95,11 @@ pub struct EntryView {
 pub struct Runnable {
     /// At its version.
     pub entry: EntryRef,
-    pub manifest: Digest,
+    /// To whoever is asked for leave by it.
+    pub code: Code,
     pub artifact: BlobRef,
+    /// How many reagents are built into it, counted from its bytes.
+    pub libraries: u64,
     pub limits: Limits,
     pub egress: Egress,
     pub storage: Storage,
@@ -215,13 +218,14 @@ impl Entries {
         changes: Option<String>,
         sources: ScopeSet,
     ) -> Result<Runnable, Refusal> {
-        let artifact = held.blob(rows);
+        let (code, artifact) = (held.code(), held.blob(rows));
         let manifest = held.manifest;
         let given = manifest.given(changes.as_deref())?;
         Ok(Runnable {
             entry: manifest.entry,
-            manifest: manifest.digest,
+            code,
             artifact,
+            libraries: held.libraries,
             limits: manifest.limits,
             egress: given.egress,
             storage: manifest.storage,
@@ -267,7 +271,8 @@ impl Entries {
         });
         let allowance = self.core.blobs.allowance(payer.await?).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&op.enter(tx)?);
+            let grant = op.enter(tx)?;
+            let rows = tx.athanor(&grant);
             let entry = &op.args().entry;
             has_read(&op, &drew_on(&rows, entry)?);
             let held = core.held(&rows, entry)?;
@@ -335,7 +340,10 @@ impl Entries {
             {
                 elsewhere = elsewhere.than_itself(&sends, &did);
             }
+            let listed = rows::versions(&rows, entry)?;
             let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
+            asks.facts
+                .extend(allowed_by(&held, before.as_ref(), &listed));
             if !unused.is_empty() {
                 let label = "Changed, and unused by this version";
                 asks.facts.extend(Fact::names(label, &unused));
@@ -360,6 +368,7 @@ impl Entries {
             }
             rows::change(&rows, entry, stood, now, &allowance)?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
+            cards.chosen(tx, &grant, &rows::tool_versions(&rows, entry)?)?;
             Ok(chosen(next.active.revision))
         });
         activated.await
@@ -387,9 +396,10 @@ impl Entries {
     }
 
     /// Has no version of an entry run from now on, and keeps all of them. What
-    /// was admitted before goes on. Whatever was allowed that would have one
-    /// run again is allowed no more, also of an entry that ran none already:
-    /// that alone changes nothing its person is asked about.
+    /// was admitted before goes on. Whatever was always allowed it is asked
+    /// about again, and what was allowed that would have one run again is
+    /// allowed no more, also of an entry that ran none already: that alone
+    /// changes nothing its person is asked about.
     pub async fn deactivate(
         &self,
         op: Admitted<EntryDeactivate>,
@@ -403,7 +413,9 @@ impl Entries {
             }
             has_read(&op, &drew_on(&rows, &entry)?);
             let cards = core.sanctum.cards();
-            if let Some(before) = Whole::of(&rows, &entry)?.active {
+            let whole = Whole::of(&rows, &entry)?;
+            let versions = whole.tool_versions();
+            if let Some(before) = whole.active {
                 let asks = deactivating(&entry, &before)?;
                 if let Leave::Asked(card) = cards.turn(tx, &op, asks)? {
                     return Ok(Acted::Asked(card));
@@ -411,6 +423,7 @@ impl Entries {
                 rows::deactivate(&rows, &entry, &before)?;
             }
             cards.forgets(tx, &grant, &entry, Some(&EntryActivate::NAME))?;
+            cards.ends(tx, &grant, &versions)?;
             Ok(Acted::Done(entry))
         });
         deactivated.await
@@ -436,9 +449,12 @@ impl Entries {
                 // It ran by this name until here, as one that is deactivated did.
                 op.takes_away(tx)?;
             }
+            let versions = whole.tool_versions();
             whole.remove(&rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
-            core.sanctum.cards().forgets(tx, &grant, &entry, None)?;
+            let cards = core.sanctum.cards();
+            cards.forgets(tx, &grant, &entry, None)?;
+            cards.ends(tx, &grant, &versions)?;
             Ok(Acted::Done(entry))
         });
         removed.await
@@ -649,9 +665,14 @@ fn activating(
         } = it.active.clone();
         (version, revision.0, changed(it))
     };
-    let this = (held.manifest.digest, held.artifact);
+    let entry = &held.manifest.entry;
+    let whose = held.provenance.tool(entry);
+    let this = (held.manifest.digest, held.artifact, whose);
     let said = (this, before.map(stands), changed(next), elsewhere);
-    let mut facts = vec![Fact::written("Version", &next.active.version)];
+    let mut facts = vec![
+        Fact::written("Version", &next.active.version),
+        Fact::said("From", held.provenance.maker()),
+    ];
     if let Some(before) = before {
         facts.push(Fact::written("Runs now", &before.active.version));
     }
@@ -667,6 +688,30 @@ fn activating(
         *is = elsewhere.is_any();
     }
     Ok(asks)
+}
+
+/// Whether what its person always allowed goes on as `held` runs in the place of
+/// `before`, of all the `versions` there are. Nothing but a reagent asks for
+/// anything, and where none ran nothing is allowed.
+fn allowed_by(held: &Held, before: Option<&Activated>, versions: &[Listed]) -> Option<Fact> {
+    let entry = &held.manifest.entry;
+    if entry.kind != EntryKind::Reagent {
+        return None;
+    }
+    let ran = &before?.active.version;
+    let ran = versions.iter().find(|it| it.version == *ran)?.stands.tool;
+    let tool = held.provenance.tool(entry);
+    let is_known = |it: &Listed| it.stands.is_chosen && it.stands.tool == tool;
+    let said = if ran == tool {
+        "Goes on: the version you use now is from the same maker."
+    } else if versions.iter().any(is_known) {
+        "What you allowed the version you use now does not go on: it is from another maker. What \
+         you allowed those from this one before holds again."
+    } else {
+        "Does not go on: the version you use now is from another maker. This one asks you for \
+         everything."
+    };
+    Some(Fact::said("What you always allowed", said))
 }
 
 /// What is shown of a scroll beside its version: of exactly which files the
@@ -738,6 +783,11 @@ impl Whole {
         there.then_some(whole).ok_or(NOT_FOUND)
     }
 
+    /// Its versions, as Sanctum is told of them.
+    fn tool_versions(&self) -> Vec<ToolVersion> {
+        self.versions.iter().map(|it| it.stands).collect()
+    }
+
     /// What a turn's person is asked before all of it goes.
     fn about(&self, entry: &EntryRef) -> Result<About, Refusal> {
         let version = |it: &Listed| (it.version.clone(), it.manifest, it.stored_at);
@@ -773,6 +823,7 @@ impl Whole {
             rows.release_blob(holder)?;
         }
         rows.run(DROP_ACTIVATION, at)?;
+        rows.run(DROP_CHOSEN, at)?;
         rows.run(DROP_VERSIONS, at)?;
         rows.run(DROP_CHANGES, at)?;
         rows.run(DROP_ENTRY, at)?;
@@ -780,7 +831,6 @@ impl Whole {
         if !self.versions.is_empty() {
             let removed = EntryRemoved {
                 entry: entry.clone(),
-                manifests: self.versions.iter().map(|it| it.manifest).collect(),
             };
             let revision = self.active.map_or(Revision(0), |it| it.active.revision);
             owe(rows, ENTRY_REMOVED, &name, revision, &removed)?;
@@ -937,6 +987,7 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
         wit_digest: wit.as_ref().map(wit_digest),
         wit,
         functions: functions.transpose().map_err(|_| CORRUPT)?,
+        libraries: held.libraries,
         scroll: held.scroll.clone(),
     })
 }

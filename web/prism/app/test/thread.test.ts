@@ -22,7 +22,7 @@ test("the first message says which thread is today's, whose history stands befor
   const thread = new Thread(kernel.as, () => {});
   assert.equal(kernel.reading.size, 0);
   assert.deepEqual(await thread.send(words("What is the weather?")), { message: "msg_1" });
-  assert.deepEqual(kernel.calls, [["message.send", { body: "What is the weather?" }]]);
+  assert.deepEqual(kernel.calls, [["message.send", { body: "What is the weather?", zone: 0 - new Date().getTimezoneOffset() }]]);
 
   // The home replays what it holds: what was said before stands before, and nothing stands twice.
   kernel.says(OWN, message("msg_0", "Good morning", { person: ME }), 1);

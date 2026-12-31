@@ -21,7 +21,7 @@ use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeSet};
 use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Unfollowed};
 
-use crate::activation::Active;
+use crate::activation::{Active, Release};
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::{Entries, fits};
@@ -39,12 +39,12 @@ use crate::{Core, Put, lock};
 /// The seed entries this release loads into an athanor: every reagent and
 /// every scroll the seed folder holds.
 pub const SHIPPED: [&str; 6] = [
-    "r:local.files:1.0.3",
+    "r:local.files:1.0.4",
     "r:local.github-actions:1.1.0",
     "r:local.http:2.0.4",
     "r:local.openai:2.1.0",
     "r:local.openrouter:2.1.0",
-    "s:local.cyfr:1.2.0",
+    "s:local.cyfr:1.2.1",
 ];
 
 const MAX_DEPTH: usize = 8;
@@ -301,7 +301,12 @@ impl Seed {
             }
             match met {
                 Met::New => runs(&rows, one)?,
-                Met::Another | Met::Held => drop(Entries::follow(&rows, &one.0)?),
+                Met::Another | Met::Held => {
+                    if Entries::follow(&rows, &one.0)? == Release::Advance {
+                        let versions = rows::tool_versions(&rows, one.entry())?;
+                        self.core.sanctum.cards().chosen(tx, grant, &versions)?;
+                    }
+                }
                 Met::Theirs => {}
             }
         }

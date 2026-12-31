@@ -8,6 +8,7 @@
 //! second calls as anyone does, by that token and nothing else, and is the
 //! same chat to the Gate: it reaches its person's Aqua and no more.
 
+use std::fmt::Display;
 use std::sync::Arc;
 
 use arca::{Head, Lane, WriteTx};
@@ -254,11 +255,7 @@ fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusa
     let (known, lacking): (Vec<_>, Vec<_>) = hosts.iter().partition(is_held);
     // Where each host is one it may go to, it is how it goes there.
     let hosts = if lacking.is_empty() { known } else { lacking };
-    let at = |host: &HostPattern| match port {
-        443 => host.to_string(),
-        port => format!("{host}:{port}"),
-    };
-    let hosts: Vec<_> = hosts.into_iter().map(at).collect();
+    let hosts: Vec<_> = hosts.into_iter().map(|host| at(host, *port)).collect();
     let methods: Vec<_> = methods.iter().map(Method::word).collect();
     let below = paths
         .first()
@@ -356,6 +353,65 @@ fn unmet<'n>(needs: &'n [Need], with: Credential, token: &EntryRow) -> Option<&'
     needs.find(|need| !goes_so(need))
 }
 
+/// `host` as a person reads where something is sent: with its port where that is
+/// not the usual one.
+pub(crate) fn at(host: &impl Display, port: u16) -> String {
+    match port {
+        443 => host.to_string(),
+        port => format!("{host}:{port}"),
+    }
+}
+
+/// Whether `token` is one that a bridge can use `with` a chat of `platform`.
+fn is_fit(chats: &Chats, platform: Platform, with: Credential, token: &EntryRow) -> bool {
+    let is_one = token.live() && token.kind == CredentialKind::Chat;
+    let needs = chats.get(&platform).filter(|_| is_one);
+    needs.is_some_and(|needs| unmet(needs, with, token).is_none())
+}
+
+/// Whether `entry` is in use, and what somebody signs with.
+pub(crate) fn signs(entry: &EntryRow) -> bool {
+    entry.live() && entry.kind == CredentialKind::Signing
+}
+
+/// Whether the chat `bridged`, whose platform signs with `signer` if it signs,
+/// has all that it goes by once `stands` is what its entry holds. None for one
+/// that has no use for that.
+pub(crate) fn goes_with(
+    chats: &Chats,
+    rows: &Rows<'_, '_>,
+    (bridged, signer): (&Bridged, Option<EntryId>),
+    stands: &EntryRow,
+) -> Result<Option<bool>, Refusal> {
+    let uses = [
+        (Some(bridged.bot), Some(Credential::Bot)),
+        (bridged.opener, Some(Credential::Opener)),
+        (signer, None),
+    ];
+    if !uses.iter().any(|(named, _)| *named == Some(stands.id)) {
+        return Ok(None);
+    }
+    for (named, with) in uses {
+        let Some(named) = named else {
+            continue;
+        };
+        let there = if named == stands.id {
+            Some(stands.clone())
+        } else {
+            let own = |it: &EntryRow| it.athanor == stands.athanor;
+            rows.entry(named)?.filter(own)
+        };
+        let serves = there.is_some_and(|it| match with {
+            Some(with) => is_fit(chats, bridged.platform, with, &it),
+            None => signs(&it),
+        });
+        if !serves {
+            return Ok(Some(false));
+        }
+    }
+    Ok(Some(true))
+}
+
 /// The token `with` that `athanor`'s chat `bridged` goes by, if it is one its
 /// bridge can use as it is now. Its person may have stored another in its
 /// place since they paired the chat.
@@ -369,11 +425,11 @@ pub(crate) fn token_carried(
         Credential::Bot => Some(bridged.bot),
         Credential::Opener => bridged.opener,
     };
-    let (Some(needs), Some(named)) = (chats.get(&bridged.platform), named) else {
+    let Some(named) = named else {
         return Ok(None);
     };
     let token = credential(rows, athanor, named, CredentialKind::Chat)?;
-    Ok(token.filter(|token| unmet(needs, with, token).is_none()))
+    Ok(token.filter(|token| is_fit(chats, bridged.platform, with, token)))
 }
 
 /// Whether `channel` has every token it goes by. One that is no bridge's goes

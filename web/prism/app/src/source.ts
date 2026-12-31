@@ -8,7 +8,7 @@ import { textOf } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, part, row } from "./parts.ts";
+import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
 import type { Choice } from "../../shared/src/names.ts";
@@ -119,20 +119,32 @@ function libraries({ kernel }: Ground): Column[] {
   ];
 }
 
-/** What a person has open and may have changed. */
-interface Edit {
-  /** What the file is called among those of its source. */
+/** A file as it was opened to be changed. */
+interface Opened {
+  path: string;
+  /** What it is called among those of its source. */
   called: string;
-  form: Form;
-  area: HTMLTextAreaElement;
-  /** As it was opened. */
   text: string;
-  /** What it was opened at, or what the source is at since they wrote another file of it. */
+  /** What it was opened at, or what the source is at since its person wrote another file of it. */
   revision: number;
 }
+/** What a person has open and may have changed. */
+interface Edit extends Opened {
+  form: Form;
+  area: HTMLTextAreaElement;
+  /** What the field made of the text. */
+  begun: string;
+}
+/** What was typed of a source and not saved as its page was left: of the file that was open, and of a new one. */
+interface Unsaved {
+  edit?: { file: Opened; typed: string };
+  added?: [path: string, content: string];
+}
+/** That of each entry, for as long as the application is open. */
+const unsaved = new WeakMap<Ground["kernel"], Map<string, Unsaved>>();
 
-/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page. */
-export function source(ground: Ground, page: Page, named: string, again: () => Promise<void>) {
+/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page, as its person `isAsked` for or by itself, and `shows` draws what was read and waits. */
+export function source(ground: Ground, page: Page, named: string, again: (isAsked?: boolean) => Promise<void>, shows: () => unknown) {
   const { kernel } = ground;
   let over = false;
   /** The entry itself, whatever it was asked for by. */
@@ -146,7 +158,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   /** Which file was opened last: one that comes later takes the place of none. */
   let editing = 0;
   /** What is typed is not saved. An editor that was closed was given up. */
-  const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.text;
+  const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.begun;
   const close = () => {
     editing++;
     edited = undefined;
@@ -165,11 +177,17 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     return answer.file;
   };
 
+  /** Whether what is open has to be saved or given up first, which is said there. */
+  function isInTheWay(): boolean {
+    if (!edited || !isUnsaved()) return false;
+    page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
+    focuses(edited.area);
+    return true;
+  }
+
   async function edit(path: string, called: string): Promise<void> {
-    if (edited && isUnsaved()) {
-      page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
-      return focuses(edited.area);
-    }
+    if (isInTheWay()) return;
+    const from = document.activeElement;
     const mine = ++editing;
     // Until another file is asked for, or the page is left: then it is read no further, and nothing is said of it.
     const isWanted = () => !over && mine === editing;
@@ -177,6 +195,18 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     if (!file || !isWanted()) return;
     const text = file.bytes && textOf(file.bytes, true);
     if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+    // It may have been typed in while this one was read.
+    if (isInTheWay()) return;
+    const { area } = opens({ path, called, text, revision: file.revision });
+    // Whoever turned to something else meanwhile stays there.
+    if (isAt(page.element, from)) return;
+    open.scrollIntoView({ block: "nearest" });
+    focuses(area, { preventScroll: true });
+  }
+
+  /** Has the form stand open that changes a file, as it was `opened`. */
+  function opens(opened: Opened): Edit {
+    const { path, called, text } = opened;
     const form = page.form(
       "source.write",
       [{ name: "content", kind: "source", exact: true, label: called, value: text, optional: true }],
@@ -202,12 +232,11 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     );
     const area = form.querySelector("textarea") as HTMLTextAreaElement;
     // What a field makes of its lines is no change of its person's.
-    const at: Edit = { called, form, area, text: area.value, revision: file.revision };
+    const at: Edit = { ...opened, form, area, begun: area.value };
     edited = at;
     form.setAttribute("open", "");
     open.replaceChildren(form);
-    open.scrollIntoView({ block: "nearest" });
-    focuses(area, { preventScroll: true });
+    return at;
   }
 
   /** What is at `path` in the source, and else the revision that has nothing there. */
@@ -236,12 +265,49 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     },
   );
 
+  const [addedAt, addedText] = [add.querySelector("input") as HTMLInputElement, add.querySelector("textarea") as HTMLTextAreaElement];
+
+  /** Keeps what is typed and not saved, as the page is left. */
+  function keeps(): void {
+    const was: Unsaved = {};
+    if (edited && isUnsaved()) {
+      const { path, called, text, revision, area } = edited;
+      was.edit = { file: { path, called, text, revision }, typed: area.value };
+    }
+    if (add.hasAttribute("open") && (addedAt.value !== "" || addedText.value !== "")) was.added = [addedAt.value, addedText.value];
+    if (!was.edit && !was.added) return;
+    const all = unsaved.get(kernel) ?? new Map<string, Unsaved>();
+    unsaved.set(kernel, all.set(own, was));
+  }
+
+  /** Has what was typed before and not saved stand where it was, and say so until its form is closed. */
+  function resumes(): void {
+    const was = unsaved.get(kernel)?.get(own);
+    if (!was) return;
+    unsaved.get(kernel)?.delete(own);
+    const says = (form: Form) => {
+      const note = el("p", { class: "quiet", role: "status" }, "You typed this before. It is not saved.");
+      form.querySelector(".form-panel")?.prepend(note);
+      form.addEventListener("toggle", () => void (form.hasAttribute("open") || note.remove()));
+      form.setAttribute("open", "");
+    };
+    if (was.edit) {
+      const { form, area } = opens(was.edit.file);
+      area.value = was.edit.typed;
+      says(form);
+    }
+    if (was.added) {
+      [addedAt.value, addedText.value] = was.added;
+      says(add);
+    }
+  }
+
   const isReagent = named.startsWith("r:");
   const compile = page.form(
     "build.compile",
     isReagent ? [{ name: "libraries", optional: true, about: "Two reagents at most, each at one version.", make: () => rows(libraries(ground), [], { adds: "Add a reagent" }) }] : [],
     ({ libraries = [] }) => ({ entry: own, ...(libraries.length > 0 ? { libraries: libraries.map(exactly) } : {}) }),
-    again,
+    () => again(),
     undefined,
     undefined,
     {
@@ -327,19 +393,19 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       } else if (now && (await write(ground, page, entry, starter(entry, latest && raised(latest)), 0))) await again();
       begin.disabled = false;
     });
-    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), add);
+    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), open, add);
   }
 
   const logged = el("pre", { class: "log", hidden: "" });
   /** The build whose log is there, or is to be. */
   let logOf: string | undefined;
-  /** Shows what `build` said, from its start. */
-  async function log(build: string): Promise<void> {
+  /** Shows what `build` said, from its start, and `says` why it could not be read. */
+  async function log(build: string, says = (sentence: string) => page.say(sentence)): Promise<void> {
     logOf = build;
     const said: string[] = [];
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page.does(() => kernel.call("entry.inspect", { entry: named, log: build, ...(start > 0 ? { from: start } : {}) }));
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry: named, log: build, ...(start > 0 ? { from: start } : {}) }), undefined, says);
       if (over || logOf !== build || !answer || !("log" in answer)) return;
       said.push(answer.log.text);
       from = answer.log.next;
@@ -351,7 +417,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   let waits: ReturnType<typeof setTimeout> | undefined;
   /** Which build is followed: the one before it is not any more. */
   let followed = 0;
-  /** How the last build stands, asked again until it has ended: what else is on the page stays as it is. */
+  /** How the last build stands, asked again until it has ended. Then the page is read again, with what it made. */
   function building(build: Build): HTMLElement {
     clearTimeout(waits);
     const mine = ++followed;
@@ -362,7 +428,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       logged.replaceChildren();
     }
     const state = el("span", { role: "status" }, stands(build));
-    const look = button("Show the new version", again, { hidden: "" });
+    const look = button("Show the new version", shows, { hidden: "" });
     const follow = async () => {
       const now = (await find(ground, named).catch(() => undefined))?.build;
       if (over || mine !== followed) return;
@@ -370,16 +436,20 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       if (now) state.textContent = stands(now);
       if (!now || goesOn(now)) return void (waits = setTimeout(follow, ASKED_EVERY));
       look.hidden = now.state !== "built";
-      if (now.reason === "failed") await log(build.build);
+      if (now.reason === "failed") await log(build.build, (sentence) => page.notes(sentence));
+      if (now.state === "built") await again(false);
     };
     if (goesOn(build)) waits = setTimeout(follow, ASKED_EVERY);
     return part("Last build", row(build.entry, state, button("Log", () => log(build.build)), look), logged);
   }
 
   return {
+    /** Whether `one` is in what stays as it is, however often the page is drawn. */
+    keeps: (one: Element) => [open, add, compile].some((kept) => kept.contains(one)),
     draw({ entry, build, source, origin, versions }: Inspected): HTMLElement[] {
       own = entry;
       latest = versions[0]?.version;
+      resumes();
       const parts = build ? [building(build)] : [];
       if (source) parts.push(files(entry, source));
       // What came from elsewhere is changed where it is from.
@@ -388,6 +458,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     },
     end() {
       over = true;
+      keeps();
       clearTimeout(waits);
     },
   };

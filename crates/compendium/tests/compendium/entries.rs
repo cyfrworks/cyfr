@@ -316,7 +316,7 @@ async fn this_release_is_followed_by_what_was_left_and_offered_beside_what_was_c
             ("r:local.http", "2.0.4", None),
             ("r:local.openai", "2.1.0", None),
             ("r:local.github-actions", "1.0.0", Some("1.1.0")),
-            ("r:local.files", "1.0.2", Some("1.0.3")),
+            ("r:local.files", "1.0.2", Some("1.0.4")),
         ] {
             let answer = inspect(&home, named).await.unwrap();
             let EntryInspectAnswer::Entry {
@@ -490,7 +490,7 @@ async fn an_entry_that_is_switched_off_is_told_from_one_that_is_not_there() {
     // Which version is in use, as the Gate and Aqua are told.
     let used = async || {
         let read = home.read(athanor_of(me()), |_, rows| {
-            Facts.manifest(rows, &entry("r:local.kept"))
+            Facts.in_use(rows, &entry("r:local.kept"))
         });
         read.await.unwrap()
     };
@@ -597,13 +597,6 @@ async fn a_default_the_version_does_not_have_is_not_changed() {
 #[tokio::test]
 async fn a_removed_entry_is_gone_whole_and_can_come_back() {
     let home = Home::filled().await;
-    let manifest = home.read(athanor_of(me()), |compendium, rows| {
-        Ok(compendium
-            .entries()
-            .inspect(rows, &entry("r:local.http"))?
-            .manifest)
-    });
-    let manifest = manifest.await.unwrap().to_string();
     home.heard().await;
     let refused = remove(&home, "r:local.http:2.0.4").await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "version_not_wanted");
@@ -612,7 +605,7 @@ async fn a_removed_entry_is_gone_whole_and_can_come_back() {
         home.heard().await,
         [(
             "compendium.entry.removed".to_owned(),
-            json!({ "entry": "r:local.http", "manifests": [manifest] })
+            json!({ "entry": "r:local.http" })
         )]
     );
     for named in ["r:local.http", "r:local.http:2.0.4"] {
@@ -677,16 +670,11 @@ async fn an_entry_that_is_switched_off_is_kept_whole_and_can_be_used_again() {
     let (one, two) = (Some("1.0.0".to_owned()), Some("1.1.0".to_owned()));
     let changed = Some(r#"{"days":5}"#.to_owned());
     assert_eq!(stands().await, (one.clone(), two.clone(), changed.clone()));
-    let manifest = home.read(athanor_of(me()), |compendium, rows| {
-        let view = compendium.entries().inspect(rows, &entry("r:local.kept"))?;
-        Ok(view.manifest.to_string())
-    });
-    let manifest = manifest.await.unwrap();
     home.heard().await;
 
     home.deactivate("r:local.kept").await.unwrap();
     assert_eq!(stands().await, (None, None, changed.clone()));
-    let off = json!({ "entry": "r:local.kept", "manifest": manifest });
+    let off = json!({ "entry": "r:local.kept" });
     let heard = [("compendium.entry.deactivated".to_owned(), off)];
     assert_eq!(home.heard().await, heard);
     // Whoever runs whichever is active finds none, and one that is named is

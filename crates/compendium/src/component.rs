@@ -20,7 +20,7 @@ use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::{Class, Reason, Refusal};
 use serde::{Deserialize, Serialize};
-use wasmparser::{Validator, WasmFeatures};
+use wasmparser::{Encoding, Parser, Payload, Validator, WasmFeatures};
 use wit_parser::decoding::{self, DecodedWasm};
 use wit_parser::{
     Docs, Function, FunctionKind, Handle, InterfaceId, Resolve, Type, TypeDefKind, TypeId,
@@ -185,6 +185,31 @@ pub(crate) fn read(bytes: &[u8], wit: &Files) -> Result<Value, Refusal> {
         return Err(TOO_LARGE);
     }
     Ok(functions)
+}
+
+/// How many reagents are built into the one whose bytes are `bytes`, counted
+/// from them alone. Each part of a composed reagent is a component with a
+/// memory of its own, the reagent itself among them.
+pub(crate) fn libraries(bytes: &[u8]) -> Result<u64, Refusal> {
+    let mut parts = 0;
+    // What the reader is in, from the outermost: each component with whether
+    // a module of its own has a memory, and none for a module.
+    let mut within: Vec<Option<bool>> = Vec::new();
+    for payload in Parser::new(0).parse_all(bytes) {
+        match payload.map_err(|_| INVALID)? {
+            Payload::Version { encoding, .. } => {
+                within.push((encoding == Encoding::Component).then_some(false));
+            }
+            Payload::MemorySection(memories) if memories.count() > 0 => {
+                if let Some(Some(has_memory)) = within.iter_mut().rev().nth(1) {
+                    *has_memory = true;
+                }
+            }
+            Payload::End(_) => parts += u64::from(within.pop() == Some(Some(true))),
+            _ => {}
+        }
+    }
+    Ok(parts.saturating_sub(1))
 }
 
 /// Fails unless every import is one the runner links: of WASI's interfaces or
@@ -876,24 +901,39 @@ pub(crate) mod tests {
     /// can be built from, beside `cyfr:host`: whoever reads it copies it.
     #[test]
     fn the_worlds_the_shipped_scroll_shows_are_read() {
-        let builder = root().join("seed/entries/local/s/cyfr/1.2.0/skills/builder");
-        let read = |shown: &str| {
+        let builder = root().join("seed/entries/local/s/cyfr/1.2.1/skills/builder");
+        // One that has another shown before it built in is read beside that.
+        let read = |shown: &str, before: &[&str]| {
             let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());
             let world = ("world.wit".to_owned(), shown.into());
-            folder(&Files::from([host, world])).map(drop)
+            let mut files = Files::from([host, world]);
+            let library = before.iter().find(|it| {
+                let package = it.split([' ', '@']).nth(1).unwrap();
+                shown.contains(&format!("import {package}/"))
+            });
+            if let Some(library) = library {
+                files.insert("deps/embeds-1/world.wit".into(), (*library).into());
+            }
+            folder(&files).map(drop)
         };
-        for (path, worlds) in [("SKILL.md", 1), ("references/reagent-guide.md", 2)] {
+        for (path, worlds) in [("SKILL.md", 1), ("references/reagent-guide.md", 4)] {
             let text = std::fs::read_to_string(builder.join(path)).unwrap();
             let shown = text.split("```wit\n").skip(1);
             let shown = shown.map(|it| it.split_once("\n```").unwrap().0);
             let shown: Vec<_> = shown.filter(|it| it.starts_with("package ")).collect();
             assert_eq!(shown.len(), worlds, "{path}");
-            for world in shown {
-                assert_eq!(read(world), Ok(()), "{path}: {world}");
+            for (nth, world) in shown.iter().enumerate() {
+                let before = &shown[..nth];
+                assert_eq!(read(world, before), Ok(()), "{path}: {world}");
                 // A type and a function of one interface are not called alike.
-                let twice = "api: interface {\n        type api = u8;\n        api: func();";
-                let twice = world.replacen("api: interface {", twice, 1);
-                assert_eq!(read(&twice), Err(WIT_INVALID), "{path}: {twice}");
+                let begins = ["api: interface {", "interface api {"].iter();
+                let begins = begins.filter_map(|it| Some(world.find(it)? + it.len()));
+                let mut twice = (*world).to_owned();
+                twice.insert_str(
+                    begins.min().unwrap(),
+                    "\n        type api = u8;\n        api: func();",
+                );
+                assert_eq!(read(&twice, before), Err(WIT_INVALID), "{path}: {twice}");
             }
         }
     }
@@ -935,6 +975,49 @@ pub(crate) mod tests {
             let document = root().join(format!("tests/teller-proof/{name}.json"));
             let document = std::fs::read(document).unwrap();
             assert_eq!(same_functions(&document, &made), Ok(()), "{name}");
+        }
+    }
+
+    /// A module that is `memory` pages large, or has none.
+    fn module(memory: Option<u8>) -> Vec<u8> {
+        let memory = memory.map(|pages| vec![5, 3, 1, 0, pages]);
+        [&b"\0asm\x01\0\0\0"[..], &memory.unwrap_or_default()].concat()
+    }
+
+    /// A component of these modules and components.
+    fn composed(modules: &[Vec<u8>], components: &[Vec<u8>]) -> Vec<u8> {
+        let section =
+            |id: u8| move |of: &Vec<u8>| [&[id, u8::try_from(of.len()).unwrap()][..], of].concat();
+        let mut bytes = b"\0asm\x0d\0\x01\0".to_vec();
+        bytes.extend(modules.iter().flat_map(section(1)));
+        bytes.extend(components.iter().flat_map(section(4)));
+        bytes
+    }
+
+    #[test]
+    fn what_is_built_in_is_counted_from_the_bytes() {
+        let kept = |path: &str| std::fs::read(root().join("tests/wasm").join(path)).unwrap();
+        for (path, count) in [
+            ("embed/embedder.wasm", 2),
+            ("embed/indicators.wasm", 0),
+            ("embed/stats.wasm", 0),
+            ("probe/probe.wasm", 0),
+        ] {
+            assert_eq!(libraries(&kept(path)).unwrap(), count, "{path}");
+        }
+        let one = composed(&[module(Some(1))], &[]);
+        let none = composed(&[module(None)], &[]);
+        let with_one = composed(&[module(Some(1))], std::slice::from_ref(&one));
+        for (bytes, count) in [
+            (composed(&[], &[]), 0),
+            // Two memories of one component's own are nothing built in.
+            (composed(&[module(Some(1)), module(Some(1))], &[]), 0),
+            (with_one.clone(), 1),
+            (composed(&[], &[one.clone(), one.clone(), none]), 1),
+            // One that has one of its own built in.
+            (composed(&[], &[with_one, one]), 2),
+        ] {
+            assert_eq!(libraries(&bytes).unwrap(), count);
         }
     }
 

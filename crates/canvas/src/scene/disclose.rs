@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use prima::canvas::NodeId;
-use sanctum::cards::Fact;
+use sanctum::cards::{Fact, FactKind};
 use serde_json::Value as Json;
 
 use crate::ops::canvas::{Bring, Media, Op};
@@ -214,6 +214,7 @@ pub(crate) fn facts(lines: &[String]) -> Vec<Fact> {
         label: LABEL.to_owned(),
         value,
         untrusted: true,
+        kind: FactKind::Plain,
     };
     values.into_iter().map(fact).collect()
 }

@@ -37,7 +37,7 @@ export const REFUSED: Record<Reason, string> = {
   registry_missing: `No registry is chosen for this. Add one ${THERE}.`,
   registry_named_twice: "Each registry is listed once. Take the second one out.",
   registry_not_chosen: `This registry is none you use. Add it ${THERE}, first.`,
-  registry_refused: `The registry refused the credential chosen for it. Choose another for it ${THERE}, or ask whoever runs the registry to let it in.`,
+  registry_refused: `The registry refused the credential chosen for it. Choose another for it ${THERE}, or none, which is enough for what is public.`,
   registry_took_down: "The registry took this version down. Get another version.",
   registry_unavailable: "The registry gave no answer just now. Try again later.",
   registry_unreachable: `The registry could not be found. Check its address ${THERE}.`,

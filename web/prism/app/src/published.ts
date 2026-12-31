@@ -26,9 +26,9 @@ export function got(page: Page, done: EntryPullAnswer): void {
 export function published(page: Page, then: () => unknown): HTMLElement {
   const { kernel } = page.ground;
   const shown = el("div", {}, el("p", { class: "loading", role: "status" }, "Reading registries…"));
-  const read = async () => {
-    const answer = await page.does(() => kernel.call("registry.inspect", {}), "Your registries could not be read.");
-    if (!answer) return shown.replaceChildren(button("Try again", read));
+  const read = async (isAsked = false): Promise<void> => {
+    const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("registry.inspect", {}), "Your registries could not be read.");
+    if (!answer) return shown.replaceChildren(button("Try again", () => read(true)));
     const { registries, defaults } = answer.registries;
     const known = [...new Set([...registries.map(({ address }) => address), ...defaults.registries])];
     if (known.length === 0) return shown.replaceChildren(empty("No registry is chosen. Add one in Settings, under Registries, to see what it has."));

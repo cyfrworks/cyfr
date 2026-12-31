@@ -35,7 +35,7 @@ async fn a_shelf_holds_every_version_of_the_seed_folder_as_its_own_manifest_has_
             if entry.kind == EntryKind::Reagent {
                 let runnable = entries.runnable(&rows, entry)?;
                 assert_eq!(runnable, entries.runnable(&rows, &entry.unversioned())?);
-                assert_eq!(runnable.manifest, view.manifest);
+                assert_eq!(runnable.code.manifest, view.manifest);
                 artifacts.push(runnable.artifact);
             }
         }
@@ -77,10 +77,10 @@ async fn the_gate_is_told_what_ships() {
         let grant = arca::testkit::athanor(tx, athanor_of(people().seated[0]));
         let rows = tx.athanor(&grant);
         for shipped in Shipped::all(&seed_folder())? {
-            let told = facts.manifest(&rows, &shipped.entry().unversioned())?;
-            assert_eq!(told, Some(shipped.manifest()));
+            let told = facts.in_use(&rows, &shipped.entry().unversioned())?;
+            assert_eq!(told.map(|code| code.manifest), Some(shipped.manifest()));
         }
-        facts.manifest(&rows, &entry("r:local.gone"))
+        facts.in_use(&rows, &entry("r:local.gone"))
     });
     assert_eq!(told.await, Ok::<_, Refusal>(None));
 }

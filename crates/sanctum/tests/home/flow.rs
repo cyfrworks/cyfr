@@ -31,7 +31,7 @@ fn says(me: PersonId, read: &[ScopeId], words: &str) -> Said {
             person: me,
         },
         fence: Generation::FIRST,
-        manifest: Digest::of(b"her Aqua's soul"),
+        code: Code::whole(Digest::of(b"her Aqua's soul")),
         read_scopes: ScopeSet::from_iter(read.iter().copied()),
         digest: Digest::of(words.as_bytes()),
     }
@@ -45,14 +45,16 @@ fn asks(said: &Said, number: u64, widening: Widening) -> Line {
         fence: said.fence,
         number,
         entry: of_run.then(|| EntryRef::parse(REAGENT).unwrap()),
-        manifest: said.manifest,
+        code: said.code,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: vec![Fact {
             label: "Words".to_owned(),
             value: WORDS.to_owned(),
             untrusted: true,
+            kind: FactKind::Plain,
         }],
+        until: None,
     }
 }
 
@@ -180,6 +182,14 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         let others: Vec<_> = others.iter().map(|id| ends(*id)).collect();
         format!("Group with {}: “Studio”", others.join(", "))
     };
+    // It says all of that by itself: it is read without its card in the list of
+    // what she allowed.
+    let for_good = format!(
+        "Whatever your Aqua says there until somebody joins. There: {}. Drawn from: your own \
+         threads, files and memory; {}.",
+        with(&others),
+        with(&[bea]),
+    );
     let facts: Vec<_> = shown
         .facts
         .iter()
@@ -191,14 +201,10 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
             ("Asked by", "Your Aqua", false),
             ("In", &*with(&others), true),
             ("Read by", &*readers, false),
-            ("Draws on", "Athanor", false),
+            ("Draws on", "Your own threads, files and memory", false),
             ("Draws on", &*with(&[bea]), true),
             ("Words", WORDS, true),
-            (
-                "Always allows",
-                "What draws on the same, said to the same readers",
-                false
-            ),
+            ("Always allows", &*for_good, false),
         ]
     );
     // Nothing is said while it waits, nor once it is denied.
@@ -387,6 +393,13 @@ async fn whoever_was_seated_since_is_on_the_next_card() {
     assert_eq!(before, "You, @ann, @bea, @cyd, @dot");
     assert_eq!(after, "You, @ann, @bea, @cyd, @dot, @mallory");
     answer(home.says(&caller, second, "allow_always").await);
+    let stands = home.stands(&caller).await;
+    let about = stands[0]["about"].as_str().unwrap();
+    assert!(
+        about.starts_with("Whatever your Aqua says there until somebody joins. There: Group with ")
+            && about.contains(". Drawn from: "),
+        "{about}"
+    );
     assert_eq!(clears(sanctum, place, &said).await, Ok(None));
 }
 
@@ -422,6 +435,48 @@ async fn a_chat_is_told_who_reads_what_was_begun_from_it() {
     }
 }
 
+/// What always allowing it covers is said whole, on its card and in the list of
+/// what was allowed, however many threads it draws on and whatever they are
+/// called: when it ends stands first, and those there is no room for are counted.
+/// It is for all of them.
+#[tokio::test]
+async fn an_answer_for_good_is_said_whole_whatever_it_draws_on() {
+    let (home, caller, own, [bea, cy, _]) = studio().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let mut read = vec![own];
+    sits(sanctum, thread(1), &[me, bea, cy]).await;
+    for number in 2..19 {
+        sits(sanctum, thread(number), &[me, bea]).await;
+        read.push(ScopeId::Shared(thread(number)));
+    }
+    let long = "t".repeat(119);
+    for number in 1..19 {
+        testing::titles(sanctum, thread(number), &long).await;
+    }
+    let at = (thread(1), me);
+    let said = says(me, &read, WORDS);
+    let wider = clears(sanctum, at, &said).await.unwrap().unwrap();
+    let card = asked_card(home.checks(asks(&said, 1, wider)).await);
+    let shown = home.card(&caller, card).await;
+    let always = shown
+        .facts
+        .iter()
+        .filter(|fact| fact.label.starts_with("Always allows"));
+    let always: String = always.map(|fact| &*fact.value).collect();
+    answer(home.says(&caller, card, "allow_always").await);
+    let stands = home.stands(&caller).await;
+    assert_eq!(stands[0]["about"].as_str(), Some(&*always));
+    assert!(always.starts_with("Whatever your Aqua says there until somebody joins. There: "));
+    let (_, from) = always.split_once(". Drawn from: ").unwrap();
+    let from: Vec<_> = from.strip_suffix('.').unwrap().split("; ").collect();
+    let (more, named) = from.split_last().unwrap();
+    assert_eq!(named[0], "your own threads, files and memory");
+    assert!(named.len() > 3, "{always}");
+    assert!(named[1..].iter().all(|it| it.contains(&long)), "{always}");
+    assert_eq!(*more, format!("{} more", 18 - named.len()));
+    assert_eq!(clears(sanctum, at, &said).await, Ok(None));
+}
+
 #[tokio::test]
 async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let (home, caller, own, [bea, cy, _]) = studio().await;
@@ -443,7 +498,7 @@ async fn an_answer_for_good_is_to_its_caller_its_sources_and_that_audience() {
     let more = says(me, &[own, ScopeId::Shared(some)], "Of both.");
     assert!(clears(sanctum, at, &more).await.unwrap().is_some());
     let another = Said {
-        manifest: Digest::of(b"another soul"),
+        code: Code::whole(Digest::of(b"another soul")),
         ..says(me, &[own], "Something else.")
     };
     assert!(clears(sanctum, at, &another).await.unwrap().is_some());
@@ -511,7 +566,7 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
     ] {
         allows(&asked, 1).await;
         let other_code = Said {
-            manifest: Digest::of(b"another soul"),
+            code: Code::whole(Digest::of(b"another soul")),
             ..says.clone()
         };
         for other in others.iter().chain([&other_code]) {
@@ -546,7 +601,7 @@ async fn an_answer_that_is_taken_back_clears_nothing_more() {
     let said = says(me, &[own], WORDS);
     let more = says(me, &[own, ScopeId::Shared(some)], WORDS);
     let of_others = Said {
-        manifest: Digest::of(b"another soul"),
+        code: Code::whole(Digest::of(b"another soul")),
         ..said.clone()
     };
     let wider = async |place, said: &Said| {

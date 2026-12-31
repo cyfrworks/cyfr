@@ -306,6 +306,24 @@ pub struct Asked {
     pub(super) connection: Option<String>,
 }
 
+impl Asked {
+    /// Where it goes, as a sentence about it says.
+    fn to(&self) -> To {
+        To {
+            scheme: self.origin.scheme.clone(),
+            host: self.host.clone(),
+        }
+    }
+}
+
+/// Where a request goes, as a sentence about it says: its URL's scheme and
+/// its host, as the guest wrote that.
+#[derive(Debug, Clone)]
+pub struct To {
+    pub scheme: String,
+    pub host: String,
+}
+
 /// A scheme, host and effective port: what a pin names and a redirect
 /// keeps to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -823,9 +841,9 @@ async fn pinned(
             None => return Ok(Err(refusal(Kind::DnsError, words::PIN_NOT_CURRENT))),
         },
         (Outcome::Answered(Reading::Refused(why) | Reading::Line { refusal: why, .. }), _) => {
-            return Ok(Err(pin_refusal(why, host)));
+            return Ok(Err(pin_refusal(why, &asked.to())));
         }
-        _ => return Ok(Err(pin_refusal("lost", host))),
+        _ => return Ok(Err(pin_refusal("lost", &asked.to()))),
     };
     if !pin.origin.same(&asked.origin) {
         return Ok(Err(refusal(Kind::DnsError, words::pin_elsewhere(host))));
@@ -841,14 +859,18 @@ async fn pinned(
     Ok(Ok((pin, places)))
 }
 
-/// How a pin that was not granted, for `why`, answers a guest's request to
-/// `host`: CYFR's refusals as recorded already, the person's no among them,
+/// How a pin that was not granted, for `why`, answers a guest's request
+/// `to` somewhere: CYFR's refusals as recorded already, the person's no among them,
 /// and the runner's own reasons (`unavailable`, `lost`, `elsewhere`,
 /// `expired`) as its own. A number CYFR would not take again (`asked` at
 /// the service's recheck, `spent`, `call_mismatch`) leaves no pin current.
-pub fn pin_refusal(why: &str, host: &str) -> Refusal {
+pub fn pin_refusal(why: &str, to: &To) -> Refusal {
+    let host = to.host.as_str();
     match why {
-        "domain" => cyfr(Kind::DomainBlocked.name(), words::pin_domain(host)),
+        "domain" => cyfr(
+            Kind::DomainBlocked.name(),
+            words::pin_domain(&to.scheme, host),
+        ),
         "denied" => cyfr(Kind::PrivateIpBlocked.name(), words::pin_denied(host)),
         "metadata" => cyfr(Kind::PrivateIpBlocked.name(), words::pin_metadata(host)),
         "resolution" => cyfr(Kind::DnsError.name(), words::pin_resolution(host)),
@@ -1065,15 +1087,15 @@ fn attached_args(
 // ============================================================================
 
 /// How a fetch the relay ended early with `code` answers a guest's request
-/// to `host` (`crate::relay::FETCH_END_CODES`): a pin code of the
+/// `to` somewhere (`crate::relay::FETCH_END_CODES`): a pin code of the
 /// roster as that refused pin does; any other code the relay names as its
 /// rule; and a code it does not name, a `pin_` code off the roster among
 /// them, as the transport's failure that code names.
-pub fn ended_with(code: &str, host: &str, limits: &Limits) -> Refusal {
+pub fn ended_with(code: &str, to: &To, limits: &Limits) -> Refusal {
     if let Some(why) = code.strip_prefix("pin_")
         && PIN_WHYS.contains(&why)
     {
-        return pin_refusal(why, host);
+        return pin_refusal(why, to);
     }
     let timeout = limits.timeout_ms();
     match code {
@@ -1090,7 +1112,7 @@ pub fn ended_with(code: &str, host: &str, limits: &Limits) -> Refusal {
         "request_too_large" => refusal(Kind::RequestTooLarge, words::SERVICE_SIZE),
         "method_blocked" => refusal(Kind::MethodBlocked, words::SERVICE_METHOD),
         "scheme_blocked" => refusal(Kind::SchemeBlocked, words::SERVICE_SCHEME),
-        "domain_blocked" => refusal(Kind::DomainBlocked, words::service_domain(host)),
+        "domain_blocked" => refusal(Kind::DomainBlocked, words::service_domain(&to.host)),
         "invalid_request" => refusal(Kind::InvalidRequest, words::SERVICE_HEADER),
         "private_ip_blocked" => refusal(Kind::PrivateIpBlocked, words::SERVICE_METADATA),
         "lost" | "uncertain" | "http_error" | "bad_frame" | "fetch_failed" | "refused" => {
@@ -1100,14 +1122,14 @@ pub fn ended_with(code: &str, host: &str, limits: &Limits) -> Refusal {
     }
 }
 
-/// How a fetch's `end` answers a guest's request to `host`, a fetch whole
-/// answering nothing. An attached answer lost or never reaching its
+/// How a fetch's `end` answers a guest's request `to` somewhere, a fetch
+/// whole answering nothing. An attached answer lost or never reaching its
 /// service leaves the relay in doubt, which is what keeps its runner from
 /// reuse (`crate::relay::Relay::idle`), whoever reads it.
-pub fn ended_as(end: &Ended, host: &str, limits: &Limits) -> Option<Refusal> {
+pub fn ended_as(end: &Ended, to: &To, limits: &Limits) -> Option<Refusal> {
     match end {
         Ended::Whole => None,
-        Ended::Code(code) => Some(ended_with(code, host, limits)),
+        Ended::Code(code) => Some(ended_with(code, to, limits)),
         Ended::Refused { kind, message } | Ended::Failed { kind, message } => {
             Some(cyfr(kind, message.as_str()))
         }
@@ -1198,7 +1220,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
                 &run,
                 &sent,
                 EventFields::of(&run, &asked, started),
-                &asked.host,
+                asked.to(),
                 ticket.clone(),
                 ending.clone(),
             );
@@ -1228,7 +1250,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
         let end = end_of(
             sent.fetch.watch(),
             ending.clone(),
-            asked.host.clone(),
+            asked.to(),
             run.limits.clone(),
         );
         let body = Body {
@@ -1279,7 +1301,7 @@ async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Heade
         ))),
         Some(Taken::End(Ended::Asked)) => Err(Headless::Asked),
         Some(Taken::End(end)) => {
-            let ended = ended_as(&end, &asked.host, &run.limits)
+            let ended = ended_as(&end, &asked.to(), &run.limits)
                 .unwrap_or_else(|| refusal(Kind::HttpError, words::HTTP_FAILED));
             Err(Headless::Ended(ended.answered(nothing_done(&end))))
         }
@@ -1332,7 +1354,7 @@ impl Drop for BodyRead {
 async fn end_of(
     mut watch: Watch,
     ending: Arc<Ending>,
-    host: String,
+    to: To,
     limits: Limits,
 ) -> wasmtime::Result<Result<(), Error>> {
     let mut changes = ending.changed.subscribe();
@@ -1341,7 +1363,7 @@ async fn end_of(
             return Ok(Err(super::failed(&refused.kind, refused.message)));
         }
         if let (_, Some(end)) = watch.now() {
-            return Ok(match ended_as(&end, &host, &limits) {
+            return Ok(match ended_as(&end, &to, &limits) {
                 None => Ok(()),
                 Some(refused) => Err(super::failed(&refused.kind, refused.message)),
             });
@@ -1522,7 +1544,7 @@ pub struct Watcher {
     evented: AtomicBool,
     settled: AtomicBool,
     fields: EventFields,
-    host: String,
+    to: To,
     limits: Limits,
     watch: Watch,
     /// How its body ended before the relay's own end, when it did: past the
@@ -1541,7 +1563,7 @@ impl Watcher {
         run: &Run,
         sent: &Sent,
         fields: EventFields,
-        host: &str,
+        to: To,
         ticket: Ticket,
         ending: Arc<Ending>,
     ) {
@@ -1550,7 +1572,7 @@ impl Watcher {
             evented: AtomicBool::new(false),
             settled: AtomicBool::new(false),
             fields,
-            host: host.to_owned(),
+            to,
             limits: run.limits.clone(),
             watch: sent.fetch.watch(),
             ending,
@@ -1615,7 +1637,7 @@ impl Watcher {
         let refused = self
             .ending
             .refused()
-            .or_else(|| ended_as(&end, &self.host, &self.limits));
+            .or_else(|| ended_as(&end, &self.to, &self.limits));
         if !self.evented.swap(true, Ordering::SeqCst) {
             self.fields.send(host, Meta::text("error")).await;
         }

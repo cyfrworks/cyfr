@@ -43,7 +43,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 /// What a person's Aqua itself is told, from `seed/`.
 const SOUL: &str = "aqua/aqua.md";
 /// The scroll that ships, from there.
-const SCROLL: &str = "entries/local/s/cyfr/1.2.0/";
+const SCROLL: &str = "entries/local/s/cyfr/1.2.1/";
 /// What of it is for people as well, who have operations no turn does.
 const GUIDE: &str = "skills/builder/references/reagent-guide.md";
 
@@ -392,6 +392,7 @@ fn every_call_it_shows_is_one_its_tool_takes() {
             {
                 let function = args["function"].as_str().unwrap();
                 assert!(has.contains(function), "{why}: {function}");
+                assert_eq!(misfit(entry.unwrap(), function, &args["input"]), None);
             }
         }
         // And so is one that is named with a function of its own.
@@ -448,6 +449,92 @@ fn shipped_functions(entry: &str) -> Option<BTreeSet<String>> {
             .cloned()
             .collect(),
     )
+}
+
+/// What is wrong with calling `function` of `entry`, which ships, with `input`,
+/// by the interface it is built to: an argument it does not have, or one that it
+/// is not called without.
+fn misfit(entry: &str, function: &str, input: &Value) -> Option<String> {
+    let entry = EntryRef::parse(entry).unwrap();
+    let folder = root().join("seed/entries/local/r").join(entry.name());
+    // Its own, beside those of the host it is built to.
+    let interfaces = files(&folder).into_iter().filter(|(path, _)| {
+        let parts: Vec<_> = path.split('/').collect();
+        matches!(parts[..], [_, "wit", file] if file.ends_with(".wit"))
+    });
+    let [(_, interface)] = &interfaces.collect::<Vec<_>>()[..] else {
+        panic!("{entry} has one interface")
+    };
+    let interface = String::from_utf8(interface.clone()).unwrap();
+    let name = function.strip_prefix("api#").unwrap();
+    let begins = format!(" {name}: async func(");
+    let (_, takes) = interface.split_once(&begins).expect(function);
+    let (takes, _) = takes.split_once(") -> ").unwrap();
+    let (mut named, mut required) = (BTreeSet::new(), BTreeSet::new());
+    // A comma within a type is of that and parts no two arguments.
+    let mut within = 0;
+    let parts = takes.split(|c: char| {
+        within += i32::from(c == '<') - i32::from(c == '>');
+        c == ',' && within == 0
+    });
+    for argument in parts {
+        let (name, of) = argument.trim().split_once(": ").unwrap();
+        let name = name.trim_start_matches('%');
+        named.insert(name);
+        if !of.starts_with("option<") {
+            required.insert(name);
+        }
+    }
+    let given: BTreeSet<_> = input
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let fits = given.is_subset(&named) && required.is_subset(&given);
+    (!fits).then(|| format!("{entry} {function}: {given:?} of {named:?}"))
+}
+
+/// Each call `text` shows of a function by its name alone, `api#tree {…}`, which
+/// is of the reagent that the call before it names.
+fn calls_beside(text: &str) -> Vec<(String, String, Value)> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices("`api#") {
+        let (function, rest) = text[at + 1..].split_once([' ', '`']).unwrap();
+        if !rest.starts_with('{') {
+            continue;
+        }
+        let entry = text[..at].rsplit("\"entry\": \"").next().unwrap();
+        let (entry, _) = entry.split_once('"').unwrap();
+        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let input = read.next().unwrap().expect(function);
+        found.push((entry.to_owned(), function.to_owned(), input));
+    }
+    found
+}
+
+/// Whoever asks which file mentions somebody has the files looked through: the
+/// soul shows how each of that is asked, as the reagent takes it.
+#[test]
+fn it_shows_how_many_files_are_looked_through() {
+    let shown = calls_beside(&words()[SOUL]);
+    let of: Vec<_> = shown
+        .iter()
+        .map(|(_, function, _)| function.as_str())
+        .collect();
+    assert_eq!(of, ["api#search", "api#tree", "api#edit", "api#read-lines"]);
+    for (entry, function, input) in &shown {
+        assert_eq!(entry, "r:local.files:1.0.4");
+        assert_eq!(misfit(entry, function, input), None);
+    }
+    // The control: another name, and one that is left out.
+    let files = "r:local.files:1.0.4";
+    for input in [
+        serde_json::json!({ "path": "data/" }),
+        serde_json::json!({ "pattern": "Ana", "base-path": "data/" }),
+    ] {
+        assert!(misfit(files, "api#grep", &input).is_some(), "{input}");
+    }
 }
 
 /// Each function `text` names as a reagent's own: "`r:local.http`'s

@@ -522,7 +522,7 @@ pub mod schedule {
             as_written: &["starts.reagent.input"],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\",\"thread\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
             ),
             title: "Schedule this",
             sentence: Some(
@@ -594,7 +594,12 @@ pub mod schedule {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Note {
         pub note: String,
-        pub thread: ::prima::ThreadId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadId>,
     }
     ::prima::object_only!(Note);
     impl ::std::fmt::Debug for Note {
@@ -605,7 +610,9 @@ pub mod schedule {
     impl ::prima::op::Bounded for Note {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("note", &self.note, 1, 4096)?;
-            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -705,11 +712,27 @@ pub mod schedule {
     ::prima::name_only!(ScheduleState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct StartedToday {}
+    ::prima::object_only!(StartedToday);
+    impl ::std::fmt::Debug for StartedToday {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("StartedToday")
+        }
+    }
+    impl ::prima::op::Bounded for StartedToday {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum Started {
         #[serde(rename = "reagent")]
         Reagent(::prima::EntryRef),
         #[serde(rename = "thread")]
         Thread(::prima::ThreadId),
+        #[serde(rename = "today")]
+        Today(StartedToday),
     }
     ::prima::object_only!(Started);
     impl ::std::fmt::Debug for Started {
@@ -725,6 +748,9 @@ pub mod schedule {
                 }
                 Self::Thread(held) => {
                     ::prima::op::check_written("thread", held, 40, 40)?;
+                }
+                Self::Today(held) => {
+                    ::prima::op::check_within("today", held)?;
                 }
             }
             Ok(())

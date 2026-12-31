@@ -8,7 +8,7 @@
 //! `system.settle`, and which surface may give which verdict is decided
 //! here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
-use prima::dest::{Destination, Method};
+use prima::dest::{Destination, Method, Scheme};
 use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::identity::grammar::Home;
@@ -31,6 +31,7 @@ use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
@@ -59,8 +60,13 @@ const NO_SESSION: Refusal = Refusal::new(
 /// What a guarded call is about to do: one for each kind of line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineKind {
-    /// A request that carries no credential.
-    Http { host: String },
+    /// A request that carries no credential, to `host` by any of what the
+    /// manifest names. The one that is asked about is of these.
+    Http {
+        host: String,
+        schemes: Vec<Scheme>,
+        methods: Vec<Method>,
+    },
     /// A request a credential is attached to, for the manifest's `need`.
     Credential {
         need: String,
@@ -163,6 +169,53 @@ pub struct To {
     pub path: String,
 }
 
+/// The code that asks, or what is known as one: a person's Aqua.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Code {
+    /// Of its manifest: this very version.
+    pub manifest: Digest,
+    /// The tool it is a version of. What its person always allows is allowed to
+    /// that, and holds for every version of it. None for a version that nobody
+    /// chose yet: it goes by no such answer, and leaves none.
+    pub tool: Option<Digest>,
+    /// Whether it was made in its person's athanor, where their Aqua makes
+    /// versions of it too.
+    pub is_own: bool,
+}
+
+impl Code {
+    /// What has no versions, and is known by `one` name for all.
+    pub const fn whole(one: Digest) -> Self {
+        Self {
+            manifest: one,
+            tool: Some(one),
+            is_own: false,
+        }
+    }
+}
+
+/// One version of an entry as it is stored. What its person always allows a tool
+/// is kept for as long as one of its versions is chosen, and no longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolVersion {
+    pub manifest: Digest,
+    /// The tool it is a version of, chosen or not.
+    pub tool: Digest,
+    pub is_chosen: bool,
+    pub is_own: bool,
+}
+
+impl ToolVersion {
+    /// It, as whoever is asked for leave by it knows it.
+    pub fn code(&self) -> Code {
+        Code {
+            manifest: self.manifest,
+            tool: self.is_chosen.then_some(self.tool),
+            is_own: self.is_own,
+        }
+    }
+}
+
 /// One guarded call, asked about once: the same number with the same digest
 /// is the same question, and with another it is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,9 +227,8 @@ pub struct Line {
     pub fence: Generation,
     /// Its own number for the call, from 1.
     pub number: u64,
-    /// The code that asks: another manifest is another asker. A turn names
-    /// its person's Aqua so.
-    pub manifest: Digest,
+    /// The code that asks. A turn names its person's Aqua so.
+    pub code: Code,
     /// The entry at its version whose code asks, as its person reads it.
     /// None for a turn, which is their Aqua.
     pub entry: Option<EntryRef>,
@@ -185,6 +237,10 @@ pub struct Line {
     pub kind: LineKind,
     /// What is shown of it.
     pub facts: Vec<Fact>,
+    /// When whoever asks is stopped, which ends the wait of an open card: a
+    /// run's attempt has such a time. None for a turn, which waits for its
+    /// person.
+    pub until: Option<u64>,
 }
 
 /// One labelled fact on a card. What an outsider wrote is `untrusted`, and
@@ -194,7 +250,24 @@ pub struct Fact {
     pub label: String,
     pub value: String,
     pub untrusted: bool,
+    pub kind: FactKind,
 }
+
+/// What a fact of a card is beside what it says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", rename_all = "snake_case")]
+pub enum FactKind {
+    #[default]
+    Plain,
+    /// It is kept for as long as its card waits, and goes from the card's row
+    /// then: what it says is not to be written down for good.
+    Passing,
+    /// It says that something of what is asked is not shown. Its person allows
+    /// that in CYFR alone, and in no chat.
+    Hidden,
+}
+
+prima::name_only!(FactKind);
 
 prima::lengths_only! {
     Fact { label, value }
@@ -215,6 +288,23 @@ impl Fact {
             label: label.to_owned(),
             value: value.to_string(),
             untrusted: false,
+            kind: FactKind::Plain,
+        }
+    }
+
+    /// The same, kept for as long as its card waits.
+    pub fn passing(self) -> Self {
+        Self {
+            kind: FactKind::Passing,
+            ..self
+        }
+    }
+
+    /// That what `label` is of is not shown, and why.
+    pub fn hidden(label: &str, why: &str) -> Self {
+        Self {
+            kind: FactKind::Hidden,
+            ..Self::said(label, why)
         }
     }
 
@@ -255,6 +345,27 @@ pub(crate) fn pieces(label: &str, text: &str) -> impl Iterator<Item = (String, S
     pieces
         .enumerate()
         .map(move |(at, piece)| (labelled(label, at), piece))
+}
+
+/// `text` in as few pieces as a preview holds it in, where each is one fact. One
+/// piece of nothing where there is none.
+fn held(text: &str) -> Vec<String> {
+    let mut held = vec![String::new()];
+    let mut chars = 0;
+    for c in text.chars() {
+        let last = held.last_mut().filter(|last| {
+            chars < PIECE_CHARS && last.len() + c.len_utf8() <= prima::confirm::MAX_TEXT_BYTES
+        });
+        match last {
+            Some(last) => last.push(c),
+            None => {
+                held.push(c.to_string());
+                chars = 0;
+            }
+        }
+        chars += 1;
+    }
+    held
 }
 
 /// The label of the fact at `at` of those that `label` takes.
@@ -786,7 +897,29 @@ impl Also {
     /// How many facts of its card it takes, where each item of a list too long
     /// for one has one of its own.
     pub fn facts(&self) -> usize {
-        deck::values(&self.value, false).len()
+        match &self.value {
+            Detail::Text(text) => held(text).len(),
+            Detail::List(_) => deck::values(&self.value, false).len(),
+        }
+    }
+
+    /// Its details as a preview holds them, each with its name and its label: a
+    /// text too long for one goes on in as many as it takes, under labels that
+    /// say so.
+    fn details(self) -> Vec<(String, String, Detail)> {
+        let Self { name, label, value } = self;
+        let text = match value {
+            Detail::Text(text) => text,
+            list @ Detail::List(_) => return vec![(name.to_owned(), label.to_owned(), list)],
+        };
+        let one = |(at, text)| {
+            let name = match at {
+                0 => name.to_owned(),
+                at => format!("{name}_{}", at + 1),
+            };
+            (name, labelled(label, at), Detail::Text(text))
+        };
+        held(&text).into_iter().enumerate().map(one).collect()
     }
 }
 
@@ -797,6 +930,8 @@ pub struct Defining {
     pub first: Vec<Also>,
     /// The credentials the thing is given by it.
     pub given: Vec<EntryId>,
+    /// What else of the thing its card holds for, and does not show.
+    pub kept: Option<Digest>,
 }
 
 /// All that a card of a change is made of.
@@ -834,18 +969,18 @@ pub(crate) fn preview(
         labels: decl.labels,
         as_written: decl.as_written,
         called,
+        said: first.iter().map(|it| it.name).collect(),
     };
     let named = |arg: &str| words.says(arg, args.get(arg)?);
     let says = |said: Vec<Also>, details: &mut BTreeMap<_, _>, labels: &mut Vec<_>| {
-        for Also { name, label, value } in said {
-            details.insert(name.to_owned(), value);
-            labels.push((name.to_owned(), label.to_owned()));
+        for (name, label, value) in said.into_iter().flat_map(Also::details) {
+            details.insert(name.clone(), value);
+            labels.push((name, label));
         }
     };
     says(first, &mut details, &mut labels);
     for (name, label) in decl.labels {
-        let value = args.get(name).filter(|_| !details.contains_key(*name));
-        if let Some(value) = value {
+        if let Some(value) = args.get(name) {
             let at = At {
                 path: (*name).to_owned(),
                 label: (*label).to_owned(),
@@ -898,6 +1033,8 @@ struct Words<'a> {
     /// What is said as JSON writes it, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
+    /// What the owner of the thing says itself, by what its detail is named.
+    said: BTreeSet<&'static str>,
 }
 
 /// Something a call says: its path from the argument that holds it, and what a
@@ -940,6 +1077,9 @@ impl Words<'_> {
         details: &mut BTreeMap<String, Detail>,
         labels: &mut Vec<(String, String)>,
     ) {
+        if self.said.contains(at.name().as_str()) {
+            return;
+        }
         if self.as_written.contains(&at.path.as_str()) {
             return written(at, value, details, labels);
         }
@@ -1332,7 +1472,7 @@ impl Cards {
         judge.tool_server(&self.core, &rows, athanor, server, method, line)
     }
 
-    /// Takes back all that was allowed of `entry` of `owner`'s, which is
+    /// Takes back all that was allowed about `entry` of `owner`'s, which is
     /// removed in `tx`: every standing answer, and what was allowed once and
     /// is not done yet. What waits to be answered about it is withdrawn.
     /// Another entry may be made by that name, and is asked about as any,
@@ -1347,6 +1487,33 @@ impl Cards {
         doing: Option<&OpName>,
     ) -> Result<(), Refusal> {
         deck::forgets(&self.core.rows_mut(tx), owner.athanor(), entry, doing)
+    }
+
+    /// Has what waits for an answer say of each of `versions`, all there are of an
+    /// entry of `owner`'s of which one was chosen in `tx`, which tool it is from
+    /// then on, or that it is none: what was asked before is always allowed, or
+    /// is allowed once alone, as what is asked after. A tool that is left with no
+    /// chosen version by that loses all it was always allowed.
+    pub fn chosen<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        versions: &[ToolVersion],
+    ) -> Result<(), Refusal> {
+        deck::are_now(&self.core.rows_mut(tx), owner.athanor(), versions)
+    }
+
+    /// Takes back all that `owner` always allowed the entry of `versions`, all
+    /// there are of it, which is removed or switched off in `tx`, whoever made
+    /// each and whether or not it was chosen, and withdraws what any of them waits
+    /// for: whichever is used by that name from then on asks for all of it again.
+    pub fn ends<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        versions: &[ToolVersion],
+    ) -> Result<(), Refusal> {
+        deck::ends_tools(&self.core.rows_mut(tx), owner.athanor(), versions)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if

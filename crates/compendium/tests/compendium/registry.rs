@@ -194,12 +194,12 @@ pub fn signed_by(seed: u8) -> Vec<Namespace> {
     vec![Namespace {
         namespace: "alice".to_owned(),
         registry: AT.to_owned(),
-        signer: Some(signer(seed)),
+        signer: Some(signer_of(seed)),
     }]
 }
 
 /// The public key of that number, as PEM.
-fn signer(seed: u8) -> String {
+fn signer_of(seed: u8) -> String {
     let key = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
     let point = key.verifying_key().to_sec1_point(false);
     let spki = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
@@ -639,6 +639,7 @@ async fn what_was_published_is_pulled_into_another_home_whole() {
         repository,
         digest: from,
         signature,
+        signer,
     } = view.provenance
     else {
         panic!("it was pulled")
@@ -647,7 +648,7 @@ async fn what_was_published_is_pulled_into_another_home_whole() {
         (registry.as_str(), repository.as_str()),
         (AT, "alice/r/weather")
     );
-    assert_eq!((from.to_string(), signature), (digest, None));
+    assert_eq!((from.to_string(), signature, signer), (digest, None, None));
 }
 
 /// What a registry gives to anybody is got from it with no credential, and
@@ -1630,6 +1631,18 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
         // It is said of what is kept, for as long as it is.
         let kept = from_a_registry(&home, "r:alice.weather:1.0.0").await;
         assert_eq!(kept, Some((digest.to_string(), signed)));
+        // And by whose key, which is told from any other.
+        let read = home.read(athanor_of(me()), |compendium, rows| {
+            let entries = compendium.entries();
+            entries.inspect(rows, &entry("r:alice.weather:1.0.0"))
+        });
+        let Provenance::Pulled { signer, .. } = read.await?.provenance else {
+            panic!("it was pulled")
+        };
+        let pem = signer_of(seed);
+        let der = pem.lines().filter(|line| !line.starts_with('-'));
+        let der = prima::b64::decode(&der.collect::<String>()).unwrap();
+        assert_eq!(signer, Some(Digest::of(&der)));
         Ok(signed)
     };
     assert_eq!(pulls(7, Some(&list)).await, Ok(true));

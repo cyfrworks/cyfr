@@ -12,6 +12,7 @@ use compendium::{Moved, Runnable};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
+use prima::locus::authority::Egress;
 use prima::locus::host_api::{
     AttachedRequest, Callback, Pin, PinPurpose, PinRequest, read_attached_fetch, read_egress_pin,
     read_take_rate,
@@ -22,9 +23,10 @@ use prima::task::{BoxFuture, Token};
 use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, Reason, Refusal, b64};
 use sanctum::Attach;
-use sanctum::cards::{Allowed, Fact, LineKind, To};
+use sanctum::cards::{Allowed, Fact, FactKind, LineKind, To};
 use tokio::time::Instant;
 
+use super::shown::Stopped;
 use super::{
     CALL_WITHIN, Guarded, LOST, Live, Of, Step, answered, by_number, decide, denied, once,
     provider, standing_answer, unplaced, unread,
@@ -123,6 +125,19 @@ fn method_of(name: &str) -> Option<Method> {
     })
 }
 
+/// By which methods a run may send at all, as its manifest says it.
+fn methods_of(egress: &Egress) -> Vec<Method> {
+    let methods = egress.methods.iter();
+    methods.filter_map(|name| method_of(name)).collect()
+}
+
+/// The same of schemes.
+fn schemes_of(egress: &Egress) -> Vec<Scheme> {
+    let known = [Scheme::Https, Scheme::Http].into_iter();
+    let names = |it: &Scheme| egress.schemes.iter().any(|name| name == it.word());
+    known.filter(names).collect()
+}
+
 fn method_name(method: Method) -> &'static str {
     match method {
         Method::Get => "GET",
@@ -175,7 +190,36 @@ pub(super) fn fact(label: &str, value: &str, untrusted: bool) -> Fact {
         label: label.to_owned(),
         value: value.to_owned(),
         untrusted,
+        kind: FactKind::Plain,
     }
+}
+
+/// Where `url` goes, as the card of a request says it: its host, with what is
+/// asked there over and at which port where that is not the usual one.
+fn address(url: &Url) -> Fact {
+    let is_usual = url.scheme == "https" && url.port == 443;
+    let said = if is_usual {
+        url.host.clone()
+    } else {
+        url.origin()
+    };
+    fact("Address", &said, true)
+}
+
+/// Which page of its host `url` is, as the card of a request says it: the path,
+/// whole, and that something stands behind its `?`, never what. Of one that
+/// `holds` a credential of the run's that is said in its place. A path can hold
+/// what must not be written down for good, and stands there while the card waits.
+fn page(url: &Url, holds: bool) -> Vec<Fact> {
+    let label = match url.query() {
+        None | Some("") => "Page",
+        Some(_) => "Page, without what stands behind its ?",
+    };
+    if holds {
+        return vec![Fact::hidden(label, "Not shown: it holds a credential.")];
+    }
+    let path = Fact::whole(label, url.path());
+    path.into_iter().map(Fact::passing).collect()
 }
 
 /// Where an account's provider is dialed as its tokens are renewed: where a
@@ -280,41 +324,58 @@ impl Opus {
         }
         let (at, asked, refused) = (of.clone(), url.clone(), self.is_refused(&url));
         let written = core::authority(&request.url).to_owned();
-        let decided = self.guarded(&of, move |tx, looked| {
-            let live = at.live(tx, false)?;
-            let runnable = live.runnable(&at)?;
-            let from = match &from {
-                None => None,
-                Some(from) => match rows::pinned(&live.rows, at.run, from)? {
-                    Some(first) => Some(first),
-                    // It was answered with no request of this run's.
-                    None => return answered(Answer::refused("malformed")),
-                },
-            };
-            if let Err(why) = core::egress::reaches(&runnable.egress, &asked, from.as_ref()) {
-                if from.is_none() {
-                    denied(&live, "domain_blocked")?;
+        // `holds` says that the page holds a credential.
+        let decided_with = |holds: bool| {
+            let (at, from, asked) = (at.clone(), from.clone(), asked.clone());
+            let written = written.clone();
+            self.guarded(&of, move |tx, looked| {
+                let live = at.live(tx, false)?;
+                let runnable = live.runnable(&at)?;
+                let from = match &from {
+                    None => None,
+                    Some(from) => match rows::pinned(&live.rows, at.run, from)? {
+                        Some(first) => Some(first),
+                        // It was answered with no request of this run's.
+                        None => return answered(Answer::refused("malformed")),
+                    },
+                };
+                if let Err(why) = core::egress::reaches(&runnable.egress, &asked, from.as_ref()) {
+                    if from.is_none() {
+                        denied(&live, "domain_blocked")?;
+                    }
+                    return answered(Answer::refused(why));
                 }
-                return answered(Answer::refused(why));
-            }
-            if let Some(why) = refused {
-                astray(&live, &at, &runnable)?;
-                return answered(Answer::refused(why));
-            }
-            let guarded = Guarded {
-                ask_no,
-                digest,
-                kind: LineKind::Http {
-                    host: asked.name().to_owned(),
-                },
-                facts: vec![fact("Address", &asked.host, true)],
-                written: vec![written.clone()],
-                stands: None,
-                moved: None,
-            };
-            decide(tx, &at, &live, &runnable, looked, guarded)
-        });
-        let held = match decided.await {
+                if let Some(why) = refused {
+                    astray(&live, &at, &runnable)?;
+                    return answered(Answer::refused(why));
+                }
+                let mut facts = vec![address(&asked)];
+                facts.extend(page(&asked, holds));
+                let mut written = vec![written.clone()];
+                written.extend((!holds).then(|| asked.path().to_owned()));
+                let guarded = Guarded {
+                    ask_no,
+                    digest,
+                    kind: LineKind::Http {
+                        host: asked.name().to_owned(),
+                        schemes: schemes_of(&runnable.egress),
+                        methods: methods_of(&runnable.egress),
+                    },
+                    facts,
+                    written,
+                    stands: None,
+                    moved: None,
+                };
+                decide(tx, &at, &live, &runnable, looked, guarded)
+            })
+        };
+        // A run may send what it was shown to a host its person lets it reach,
+        // and no card shows it.
+        let mut decided = decided_with(false).await;
+        if matches!(decided, Err(Stopped::Tells)) {
+            decided = decided_with(true).await;
+        }
+        let held = match decided {
             // The permission of a request that carries nothing is used here.
             Ok((_, held)) => held,
             Err(stopped) => return stopped.answer(ask_no),
@@ -455,14 +516,13 @@ impl Opus {
             // Where the key may go is what its manifest names and nothing
             // more.
             let hosts = need.hosts.iter();
-            let methods = runnable.egress.methods.iter();
             let destination = Destination {
                 hosts: hosts
                     .filter_map(|host| HostPattern::parse(host).ok())
                     .collect(),
                 scheme: Scheme::Https,
                 port: 443,
-                methods: methods.filter_map(|name| method_of(name)).collect(),
+                methods: methods_of(&runnable.egress),
                 paths: Vec::new(),
             };
             let target = Target {
@@ -482,6 +542,15 @@ impl Opus {
                 astray(&live, &at, &runnable)?;
                 return answered(not_sent_to(why));
             }
+            let mut facts = vec![
+                fact("Needed as", &need.name, false),
+                fact("Sent as", placement.as_str(), false),
+                address(&asked),
+            ];
+            // A page that holds a credential goes on no card, and this one is
+            // refused for it: what is attached goes in its own place.
+            facts.extend(page(&asked, false));
+            facts.push(Fact::said("Kind of request", verb.word()));
             let guarded = Guarded {
                 ask_no,
                 digest,
@@ -495,11 +564,7 @@ impl Opus {
                         path: asked.path().to_owned(),
                     },
                 },
-                facts: vec![
-                    fact("Needed as", &need.name, false),
-                    fact("Sent as", placement.as_str(), false),
-                    fact("Address", &asked.host, true),
-                ],
+                facts,
                 written: vec![written.clone()],
                 stands: None,
                 moved: moved.cloned(),

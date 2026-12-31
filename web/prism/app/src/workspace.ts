@@ -103,7 +103,7 @@ export function workspace(transport: Transport): void {
       if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
-      // What its person signed for is done, or the home is back that was out of reach or began again: what the page shows may be of before.
+      // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
@@ -219,7 +219,7 @@ export function workspace(transport: Transport): void {
       case "thread":
         return (threadShown = thread((threadHere = place.thread ?? threads.today), place.fresh));
       case "entries":
-        return place.entry ? entry(ground, place.entry) : entries(ground);
+        return place.entry ? entry(ground, place.entry, place.file) : entries(ground);
       case "automation":
         return place.run ? run(ground, place.run) : automation(ground);
       case "files":

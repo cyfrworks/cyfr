@@ -414,6 +414,47 @@ async fn a_library_is_built_in_by_what_it_hashes_to() {
     assert_eq!(libraries, [embedded]);
 }
 
+/// What a run is told of it is counted from the bytes that were stored: no
+/// order here named a library, and a fork's row says nothing of any.
+#[tokio::test]
+async fn a_reagent_is_run_with_as_many_built_in_as_its_bytes_have() {
+    let embed = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/wasm/embed"
+    ));
+    let read = |path: &str| std::fs::read(embed.join(path)).unwrap();
+    let outputs = [
+        ("reagent.wasm", read("embedder.wasm")),
+        ("Cargo.lock", b"lock".to_vec()),
+        ("wit/embedder.wit", read("embedder/wit/embedder.wit")),
+        (
+            "wit/deps/embeds-1/indicators.wit",
+            read("indicators/wit/indicators.wit"),
+        ),
+        ("wit/deps/embeds-2/stats.wit", read("stats/wit/stats.wit")),
+    ];
+    let outputs = outputs.map(|(path, bytes)| (path.to_owned(), bytes));
+    let home = building(Ok(outputs.to_vec())).await;
+    compile(&home, "r:local.made", &[]).await.unwrap();
+    home.tasks.settle().await;
+    let args = EntryForkArgs {
+        entry: entry("r:local.made:1.0.0"),
+        into: entry("r:local.mine"),
+    };
+    let call = home.admit::<EntryFork>(args).await;
+    EntryHandlers::fork(&*home.compendium, call).await.unwrap();
+    let plain = crate::seed::release("plain", "plain", "1.0.0", "");
+    let plain = compendium::Shipped::read(&plain, &entry("r:local.plain:1.0.0")).unwrap();
+    home.fill(athanor_of(me()), &[plain]).await.unwrap();
+    for (named, built_in) in [("made", 2), ("mine", 2), ("plain", 0)] {
+        let runs = home.read(athanor_of(me()), move |compendium, rows| {
+            let named = entry(&format!("r:local.{named}:1.0.0"));
+            compendium.entries().runnable(rows, &named)
+        });
+        assert_eq!(runs.await.unwrap().libraries, built_in, "{named}");
+    }
+}
+
 #[tokio::test]
 async fn a_tincture_that_nothing_makes_is_its_source() {
     let home = Home::new();

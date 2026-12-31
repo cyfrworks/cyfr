@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use opus::{Aloud, Spoken};
 use prima::digest::Digest;
 use prima::{Generation, PersonId, Refusal, RunId, SharedThreadId};
-use sanctum::cards::Fact;
+use sanctum::cards::{Fact, FactKind};
 use sanctum::testing::{card_state, known, sits};
 
 use super::questions::{deaf, live, scheduled, watched};
@@ -54,6 +54,7 @@ impl<'a> Speaks<'a> {
                 label: "It says".to_owned(),
                 value: String::from_utf8(WORDS.to_vec()).unwrap(),
                 untrusted: true,
+                kind: FactKind::Plain,
             }],
         };
         let written = self.written.clone();

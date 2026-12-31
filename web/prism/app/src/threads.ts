@@ -119,19 +119,22 @@ export async function seated({ kernel, people }: Ground, thread: string): Promis
   return () => found.filter((person) => people.has(person)).map((person) => [person, people.name(person)]);
 }
 
-/** The threads of a person's own to choose among, the newest first, and which of them is with whom of the crew. A Daily one is of its day alone, and what goes on is said in none. */
-export async function ownChoices({ kernel }: Ground): Promise<Choice[]> {
+/** What stands for Today among the threads to choose from: no thread has it as its id. */
+export const TODAY = "today";
+
+/** The places a note of what goes on can be said in, to choose among: Today, which is the thread of the day it comes, and a person's own threads that are of no day, the newest first, with whom of the crew each is. One of a day is there where it `stood` already, as that day's. */
+export async function ownChoices({ kernel }: Ground, stood?: string): Promise<Choice[]> {
   const found: { thread: string; words: string }[] = [];
   for (let before: string | undefined, more = true; more; more = before !== undefined) {
     const { threads: page } = await kernel.call("thread.list", before ? { before } : {});
-    for (const { id, kind, title, member } of page.threads) {
-      const called = titled(title) ?? "No title";
-      if (kind !== "daily") found.push({ thread: id, words: member ? `${called}, with ${member}` : called });
+    for (const { id, kind, title, member, day } of page.threads) {
+      const called = kind === "daily" ? dateOf(day ?? 0) : (titled(title) ?? "No title");
+      if (kind !== "daily" || id === stood) found.push({ thread: id, words: member ? `${called}, with ${member}` : called });
     }
     before = page.next;
   }
   told(found, ({ thread }) => `, begun ${begun(thread)}`);
-  return found.map(({ thread, words }) => [thread, words]);
+  return [[TODAY, "Today, whichever day that is"], ...found.map(({ thread, words }): Choice => [thread, words])];
 }
 
 /** Those of a person's crew to choose among. Aqua itself answers in every other thread, and whoever is retired in none. */

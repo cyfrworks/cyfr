@@ -63,15 +63,19 @@ pub(crate) struct Version {
     /// of the version as what it does.
     pub(crate) wit_digest: Option<Digest>,
     pub(crate) functions: Option<Value>,
+    /// How many reagents are built into it.
+    pub(crate) libraries: u64,
     /// A scroll's files, as its row has them.
     pub(crate) scroll: Option<Vec<ScrollFile>>,
 }
 
 impl Version {
     pub(crate) fn of(manifest: Manifest, content: Content) -> Result<Self, Refusal> {
+        let mut libraries = 0;
         let (artifact, wit, functions, scroll) = match (manifest.entry.kind, content) {
             (EntryKind::Reagent, Content::Reagent { component, wit }) => {
                 let functions = component::read(&component, &wit)?;
+                libraries = component::libraries(&component)?;
                 (component, Some(wit), Some(functions), None)
             }
             (EntryKind::Tincture, Content::Tincture(files)) => {
@@ -98,6 +102,7 @@ impl Version {
             wit_digest: wit.as_ref().map(wit_digest),
             wit,
             functions,
+            libraries,
             scroll,
         })
     }
@@ -170,6 +175,9 @@ pub enum Provenance {
         /// The signature it was let in by, where its namespace has a signer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
+        /// Of that signer's key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signer: Option<Digest>,
     },
     /// It is another version under a name of its person's own.
     Forked { from: EntryRef, manifest: Digest },
@@ -191,6 +199,49 @@ impl Provenance {
             Self::Built { .. } => Origin::Built,
             Self::Pulled { .. } => Origin::Pulled,
             Self::Forked { .. } => Origin::Forked,
+        }
+    }
+
+    /// Which tool a version of `entry` that is from here is, by which what its
+    /// person always allows it is known. Every version of the entry that is
+    /// from the same hands is that tool: a release's, those made in this
+    /// athanor, or those of one registry that are signed by the same key, or by
+    /// none. A version from any other hands is another tool of the same name.
+    pub(crate) fn tool(&self, entry: &EntryRef) -> Digest {
+        let from = match self {
+            Self::Seed {} => vec!["release".to_owned()],
+            Self::Built { .. } | Self::Forked { .. } => vec!["athanor".to_owned()],
+            Self::Pulled {
+                registry, signer, ..
+            } => {
+                let signer = signer.iter().map(ToString::to_string);
+                let at = ["registry".to_owned(), registry.clone()];
+                at.into_iter().chain(signer).collect()
+            }
+        };
+        let named = (entry.unversioned().to_string(), from);
+        let named = serde_json::json!(named).to_string();
+        Digest::of(named.as_bytes())
+    }
+
+    /// The same hands, as a person reads them.
+    pub(crate) fn maker(&self) -> String {
+        match self {
+            Self::Seed {} => "CYFR's own release".to_owned(),
+            Self::Built { .. } | Self::Forked { .. } => {
+                "This CYFR, where you or your Aqua made it".to_owned()
+            }
+            Self::Pulled {
+                registry,
+                digest,
+                signer,
+                ..
+            } => match signer {
+                None => format!("{registry}, held to no key"),
+                // It was let in before anybody wrote down by which.
+                Some(key) if key == digest => format!("{registry}, by a key that is not known"),
+                Some(key) => format!("{registry}, by the key {}", &key.hex()[..16]),
+            },
         }
     }
 
@@ -272,6 +323,8 @@ impl<'de> Deserialize<'de> for VersionId {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[test]
@@ -329,6 +382,69 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_is_every_version_of_one_entry_from_the_same_hands() {
+        let at = |text: &str| EntryRef::parse(text).unwrap();
+        let (one, next) = (at("r:alice.a:1.0.0"), at("r:alice.a:2.0.0"));
+        let release = |digest: &[u8], registry: &str, key: Option<&[u8]>| Provenance::Pulled {
+            registry: registry.to_owned(),
+            repository: "alice/r/a".to_owned(),
+            digest: Digest::of(digest),
+            signature: key.map(|_| "a bundle".to_owned()),
+            signer: key.map(Digest::of),
+        };
+        let built = |run: u8| Provenance::Built {
+            build: RunId::mint(1, [run; 10]),
+            source_revision: u64::from(run),
+            toolchain: "rust".to_owned(),
+            toolchain_digest: None,
+            libraries: Vec::new(),
+        };
+        let forked = Provenance::Forked {
+            from: at("r:bob.a:1.0.0"),
+            manifest: Digest::of(b"bob's"),
+        };
+        let here = "https://registry.example";
+        // From each of these hands, two versions that are one tool.
+        let hands = [
+            [Provenance::Seed {}, Provenance::Seed {}],
+            [forked, built(2)],
+            [release(b"1", here, None), release(b"2", here, None)],
+            [
+                release(b"1", here, Some(b"k")),
+                release(b"2", here, Some(b"k")),
+            ],
+            [
+                release(b"1", here, Some(b"l")),
+                release(b"2", here, Some(b"l")),
+            ],
+            [
+                release(b"1", "https://other.example", Some(b"k")),
+                release(b"2", "https://other.example", Some(b"k")),
+            ],
+        ];
+        let mut tools = HashSet::new();
+        for [first, second] in &hands {
+            let tool = first.tool(&one);
+            assert_eq!(second.tool(&next), tool, "{first:?} and {second:?}");
+            // Another entry of the same hands is another tool.
+            tools.extend([tool, first.tool(&at("r:alice.b:1.0.0"))]);
+        }
+        assert_eq!(tools.len(), 2 * hands.len(), "no two hands make one tool");
+        // Nor do two read alike.
+        let makers: HashSet<_> = hands.iter().map(|[it, _]| it.maker()).collect();
+        assert_eq!(makers.len(), hands.len(), "{makers:?}");
+        let unknown = Provenance::Pulled {
+            registry: here.to_owned(),
+            repository: "alice/r/a".to_owned(),
+            digest: Digest::of(b"1"),
+            signature: Some("a bundle".to_owned()),
+            signer: Some(Digest::of(b"1")),
+        };
+        let said = "https://registry.example, by a key that is not known";
+        assert_eq!(unknown.maker(), said);
+    }
+
+    #[test]
     fn where_a_version_came_from_is_read_back() {
         let digest = Digest::of(b"it");
         let entry = EntryRef::parse("r:alice.a:1.0.0").unwrap();
@@ -348,7 +464,8 @@ mod tests {
                 registry: "https://registry.example".to_owned(),
                 repository: "alice/r/a".to_owned(),
                 digest,
-                signature: None,
+                signature: Some("a bundle".to_owned()),
+                signer: Some(digest),
             },
             Provenance::Forked {
                 from: entry,

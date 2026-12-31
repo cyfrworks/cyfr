@@ -5,11 +5,21 @@
 // as a test says, keeps the streams that are read, and holds what was asked
 // of it.
 
+import assert from "node:assert/strict";
 import type { Follower, Kernel, PickedFile, Saved } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
+import { zone } from "../src/starting.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
 
 type Json = Record<string, any>;
+
+/** What `op` was called with. A message says by which clock it is sent, this screen's each time, which is held here and left out of the rest. */
+export function given(op: string, args: Json): Json {
+  if (op !== "message.send") return args;
+  const { zone: by, ...rest } = args;
+  assert.equal(by, zone());
+  return rest;
+}
 
 export const refusal = (reason: string, message: string, cls = "conflict") => new Refused({ class: cls, reason, message, stage: "handler" });
 
@@ -59,7 +69,7 @@ export class FakeKernel {
 
   /** The arguments `op` was called with, each time. */
   asked(op: string): Json[] {
-    return this.calls.filter(([name]) => name === op).map(([, args]) => args);
+    return this.calls.filter(([name]) => name === op).map(([, args]) => given(op, args));
   }
 
   follow(stream: string, subject: Json, on: Follower<any>): () => void {

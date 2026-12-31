@@ -75,7 +75,7 @@ Compendium integrates with Sanctum, Opus, Arca, and `cyfrd` through four ports a
 
 | Port | Direction | Purpose |
 |---|---|---|
-| `sanctum::EntryFacts` | Compendium implements | Supplies facts the Gate and `sanctum::cards` need: a caller's manifest digest, and whether a reference resolves in an athanor |
+| `sanctum::EntryFacts` | Compendium implements | Supplies facts the Gate and `sanctum::cards` need: the version of an entry that is in use, as code that asks: its manifest digest, and which tool it is; and whose each tool of one name is |
 | `compendium::BuildRunner` | Compendium declares, Opus implements | Runs a single build order on Locus's builds role and returns its artifact or refusal |
 | `sanctum::OutwardHttp` | Compendium calls, `cyfrd` implements | Sends one request that carries no credential to a registry, at the pinned address and only where the home's address policy lets its host be |
 | `compendium::ports::Scrolls` | Compendium offers, stateless | `active(&ReadTx<'x>, &AthanorGrant<'x>)` lists the scrolls a person uses: each entry at its version, the folder it mounts at, its archive's `BlobRef`, and each file's path, size, digest, and whether it is executable. It reads rows and no blob, and names no type of Opus |
@@ -99,8 +99,9 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 | Table | Holds |
 |---|---|
 | `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, the revision its last activation stood at |
-| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance; `source_scopes`; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
+| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form, and how many reagents are built into it; a scroll's file list; provenance; `source_scopes`; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
+| `compendium_chosen` | `(athanor_id, entry, version)`: each version that is or was the active one, but for those later than one that was chosen since, for as long as the entry is there |
 | `compendium_changes` | `(athanor_id, entry)` → what was changed of its defaults, whether a version runs or none does; its `source_scopes`; and how many bytes it is, which its person is charged for |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob, `source_scopes` |
 | `compendium_sources` | An editable source tree: files as blobs, revision, the version it was forked from, and `source_scopes` |
@@ -119,9 +120,9 @@ The canonical event list lives in [arca.md](arca.md) §4.4: a record goes into t
 
 | Outbox record Compendium emits | Consumers |
 |---|---|
-| `compendium.entry.activated` | `sanctum.entry` withdraws open cards and drops standing answers granted under another digest |
-| `compendium.entry.deactivated` | `sanctum.entry` performs the same cleanup for the digest that was active; `opus.entry` suspends schedules, webhooks, and feeds that run the entry |
-| `compendium.entry.removed` | `sanctum.entry` performs the same cleanup for every digest of the entry; `opus.entry` suspends schedules, webhooks, and feeds that run it |
+| `compendium.entry.activated` | `sanctum.entry` withdraws what the version before waits for |
+| `compendium.entry.deactivated` | `opus.entry` suspends schedules, webhooks, and feeds that run the entry |
+| `compendium.entry.removed` | `opus.entry` suspends schedules, webhooks, and feeds that run it |
 | `compendium.build.ended` | `aqua.work` delivers the build outcome to the waiting turn |
 
 Each outbox record is written inside the transaction that commits the underlying state change. One signal is not written to the outbox: `compendium.entry.published`.
@@ -178,6 +179,7 @@ Every incoming reagent passes through a strict validation pipeline before storag
 
 - **Feature check.** A component using any refused WebAssembly feature is rejected before storage; the list and verdicts are defined in `reagent_features.json`.
 - **Import check.** Every import must belong to `cyfr:host@1.0.0` (as declared in `wit/host.wit`) or the WASI 0.2 packages linked by `cyfr-runner` (excluding `wasi:sockets`). Any other import rejects the version so an unlinkable or networked reagent never reaches Locus.
+- **What is built in.** How many reagents are built into a version is counted from its bytes as it is checked, whoever it is from: each part that has a memory of its own, but for the reagent itself. A run's assignment says it, two at the most, and its runner refuses a reagent that would hold more memories than that allows for. The number is a bound on what a run may hold, and no proof of where any part came from: that is said by the provenance of a version this athanor built, and by nothing for a part of one that was pulled.
 
 **Storing a scroll.** A scroll's artifact is every file of its pack but the manifest, in one deterministic tar (sorted paths, mode `0644`, no times or owners), so the same files always have the same digest. It is refused unless:
 
@@ -212,12 +214,14 @@ Each athanor keeps at most one active version per entry in `compendium_activatio
 - `deactivate` switches an entry off. Whatever asks for it without a version is refused then as switched off (`entry_not_active`), and not as one that is not there. Its versions, source, and builds stay, and what the person changed of its defaults is kept for whichever version they choose next. No release switches it on again: a newer seed version is stored and offered. Whatever was allowed that would activate it again is dropped in the same transaction, also where the entry was off already. An activation's revision only rises while the entry is there, across `deactivate` too, so consent to one activation is never consent to a later one. A caller that names an exact version still finds it, as it finds any version that is stored and not active.
 - **Scrolls in use have a common limit.** Activating a scroll is refused (`scrolls_too_large`) where all active scrolls together would pass what one program is given: 8,192 files or 128 MiB (`keeper_protocol.json`, `pack_bounds`). A release that would pass it leaves its version offered.
 - **Each version of a scroll is consented to by itself.** A turn that activates one has its person asked every time, on a card that names the version, its files' digest, and the files in it that hold hooks or scripts or may bring a server ([SECURITY.md](../SECURITY.md) §6.1).
-- Standing answers bind to a manifest digest, so activating another digest ends their coverage. Sanctum acts on `compendium.entry.activated` to enforce this.
+- **Choosing a version makes it its tool.** An activation writes the version down as chosen in its transaction, and ends there that any later one is. An older one stays chosen. What a person always allows is allowed to the tool, and holds for its chosen versions alone ([SECURITY.md](../SECURITY.md) §6.1). `Runnable.code` says of a version which manifest it is and which tool, or that it is none yet. Each change tells Sanctum in its own transaction of every version that is stored, whose tool it is and whether it is chosen (`sanctum::cards::ToolVersion`). By `activate` (`Cards::chosen`) what waits says of each which tool it is now, and a tool that has no chosen version any more loses what it was always allowed. By `deactivate` and `remove` (`Cards::ends`) every tool of that name loses it.
 - **An entry is its athanor's alone.** What a person shares is a credential ([sanctum.md](sanctum.md) §4.6), and no `AthanorTx` of an athanor is opened for anybody but its person.
 
 ### 4.6 Provenance
 
-Every version records its origin: `seed`, `built` (build order, source revision, and toolchain digest), `pulled` (registry, repository, OCI digest, and signature bundle), or `forked`. `entry.inspect` says of each pulled version, in its list and of the one it describes, the digest its maker published it under, which is of its image manifest and not the version's own `digest`, and whether the key its namespace was held to then had signed that. Nobody else is known to have signed it. `signed: false` says that the namespace was held to no key, so no signature was looked for, and not that there is none.
+Every version records its origin: `seed`, `built` (build order, source revision, and toolchain digest), `pulled` (registry, repository, OCI digest, signature bundle, and the fingerprint of the key that signed), or `forked`. `entry.inspect` says of each pulled version, in its list and of the one it describes, the digest its maker published it under, which is of its image manifest and not the version's own `digest`, and whether the key its namespace was held to then had signed that. Nobody else is known to have signed it. `signed: false` says that the namespace was held to no key, so no signature was looked for, and not that there is none.
+
+**Whose tool a version is** comes of its origin, in one place (`Provenance::tool`): the entry's name with `release` for `seed`, `athanor` for `built` and `forked`, and for `pulled` the registry and the key's fingerprint, or none. `Provenance::maker` says the same in words, for the card on which a version is chosen and for Sanctum's list of what is always allowed (`EntryFacts::makers`). A version that was let in by a signature before its key was written down has its own release's digest in the place of the key, and is a tool by itself. Two versions with the same are one tool, and what a person always allows it holds for both ([SECURITY.md](../SECURITY.md) §6.1). Nothing else compares origins for that.
 
 ### 4.7 The registry
 
@@ -254,7 +258,7 @@ An order keeps the place of what ordered it among the home's outbox records (`co
 
 ### 4.9 Seed loading
 
-The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.2.0), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
+The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.4, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.2.1), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
 
 - When a new athanor is created, the `compendium.fill` consumer of `sanctum.athanor.made` has it follow the release (`Seed::follow`) as any other does: it has met none of the entries, so each seed version is copied into it (about 2 MB total) and activated with `follows = release`, in the same transaction that advances its cursor. Heard of late, it brings back nothing that its person removed since.
 - On startup under a newer release, `sanctum::follow` emits `sanctum.athanor.follow` for existing live athanors; `compendium.fill` stores the newer seed versions (recording `compendium_seeded`) and advances activations that still follow the release, skipping cleanly on quota or low-disk pressure without parking. Bytes are charged until they are collected, so the first athanor of an opening with no room has the store collect what nobody holds, and is staged for once more: what the home let go of as it opened makes room for what the release brings.

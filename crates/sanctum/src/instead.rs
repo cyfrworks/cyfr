@@ -9,23 +9,27 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
 
+use arca::AthanorRead;
 use prima::confirm::{Detail, MAX_ITEMS};
 use prima::teller::CredentialKind;
 use prima::{Class, Reason, Refusal};
 
+use crate::Core;
+use crate::authority::StandingKind;
 use crate::called::quoted;
 use crate::cards::Also;
+use crate::channels;
 use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert, shortened};
 use crate::grants;
 use crate::handlers::{kind_named, paths_said};
-use crate::rows::{EntryRow, EntryState};
+use crate::rows::{ChannelRow, EntryRow, EntryState, StandingState};
 use crate::shares;
 use crate::tables::Rows;
 
 /// What the secret that is stored in a credential's place does to it.
-pub(crate) const GONE: &str = "What it holds is gone for good once this is done.";
+const GONE: &str = "What it holds is gone for good once this is done.";
 /// What an account that is connected again does to it.
-pub(crate) const STAYS: &str = "It stays as it is until you have signed in.";
+const STAYS: &str = "It stays as it is until you have signed in.";
 
 pub(crate) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
@@ -161,6 +165,49 @@ pub(crate) fn is_of_holders(it: &Also) -> bool {
     WAYS.iter().any(|(_, name, _)| *name == it.name)
 }
 
+/// The webhooks and chats that go by `held`, each as its person knows it, and
+/// what becomes of it once `now` stands there. They name the credential itself,
+/// and so have whatever stands there: what signs whatever is sent to them, or a
+/// token that a chat's bridge can use. One goes on where all that it goes by
+/// serves it then, and stops where that did until now. One that has ended has
+/// nothing, and of one that lacks something else either way nothing changes.
+fn acting_by(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    own: &AthanorRead<'_, '_>,
+    held: &EntryRow,
+    now: &EntryRow,
+) -> Result<Vec<(String, Goes)>, Refusal> {
+    let mut acting = Vec::new();
+    for standing in rows.standings_of(held.athanor)? {
+        if standing.state == StandingState::Revoked {
+            continue;
+        }
+        let channel = rows.channel(standing.id)?;
+        let bridged = channel.as_ref().and_then(ChannelRow::bridged);
+        let goes_with = |it: &EntryRow| match bridged {
+            Some(chat) => channels::goes_with(&core.chats, rows, (chat, standing.signing), it),
+            None => Ok((standing.signing == Some(it.id)).then(|| channels::signs(it))),
+        };
+        let goes = match (goes_with(held)?, goes_with(now)?) {
+            (_, Some(true)) => Goes::On,
+            (Some(true), _) => Goes::No,
+            _ => continue,
+        };
+        let what = match (bridged, standing.kind) {
+            (Some(chat), _) => format!("{} chat", chat.platform.name()),
+            (None, StandingKind::Webhook) => match core.definitions.called(own, standing.id)? {
+                Some(title) => format!("Webhook {}", quoted(&title)),
+                None => "Webhook".to_owned(),
+            },
+            // Nothing signed is sent to any of these.
+            (None, StandingKind::Channel | StandingKind::Schedule | StandingKind::Feed) => continue,
+        };
+        acting.push((format!("{what} ({})", standing.id), goes));
+    }
+    Ok(acting)
+}
+
 /// What becomes of the tool servers and programs that have `held` once `now`
 /// stands there: each way one has it is said by itself, under what comes of
 /// that way, as the commit decides each by itself (`deck::gives_instead`).
@@ -184,6 +231,51 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Wa
     Ok(had)
 }
 
+/// How many characters of the names of webhooks and chats a card has room for,
+/// beside all else it may say. How many more there are is said.
+const ROOM_FOR_ACTING: usize = 2_048;
+
+/// The same of webhooks and chats, by what becomes of them.
+const ACTS: [(Goes, &str, &str); 2] = [
+    (
+        Goes::On,
+        "was_acting_on",
+        "Webhooks and chats that go on with it",
+    ),
+    (
+        Goes::No,
+        "was_acting",
+        "Webhooks and chats that stop until you set them up again",
+    ),
+];
+
+/// Everything that goes by the credential, under what becomes of it. They are
+/// given nothing by the signature, so none is refused for how many there are.
+fn acts(mut acting: Vec<(String, Goes)>) -> Vec<Was> {
+    // By what each is called, however its id reads.
+    acting.sort_by(|(one, _), (other, _)| one.cmp(other));
+    let each = ACTS.into_iter().map(|(goes, name, label)| {
+        let of_it = acting.iter().filter(|(_, it)| *it == goes);
+        Was::of(name, label, of_it.map(|(named, _)| named))
+    });
+    each.filter(|was| !was.items.is_empty()).collect()
+}
+
+/// `was` with as many of its items as there is room for, and how many more it
+/// has.
+fn in_room(was: Was) -> Also {
+    let mut shown = deck::in_room(&was.items, ROOM_FOR_ACTING);
+    let value = match shown.len() {
+        1 => Detail::Text(shown.remove(0)),
+        _ => Detail::List(shown),
+    };
+    Also {
+        name: was.name,
+        label: was.label,
+        value,
+    }
+}
+
 /// How many accounts were connected through the client `held` and can be
 /// renewed through none once `now` stands there: an account is renewed through
 /// a client of the same ID that trades at the same address.
@@ -203,19 +295,44 @@ fn cut_off(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<usize
     Ok(accounts.filter(|it| it.oauth.as_ref() == was).count())
 }
 
-/// What a card says of `held`, the credential whose place `now` takes, if it
-/// takes any: what it is called and what becomes of it (`fate`), each thing of
-/// it that will be otherwise, and what becomes of whatever has it.
-pub(crate) fn instead(
+/// What a card says of `held`, the credential whose place the secret that is
+/// stored as `now` takes, if it takes any.
+pub(crate) fn stored_instead(
+    core: &Core,
     rows: &Rows<'_, '_>,
+    own: &AthanorRead<'_, '_>,
     held: Option<&EntryRow>,
     now: &EntryRow,
-    fate: &str,
 ) -> Result<Stands, Refusal> {
     // One whose person has not come back from its provider is none yet.
     let Some(held) = held.filter(|row| row.state != EntryState::Authorizing) else {
         return Ok(Stands::default());
     };
+    let acting = acting_by(core, rows, own, held, now)?;
+    instead(rows, held, now, (GONE, acting))
+}
+
+/// The same of the account `held`, which is connected again as `now`. No
+/// account signs anything, and no chat goes by one.
+pub(crate) fn connected_instead(
+    rows: &Rows<'_, '_>,
+    held: Option<&EntryRow>,
+    now: &EntryRow,
+) -> Result<Stands, Refusal> {
+    let Some(held) = held.filter(|row| row.state != EntryState::Authorizing) else {
+        return Ok(Stands::default());
+    };
+    instead(rows, held, now, (STAYS, Vec::new()))
+}
+
+/// What `held` is called and what becomes of it (`fate`), each thing of it that
+/// will be otherwise, and what becomes of whatever has it.
+fn instead(
+    rows: &Rows<'_, '_>,
+    held: &EntryRow,
+    now: &EntryRow,
+    (fate, acting): (&str, Vec<(String, Goes)>),
+) -> Result<Stands, Refusal> {
     let both = known(held).into_iter().zip(known(now));
     let mut was: Vec<_> = both
         .filter_map(|(was, will)| (was.items != will.items).then_some(was))
@@ -239,9 +356,12 @@ pub(crate) fn instead(
         was.push(Was::of("was_through", label, [through]));
     }
     // What is shown leaves out what nobody would see: it is held to as kept.
-    let kept: Vec<_> = was.iter().map(|it| (it.name, it.items.clone())).collect();
+    let acting = acts(acting);
+    let each = was.iter().chain(&acting);
+    let kept: Vec<_> = each.map(|it| (it.name, it.items.clone())).collect();
     let of = format!("{}. {fate}", quoted(&held.name));
     let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
     shown.extend(was.into_iter().map(Was::shown));
+    shown.extend(acting.into_iter().map(in_room));
     Stands::of(shown, &(held.id, &held.name, kept))
 }

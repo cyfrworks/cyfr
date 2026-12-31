@@ -15,7 +15,8 @@ use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
-    self, Assignment, AttemptKeys, Dispatched, Reagent, Start, Token, seal_attempt_keys,
+    self, Assignment, AttemptKeys, Dispatched, MAX_LIBRARIES, Reagent, Start, Token,
+    seal_attempt_keys,
 };
 use prima::{
     CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
@@ -510,8 +511,15 @@ impl Consumer for Settled {
         let Self(opus) = self;
         let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
-            opus.runs()
-                .card_settled(&tx.athanor(&grant), settled.card, settled.asks_again())?;
+            let rows = tx.athanor(&grant);
+            if settled.expired {
+                // Nobody answered, and no answer is written down. Whatever waits
+                // looks again, and finds its run out of time.
+                rows.signal(RUN_EVENTS);
+            } else {
+                opus.runs()
+                    .card_settled(&rows, settled.card, settled.asks_again())?;
+            }
         }
         Ok(Reaction::Done)
     }
@@ -832,7 +840,7 @@ impl Opus {
             &rows::Admits {
                 id,
                 entry: &runnable.entry,
-                manifest: runnable.manifest,
+                manifest: runnable.code.manifest,
                 artifact: runnable.artifact.digest,
                 most_output: runnable.limits.max_response_size,
                 changes: runnable.changes.as_deref(),
@@ -897,7 +905,7 @@ impl Opus {
         };
         let line = authority::Line {
             chain: given.chain,
-            manifest: &runnable.manifest.to_string(),
+            manifest: &runnable.code.manifest.to_string(),
             // What a tree takes is counted against its root.
             budget: &format!("bgt_{}", given.root),
         };
@@ -922,7 +930,8 @@ impl Opus {
                 digest: runnable.artifact.digest,
                 declared_needs: needs.collect(),
                 activation_digest: None,
-                libraries: 0,
+                // Whatever holds more is refused by its runner, which says so.
+                libraries: runnable.libraries.min(MAX_LIBRARIES),
             },
             input_digest: Digest::of(given.input.as_bytes()),
             timeout_ms: timeout_ms(runnable)?,

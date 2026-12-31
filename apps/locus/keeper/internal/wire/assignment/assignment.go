@@ -60,7 +60,7 @@ type Step struct {
 
 // Reagent is what an assignment runs: its reference, which names
 // its kind, the digest of its artifact, the needs its manifest declares,
-// and how many libraries registration proved composed into its artifact,
+// and how many libraries CYFR counted in its artifact,
 // 0 when the member is absent and else 1 up to MaxLibraries; a 0 written
 // is refused.
 type Reagent struct {

@@ -662,6 +662,7 @@ func (r *rig) fence(t *testing.T, c fenceCase) {
 			}
 			continue
 		}
+		r.keeper.heard(t)
 		res := r.send(m, nil, nil)
 		if i == refused {
 			r.refusedAs(t, i, c, m, res)

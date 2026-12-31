@@ -120,7 +120,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             raised(&mut row, "security_rev");
         }
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" if row["verdict"] == "allow" => return None,
+        "sanctum_answers" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in or waited then is let back in with a passkey,
@@ -185,7 +185,6 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_seats"
         | "sanctum_door"
         | "sanctum_setup"
-        | "sanctum_answers"
         | "sanctum_vault_envelopes"
         | "sanctum_share_uses"
         | "sanctum_disclosures"
@@ -387,7 +386,6 @@ async fn a_restore_takes_from_every_table_what_acts_by_itself_and_leaves_the_res
     }
     for table in [
         "sanctum_door",
-        "sanctum_answers",
         "sanctum_shares",
         "sanctum_devices",
         "sanctum_sessions",
@@ -738,9 +736,14 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
                 "“Chat app 1”, “Chat app 2”, Telegram “chat-7”",
                 true
             ),
-            a_fact("Suspended schedules", &filled.schedule.to_string(), false),
-            a_fact("Suspended webhooks", &filled.webhook.to_string(), false),
-            a_fact("Suspended feeds", &filled.feed.to_string(), false),
+            // Their names are Opus's to say, and the page has them.
+            a_fact(
+                "Suspended schedules",
+                "1, in Security, but for any whose one time has passed",
+                false
+            ),
+            a_fact("Suspended webhooks", "1, in Security", false),
+            a_fact("Suspended feeds", "1, in Security", false),
         ],
         ["dismiss"]
     ]);

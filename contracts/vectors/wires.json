@@ -31,7 +31,7 @@
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
       "json_form": ["crates/compendium", "crates/prima", "web/prism/app"],
-      "model_chat": ["crates/aqua-core", "crates/prima"],
+      "model_chat": ["crates/aqua-core", "crates/prima", "web/prism/app"],
       "prose_links": ["crates/aqua-core"],
       "reagent_features": ["crates/compendium"]
     }},

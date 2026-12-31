@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::names::Name;
 
 use crate::authority::StandingKind;
+use crate::called::quoted;
 use crate::ops::system::Verdict;
 
 pub(crate) type Kept<T> = Result<T, StoreError>;
@@ -376,6 +377,19 @@ pub(crate) struct Bridged {
 }
 
 impl ChannelRow {
+    /// What its person knows it by: what they call the app that holds its
+    /// token, or its platform and the platform's own id of it. None for one
+    /// that never sent its code.
+    pub(crate) fn called(&self) -> Option<String> {
+        match &self.by {
+            Carried::Token { label, .. } => Some(quoted(label)),
+            Carried::Bridge(it) => {
+                let chat = quoted(it.chat.as_deref()?);
+                Some(format!("{} {chat}", it.platform.name()))
+            }
+        }
+    }
+
     pub(crate) fn bridged(&self) -> Option<&Bridged> {
         match &self.by {
             Carried::Bridge(bridged) => Some(bridged),
@@ -578,8 +592,10 @@ pub(crate) struct CardRow {
     pub(crate) number: Option<u64>,
     /// Of exactly what is asked.
     pub(crate) digest: Digest,
-    /// The code that asks a line, and what a standing answer to it names.
+    /// The code that asks a line, and the tool it is, which a standing answer
+    /// to it names (`cards::Code`).
     pub(crate) manifest: Option<Digest>,
+    pub(crate) tool: Option<Digest>,
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
@@ -629,20 +645,19 @@ impl CardEvent {
     }
 }
 
-/// A standing answer to one kind of line by one caller.
+/// What a person always allows: one kind of line, by one caller or by any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AnswerRow {
     /// What its person names it by to take it back.
     pub(crate) id: String,
     pub(crate) athanor: AthanorId,
-    /// The manifest of the code that asks, or what a tool server or a program
+    /// The tool that asks (`cards::Code`), or what a tool server or a program
     /// is told by (`Defined::caller`). None for an answer to any caller.
     pub(crate) caller: Option<Digest>,
     /// Exactly what it answers: the line as its card kept it.
     pub(crate) line: String,
     /// Which of the lines it is.
     pub(crate) kind: String,
-    pub(crate) allow: bool,
     pub(crate) entry: Option<EntryId>,
     pub(crate) share: Option<ShareId>,
     /// For what is said aloud: where, and to which audience.

@@ -27,7 +27,7 @@ fn sent() -> Value {
     json!({ "header": "X-Hub-Signature-256", "prefix": "sha256=", "delivery": "X-GitHub-Delivery" })
 }
 
-fn webhook(starts: Value) -> Value {
+pub fn webhook(starts: Value) -> Value {
     let entry = EntryId::mint(1, [6; 10]);
     json!({ "title": "Pushes", "signed_with": entry, "sent": sent(), "starts": starts })
 }
@@ -38,7 +38,7 @@ pub fn noting() -> Value {
 }
 
 /// One that starts a function which takes a delivery.
-fn pushing(function: &str, input: Value) -> Value {
+pub fn pushing(function: &str, input: Value) -> Value {
     webhook(json!({ "reagent": { "entry": "r:local.hook", "function": function, "input": input } }))
 }
 
@@ -477,7 +477,7 @@ async fn a_body_too_large_for_a_run_is_not_taken() {
 }
 
 /// A credential that is sent nowhere, the one of this `number`.
-fn secret(number: u8, live: bool) -> VaultEntry {
+pub fn secret(number: u8, live: bool) -> VaultEntry {
     VaultEntry {
         entry: EntryId::mint(1, [number; 10]),
         revision: 1,
@@ -499,7 +499,7 @@ fn secret(number: u8, live: bool) -> VaultEntry {
 
 /// Makes the webhook `args` in a home that asks its person to sign for it, who
 /// is at `browser` and may have signed `card`.
-async fn makes(
+pub async fn makes(
     home: &Home,
     browser: &Caller,
     args: &Value,
@@ -567,6 +567,117 @@ async fn the_card_of_a_webhook_says_each_part_of_it_in_words() {
         let whole = ["Called", "Signed with"].into_iter().chain(sent);
         assert_eq!(labels, whole.chain(starts).collect());
     }
+}
+
+/// The card of a webhook that writes a note names the thread by what its person
+/// calls it, and by its id, once, and before all else it says.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_what_its_thread_is_called() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let said = card_of(&home, &browser, &noting()).await.unwrap();
+    let named = format!(r#""The \"garden\"" ({})"#, thread());
+    let label = "Writes in the thread";
+    assert_eq!(said.first(), facts(&[(label, &named)]).first());
+    assert_eq!(said.iter().filter(|(it, _)| it == label).count(), 1);
+}
+
+/// What nobody would see in what a thread is called is spelled out, and is no
+/// reason to refuse the webhook.
+#[tokio::test]
+async fn the_card_of_a_webhook_spells_out_what_nobody_sees_in_its_thread() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let unseen = "\u{200f}".repeat(120);
+    for (called, shown) in [
+        ("Garden\u{200f}", r#""Garden\u{200f}""#.to_owned()),
+        ("One\ntwo", r#""One\ntwo""#.to_owned()),
+        (&*unseen, format!("\"{}…", r"\u{200f}".repeat(64))),
+    ] {
+        *home.threads.0.lock().unwrap() = called.to_owned();
+        let said = card_of(&home, &browser, &noting()).await.unwrap();
+        let (label, value) = said.first().unwrap();
+        assert_eq!(label, "Writes in the thread");
+        let (said, id) = value.rsplit_once(" (").unwrap();
+        assert_eq!(id, format!("{})", thread()));
+        // As much as there is room for, and that it goes on.
+        assert!(value.chars().count() <= 512, "{value}");
+        assert_eq!(said.get(..20), shown.get(..20));
+        assert_eq!(said.ends_with('…'), shown.ends_with('…'));
+    }
+}
+
+/// The webhook is made for the thread as the card that was signed calls it: one
+/// that is called otherwise by the time it is written down is asked about anew.
+#[tokio::test]
+async fn a_thread_that_is_renamed_as_its_webhook_is_made_is_asked_about_anew() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let card = makes(&home, &browser, &noting(), None).await.unwrap_err();
+    let card = card.card().unwrap();
+    signs(&home.sanctum, &browser, card).await;
+    let call = RawCall {
+        confirmation: Some(card),
+        ..RawCall::new(to_raw_value(&noting()).unwrap().into())
+    };
+    let (opus, threads) = (home.opus.clone(), home.threads.clone());
+    let made = home.sanctum.gate().answer::<WebhookCreate>(
+        &browser,
+        call,
+        |call| {
+            Box::pin(async move {
+                // It was let in by then.
+                *threads.0.lock().unwrap() = "Shed".to_owned();
+                WebhookHandlers::create(&*opus, call).await
+            })
+        },
+        sanctum::unrepeatable,
+    );
+    assert!(made.await.is_err());
+    let opus = home.opus.clone();
+    let listed = home.sanctum.gate().answer::<WebhookList>(
+        &browser,
+        RawCall::new(to_raw_value(&json!({})).unwrap().into()),
+        |call| Box::pin(async move { WebhookHandlers::list(&*opus, call).await }),
+        sanctum::unrepeatable,
+    );
+    let listed = serde_json::from_str(listed.await.unwrap().get()).unwrap();
+    let WebhookListAnswer::Webhooks { webhooks, .. } = listed;
+    assert!(webhooks.is_empty());
+    let again = makes(&home, &browser, &noting(), Some(card)).await;
+    let again = again.unwrap_err().card().unwrap();
+    assert_ne!(again, card);
+    let facts = raised(&home.sanctum, &browser, again).await.facts;
+    assert!(facts[0].value.starts_with("\"Shed\""));
+    signs(&home.sanctum, &browser, again).await;
+    makes(&home, &browser, &noting(), Some(again))
+        .await
+        .unwrap();
+}
+
+/// One whose note names no thread says that it writes under Today, in the same
+/// place.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_today_where_it_names_no_thread() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let args = webhook(json!({ "thread": { "note": "Look at the push" } }));
+    let said = card_of(&home, &browser, &args).await.unwrap();
+    let label = "Writes in the thread";
+    assert_eq!(said.first(), facts(&[(label, "Today")]).first());
+    assert_eq!(said.iter().filter(|(it, _)| it == label).count(), 1);
+    assert!(said.contains(&(
+        "What it writes there".to_owned(),
+        "Look at the push".to_owned()
+    )));
 }
 
 /// What stands before a signature may be nothing, and that takes other

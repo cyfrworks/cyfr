@@ -17,9 +17,12 @@ import { titled } from "../../shared/src/names.ts";
 import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+/** When its person signed in here, and what their page calls a sign-in of then. */
+const OPENED = Date.UTC(2026, 11, 30, 12, 5);
+const signedIn = (at: number) => `Signed in ${new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
-  "session.list": { listed: { more: false, devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }], sessions: [] } },
+  "session.list": { listed: { more: false, sessions: [{ session: "ses_01a09fee-045b-770b-b745-a62792bb8801", address: "https://home.example", here: true, opened_at: OPENED, expires_at: OPENED + 1 }, { session: "ses_01a09fee-045b-770b-b745-a62792bb8802", address: "http://127.0.0.1:4000", here: false, opened_at: OPENED - 86_400_000, expires_at: OPENED + 1 }], devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }] } },
   "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", state: "suspended" }, { entry: fixtureId("ent", 2), name: "Live key", state: "live" }], more: false } },
   "channel.list": {
     channels: {
@@ -37,25 +40,28 @@ const HELD: Record<string, Json> = {
       more: false,
     },
   },
+  "schedule.list": { schedules: { schedules: [{ schedule: fixtureId("std", 11), title: "Morning", state: "paused" }, { schedule: fixtureId("std", 12), title: "Evening", state: "active" }, { schedule: fixtureId("std", 13), title: "Once", state: "over" }, { schedule: fixtureId("std", 18), title: "Long ago", state: "paused", when: { at: 1 } }, { schedule: fixtureId("std", 19), title: "Next century", state: "paused", when: { at: 4_102_444_800_000 } }] } },
+  "feed.list": { feeds: { feeds: [{ feed: fixtureId("std", 14), name: "weather", label: "Weather", state: "paused" }, { feed: fixtureId("std", 15), name: "news", label: "News", state: "active" }] } },
+  "webhook.list": { webhooks: { webhooks: [{ webhook: fixtureId("std", 16), title: "Pushes", state: "paused" }, { webhook: fixtureId("std", 17), title: "Orders", state: "active" }] } },
   "athanor.get": { athanor: { administrator: true } },
 };
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
-  { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
-  { answer: "a2", line: "http", verdict: "allow", caller: "r:local.http", about: "Requests to wttr.in", may_be_for_any: false },
-  { answer: "a3", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
+  { answer: "a1", line: "ask", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
+  { answer: "a2", line: "http", caller: "r:local.http", about: "Reach wttr.in over https, for GET requests", may_be_for_any: false },
+  { answer: "a3", line: "credential", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
 ];
 
-/** The page over a home that answers as `HELD` does, unless `answers` says otherwise. */
-async function shown(answers: Record<string, Json> = {}, may = () => true) {
+/** The page over a home that answers as `HELD` does, unless `answers` says otherwise, or `says` of one call. */
+async function shown(answers: Record<string, Json> = {}, may = () => true, says: (asked: Json) => Json | undefined = () => undefined) {
   fakeDocument();
   const { sync, home } = wired();
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, known(new Guard(() => performance.now())), { alone() {}, shown() {}, async copy() {} });
+  const forms = new Forms(calls, () => false, known(new Guard(() => performance.now())), { alone() {}, shown() {}, async copy() {}, changed() {} });
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -66,7 +72,8 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
       asked.push(...more);
       for (const { id, op, args } of more) {
         const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
-        const outcome = answers[op] ?? { ok: op === "system.answers" ? paged : (HELD[op] ?? { done: {} }) };
+        const said = says({ op, args });
+        const outcome = answers[op] ?? { ok: said ?? (op === "system.answers" ? paged : (HELD[op] ?? { done: {} })) };
         home.say({ t: "ret", id, ...outcome });
       }
       await settle();
@@ -101,11 +108,14 @@ test("the page says who acts for its person and how each stands, every page of i
     [
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
       ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
+      ["Laptop is paired, and opens this CYFR as you", ["Remove"]],
       ["Old laptop removed", ["Let back in"]],
+      [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
+      [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
       // An answer that is the asker's alone is never offered to any other.
-      ["r:local.http always allowed: Requests to wttr.in", ["Forget"]],
-      ["Your Aqua always denied: OpenAI", ["Forget"]],
+      ["r:local.http always allowed: Reach wttr.in over https, for GET requests", ["Forget"]],
+      ["Your Aqua always allowed: OpenAI", ["Forget"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
       ["Matrix suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
       ["Slack C024, paused, may allow something once", ["Stop it allowing once", "Go on"]],
@@ -114,6 +124,11 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Another chat app suspended while you were kept out", ["Let it allow once", "Go on"]],
       ["Old bot 88, suspended while its athanor was archived", ["Let it allow once", "Go on"]],
       ["Never paired suspended by a restore", ["Let it allow once"]],
+      ["Morning schedule, paused", ["Use again"]],
+      // One whose one time has passed starts nothing any more, and is not there.
+      ["Next century schedule, paused", ["Use again"]],
+      ["Weather feed, paused", ["Use again"]],
+      ["Pushes webhook, paused", ["Use again"]],
       ["OpenAI suspended", ["Use again"]],
     ],
   );
@@ -124,14 +139,20 @@ test("the page says who acts for its person and how each stands, every page of i
 
 test("each thing is done by the one operation it says, on that thing", async () => {
   const cases: [row: string, label: string, asked: [string, Json]][] = [
+    [signedIn(OPENED), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8801" }]],
+    [signedIn(OPENED - 86_400_000), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
     ["<b>Phone", "Let in", ["pairing.settle", { device: "k1", verdict: "admit" }]],
     ["<b>Phone", "Refuse", ["pairing.settle", { device: "k1", verdict: "refuse" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
     ["Tablet", "Let back in", ["pairing.readmit", { device: "k4" }]],
+    ["Laptop", "Remove", ["pairing.remove", { device: "k3" }]],
     ["Old laptop", "Let back in", ["pairing.readmit", { device: "k2" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
     ["OpenAI", "Use again", ["system.reenable", { item: fixtureId("ent", 1) }]],
+    ["Morning", "Use again", ["system.reenable", { item: fixtureId("std", 11) }]],
+    ["Weather", "Use again", ["system.reenable", { item: fixtureId("std", 14) }]],
+    ["Pushes", "Use again", ["system.reenable", { item: fixtureId("std", 16) }]],
     ["Telegram", "Use again", ["system.reenable", { item: fixtureId("std", 1) }]],
     ["Telegram", "Let it allow once", ["channel.update", { channel: fixtureId("std", 1), allow_once: true }]],
     ["Matrix", "Use again", ["system.reenable", { item: fixtureId("std", 2) }]],
@@ -147,6 +168,40 @@ test("each thing is done by the one operation it says, on that thing", async () 
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
 
+test("beside where its person is signed in stands what signing out ends, what it does not, and what removing a passkey does instead", async () => {
+  const { page } = await shown();
+  const texts = page.querySelectorAll("p").map((made) => made.textContent);
+  assert.ok(texts.includes("Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
+  // Sign-ins that the home does not tell of are not shown as none.
+  assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
+});
+
+test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {
+  const stays = "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.";
+  const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
+  const { sessions } = (HELD["session.list"] as Json).listed;
+  const device = (state: string) => ({ at: 1, device: "k1", name: "Laptop", state });
+  assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("admitted")] } } }), true);
+  assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("removed")] } } }), false);
+  assert.equal(await says(refusal), true);
+  // A sign-in that a paired device opened says which, and says that much of one whose name is not known.
+  const opened = [{ ...sessions[0], device: "k1" }, { ...sessions[1], device: "k9" }];
+  const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices: [device("admitted")] } } } });
+  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by Laptop, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device`]);
+});
+
+test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {
+  const older = "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.";
+  const many = (most: number) => Array.from({ length: most }, (_, nth) => ({ session: fixtureId("ses", nth), address: "https://home.example", here: nth === 0, opened_at: OPENED - nth * 60_000, expires_at: OPENED + 1 }));
+  for (const [most, says] of [[63, false], [64, true]] as const) {
+    const { page, rows } = await shown({ "session.list": { ok: { listed: { more: false, devices: [], sessions: many(most) } } } });
+    assert.deepEqual([page.querySelectorAll("p").some((made) => made.textContent === older), rows().filter((made) => made.textContent.startsWith("Signed in ")).length], [says, most]);
+  }
+  // It is as many as the home tells of.
+  const { maxItems } = /sessions: \{ type: array, maxItems: (?<maxItems>\d+)/.exec(readFileSync(new URL("../../../../contracts/catalog/session.yaml", import.meta.url), "utf8"))?.groups ?? {};
+  assert.equal(maxItems, "64");
+});
+
 test("a row that changed holds back the next, which slid under the pointer", async () => {
   const page = await shown();
   assert.deepEqual(await page.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
@@ -157,14 +212,25 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[2]?.textContent, "Old laptop: done.");
+  assert.deepEqual(done.rows()[3]?.textContent, "Old laptop: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");
-  assert.deepEqual([refused.status(), refused.rows()[2]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
+  assert.deepEqual([refused.status(), refused.rows()[3]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
   const signs = await shown({ "pairing.readmit": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Old laptop", "Let back in");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);
+});
+
+test("every page of what is paused is read: each list goes on from what its home names next", async () => {
+  const { rows, home } = await shown({}, () => true, ({ op, args }) => {
+    if (op === "feed.list") return { feeds: args.after ? { feeds: [{ feed: fixtureId("std", 22), name: "b", label: "Later feed", state: "paused" }] } : { feeds: [{ feed: fixtureId("std", 21), name: "a", label: "First feed", state: "paused" }], next: "a" } };
+    if (op === "webhook.list") return { webhooks: args.after ? { webhooks: [{ webhook: fixtureId("std", 24), title: "Later hook", state: "paused" }] } : { webhooks: [{ webhook: fixtureId("std", 23), title: "First hook", state: "active" }], next: fixtureId("std", 23) } };
+    return undefined;
+  });
+  const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => /(feed|hook)/.test(words ?? ""));
+  assert.deepEqual(said, ["First feed feed, paused", "Later feed feed, paused", "Later hook webhook, paused"]);
+  assert.deepEqual(home.sent.filter(({ op, args }) => /^(feed|webhook)\.list$/.test(op) && args.after).map(({ op, args }) => [op, args.after]), [["feed.list", "a"], ["webhook.list", fixtureId("std", 23)]]);
 });
 
 test("a chat that ended is not there, one that never sent its code is not had to go on whatever suspended it, and with no chat the page says so", async () => {
@@ -185,7 +251,7 @@ test("a chat's change is said when it is done, says why when it is refused, and 
   const slack = refused.rows().find((row) => row.textContent.startsWith("Slack"));
   assert.deepEqual([refused.status(), slack?.querySelectorAll("button").map((made) => [made.textContent, made.disabled])], ["That chat has ended.", [["Stop it allowing once", false], ["Go on", false]]]);
   const card = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD };
-  for (const [row, label, op] of [["Discord", "Let it allow once", "channel.update"], ["Telegram", "Use again", "system.reenable"]] as const) {
+  for (const [row, label, op] of [["Discord", "Let it allow once", "channel.update"], ["Telegram", "Use again", "system.reenable"], ["Pushes", "Use again", "system.reenable"]] as const) {
     const signs = await shown({ [op]: { refusal: card } });
     await signs.press(row, label);
     assert.deepEqual([signs.status(), signs.page.open, signs.rows().some((made) => made.textContent.endsWith(": done."))], ["", true, false], label);
@@ -195,7 +261,21 @@ test("a chat's change is said when it is done, says why when it is refused, and 
 test("what could not be read is said, and is not shown as nothing", async () => {
   const refusal = { class: "unavailable", reason: "busy", message: "Busy.", stage: "handler" };
   assert.equal((await shown()).status(), "");
-  for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
+  for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "schedule.list", "feed.list", "webhook.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
+});
+
+test("a list that could not be read is said where it would stand, beside what was read, and never as none", async () => {
+  const said = async (answers: Record<string, Json>) => {
+    const { page } = await shown(answers);
+    return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => /^(None|Nothing)|could not be read\.$/.test(words));
+  };
+  const nothing = { "schedule.list": { ok: { schedules: { schedules: [] } } }, "feed.list": { ok: { feeds: { feeds: [] } } }, "webhook.list": { ok: { webhooks: { webhooks: [] } } } };
+  assert.deepEqual(await said(nothing), ["None."]);
+  assert.deepEqual(await said({ ...nothing, "webhook.list": refusal }), ["Your webhooks could not be read."]);
+  assert.deepEqual(await said({ "webhook.list": refusal, "feed.list": refusal }), ["Your feeds could not be read.", "Your webhooks could not be read."]);
+  for (const [op, words] of [["pairing.waiting", "Who asks to sign in"], ["system.answers", "Your answers"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} could not be read.`]);
+  // One answer tells of both.
+  assert.deepEqual(await said({ ...nothing, "schedule.list": { ok: { schedules: { schedules: [] } } }, "session.list": refusal }), ["Your devices could not be read.", "Your sign-ins could not be read.", "None."]);
 });
 
 test("the page is not shown over what came while it was read", async () => {
@@ -231,12 +311,11 @@ test("every button of the page is pressed while the line does not say who is sig
     return { sent: sent.sort(), page };
   };
   const before = await all(false);
-  // What refuses, removes, pauses, stops or forgets a yes is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets a no, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  // What refuses, removes, pauses, stops or forgets is done whoever is signed in. Nothing that lets in, gives back, broadens, goes on or invites is.
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Sign out", "Sign out", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
-  // Once the line says who is signed in, the rest is done too: the no that was answered for good is forgotten as well.
+  // Once the line says who is signed in, the rest is done too.
   const after = await all(true);
-  assert.equal(after.sent.filter((did) => did === "Forget").length, 3);
   for (const label of ["Let back in", "Allow for any reagent", "Go on", "Use again"]) assert.ok(after.sent.includes(label), label);
 });
 
@@ -272,7 +351,7 @@ test("no two things of the page are called the same, and each button is of what 
       "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
       // One that asks to come in and one that is here are told apart as well.
       "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
-      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", verdict: "allow", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
+      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
       "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
       "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
       "pairing.settle": refusal, "pairing.readmit": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
@@ -298,7 +377,7 @@ test("no two things of the page are called the same, and each button is of what 
 
 test("what is allowed for good is said to the last space, as the card said it", async () => {
   const about = ["Write data/a b.md", "Write data/a  b.md", "Write data/a b.md"];
-  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", verdict: "allow", caller: "Your Aqua", about, may_be_for_any: false }));
+  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", caller: "Your Aqua", about, may_be_for_any: false }));
   const { rows } = await shown({ "system.answers": { ok: { answers: { more: false, answers } } } });
   const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => words?.includes("data/a"));
   assert.deepEqual(said, ["Write data/a b.md (1 of 2)", "Write data/a  b.md", "Write data/a b.md (2 of 2)"].map((it) => `Your Aqua always allowed: ${it}`));

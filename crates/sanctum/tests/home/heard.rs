@@ -163,6 +163,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
             card,
             allowed,
             gone: false,
+            expired: false,
         });
         assert_eq!(hears(&home, &ear).await, [(athanor, settled)], "{verdict}");
     }
@@ -180,7 +181,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
     home.clock.advance_ms(10 * MINUTE_MS);
     // Whoever looks at the cards ends the one whose time is up.
     assert!(home.waiting(&me).await.is_empty());
-    let ended = [withdrawn, expired].map(|card| {
+    let ended = [(withdrawn, false), (expired, true)].map(|(card, expired)| {
         let (allowed, gone) = (false, false);
         (
             athanor,
@@ -188,6 +189,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
                 card,
                 allowed,
                 gone,
+                expired,
             }),
         )
     });
@@ -219,6 +221,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
         card,
         allowed: false,
         gone: true,
+        expired: false,
     });
     assert_eq!(hears(&home, &ear).await, [(athanor, settled)]);
 }

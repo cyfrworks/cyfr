@@ -12,13 +12,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use opus::{Aloud, Spoken};
 use prima::digest::Digest;
 use prima::{Generation, SharedThreadId};
-use sanctum::cards::Fact;
+use sanctum::cards::{Fact, FactKind};
 use sanctum::testing::sits;
 
 use super::children::guest;
 use super::secrets::Shown;
 use super::*;
-use crate::support::Folder;
+use crate::support::{Folder, raised};
 use crate::teller::SECRET;
 
 /// Every file of the home in `folder` that has `text` anywhere in it.
@@ -122,6 +122,89 @@ fn told(reply: Reply) -> String {
             format!("{error} {fields}")
         }
     }
+}
+
+/// The card of a request says which page of its host is asked for, to the last
+/// letter, and that something stands behind the `?` of one, never what. A page
+/// that holds what the run was shown is asked about still, and says that.
+#[tokio::test]
+async fn the_card_of_a_request_says_which_page_it_is_for() {
+    let behind = "Page, without what stands behind its ?";
+    let long = format!("/{}", "a".repeat(600));
+    let hidden = "Not shown: it holds a credential.".to_owned();
+    for (target, label, said) in [
+        ("/".to_owned(), "Page", vec!["/".to_owned()]),
+        (":443/a".to_owned(), "Page", vec!["/a".to_owned()]),
+        (":8443/a".to_owned(), "Page", vec!["/a".to_owned()]),
+        ("/a/b?".to_owned(), "Page", vec!["/a/b".to_owned()]),
+        (
+            "/a/b?city=Paris".to_owned(),
+            behind,
+            vec!["/a/b".to_owned()],
+        ),
+        ("?city=Paris".to_owned(), behind, vec!["/".to_owned()]),
+        (
+            long.clone(),
+            "Page",
+            vec![long[..512].to_owned(), long[512..].to_owned()],
+        ),
+        (format!("/bot{SECRET}/send"), "Page", vec![hidden.clone()]),
+        (format!("/bot{SECRET}/send?a=b"), behind, vec![hidden]),
+    ] {
+        let folder = Folder::new();
+        let mut shown = Shown::within(&folder).await;
+        let args = pin(2, &format!("https://api.service.test{target}"));
+        let asked = shown.runner.call(Callback::EgressPin, &args).await;
+        assert_eq!(asked.refused().0, "asked", "{target}");
+        let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
+            panic!("it waits at a card")
+        };
+        let facts = raised(&shown.home.sanctum, &shown.browser, card)
+            .await
+            .facts;
+        let host = facts.iter().position(|it| it.label == "Address").unwrap();
+        let elsewhere = "https://api.service.test:8443";
+        let named = if target.starts_with(":8443") {
+            elsewhere
+        } else {
+            "api.service.test"
+        };
+        assert_eq!(facts[host].value, named);
+        let page = facts[host + 1..].iter();
+        let page = page.take_while(|it| it.label != "Always allows");
+        let page: Vec<_> = page
+            .map(|it| (it.label.clone(), it.value.clone()))
+            .collect();
+        let labels = [label.to_owned(), format!("{label}, continued")];
+        assert_eq!(page, labels.into_iter().zip(said).collect::<Vec<_>>());
+        shown.home.closes().await;
+        assert_eq!(has(&folder, SECRET), Vec::<String>::new());
+        assert_eq!(has(&folder, "Paris"), Vec::<String>::new());
+    }
+}
+
+/// The card of a request that a credential goes with says its page too, and what
+/// kind of request it is, which such a call names.
+#[tokio::test]
+async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
+    let folder = Folder::new();
+    let mut shown = Shown::within(&folder).await;
+    let (callback, args) = sends(2, "https://api.service.test/v1/me?city=Paris");
+    let asked = shown.runner.call(callback, &args).await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    let facts = raised(&shown.home.sanctum, &shown.browser, card)
+        .await
+        .facts;
+    let says = |label: &str| {
+        let said = facts.iter().find(|it| it.label == label);
+        said.map(|it| it.value.clone())
+    };
+    let page = says("Page, without what stands behind its ?");
+    assert_eq!(page.as_deref(), Some("/v1/me"));
+    assert_eq!(says("Kind of request").as_deref(), Some("GET"));
 }
 
 /// What its person allowed for good is matched before anyone is asked: it
@@ -273,6 +356,7 @@ async fn a_credential_is_not_said_where_others_read() {
             label: label.to_owned(),
             value,
             untrusted: true,
+            kind: FactKind::Plain,
         };
         let aloud = Aloud {
             run: shown.run,

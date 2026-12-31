@@ -34,7 +34,9 @@ use prima::{
     OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, Stage,
     StandingId, Stream, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Defining, Definition, Fact, Line, LineKind, To};
+use sanctum::cards::{
+    Checked, Code, Defining, Definition, Fact, FactKind, Line, LineKind, To, ToolVersion,
+};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
     ChannelHandlers, ChannelList, ChannelPair, SystemCards, SystemHandlers, SystemSettle,
@@ -110,6 +112,10 @@ const KEY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const BOT: &str = "ent_01a09fee-045b-770b-b745-a62792bb8799";
 const WEATHER: &str = "r:local.weather-lookup:0.5.0";
 const REAGENT: &str = "r:local.http:2.0.4";
+/// The same, whichever version of it.
+const TOOL: &str = "r:local.http";
+/// What a card says beside what is always allowed to it.
+const VERSIONS: &str = "In every version of r:local.http that you use from the same maker";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 
@@ -260,16 +266,24 @@ fn manifest() -> Digest {
 }
 
 impl EntryFacts for Reagents {
-    fn manifest(
+    fn in_use(
         &self,
         _rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
+    ) -> Result<Option<Code>, Refusal> {
         let held = [WEATHER, REAGENT].map(|held| EntryRef::parse(held).unwrap());
         let held = held
             .iter()
             .any(|held| held == entry || held.unversioned() == *entry);
-        Ok(held.then(manifest))
+        Ok(held.then(|| Code::whole(manifest())))
+    }
+
+    fn makers(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
     }
 }
 
@@ -1890,7 +1904,16 @@ async fn a_code_ends_at_its_time_and_with_its_fifth_wrong_try() {
     assert!(home.sanctum.cards().channel(unsent).await.is_err());
 }
 
-fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
+/// A request to `host` by what a manifest names that only reads.
+fn gets(host: &str) -> LineKind {
+    LineKind::Http {
+        host: host.to_owned(),
+        schemes: vec![Scheme::Https],
+        methods: vec![Method::Get],
+    }
+}
+
+fn http(run: RunId, me: PersonId, number: u64, code: &str) -> Line {
     Line {
         by: Actor::Run {
             id: run,
@@ -1898,17 +1921,17 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
         },
         fence: Generation::FIRST,
         number,
-        manifest: Digest::of(manifest.as_bytes()),
+        code: Code::whole(Digest::of(code.as_bytes())),
         entry: Some(EntryRef::parse(REAGENT).unwrap()),
         digest: Digest::of(format!("GET https://example.com/{number}").as_bytes()),
-        kind: LineKind::Http {
-            host: "example.com".to_owned(),
-        },
+        kind: gets("example.com"),
         facts: vec![Fact {
             label: "Address".to_owned(),
             value: "example.com".to_owned(),
             untrusted: false,
+            kind: FactKind::Plain,
         }],
+        until: None,
     }
 }
 
@@ -1992,7 +2015,11 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
     let asked = [
         ("Asked by", REAGENT),
         ("Address", "example.com"),
-        ("Always allows", "Requests to example.com"),
+        (
+            "Always allows",
+            "Reach example.com over https, for GET requests",
+        ),
+        ("Always means", VERSIONS),
     ];
     assert_eq!(facts, asked);
     assert_eq!((shown.signing, shown.deadline), (None, None));
@@ -2192,6 +2219,28 @@ async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers
             refused(home.checks(line(number, method, path)).await),
             "no_credential_fits"
         );
+    }
+    // What would fit is said by the kind of request too, and nothing of what
+    // there is: the code that asked reads it.
+    let get = |number| line(number, Method::Get, "/v1/chat");
+    let mut elsewhere = get(6);
+    let LineKind::Credential { destination, .. } = &mut elsewhere.kind else {
+        unreachable!("it is one of a credential")
+    };
+    destination.port = 8443;
+    for (line, at) in [
+        (get(5), "api.example.com"),
+        (elsewhere, "api.example.com:8443"),
+    ] {
+        let Checked::Refused(why) = home.checks(line).await else {
+            panic!("a key that only writes was used to read")
+        };
+        let said = format!(
+            "No credential here fits this request. It needs one for GET at {at}, sent as \
+             authorization: Bearer {{}}. Add one under Credentials in Settings, or replace yours \
+             there."
+        );
+        assert_eq!(why.message, said);
     }
 }
 

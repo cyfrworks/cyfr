@@ -17,21 +17,23 @@ use prima::json::{self, object};
 use prima::{Class, OpName, Operation, Reason, Refusal, Revision, ScopeSet, StandingId, b64};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
+use sanctum::cards::Defining;
 use sanctum::{Admitted, PresentedMac, Repeat, Verified};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::Opus;
-use crate::card::said;
+use crate::card::{self, said};
 use crate::core::fire;
 use crate::locus::random;
 use crate::ops::schedule::{Note, Reagent, Starts};
-use crate::ops::webhook::{self, Sent, Started, WebhookState};
+use crate::ops::webhook::{self, Sent, Started, StartedToday, WebhookState};
 use crate::ops::{
     WebhookCreate, WebhookCreateAnswer, WebhookCreateArgs, WebhookDelete, WebhookDeleteAnswer,
     WebhookList, WebhookListAnswer,
 };
 use crate::places::{SESSION_WAITS, Use};
+use crate::ports::RunReaders;
 use crate::runs::{Begun, Origin, undecided};
 use crate::tables::{
     ADD_DELIVERY, ADD_WEBHOOK, DELIVERED, LAST_DELIVERY, OpusTables, SLUG, WEBHOOK, WEBHOOK_CALLED,
@@ -263,18 +265,35 @@ fn judged(
     Ok((sent, starts, entry))
 }
 
-/// Refuses a call of `webhook.create` that would be refused once its person
-/// had signed, by the same rules. Any other operation is none of this. What it
-/// is signed with is Sanctum's to judge.
-pub(crate) fn may_be_made(
-    rows: &impl ScopedRead,
+/// What a confirmation of `webhook.create` shows first: the thread it writes
+/// in, by what that is called. Nothing of any other operation. A call that
+/// would be refused once its person had signed is refused here, by the same
+/// rules. What it is signed with is Sanctum's to judge.
+pub(crate) fn shows(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
     operation: &OpName,
     args: &str,
-) -> Result<(), Refusal> {
-    if *operation == WebhookCreate::NAME {
-        drop(judged(rows, &said(args)?)?);
+) -> Result<Option<Defining>, Refusal> {
+    if *operation != WebhookCreate::NAME {
+        return Ok(None);
     }
-    Ok(())
+    let (_, starts, _) = judged(rows, &said(args)?)?;
+    let first = match &starts {
+        Starts::Reagent(_) => Vec::new(),
+        Starts::Thread(note) => {
+            let thread = triggers::place_shown(readers, rows, note.thread);
+            vec![card::text(
+                "starts_thread_thread",
+                "Writes in the thread",
+                &thread,
+            )]
+        }
+    };
+    Ok(Some(Defining {
+        first,
+        ..Defining::default()
+    }))
 }
 
 /// What came in one request, beside its body.
@@ -330,7 +349,9 @@ struct Delivery {
 fn started(starts: &Starts) -> Started {
     match starts {
         Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
-        Starts::Thread(note) => Started::Thread(note.thread),
+        Starts::Thread(note) => note
+            .thread
+            .map_or(Started::Today(StartedToday {}), Started::Thread),
     }
 }
 

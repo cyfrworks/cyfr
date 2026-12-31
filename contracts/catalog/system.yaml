@@ -68,10 +68,10 @@ operations:
     words:
       title: Waits for your signature
 
-  # What a person answered for good: each allows or denies one kind of
-  # call, by one caller, without asking again.
+  # What a person always allows: each is one kind of call, by one caller or by
+  # any, that is let on without asking again.
   system.answers:
-    summary: What you allowed or denied for good.
+    summary: What you always allow.
     effect: read
     planes: [external]
     caller: person
@@ -102,7 +102,7 @@ operations:
 
   # The next such call asks again.
   system.forget:
-    summary: Take back something you allowed or denied for good.
+    summary: Take back something you always allow.
     effect: write
     planes: [external]
     caller: person
@@ -281,13 +281,14 @@ $defs:
   Answer:
     type: object
     additionalProperties: false
-    required: [answer, line, verdict, caller, about, may_be_for_any]
+    required: [answer, line, caller, about, may_be_for_any]
     properties:
       answer: { $ref: "#/$defs/AnswerId" }
       line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
-      verdict: { type: string, enum: [allow, deny] }
-      # Who asks: a reagent by its reference, your Aqua, or any reagent.
-      caller: { type: string, minLength: 1, maxLength: 200 }
+      # Who asks: a reagent by its reference, whichever version of it, your Aqua, or
+      # any reagent. Where versions of the reagent from two makers were chosen,
+      # whose it is stands behind it.
+      caller: { type: string, minLength: 1, maxLength: 600 }
       # What it is an answer about, in one line.
       about: { type: string, minLength: 1, maxLength: 3700 }
       # Whether its person may have it be for any reagent (`system.broaden`).

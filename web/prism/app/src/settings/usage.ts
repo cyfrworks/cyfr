@@ -13,12 +13,16 @@ export function usage(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
   const day = (at: number) => new Date(at * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
   const format = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  /** Megabytes held, times the seconds they were. */
-  const held = (amount: number) => `${format.format(amount / 1000 / 3600)} GB hours`;
+  const LEAST = 0.1;
+  /** Megabytes held, times the seconds they were: something is never said to be nothing. */
+  const held = (amount: number) => {
+    const hours = amount / 1000 / 3600;
+    return `${amount > 0 && hours < LEAST ? `less than ${format.format(LEAST)}` : format.format(hours)} GB hours`;
+  };
   const loading = el("p", { class: "loading", role: "status" }, "Reading usage…");
   const shown = el("div", { class: "setting-panels" }, loading);
   const read = async () => {
-    const answer = await page.does(() => kernel.call("usage.read", { days: 30 }), "Usage could not be read.");
+    const answer = await page.reads(() => kernel.call("usage.read", { days: 30 }), "Usage could not be read.");
     loading.remove();
     if (!answer) return;
     const { yours, others, people: theirs = [] } = answer.usage;

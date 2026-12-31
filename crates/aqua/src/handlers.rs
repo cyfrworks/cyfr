@@ -119,7 +119,7 @@ fn receive(
     let (id, first) = match beside {
         None => (Messages::post(tx, &rows, call, message)?, true),
         Some(_) => {
-            let thread = ThreadRef::Own(Threads::daily(&rows)?);
+            let thread = ThreadRef::Own(Threads::daily(&rows, rows.now())?);
             messages::say(tx, (&rows, thread), call, beside, &message)?
         }
     };
@@ -759,6 +759,8 @@ impl CardHandlers for Aqua {
                             surface: "card",
                             key: &key,
                             read: &done.read,
+                            zone: None,
+                            fired: None,
                             asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
@@ -904,6 +906,50 @@ mod tests {
         sanctum.gate().admit::<O>(caller, raw).await.unwrap()
     }
 
+    /// What clock a message was sent by is kept for its person's own Aqua, and
+    /// not where others sit.
+    #[test]
+    fn a_clock_is_kept_in_ones_own_thread_alone() {
+        let (sanctum, aqua) = aqua();
+        let (me, seated) = (people().seated[0], people().thread);
+        for (thread, aside, kept) in [
+            (None, None, Some(480)),
+            (Some(ThreadRef::Shared(seated)), None, None),
+            (Some(ThreadRef::Shared(seated)), Some(true), Some(480)),
+        ] {
+            let args = MessageSendArgs {
+                aside,
+                attachments: None,
+                pointing: None,
+                body: "Hi".to_owned(),
+                thread,
+                zone: Some(480),
+            };
+            let zone = block_on(async {
+                let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
+                let sent = aqua.send(call).await.unwrap();
+                let MessageSendAnswer::Sent {
+                    message, thread, ..
+                } = sent;
+                let read = sanctum.store().write(Lane::Normal, move |tx| {
+                    let row = match thread {
+                        ThreadRef::Own(_) => {
+                            let grant = arca::testkit::athanor(tx, athanor_of(me));
+                            messages::get(&tx.athanor(&grant), message)?
+                        }
+                        ThreadRef::Shared(thread) => {
+                            let seat = arca::testkit::seated(tx, thread, me);
+                            messages::get(&tx.shared(&seat), message)?
+                        }
+                    };
+                    Ok::<_, Refusal>(row.unwrap().zone)
+                });
+                read.await.unwrap()
+            });
+            assert_eq!(zone, kept, "{thread:?} {aside:?}");
+        }
+    }
+
     /// The reply is written and all but committed. A stop that comes just
     /// then waits for the commit before it says that it waits.
     #[test]
@@ -918,6 +964,7 @@ mod tests {
                 pointing: None,
                 body: "Hi".to_owned(),
                 thread: None,
+                zone: None,
             };
             let sent = block_on(async {
                 let call = admitted::<MessageSend>(&sanctum, &caller, &args).await;
@@ -1030,6 +1077,7 @@ mod tests {
             pointing: None,
             body: "Keep a note".to_owned(),
             thread: None,
+            zone: None,
         };
         let (engine, store) = (aqua.engine.clone(), sanctum.store().clone());
         let card = CardId::mint(1, [5; 10]);
@@ -1166,6 +1214,7 @@ mod tests {
                 pointing: None,
                 body: body.to_owned(),
                 thread: None,
+                zone: None,
             };
             let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
             let MessageSendAnswer::Sent { thread, .. } = aqua.send(call).await.unwrap();
@@ -1271,6 +1320,7 @@ mod tests {
                 pointing: None,
                 body: body.to_owned(),
                 thread: None,
+                zone: None,
             };
             let call = admitted::<MessageSend>(&sanctum, &person(me), &args).await;
             let MessageSendAnswer::Sent { thread, .. } = aqua.send(call).await.unwrap();
@@ -1346,6 +1396,10 @@ mod tests {
             says("Where does Ada live?").await;
             let (session, unheard, (goes_on, new)) = begun!(thread, |_, _| Ok(()));
             assert_eq!((session, unheard), (None, Some(0)));
+            let [goes_on, new] = [goes_on, new].map(|told| -> Vec<_> {
+                let said = told.iter().map(|it| it.split("\n\nSent on ").next());
+                said.map(|it| it.unwrap().to_owned()).collect()
+            });
             let all = [
                 "Your person said:\nOne.",
                 "You said:\nOne.",

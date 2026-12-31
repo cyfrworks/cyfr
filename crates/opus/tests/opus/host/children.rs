@@ -598,6 +598,32 @@ async fn a_child_ends_when_the_run_that_asked_does_however_that_ends() {
     assert_eq!(home.run(parent).await.unwrap().state, RunState::Running);
 }
 
+/// A component of so many parts, each with a memory of its own.
+fn composed(parts: usize) -> Vec<u8> {
+    let module = b"\0asm\x01\0\0\0\x05\x03\x01\0\x01";
+    let part = [&b"\0asm\x0d\0\x01\0\x01\x0d"[..], module].concat();
+    let part = [&[4, 23][..], &part].concat();
+    [&b"\0asm\x0d\0\x01\0"[..], &part.repeat(parts)].concat()
+}
+
+/// A runner refuses whatever holds more memories than its assignment allows
+/// for, so it is told of all that was built in, and of no more than it may be.
+#[tokio::test]
+async fn a_runner_is_told_how_many_reagents_are_built_into_the_one_it_runs() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    for (parts, built_in) in [(1, 0), (2, 1), (3, 2), (4, 2)] {
+        let name = format!("of-{parts}");
+        let entry = format!("r:local.{name}:1.0.0");
+        let declares = json!({ "dependencies": { "static": [entry] } });
+        home.holds_bytes(&name, "1.0.0", declares, &composed(parts))
+            .await;
+        let (_, given, mut runner) = attached(&home, &mut worker, &entry, "api#go").await;
+        assert_eq!(given.assignment.reagent.libraries, built_in, "{parts}");
+        let (_, child, _) = child(&mut runner, "ck_1", &entry).await;
+        assert_eq!(child.reagent.libraries, built_in, "{parts}, as a child");
+    }
+}
+
 /// A child is asked for as whatever began its tree is.
 #[tokio::test]
 async fn a_child_of_a_schedule_s_run_is_a_schedule_s() {

@@ -26,7 +26,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string]> 
   credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them.", "Press Add a credential to give your CYFR a key, and name the hosts it may be sent to. You sign for it with your passkey."],
   shares: ["Shares", "See what you share, who can use it, and what others share with you.", "Press Share a credential to let a person, a thread or everyone here use one of yours. They use it and never see it, until you stop sharing it."],
   chats: ["Chats", "Paired chats talk to your Aqua as you.", "Press Pair a chat to write to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours."],
-  devices: ["Devices", "Review paired devices, requests to join, and active sessions.", "Nothing has to be done here first. Remove a device you no longer have."],
+  devices: ["Devices", "Review paired devices, requests to join, and active sessions.", "Nothing has to be done here first. Remove a paired device you no longer have."],
   aqua: ["Your Aqua", "Manage your crew and what your Aqua keeps in memory and notes.", "Press Change beside aqua to choose what it thinks with and what it may use. Add one to your crew for work that needs instructions of its own."],
   servers: ["Tool servers", "Connect the tools available to your Aqua and reagents.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
   registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces.", "Add a registry, then look through what it has under Entries. As long as you choose none, the default ones are used."],
