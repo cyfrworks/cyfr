@@ -850,9 +850,9 @@ OTHERS = {
     "linux-package": (["web", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
     # Each takes the very package its system's check does.
-    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg taken/taken.dmg pictures"]),
-    "windows-proof": (["windows-sign", "homes"], None, None, ["proof.mjs package/*.exe taken/taken.exe pictures"]),
-    "linux-proof": (["linux-package", "linux-compile", "homes"], None, None, ["proof.mjs package/*.deb taken/taken.deb pictures"]),
+    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg beside pictures"]),
+    "windows-proof": (["web", "windows-sign", "homes"], None, FOR_WINDOWS, ["proof.mjs package/*.exe beside pictures"]),
+    "linux-proof": (["web", "linux-package", "linux-compile", "homes"], None, FOR_LINUX, ["proof.mjs package/*.deb beside pictures"]),
 }
 # What an expression reads of the secrets: any of them, by whatever spelling,
 # since GitHub reads names in any case, and all of them at once.
@@ -905,6 +905,9 @@ def check_desktop(desktop, workflows):
         for key in ("environment", "permissions", "env", "container", "services"):
             if key in job:
                 return f"desktop.yml's {name} has {key} of its own"
+    screens = desktop["jobs"]["linux-proof"]["strategy"]["matrix"].get("screen")
+    if screens != ["x11", "wayland"]:
+        return f"desktop.yml's linux-proof is at {screens}, not at both kinds of a Linux screen"
     for name, job in desktop["jobs"].items():
         if "timeout-minutes" not in job or "continue-on-error" in job:
             return f"desktop.yml's {name} has no bound, or may fail"
@@ -934,7 +937,7 @@ def check_desktop(desktop, workflows):
             if (its.get("name") if isinstance(its, dict) else its) is not None and "signing" in str(its):
                 return f"{name}'s {job_name} has the environment that holds the signing keys"
             if "desktop.yml" in str(job.get("uses")) and job.get("secrets") != HANDED:
-                return f"{name}'s {job_name} hands desktop.yml {job.get('secrets')!r}, not {sorted(HANDED)} by their names"
+                return f"{name}'s {job_name} hands desktop.yml something else than {sorted(HANDED)} by their names"
             if job.get("secrets") == "inherit":
                 return f"{name}'s {job_name} hands on every secret"
         for path, _, read in reads_in(workflow):
@@ -3176,13 +3179,14 @@ DESKTOP_MUTANTS = [
     ("packages of another run", desktop_step("packages", "download-artifact", lambda s, _: s["with"].update({"run-id": "1"}))),
     ("a system that is not checked", in_desktop(lambda d: d["jobs"]["packages"]["needs"].remove("windows-check"))),
     # Nor does one go on that was not held to its wall and its lock.
+    ("a proof of Linux at one kind of screen alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(screen=["x11"]))),
     *[mutant for system in ("mac", "windows", "linux") for mutant in (
         (f"a proof of {system}'s that nobody waits for", in_desktop(lambda d, job=f"{system}-proof": d["jobs"]["packages"]["needs"].remove(job))),
         (f"packages whatever {system}'s proof said", in_desktop(lambda d, word=f" && needs.{system}-proof.result == 'success'": d["jobs"]["packages"].update(
             {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(word, "")}))),
         (f"a proof of {system}'s that does nothing", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run="true"))),
         (f"a proof of {system}'s that is passed over", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update({"if": False}))),
-        (f"a proof of {system}'s with one app twice", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("taken/taken", "package/*")))))],
+        (f"a proof of {system}'s with no app beside it", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("beside pictures", "package pictures")))))],
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
     ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),
     *[(f"packages of what {check} was cut off from", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(

@@ -1812,12 +1812,15 @@ printf '#!/usr/bin/env bash\necho "cargo: reached after the proof" >&2\nexit 1\n
 chmod +x "$scratch/proof-bin/gh" "$scratch/proof-bin/cargo"
 
 # Every case's HEAD holds a green run of full.yml (suite 1); $1 and $2 are the
-# case's further check runs and workflow runs.
+# case's further check runs and workflow runs. What the tree says of the desktop
+# app is not what is proved here: a stand-in answers for it, with $has_app.
+has_app=0
 proof_case() {
   seed_repo
   mkdir -p scripts/ci scripts/release
   cp "$root/scripts/release.sh" scripts/
   cp "$root/scripts/release/version.sh" scripts/release/
+  printf 'raise SystemExit(%s)\n' "$has_app" > scripts/release/app.py
   cp "$release_commit" "$seed_guard" "$root/scripts/ci/published-releases.sh" scripts/ci/
   printf '[workspace.package]\nversion = "0.1.1"\n' > Cargo.toml
   commit "release scripts"
@@ -1841,6 +1844,16 @@ not_proved() {
 }
 night=.github/workflows/host-nightly.yml
 weekly=.github/workflows/fuzz.yml
+
+label="release.sh tags no tree that has the desktop app for no system, before it asks for its proof"
+has_app=1
+proof_case "" ""
+has_app=0
+no_app() {
+  [ "$code" -eq 1 ] && grep -qF "HEAD has no desktop app to release" "$scratch/out" &&
+    ! has_err "cargo: reached" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null
+}
+check no_app
 
 label="release.sh's proof passes a check whose failed run a later green run of it followed"
 proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The host\'s night\n2002 3 2026-12-07T22:28:00Z completed success The host\'s night\n' \
@@ -2162,6 +2175,25 @@ plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \
 
 # A seed root nobody named is refused however many files it holds: a list
 # as long as this one outlives a reader that stops at its first line.
+# What the pages say of a value between marks that were typed by hand.
+plant_marks() {
+  label=$1
+  printf '%s\n' "$3" > "$2"
+  git add -N "$2"
+  run scripts/ci/vocabulary.sh
+  if [ "$code" -eq 1 ] && grep -qF "marks typed by hand around a value" "$scratch/out" && grep -qF "$2:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+  git rm -q --cached "$2"
+  rm -f "$2"
+}
+# shellcheck disable=SC2016 # the templates are the pages' own
+plant_marks "vocabulary.sh refuses a value between marks typed by hand (its positive control)" \
+  web/prism/app/src/vocabulary-plant.ts 'export const says = (title: string) => `the schedule “${title}”`;'
+# shellcheck disable=SC2016
+plant_marks "vocabulary.sh refuses a value with one such mark, in the kernel" \
+  web/prism/kernel/src/vocabulary-plant.ts 'export const says = (name: string) => `“${name} asks`;'
+plant_marks "vocabulary.sh refuses marks joined to a value, on the account's pages" \
+  web/account/src/vocabulary-plant.js 'export const says = (name) => "It calls itself “" + name + "” now"'
+
 label="vocabulary.sh refuses another root of seed/, of many files"
 mkdir -p seed/elsewhere/scrolls/cyfr/skills/avatars
 for n in $(seq 75); do

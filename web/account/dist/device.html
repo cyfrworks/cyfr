@@ -18,23 +18,40 @@
 <p id="refused-text"></p>
 </section>
 <section id="ask" hidden>
-<h1>Sign in to the CYFR app?</h1>
-<p>Check that the app shows the same name and code. If it does not, cancel.</p>
+<h1 id="ask-title">Sign in to the CYFR app?</h1>
+<div id="who" hidden>
+<p>You are <strong class="account" id="who-name"></strong>.</p>
+<p class="hint">“<span id="who-tail"></span>” is the end of your account's ID. Your @name can change, the ID never does.</p>
+</div>
 <dl class="facts">
 <dt>The device calls itself</dt>
 <dd>“<bdi id="device-name"></bdi>”</dd>
 <dt>Its code</dt>
 <dd><code id="device-code"></code></dd>
 </dl>
-<div class="actions">
-<button type="button" class="primary" id="match">They match</button>
-<button type="button" id="cancel">Cancel</button>
+<div id="look">
+<p><strong>Do you see the CYFR app on this computer, perhaps behind this window, with the same name and code?</strong></p>
+<p>If you cannot find it, or they differ, press Cancel: somebody else may be trying to get into your account.</p>
 </div>
-<p class="hint">You may be asked for your passkey twice.</p>
 <p class="error" id="ask-error" role="alert" hidden></p>
-<p>New to CYFR?</p>
-<div class="actions"><a class="button" id="new-link" href="new" data-in-place>Get your @name</a></div>
-<p>No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
+<div class="choice">
+<div class="ways" id="ways">
+<div>
+<div id="have-title"><h2>I have an @name</h2></div>
+<p>“They match” lets the device with this code into your account. It asks for your passkey, perhaps twice.</p>
+<div class="actions"><button type="button" class="primary" id="match">They match</button></div>
+</div>
+<div id="new-way">
+<h2>I am new to CYFR</h2>
+<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>
+<p>Get it first. You come back here and compare the name and the code then.</p>
+<div class="actions"><a class="button primary" id="new-link" href="new" data-in-place>Get your @name</a></div>
+</div>
+</div>
+<div class="actions"><button type="button" id="cancel">Cancel</button></div>
+</div>
+<p id="other-way" hidden>Not you? <button type="button" class="text" id="other">Use another @name</button></p>
+<p id="recover-way">No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
 </section>
 <section id="added" hidden>
 <h1>Your device is on your account</h1>

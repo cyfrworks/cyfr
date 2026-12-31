@@ -88,3 +88,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Every test of a home that is reached signs and checks with real keys, which
+# without this takes most of the suite's time.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+debug = false

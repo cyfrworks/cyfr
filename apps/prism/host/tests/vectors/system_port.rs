@@ -155,7 +155,9 @@ fn page_of(json: &Json) -> Page {
             },
             other => panic!("{other}"),
         }),
-        "works" => Page::Works,
+        "works" => Page::Works {
+            later: json.get("later").is_some_and(|it| it == true),
+        },
         "notice" => Page::Notice(match text(&json["notice"]) {
             "card" => Notice::Card {
                 title: string(&json["title"]),
@@ -168,6 +170,10 @@ fn page_of(json: &Json) -> Page {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
             },
+            "undone" => Notice::Undone {
+                title: string(&json["title"]),
+                refusal: spelled(&json["refusal"]),
+            },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
             other => panic!("{other}"),
@@ -179,7 +185,7 @@ fn page_of(json: &Json) -> Page {
             done: json.get("done").map(|it| Done {
                 op: string(&it["op"]),
                 args: raw(&it["args"]),
-                title: string(&it["title"]),
+                title: it.get("title").map(string),
                 came: Came::from(answer_of(it)),
             }),
         })),
@@ -220,7 +226,9 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
+            HomesAct::Guide => json!({"guide": {}}),
         }}),
+        Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
@@ -532,6 +540,7 @@ impl Desk {
                 }
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
+                Act::Anew { .. } => continue,
                 Act::Unmade => panic!("the surface is made"),
             });
         }

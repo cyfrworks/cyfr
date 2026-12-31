@@ -6,6 +6,8 @@
 # `tauri.sh build --bundles app --no-sign` made:
 #   apps/prism/package/mac/package.sh CYFR.app.tar IMAGE.dmg
 #
+# Beside IMAGE.dmg it writes IMAGE.app.tar.gz, the same app as an update has it.
+#
 # App and image are each signed, notarised and stapled. An app is asked about
 # again once it was dragged out of its image, by a Mac that may be offline, so
 # the image's own ticket is not enough for it.
@@ -89,6 +91,10 @@ ditto -c -k --keepParent "$app" "$work/CYFR.zip"
 notarise "$work/CYFR.zip" "$app"
 
 mkdir -p "$(dirname "$image")"
+# Without what macOS alone keeps of a file, which the updater would unpack as
+# files of its own.
+tar --no-mac-metadata --no-xattrs -czf "${image%.dmg}.app.tar.gz" -C "$work/shown" CYFR.app
+chmod 0644 "${image%.dmg}.app.tar.gz"
 "$retry" hdiutil create -quiet -ov -volname CYFR -srcfolder "$work/shown" -format UDZO "$image"
 sign "$image"
 notarise "$image" "$image"

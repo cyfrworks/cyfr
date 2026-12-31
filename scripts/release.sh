@@ -71,7 +71,13 @@ if git rev-parse --verify --quiet "refs/tags/$VERSION" >/dev/null; then
   exit 1
 fi
 
-# What the tag's own workflow asks of the commit before it makes anything.
+# What the tag's own workflow asks of the commit before it makes anything: that
+# it has the desktop app for one system at the least, and a key of its own for
+# the app's updates, and that it is on main and proved.
+if ! FOR_RELEASE=true python3 -I scripts/release/app.py systems >/dev/null; then
+  echo "Error: HEAD has no desktop app to release (above), and the tag's own run would make nothing."
+  exit 1
+fi
 if ! command -v gh >/dev/null 2>&1; then
   echo "Error: gh is not installed, and the proof that HEAD is green is its run on GitHub, read through gh."
   echo "Install gh and sign in."

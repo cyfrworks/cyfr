@@ -232,6 +232,22 @@ test("what a signed call came to is said in the browser's words, at the home's o
   assert.match(no.form().textContent, /That was not done.*It changed\./);
 });
 
+test("a call that nobody signed for says how it ended on the page that comes back, and where it has no words for that the form stands there again", async () => {
+  const back = (done: Json, form = "security") => opened(form, { more: { done } });
+  const invited = await back({ op: "invitation.create", args: { label: "Sam" }, ok: ANSWER["invitation.create"]!({}) });
+  assert.match(invited.form().textContent, /Send them this link.*invite#K7Q2M/);
+  const refusedToo = await back({ op: "session.end", args: {}, ...refused("stale", "It changed.") });
+  assert.match(refusedToo.form().textContent, /That was not done.*It changed\./);
+  // The page itself says who is signed in where, and is read for that.
+  const ended = await back({ op: "session.end", args: {}, ok: { ended: {} } });
+  assert.match(ended.form().textContent, /Where you are signed in.*this app/);
+  assert.equal(ended.answered.some(({ t }) => t === "closed"), false);
+  assert.equal(ended.calls.filter(({ op }) => op === "session.list").length > 0, true);
+  // What was signed for is over once it is done, words or none.
+  const signed = await back({ op: "session.end", args: {}, title: "Sign out there", ok: { ended: {} } });
+  assert.deepEqual(signed.answered, [{ t: "closed", token: signed.token }]);
+});
+
 test("the list of sign-ins is read anew as the host says that it moved, and said to be old while it cannot be heard", async () => {
   const { form, says, calls, token } = await opened("security");
   const read = () => calls.filter(({ op }) => op === "session.list").length;
@@ -284,12 +300,15 @@ test("a card takes the place of the form whose call it is for, and what was sign
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
   await press("Continue");
   await until(() => answered.some(({ op }) => op === "vault.put"));
+  const asked = form();
   says({ t: "close", token, why: "answered" });
   assert.equal(form().open, false);
   shows({ t: "card", card: vectors.exchanges[0].steps[0].card });
-  assert.deepEqual([card.open, form().open], [true, false]);
+  // The call is answered to nobody, and how it ends is for the host to say: the form that asked it says nothing more.
+  await settle();
+  assert.deepEqual([card.open, form().open, asked.open, asked.textContent], [true, false, false, ""]);
   shows({ t: "page", page: { page: "works" } });
-  assert.match(form().textContent, /Your CYFR is doing what you signed for.*How it ended is said once it is known\./);
+  assert.match(form().textContent, /Your CYFR is doing what you asked for.*How it ended is said once it is known\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
   assert.match(form().textContent, /Stored.*OpenAI/);
   assert.equal(answered.some(({ t }) => t === "closed"), false);

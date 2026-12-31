@@ -6,7 +6,7 @@
 
     python3 -I scripts/release/release_test.py
 """
-import hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, unittest
+import base64, hashlib, json, os, re, shutil, struct, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -143,6 +143,233 @@ class Release(unittest.TestCase):
             with self.subTest(release):
                 said = run("manifest.sh", packed, "1.2.3", *release)
                 self.assertEqual((said.returncode, said.stdout), (1, ""))
+
+
+class App(unittest.TestCase):
+    """What a release has of the desktop app, in a tree of its own."""
+
+    NAMES = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
+    SYSTEMS = [it["system"] for it in NAMES["systems"]]
+    TRIAL = b"A trial of the signing of CYFR"
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "cyfr-release-test."))
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.tree, self.app_folder = self.folder / "tree", self.folder / "app"
+        for folder in ("scripts/release", "apps/prism/package", "contracts/vectors"):
+            (self.tree / folder).mkdir(parents=True)
+        for file in ("scripts/release/app.py", "scripts/release/version.sh", "contracts/vectors/app_packages.json"):
+            shutil.copy(ROOT / file, self.tree / file)
+        self.of("1.2.3")
+        self.let_in(*self.SYSTEMS)
+
+    def of(self, version):
+        (self.tree / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{version}"\n')
+
+    def let_in(self, *systems):
+        said = {system: True if system in systems else f"Not {system} yet." for system in self.SYSTEMS}
+        (self.tree / "apps/prism/package/released.json").write_text(json.dumps(said))
+
+    def files(self, version, systems=SYSTEMS):
+        """What the shared names say that a version has, for some systems."""
+        its = [it for it in self.NAMES["systems"] if it["system"] in systems]
+        return sorted({name.replace(self.NAMES["version"], version) for it in its for name in (*it["installed"], *it["updates"].values())})
+
+    def pack_app(self, version, systems=SYSTEMS, signature=b""):
+        """A folder with a stand-in of each: for Windows no more than the
+        header of a program, and its signature."""
+        shutil.rmtree(self.app_folder, ignore_errors=True)
+        self.app_folder.mkdir()
+        for name in self.files(version, systems):
+            header = bytearray(512)
+            struct.pack_into("<I", header, 0x3C, 64)
+            struct.pack_into("<H", header, 64 + 24, 0x20B)
+            struct.pack_into("<II", header, 64 + 24 + 112 + 32, len(header) if signature else 0, len(signature))
+            (self.app_folder / name).write_bytes(header + signature if name.endswith(".exe") else name.encode())
+
+    def app(self, *args, **env):
+        return subprocess.run([sys.executable, "-I", self.tree / "scripts/release/app.py", *map(str, args)], capture_output=True, text=True,
+                              env={**{k: v for k, v in os.environ.items() if k not in ("FOR_RELEASE", "UPDATES_KEY")}, **env})
+
+    def own(self):
+        """The release's own key, made as its owner makes it."""
+        said = self.app("new-key", self.folder / "key")
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("--env signing", said.stdout)
+        self.assertNotIn("PRIVATE KEY", said.stdout)
+        return {"FOR_RELEASE": "true", "UPDATES_KEY": (self.folder / "key").read_text()}
+
+    def passes(self, *args, **env):
+        said = self.app(*args, **env)
+        self.assertEqual(said.returncode, 0, said.stderr)
+        return said.stdout
+
+    def refused(self, why, *args, **env):
+        said = self.app(*args, **env)
+        self.assertEqual((said.returncode, said.stdout), (1, ""), said)
+        self.assertRegex(said.stderr, "^refused: .*" + why)
+
+    def test_the_tree_s_own_setting(self):
+        said = json.loads((ROOT / "apps/prism/package/released.json").read_text())
+        self.assertEqual(list(said), self.SYSTEMS)
+        self.assertEqual(subprocess.run([sys.executable, "-I", HERE / "app.py", "trusts"], capture_output=True, text=True).returncode, 0)
+
+    def test_the_names(self):
+        """Each is of its system and of the version alone, and what is refused
+        is none of them."""
+        version = self.NAMES["version"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+-")
+        for it in self.NAMES["systems"]:
+            for name in (*it["installed"], *it["updates"].values()):
+                self.assertRegex(name, "^" + re.escape(f"CYFR-{version}-{it['system']}") + r"(\.[a-z]+)+$")
+        self.of(version)
+        release = {**self.own(), "UPDATES_KEY": ""}
+        self.assertEqual(sorted(name for system in self.SYSTEMS for name in self.passes("names", system, **release).split()), self.files(version))
+        self.pack_app(version)
+        self.passes("packed", self.app_folder, **release)
+        for it in self.NAMES["refused"]:
+            with self.subTest(it["why"]):
+                (self.app_folder / it["name"]).write_text("x")
+                self.refused(re.escape(it["name"]), "packed", self.app_folder, **release)
+                (self.app_folder / it["name"]).unlink()
+
+    def test_a_release(self):
+        own, let_in = self.own(), ["macos-arm64", "windows-x64", "linux-amd64"]
+        self.assertEqual((self.folder / "key").stat().st_mode & 0o777, 0o600)
+        self.let_in(*let_in)
+        self.assertEqual(self.passes("systems", FOR_RELEASE="true"), 'macos=["arm64"]\nwindows=["x64"]\nlinux=["amd64"]\n')
+        self.pack_app("1.2.3", let_in, b"a signature")
+        self.passes("packed", self.app_folder, FOR_RELEASE="true")
+        self.passes("sign", self.app_folder, **own)
+        self.assertEqual(sorted(it.name for it in self.app_folder.iterdir()), [*self.files("1.2.3", let_in), "latest.json"])
+        text = (self.app_folder / "latest.json").read_text()
+        latest = json.loads(text)
+        self.assertEqual(latest["version"], "1.2.3")
+        self.assertEqual({target: it["url"].rpartition("/") for target, it in latest["platforms"].items()}, {
+            target: ("https://github.com/cyfrworks/cyfr/releases/download/1.2.3", "/", f"CYFR-1.2.3-{name}") for target, name in {
+                "darwin-aarch64": "macos-arm64.app.tar.gz", "windows-x86_64": "windows-x64.exe",
+                "linux-x86_64-deb": "linux-amd64.deb", "linux-x86_64-rpm": "linux-amd64.rpm"}.items()})
+        # The updater binds a signature to its version by the second field, and
+        # the app one to its file by the first.
+        self.assertIn("trusted comment: file:CYFR-1.2.3-macos-arm64.app.tar.gz\tversion:1.2.3\n",
+                      base64.b64decode(latest["platforms"]["darwin-aarch64"]["signature"]).decode())
+        self.passes("held", self.app_folder, FOR_RELEASE="true")
+        said = self.passes("note", self.app_folder, FOR_RELEASE="true")
+        self.assertIn("- **Windows, on x64:** `CYFR-1.2.3-windows-x64.exe`\n", said)
+        self.assertIn("`CYFR-1.2.3-linux-amd64.deb` or `CYFR-1.2.3-linux-amd64.rpm`", said)
+        self.assertIn("- **Windows, on Arm:** not in this release. Not windows-arm64 yet.\n", said)
+        self.assertNotIn("app.tar.gz", said)
+        self.assertNotIn("test", said)
+        # What anybody could have put in its place.
+        update, manifest = self.app_folder / "CYFR-1.2.3-macos-arm64.app.tar.gz", self.app_folder / "latest.json"
+        for what, change in {
+                "another package": lambda: update.write_text("other"),
+                "one of a system that is left out": lambda: (self.app_folder / "CYFR-1.2.3-windows-arm64.exe").write_text("x"),
+                "one gone": lambda: update.unlink(),
+                "another version": lambda: manifest.write_text(text.replace('"version": "1.2.3"', '"version": "1.2.4"')),
+                "nothing said": lambda: manifest.write_text("{}"),
+                "no signature": lambda: manifest.write_text(text.replace('"signature": "', '"signature": "A')),
+                "another address": lambda: manifest.write_text(text.replace("cyfrworks", "others"))}.items():
+            with self.subTest(what):
+                kept = self.folder / "kept"
+                shutil.copytree(self.app_folder, kept)
+                change()
+                self.refused("", "held", self.app_folder, FOR_RELEASE="true")
+                shutil.rmtree(self.app_folder)
+                kept.rename(self.app_folder)
+
+    def test_an_update_is_of_its_version(self):
+        """What the key once signed as another version is no update of this one,
+        whatever is written over it."""
+        own = self.own()
+        self.let_in("macos-arm64")
+        self.of("1.2.2")
+        self.pack_app("1.2.2", ["macos-arm64"])
+        self.passes("sign", self.app_folder, **own)
+        older = json.loads((self.app_folder / "latest.json").read_text())["platforms"]["darwin-aarch64"]["signature"]
+        content = (self.app_folder / "CYFR-1.2.2-macos-arm64.app.tar.gz").read_bytes()
+        self.of("1.2.3")
+        self.pack_app("1.2.3", ["macos-arm64"])
+        (self.app_folder / "CYFR-1.2.3-macos-arm64.app.tar.gz").write_bytes(content)
+        self.passes("sign", self.app_folder, **own)
+        latest = json.loads((self.app_folder / "latest.json").read_text())
+        rewritten = base64.b64encode(base64.b64decode(older).replace(b"1.2.2", b"1.2.3")).decode()
+        for signature, why in ((older, "is of 'file:CYFR-1.2.2-macos-arm64.app.tar.gz"), (rewritten, "not the updates' key's")):
+            with self.subTest(why):
+                latest["platforms"]["darwin-aarch64"]["signature"] = signature
+                (self.app_folder / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")
+                self.refused(why, "held", self.app_folder, FOR_RELEASE="true")
+
+    def test_a_test_is_no_release(self):
+        """Without the release's own key there is none, and what the test key
+        signed is not one, in any file's name or by any signature."""
+        for args in (["systems"], ["trusts"]):
+            self.refused("no key of its own", *args, FOR_RELEASE="true")
+        test = self.passes("trusts")
+        self.assertEqual(self.passes("systems"), 'macos=["arm64"]\nwindows=["x64", "arm64"]\nlinux=["amd64", "arm64"]\n')
+        self.let_in("macos-arm64")
+        self.pack_app("1.2.3-test")
+        for args in (["packed"], ["sign"], ["held"]):
+            self.passes(*args, self.app_folder)
+        self.assertEqual(json.loads((self.app_folder / "latest.json").read_text())["version"], "1.2.3-test")
+        self.assertIn("It is no release, and never updates itself to one.", self.passes("note", self.app_folder))
+        self.let_in(*self.SYSTEMS)
+        own = self.own()
+        self.assertNotEqual(self.passes("trusts", FOR_RELEASE="true"), test)
+        for command in ("packed", "sign", "held"):
+            self.refused("1.2.3-test-", command, self.app_folder, **own)
+        # Called as a release's are, by the test key all the same.
+        signed = json.loads((self.app_folder / "latest.json").read_text())
+        self.pack_app("1.2.3")
+        self.passes("sign", self.app_folder, **own)
+        latest = json.loads((self.app_folder / "latest.json").read_text())
+        latest["platforms"]["darwin-aarch64"]["signature"] = signed["platforms"]["darwin-aarch64"]["signature"]
+        (self.app_folder / "latest.json").write_text(json.dumps(latest, indent=2) + "\n")
+        self.refused("not the updates' key's", "held", self.app_folder, FOR_RELEASE="true")
+
+    def test_the_key(self):
+        own = self.own()
+        self.pack_app("1.2.3")
+        other = subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519"], capture_output=True, text=True, check=True).stdout
+        self.refused("not the other half", "sign", self.app_folder, **{**own, "UPDATES_KEY": other})
+        self.refused("no Ed25519 key", "sign", self.app_folder, FOR_RELEASE="true")
+        self.assertFalse((self.app_folder / "latest.json").exists())
+        test = self.passes("trusts")
+        (self.tree / "apps/prism/package/updates.pub").write_text(test)
+        for args in (["systems"], ["trusts"], ["held", self.app_folder], ["sign", self.app_folder]):
+            with self.subTest(args):
+                self.refused("test key's|no signature of|latest.json", *args, **own)
+        self.refused("neither true nor false", "trusts", FOR_RELEASE="yes")
+
+    def test_a_key_is_made_once(self):
+        self.own()
+        before = (self.folder / "key").read_text()
+        self.refused("a key already", "new-key", self.folder / "key")
+        self.refused("a key already", "new-key", self.folder / "another")
+        self.assertEqual((self.folder / "key").read_text(), before)
+        self.assertFalse((self.folder / "another").exists())
+
+    def test_the_setting(self):
+        own = self.own()
+        self.let_in()
+        self.refused("leaves out every system", "systems", **own)
+        setting, whole = self.tree / "apps/prism/package/released.json", {system: True for system in self.SYSTEMS}
+        for text in (json.dumps({**whole, "linux-arm64": False}), json.dumps({**whole, "linux-arm64": " "}), json.dumps({**whole, "plan9": True}),
+                     json.dumps(dict(list(whole.items())[1:])), json.dumps(whole)[:-1] + ', "linux-arm64": "No."}'):
+            with self.subTest(text):
+                setting.write_text(text)
+                self.refused("released.json", "systems", **own)
+
+    def test_windows_signature(self):
+        self.own()
+        self.let_in("windows-x64")
+        self.pack_app("1.2.3", ["windows-x64"], b"by " + self.TRIAL)
+        self.refused("signed by the certificate of the trial", "packed", self.app_folder, FOR_RELEASE="true")
+        self.pack_app("1.2.3", ["windows-x64"])
+        self.passes("packed", self.app_folder, FOR_RELEASE="true")
+        self.assertIn("windows-x64.exe`. It is not signed yet", self.passes("note", self.app_folder, FOR_RELEASE="true"))
+        (self.app_folder / "CYFR-1.2.3-windows-x64.exe").write_text("no program")
+        self.refused("is no program for Windows", "packed", self.app_folder, FOR_RELEASE="true")
 
 
 if __name__ == "__main__":

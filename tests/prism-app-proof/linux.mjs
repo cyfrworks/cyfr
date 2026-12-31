@@ -8,20 +8,21 @@
 // of any system's.
 //
 // The app is asked nothing but by the mouse and the keyboard, and what it shows
-// is read as a screen reader reads it (`hand.py`). The screen is locked by a
-// locker that the login manager asks to, and opened by its person's password.
-// Beside that the desktop is looked at from outside: which windows came to be on its screen, and which
-// sockets lead out of it.
+// is read as a screen reader reads it (`hand.py`). Beside that the desktop is
+// looked at from outside: which windows came to be on its screen, and which
+// sockets lead out of it. The screen is an X server's or a Wayland compositor's,
+// and what only one of them has is in `screens.mjs`.
 
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
-import { keeping, run, stack } from "../slice-proof/stack.mjs";
+import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
+import * as screens from "./screens.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = join(HERE, "../..");
@@ -39,13 +40,16 @@ async function built() {
 }
 
 /** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
-export async function begin({ accounts, packages, pictures, keeps }) {
+export async function begin({ accounts, packages, pictures, keeps, screen }) {
   const image = await built();
   const homes = [];
+  /** What GitHub has, for `releases.mjs`, and what it was asked for. */
+  const releases = {};
   let desk;
   /** Ends it all, unless it failed and is to be kept. */
   async function ends(isFailed) {
     await desk?.leaves();
+    if (releases.folder) await rm(releases.folder, { recursive: true, force: true });
     for (const { name, remove } of homes) {
       if (isFailed && keeps) console.error(keeping(name));
       else await remove();
@@ -61,7 +65,14 @@ export async function begin({ accounts, packages, pictures, keeps }) {
       "--entrypoint", "python3", image, "-I", "/standin.py", "--address", "0.0.0.0", "--port", 443, "--state", "/tmp/state", "--ready-file", "/tmp/ready",
       "--origin", `https://${accounts}`, "--directory", `https://${accounts}`, "--pages", "/pages", "--tls", "/tls/tls.crt", "/tls/tls.key"]);
     await work.joins(pages, accounts);
-    desk = await desktop({ home, work, image, packages, pictures });
+    // GitHub, as far as the app asks it for a newer release.
+    releases.folder = await mkdtemp(join(tmpdir(), "cyfr-releases-"));
+    await chmod(releases.folder, 0o755);
+    const github = `${home.name}-github`;
+    releases.asked = () => text(run("docker", ["logs", github]));
+    await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
+      IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
+    desk = await desktop({ home, work, image, packages, pictures, screen, releases });
     return { home, work, desk, ends };
   } catch (why) {
     await ends(true);
@@ -73,9 +84,9 @@ export async function begin({ accounts, packages, pictures, keeps }) {
  * Starts a desktop of `image` beside both homes, and seats its person.
  * `packages` are laid where they can be installed from, each under its own
  * name, and a picture of the screen goes to the folder `pictures` whenever one
- * is taken.
+ * is taken. `screen` says which kind it has.
  */
-async function desktop({ home, work, image, packages, pictures }) {
+async function desktop({ home, work, image, packages, pictures, screen: kind, releases }) {
   const name = `${home.name}-desk`;
   const inside = (file) => `/packages/${basename(file)}`;
   // Its systemd keeps the container's own cgroups, for which it may mount. The
@@ -109,8 +120,6 @@ async function desktop({ home, work, image, packages, pictures }) {
     return comes;
   }
   const app = async () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
-  /** Whether the login manager was told by their locker that the session is locked. */
-  const isLocked = async () => (await text(root(`loginctl show-session ${session} --property LockedHint --value`))) === "yes";
   const pages = new Set();
   let pictured = 0;
 
@@ -123,24 +132,28 @@ async function desktop({ home, work, image, packages, pictures }) {
     mkdir -p /etc/opt/chrome/policies/managed
     printf '{"CACertificates":["%s"]}' "$(grep -v CERTIFICATE /tls/root.crt | tr -d '\\n')" >/etc/opt/chrome/policies/managed/proof.json
     until systemctl is-system-running --wait >/dev/null 2>&1; do sleep 0.1; done
-    /seated.sh true`);
-  const session = await text(root("loginctl show-user ada --property Display --value"));
-  await ada("--unit=windows", "openbox");
-  await ada("--unit=locker", "xss-lock", `--session=${session}`, "--", "i3lock", "--nofork");
+    SCREEN=/${kind}.sh /seated.sh true`);
   await ada("--unit=devtools", "socat", "TCP-LISTEN:9223,fork,reuseaddr", "TCP:127.0.0.1:9222");
   hands = spawn("docker", ["exec", "--interactive", name, "systemd-run", "--quiet", "--user", "--machine=ada@.host", "--collect", "--pipe", "--wait", "python3", "/hand.py"], { stdio: ["pipe", "pipe", "inherit"] });
   hands.answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
   // Where a browser saves files, as a desktop has it.
   await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
-  // Every window that comes to be on the screen, whoever's it is and however short.
-  await ada("--unit=screen-watch", "sh", "-c", "exec xev -root -event substructure >/tmp/screen");
-
-  /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
-  const activates = () => until("the app's window", async () => {
-    const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
-    return went.code === 0;
-  });
-  const desk = {
+  let desk;
+  const screen = await screens[kind]({ name, root, ada, text, hand, desk: () => desk });
+  desk = {
+    releases,
+    /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
+    version: async () => (await text(root("dpkg-query --show --showformat '${Version}' cyfr"))).replace("~", "-"),
+    /** The app tells them by which command the system installs what it fetched. They run that very one, and open the app again. */
+    async updates() {
+      await desk.sees("is ready to install");
+      const [, command] = /^paragraph: (sudo apt install \S+)$/m.exec(await desk.shows());
+      await desk.picture("the-command");
+      await desk.presses("button", "Close");
+      await desk.closes();
+      await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", command);
+      await desk.opens();
+    },
     /** Installs a package as the system does, over the one that is there. */
     installs: (file) => root(`dpkg --install ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
     sees: (what, of = "prism") => hand("sees", of, what),
@@ -152,23 +165,16 @@ async function desktop({ home, work, image, packages, pictures }) {
       await desk.presses("button", label);
     },
     shows: () => hand("shows", "prism"),
-    /** The locker is one more window, and what stands behind it can be read as ever. */
-    isReadLocked: true,
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
-    /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
-    async opens() {
-      const pressed = await text(run("docker", ["exec", name, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
-      await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/bin/prism");
-    },
     /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */
     async starts() {
-      await ada("--unit=prism", "/usr/bin/prism");
-      if (!(await isLocked())) await activates();
+      await ada("--unit=prism", ...screen.unasked, "/usr/bin/prism");
+      if (!(await screen.isLocked?.())) await screen.activates();
     },
     async closes() {
       // They go to its window, which has not the keyboard where it opened under the locker.
-      await activates();
+      await screen.activates();
       await desk.keys("alt+F4");
       await until("the app's end", async () => (await app()) === "");
     },
@@ -184,24 +190,6 @@ async function desktop({ home, work, image, packages, pictures }) {
     /** Whether the system asks them whether it is them. */
     isAsked: async () => (await hand("shows", "polkit")).includes("To sign what CYFR shows you"),
 
-    // ── its lock ──────────────────────────────────────────────
-    /** Their session is asked to lock, as by the key for it, and their locker stands over the screen. */
-    async locks() {
-      await root(`loginctl lock-session ${session}`);
-      await until("the locker", isLocked);
-    },
-    /** It sleeps, and is woken a second later, with the locker over the screen. */
-    async sleeps() {
-      await root("systemctl suspend");
-      await until("the locker", isLocked);
-    },
-    /** They open it by their password. */
-    async unlocks() {
-      await hand("writes", "lovelace");
-      await hand("keys", "Return");
-      await until("the end of the locker", async () => !(await isLocked()));
-    },
-
     // ── from outside ──────────────────────────────────────────
     /** How many connections stand between the desktop and `host`. */
     async sockets(host) {
@@ -209,14 +197,6 @@ async function desktop({ home, work, image, packages, pictures }) {
         at=$(getent ahostsv4 ${host} | head -1 | cut -d ' ' -f 1)
         peer=$(printf '%s\\n' "$at" | awk -F. '{printf "%02X%02X%02X%02X:01BB", $4, $3, $2, $1}')
         awk -v peer="$peer" '$3 == peer && $4 == "01"' /proc/net/tcp | wc -l`)));
-    },
-    /** The windows that have come to be on the screen so far, each as often as it did, by what it is called. */
-    async windows() {
-      const said = await text(root(`
-        sed -n '/^MapNotify/{n;s/.* window \\(0x[0-9a-f]*\\), override.*/\\1/p}' /tmp/screen | while read -r id; do
-          runuser -u ada -- env DISPLAY=:7 xwininfo -id "$id" 2>/dev/null | sed -n 's/^xwininfo: Window id: 0x[0-9a-f]* //p' | grep . || echo gone
-        done`));
-      return said.split("\n").filter(Boolean);
     },
     /** Of each page's process of the app's, what does not hold it: namespaces that are not its own, or a filter of system calls that is not there. */
     async walls() {
@@ -237,7 +217,7 @@ async function desktop({ home, work, image, packages, pictures }) {
 
     async picture(called) {
       const file = `${String(++pictured).padStart(2, "0")}-${called}.png`;
-      const { stdout } = await ada("--pipe", "--wait", "import", "-window", "root", "png:-");
+      const { stdout } = await ada("--pipe", "--wait", ...screen.pictures);
       await writeFile(join(pictures, file), stdout);
     },
     /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
@@ -259,10 +239,10 @@ async function desktop({ home, work, image, packages, pictures }) {
     },
     /** The page that the app had the system's browser open. */
     signsIn: (where, credentials) => desk.tab(where, credentials),
-    /** The browser asks whether to open the app, and they say yes. Chrome hands on no press where the desktop is X11's, so the app is not in front: they go there, as by a desktop's list of windows. */
+    /** The browser asks whether to open the app, and they say yes. They go to the app where that alone does not bring it in front. */
     async comesBack() {
-      await desk.presses("button", "Open CYFR", "Google Chrome");
-      await activates();
+      await screen.atBrowser(() => desk.presses("button", "Open CYFR", "Google Chrome"));
+      await screen.activates();
     },
     /** What the app itself said, for whoever looks into a failure. */
     log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),
@@ -272,5 +252,5 @@ async function desktop({ home, work, image, packages, pictures }) {
       await rm(over, { recursive: true, force: true });
     },
   };
-  return desk;
+  return Object.assign(desk, screen.has);
 }

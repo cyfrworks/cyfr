@@ -172,6 +172,32 @@ for p in \
     fail=1
   fi
 done
+# What somebody else wrote is said among the pages' own words by `quoted()`,
+# which leaves nothing in it that reads as a mark: a value between marks typed
+# by hand ends them, and goes on as if the page said it. So no code of the
+# pages has a mark beside a value, in a template or where two texts are
+# joined, but the one line that `quoted()` is. An element of a page's HTML is
+# filled as text and stands by itself, and is not read here.
+quoted_by='web/prism/shared/src/names.ts:  return `“${said.replace(MARKS, '
+for p in \
+  '[“‘]\$\{|\}”' \
+  '[“‘]["'"'"'`]|["'"'"'`]”' \
+  ; do
+  status=0
+  hits="$(LC_ALL=C.UTF-8 git grep -I "$regex" "$p" -- 'web/prism/*.ts' 'web/prism/*.js' 'web/prism/*.mjs' 'web/account/*.js' 'web/account/*.mjs' \
+    ':(exclude)web/prism/*/test/**' ':(exclude)web/prism/test/**' ':(exclude)web/account/test/**' ':(exclude)web/account/dist/**')" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "::error::marks typed by hand, $p, could not be searched for (git grep exited $status)"
+    fail=1
+    continue
+  fi
+  hits="$(printf '%s\n' "$hits" | grep -vF "$quoted_by" || true)"
+  if [ -n "$hits" ]; then
+    echo "::error::marks typed by hand around a value; quoted() of web/prism/shared/src/names.ts puts it between them"
+    echo "$hits"
+    fail=1
+  fi
+done
 # Folders and files that are gone, spelled as one path or in parts, as a
 # program joins them. They are refused in every tracked file but the seed's
 # shipped entries, which never change once a release has them, and this script.

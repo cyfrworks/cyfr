@@ -76,7 +76,7 @@ impl Homes {
     /// It is fetched and verified. Whether it is put in place now: not where
     /// its person closed the page meanwhile.
     pub fn installs(&mut self, now: Now) -> (bool, Vec<Act>) {
-        self.goes_on(Step::Fetches, Step::Installs, None, now)
+        self.update_goes_on(Step::Fetches, Step::Installs, None, now)
     }
 
     /// It is fetched and verified, and the system installs it by `command`.
@@ -85,19 +85,25 @@ impl Homes {
         if let Some(newer) = &mut self.newer {
             newer.command = Some(command);
         }
-        self.goes_on(Step::Fetches, Step::Fetched, None, now)
+        self.update_goes_on(Step::Fetches, Step::Fetched, None, now)
     }
 
     /// The app is still the one it was. Its person is told why, and may try
     /// again.
     pub fn not_updated(&mut self, why: &NotUpdated, now: Now) -> Vec<Act> {
         let why = Some(why.why());
-        let (_, mut acts) = self.goes_on(Step::Fetches, Step::Asks, why.clone(), now);
-        acts.extend(self.goes_on(Step::Installs, Step::Asks, why, now).1);
+        let (_, mut acts) = self.update_goes_on(Step::Fetches, Step::Asks, why.clone(), now);
+        acts.extend(self.update_goes_on(Step::Installs, Step::Asks, why, now).1);
         acts
     }
 
-    fn goes_on(&mut self, from: Step, to: Step, why: Option<String>, now: Now) -> (bool, Vec<Act>) {
+    fn update_goes_on(
+        &mut self,
+        from: Step,
+        to: Step,
+        why: Option<String>,
+        now: Now,
+    ) -> (bool, Vec<Act>) {
         let Some(newer) = self.newer.as_mut().filter(|it| it.step == from) else {
             return (false, Vec::new());
         };
