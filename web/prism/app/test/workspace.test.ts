@@ -2041,6 +2041,28 @@ test("the list is as long after a change as its person read it, with what is new
   }
 });
 
+test("while the page has not the focus, neither one that opens nor a list that is drawn anew takes it, and what was at hand has it once the page does", async (t) => {
+  let all = [work(2), work(1)];
+  const at = await ticking(t, { "thread.list": listing(9, () => all) });
+  const [list, main, rail] = ["threads", "page", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page, Page];
+  (list.button("Work 1") as Page).focus();
+  comesToFront(false);
+  // Twice, so that what is at hand is another each time.
+  for (const nth of [3, 4]) {
+    const was = document.activeElement;
+    all = [work(nth), ...all];
+    await at.moves();
+    assert.deepEqual([titles(list)[1], document.activeElement], [`Work ${nth}`, was]);
+  }
+  comesToFront(true);
+  assert.equal(document.activeElement, list.button("Work 1"));
+  comesToFront(false);
+  await at.press("Files", rail);
+  assert.deepEqual([at.heading(), document.activeElement === (main as unknown)], ["Files", false]);
+  comesToFront(true);
+  assert.equal(document.activeElement, main);
+});
+
 test("who sits in a large group is read whole as somebody may have come or gone, though its row says the same: in the hint at the head, and in the list of them", async (t) => {
   const people = Array.from({ length: 10 }, (_, nth) => fixtureId("usr", nth + 10));
   const group = { ...garden, seated: 10, others: people.slice(0, 8) };

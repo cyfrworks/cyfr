@@ -5,7 +5,7 @@
 // they share. There is one list and nothing to switch it by: a person has
 // one athanor, and whoever sits in a shared thread sits there as any other.
 
-import { button, el, floating } from "./dom.ts";
+import { button, el, floating, focused, focuses } from "./dom.ts";
 import type { Thread, Unread } from "./gen/thread.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
@@ -576,7 +576,7 @@ export class Threads {
   #draw(): void {
     const { go, people } = this.#ground;
     // Whoever goes through the list by the keyboard stays at the thread they are at, whatever changes about it.
-    const [at] = [...this.#links].find(([, link]) => link === document.activeElement) ?? [];
+    const [at] = [...this.#links].find(([, link]) => link === focused()) ?? [];
     this.#links = new Map();
     this.#focused = undefined;
     const today = this.today;
@@ -647,7 +647,8 @@ export class Threads {
       ...groups.filter((group) => group !== false),
       ...(more ? [more] : []),
     );
-    if (at !== undefined) this.#links.get(at)?.focus();
+    const link = at !== undefined && this.#links.get(at);
+    if (link) focuses(link);
   }
 
   /** Begins a thread: one's own, one with a member of the crew, one to share, or one with another person. */

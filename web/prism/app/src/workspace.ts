@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
-import { type View, button, el, uncovers } from "./dom.ts";
+import { type View, button, el, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
@@ -182,7 +182,7 @@ export function workspace(transport: Transport): void {
     for (const { place: { page }, element } of pages) mark(element, page === place.page);
     threads.show(place);
     main.scrollTop = 0;
-    if (focus) main.focus({ preventScroll: true });
+    if (focus) focuses(main, { preventScroll: true });
   }
 
   /**
