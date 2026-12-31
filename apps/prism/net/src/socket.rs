@@ -20,7 +20,7 @@ use prism_host::transport::Line;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::dial::Stream;
+use crate::dial::{Stream, Unmet};
 use crate::http::{As, Io, MAX_HEAD_BYTES, Way};
 
 /// How long a home may take to answer that it is a socket.
@@ -86,13 +86,12 @@ pub(crate) struct Open {
 }
 
 impl Open {
-    /// Opens `line` at the home `way` leads to, or none where it is not
-    /// opened: whatever else is answered is nobody's to follow.
-    pub(crate) async fn over(way: &Way, line: Line) -> Option<Self> {
+    /// Opens `line` at the home `way` leads to. Whatever else is answered is
+    /// nobody's to follow.
+    pub(crate) async fn over(way: &Way, line: Line) -> Result<Self, Unmet> {
         let stream = way.dials().await?;
-        timeout(OPENS_WITHIN, Self::asks(way, line, stream))
-            .await
-            .ok()?
+        let opened = timeout(OPENS_WITHIN, Self::asks(way, line, stream)).await;
+        opened.ok().flatten().ok_or(Unmet::Silent)
     }
 
     async fn asks(way: &Way, line: Line, stream: Stream) -> Option<Self> {

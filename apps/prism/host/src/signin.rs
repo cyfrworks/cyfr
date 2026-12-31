@@ -124,7 +124,7 @@ pub enum Directory {
         /// for one that holds no name.
         handle: String,
     },
-    /// The account is closed.
+    /// The account is closed. Nobody signs that, and it may be open again.
     Closed,
     Unreachable,
 }
@@ -137,6 +137,8 @@ pub enum Reconciled {
     /// The one it already held, and not the offered one.
     ListedAsKnown(Box<State>),
     Absent,
+    /// The directory says that the account is closed.
+    Closed,
     /// An entry does not follow, or the log is not the one that was seen
     /// before with more after it.
     NotTrusted,
@@ -154,7 +156,7 @@ pub fn reconcile(
 ) -> Reconciled {
     let log = match directory {
         Directory::Answered { log, .. } => log,
-        Directory::Closed => return Reconciled::Absent,
+        Directory::Closed => return Reconciled::Closed,
         Directory::Unreachable => return Reconciled::Unreachable,
     };
     let Ok(state) = State::walk(log, &Curves) else {
@@ -568,6 +570,8 @@ impl SignIn {
                 vec![Act::Remember(account.clone())]
             }
             Reconciled::Absent => self.removed(),
+            // An unsigned word ends access, and is no reason to destroy a key.
+            Reconciled::Closed => self.sign_out(),
             Reconciled::NotTrusted => Vec::new(),
             Reconciled::Unreachable => {
                 self.phase = Phase::Checking {
@@ -608,7 +612,9 @@ impl SignIn {
             self.known_kid().as_ref(),
         );
         let state = match found {
-            Reconciled::Unreachable => {
+            // Nobody signs that the account is closed: its log may list the
+            // offered key by now, and is read again for that.
+            Reconciled::Unreachable | Reconciled::Closed => {
                 self.phase = Phase::Reading {
                     pending,
                     confirms,

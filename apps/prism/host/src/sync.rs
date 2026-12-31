@@ -124,6 +124,10 @@ pub enum Out {
         number: u64,
         call: Call,
     },
+    /// Gives the post of this number up: nobody waits for its answer.
+    GiveUp {
+        number: u64,
+    },
     /// How the home stands now.
     State(State),
     Answer {
@@ -325,21 +329,28 @@ impl Sync {
         out
     }
 
-    /// The socket is gone, and with it the answers to what was sent: a call
-    /// that is made once is over, and any other waits to be repeated.
+    /// The home is lost, and with it the answers to what was sent, at the HTTP
+    /// door too: a connection that leads nowhere does not say so. A call that
+    /// is made once is over, and any other waits to be repeated.
     fn unanswered(&mut self, out: &mut Vec<Out>) {
+        self.gives_up(out);
         let mut over = Vec::new();
         for (number, asked) in &mut self.calls {
-            if asked.sent && !asked.http {
-                asked.sent = false;
-                if asked.owner.is_none() || asked.replay == Replay::Never {
-                    over.push(*number);
-                }
+            if std::mem::take(&mut asked.sent)
+                && (asked.owner.is_none() || asked.replay == Replay::Never)
+            {
+                over.push(*number);
             }
         }
         for number in over {
             self.answered(number, Err(Fault::Uncertain.rejection()), out);
         }
+    }
+
+    /// Gives up every post that is on its way.
+    fn gives_up(&self, out: &mut Vec<Out>) {
+        let posts = self.calls.iter().filter(|(_, it)| it.sent && it.http);
+        out.extend(posts.map(|(number, _)| Out::GiveUp { number: *number }));
     }
 
     fn enter(&mut self, state: State, out: &mut Vec<Out>) {
@@ -364,6 +375,7 @@ impl Sync {
                 reason: SESSION.to_owned(),
             });
         }
+        self.gives_up(out);
         for number in self.calls.keys().copied().collect::<Vec<_>>() {
             self.answered(number, Err(Fault::Uncertain.rejection()), out);
         }
