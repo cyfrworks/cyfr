@@ -173,14 +173,15 @@ async function run(keep, pictures) {
   assert.deepEqual(await stands(), []);
   step("a question that is closed before the host takes an answer stands until the host has it go");
 
-  for (const [nth, { page: signIn }] of pages.filter(({ page }) => page.page === "sign_in").entries()) {
+  const signIns = pages.filter(({ page }) => page.page === "sign_in");
+  for (const [nth, { page: signIn }] of signIns.entries()) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
     await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}`);
   }
   await press("Use another account");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: "sign-in-5" }]);
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
   step("each step of a sign-in is shown in the app's window");
 
   const answers = {
