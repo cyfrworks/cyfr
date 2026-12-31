@@ -16,11 +16,23 @@ import Quartz
 for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0):
     if w.get("kCGWindowOwnerName") in ("CYFR", "prism"): print(w["kCGWindowOwnerName"], w.get("kCGWindowName"), dict(w["kCGWindowBounds"]))
 PY
-screencapture -x out/open.png
-# The first button of the window, by what the system reads of it, and pressed.
-osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "run.cyfr.app") to get entire contents of window 1' >out/tree.txt 2>&1
+cat >"$w/e.swift" <<'SWIFT'
+import CryptoKit
+print("enclave", SecureEnclave.isAvailable)
+if SecureEnclave.isAvailable { do { _ = try SecureEnclave.P256.KeyAgreement.PrivateKey(); print("a key was made") } catch { print("no key:", error) } }
+SWIFT
+swift "$w/e.swift" 2>&1 | tail -2 | tee out/enclave.txt
+key() { osascript -e "tell application \"System Events\" to key code $1" 2>&1; }
+shot() { screencapture -x "out/$1.png"; }
+tree() { osascript -e 'tell application "System Events" to get {name, value of static texts of entire contents of windows} of (every process whose visible is true)' >"out/$1.txt" 2>&1; }
+shot 1-open
 osascript -e 'tell application "System Events" to tell (first process whose bundle identifier is "run.cyfr.app") to set frontmost to true' 2>&1
-for _ in 1 2 3; do osascript -e 'tell application "System Events" to key code 48' 2>&1; sleep 0.4; done
-osascript -e 'tell application "System Events" to key code 36' 2>&1; sleep 4; screencapture -x out/pressed.png
+for _ in 1 2 3; do key 48; sleep 0.4; done
+key 36; sleep 3; shot 2-pressed
+sleep 5; shot 3-later
+key 36; sleep 8; shot 4-went-on; tree 4
+key 53; sleep 2; shot 5-escaped
+osascript -e 'tell application "System Events" to keystroke "w" using command down' 2>&1; sleep 3; shot 6-closed
+ls -lR ~/Library/"Application Support"/run.cyfr.app 2>&1 | tee out/kept.txt
 pgrep -fl CYFR.app/Contents/MacOS || { echo "BAD: it ended"; red=1; }
-tail -20 out/said.txt; head -c 1500 out/tree.txt; exit $red
+tail -30 out/said.txt; log show --last 3m --predicate 'process == "prism"' --style compact 2>/dev/null | grep -iE "enclave|error|denied|authentic" | tail -20 | tee out/log.txt; exit $red
