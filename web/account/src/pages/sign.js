@@ -7,15 +7,16 @@
 // and sends nothing to its own server. It signs in and confirms a change, and
 // signs nothing for a registry: whoever gets such a signature can use it, so
 // the account's own pages alone ask for one (`publishing.js`). The recovery
-// code is always offered, its page carrying the request (`recover.js`): a
-// passkey this browser holds may be on no account, which the CYFR alone finds.
-// A sign-in also leads a person with no account, from the start, to the page
+// code is offered for as long as the request lasts, its page carrying it
+// (`recover.js`): a passkey this browser holds may be on no account, which the
+// CYFR alone finds. A sign-in has the way of somebody with no account beside
+// the passkey, from the start and no smaller (`showWays`): it leads to the page
 // that makes one, which carries the request too (`new.js`).
 
 import {refuse} from "../encoding.js"
 import {answeredBy} from "./common.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
+import {$, attempt, cyfrAt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
 
 /** What the person is asked to sign, in words. */
 export const describe = ({purpose, audience}) => (purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR")
@@ -87,8 +88,19 @@ export async function run(doc, env) {
   }
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "new-link").setAttribute("href", `new#request=${env.location.hash.slice(1)}`)
-  $(doc, "new-way").hidden = request.purpose !== "sign_in"
+  // A change is signed by somebody who has an @name.
+  showWays(doc, request.purpose === "sign_in")
   only(doc, "ask")
   const button = $(doc, "use-passkey")
-  button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env, () => sign(request, env))))
+  button.addEventListener("click", () =>
+    attempt(doc, button, "ask-error", async () => {
+      try {
+        await goBack(request, env, () => sign(request, env))
+      } catch (error) {
+        // Nobody goes on with a request past its time, in whatever way.
+        if (error.detail?.request) for (const id of ["ways", "recover-way"]) $(doc, id).hidden = true
+        throw saidOnWays(doc, error)
+      }
+    })
+  )
 }

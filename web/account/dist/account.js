@@ -1216,6 +1216,10 @@
       for (const other of others) other.disabled = false;
     }
   }
+  function showWays(doc, forNew) {
+    for (const id of ["new-way", "have-title", "have-words"]) $(doc, id).hidden = !forNew;
+  }
+  var saidOnWays = (doc, error) => error.reason === "none_picked" && !$(doc, "new-way").hidden ? new Refusal("none_yet") : error;
   function focusOn(element2) {
     element2.tabIndex = -1;
     element2.focus();
@@ -1520,8 +1524,7 @@
       if (own) showAccount(doc, "who", own);
       $(doc, "who").hidden = !own;
       other.hidden = !own;
-      const maybeNew = own === null && request.account === void 0;
-      for (const id of ["new-way", "have-title", "have-words"]) $(doc, id).hidden = !maybeNew;
+      showWays(doc, own === null && request.account === void 0);
       $(doc, "recover-way").hidden = own !== null;
     };
     shows();
@@ -1551,8 +1554,7 @@
           env2.navigate(link2);
         } catch (error) {
           if (add.isPending()) other.hidden = true;
-          if (error.reason === "none_picked" && !$(doc, "new-way").hidden) refuse("none_yet");
-          if (error.reason !== "sign_in_over") throw error;
+          if (error.reason !== "sign_in_over") throw saidOnWays(doc, error);
           await leaves("over");
         }
       })
@@ -1803,10 +1805,20 @@
     }
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
     $(doc, "new-link").setAttribute("href", `new#request=${env2.location.hash.slice(1)}`);
-    $(doc, "new-way").hidden = request.purpose !== "sign_in";
+    showWays(doc, request.purpose === "sign_in");
     only(doc, "ask");
     const button = $(doc, "use-passkey");
-    button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env2, () => sign(request, env2))));
+    button.addEventListener(
+      "click",
+      () => attempt(doc, button, "ask-error", async () => {
+        try {
+          await goBack(request, env2, () => sign(request, env2));
+        } catch (error) {
+          if (error.detail?.request) for (const id of ["ways", "recover-way"]) $(doc, id).hidden = true;
+          throw saidOnWays(doc, error);
+        }
+      })
+    );
   }
 
   // markdown.js

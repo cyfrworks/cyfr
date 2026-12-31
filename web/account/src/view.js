@@ -192,6 +192,18 @@ export async function attempt(doc, button, errorId, action, holds = () => [butto
   }
 }
 
+/**
+ * Show the ways on of a page that a person comes to with an @name or without
+ * one (`ways`): both, each under its title, where the page can be gone on from
+ * with one `forNew`, and else the first alone, which is then the page's own.
+ */
+export function showWays(doc, forNew) {
+  for (const id of ["new-way", "have-title", "have-words"]) $(doc, id).hidden = !forNew
+}
+
+/** `error` as such a page says it: whoever has no @name may ask for a passkey first, and is told what comes before it while that way is shown. */
+export const saidOnWays = (doc, error) => (error.reason === "none_picked" && !$(doc, "new-way").hidden ? new Refusal("none_yet") : error)
+
 /** Take the keyboard's focus to `element`, which is only read. */
 export function focusOn(element) {
   element.tabIndex = -1

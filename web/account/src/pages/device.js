@@ -39,7 +39,7 @@ import {doneLink, grouped, noneLink, readRequest, shortCode} from "../native_sig
 import {parseFragment} from "../sign_in.js"
 import {made} from "../made.js"
 import {appendOnce, deviceAdded, here, namedByPasskey, showAccount, shownName} from "./common.js"
-import {$, attempt, only, say, words} from "../view.js"
+import {$, attempt, only, say, saidOnWays, showWays, words} from "../view.js"
 
 /** The request the page was opened with: throws `no_request` where there is none, and `bad_link` for one that does not read. */
 export async function readDevice(text) {
@@ -156,8 +156,7 @@ export async function run(doc, env) {
     if (own) showAccount(doc, "who", own)
     $(doc, "who").hidden = !own
     other.hidden = !own
-    const maybeNew = own === null && request.account === undefined
-    for (const id of ["new-way", "have-title", "have-words"]) $(doc, id).hidden = !maybeNew
+    showWays(doc, own === null && request.account === undefined)
     $(doc, "recover-way").hidden = own !== null
   }
   shows()
@@ -188,9 +187,7 @@ export async function run(doc, env) {
         env.navigate(link)
       } catch (error) {
         if (add.isPending()) other.hidden = true
-        // Whoever has no @name may press here first: they are told what comes before it.
-        if (error.reason === "none_picked" && !$(doc, "new-way").hidden) refuse("none_yet")
-        if (error.reason !== "sign_in_over") throw error
+        if (error.reason !== "sign_in_over") throw saidOnWays(doc, error)
         await leaves("over")
       }
     })

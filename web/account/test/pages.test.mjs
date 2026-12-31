@@ -661,14 +661,11 @@ describe("/account/device and /account/devices", () => {
     assert.equal(tab.length, 0, "the tab says nothing of them once the sign-in is over")
   })
 
-  test("each of the two people it may be sees their own way, neither smaller, and whoever is new compares the codes too", async () => {
+  test("where the other code is, is said before either way, and whoever is new compares the codes when they come back", async () => {
     const page = await openedByApp(asks(offered))
     assert.deepEqual(["have-title", "have-words", "match", "new-way", "new-link", "cancel"].filter((id) => page.at(id).hidden), [])
     const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
-    const [, ways] = html.match(/<div class="ways">([\s\S]*?)<p class="error"/)
-    assert.deepEqual([...ways.matchAll(/class="(button primary|primary)" id="([^"]+)"/g)].map(([, , id]) => id), ["match", "new-link"], "both are the page's first buttons")
-    assert.match(ways, /You come back here and compare the codes then\./)
-    assert.ok(html.indexOf("which may be behind this one") < html.indexOf('class="ways"'), "where the other code is, is said before either")
+    assert.ok(html.indexOf("which may be behind this one") < html.indexOf('id="ways"'), "where the other code is, is said before either")
     // Coming back, they have nothing but the comparison between them and the app.
     const tab = memoryStorage()
     const back = await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})})
@@ -1799,7 +1796,7 @@ describe("one press at a time", () => {
       assert.deepEqual([asked, button["aria-disabled"], doc.activeElement === button], [1, "true", true], page)
       refuse()
       await pressed
-      assert.equal(doc.getElementById(errorId).textContent, page === "device" ? NONE_YET : NONE_PICKED, page)
+      assert.equal(doc.getElementById(errorId).textContent, page === "devices" ? NONE_PICKED : NONE_YET, page)
       assert.deepEqual([button["aria-disabled"], doc.activeElement === button], [undefined, true], page)
     }
   })
@@ -2973,7 +2970,7 @@ describe("ways on", () => {
     const ways = () => ["new-link", "recover-link"].map((id) => doc.getElementById(id).href).concat(doc.getElementById("new-way").hidden)
     const said = () => doc.getElementById("ask-error").textContent
     assert.deepEqual(ways(), [`new#request=${text}`, `recover#request=${text}`, false])
-    for (const sentence of [NONE_PICKED, NONE_PICKED, "could not be reached"]) {
+    for (const sentence of [NONE_YET, NONE_YET, "could not be reached"]) {
       await doc.getElementById("use-passkey").click()
       assert.ok(said().includes(sentence), said())
       assert.deepEqual(ways(), [`new#request=${text}`, `recover#request=${text}`, false])
@@ -3000,6 +2997,7 @@ describe("ways on", () => {
     assert.match(doc.getElementById("ask-error").textContent, /has expired/)
     assert.equal(doc.getElementById("start-again").hidden, false)
     assert.equal(doc.getElementById("start-again").textContent, "Start again at https://alice.example")
+    assert.deepEqual(["ways", "recover-way"].map((id) => doc.getElementById(id).hidden), [true, true], "none of them leads anywhere any more")
   })
 
   test("offers no @name for a confirmation, refused or not", async () => {
@@ -3009,7 +3007,8 @@ describe("ways on", () => {
     const doc = documentFor("sign")
     const refusing = {assert: async () => { throw refused() }}
     await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${signIn.fragments.requests.confirm}`}, navigate: () => assert.fail("navigated")})
-    assert.equal(doc.getElementById("new-way").hidden, true)
+    const both = ["new-way", "have-title", "have-words"].map((id) => doc.getElementById(id))
+    assert.deepEqual([both.map(({hidden}) => hidden), doc.getElementById("ways").hidden], [[true, true, true], false], "the passkey alone is asked for")
     await doc.getElementById("use-passkey").click()
     assert.equal(doc.getElementById("ask-error").textContent, NONE_PICKED)
     assert.equal(doc.getElementById("new-way").hidden, true)
@@ -3371,11 +3370,15 @@ describe("ways on", () => {
     assert.match(read("../src/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
   })
 
-  test("the sign page asks whoever is new to CYFR to get an @name, under its passkey and before what needs one", () => {
-    const sign = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8")
-    const [way] = sign.match(/<div id="new-way" hidden>[\s\S]*?<\/div>\n<\/div>/)
-    assert.match(way, /<p>New to CYFR\? You get your @name here, and the administrators of the CYFR you came from decide who comes in\.<\/p>[\s\S]*<a class="button" id="new-link" href="new" data-in-place>Get your @name<\/a>/)
-    assert.ok(sign.indexOf('id="use-passkey"') < sign.indexOf(way) && sign.indexOf(way) < sign.indexOf("<p>No passkey on this device?"))
+  test("each page that a person comes to with an @name or without one has both their ways, alike and neither smaller", () => {
+    for (const [page, first, words] of [["sign", "use-passkey", "You then go on to this CYFR, and its administrators decide who comes in."], ["device", "match", "You come back here and compare the codes then."]]) {
+      const html = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
+      const [, ways] = html.match(/<div class="ways" id="ways">([\s\S]*?)<p class="error"/)
+      assert.deepEqual([...ways.matchAll(/<h2[^>]*>([^<]+)</g)].map(([, title]) => title), ["I have an @name", "I am new to CYFR"], page)
+      assert.deepEqual([...ways.matchAll(/class="(?:button )?primary" id="([^"]+)"/g)].map(([, id]) => id), [first, "new-link"], page)
+      assert.ok(ways.includes(`<p>Get your @name first. ${words}</p>`), page)
+      assert.ok(html.indexOf(ways) < html.indexOf("No passkey on this device?"), page)
+    }
   })
 
   // What a page offers has to be there: a passkey is added on the devices and
