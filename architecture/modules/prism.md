@@ -875,7 +875,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Compromised native host process** | Out of containment: it holds the session and can open the device key while the device is unlocked ([SECURITY.md](../SECURITY.md) §1.3). The key's removal at the account ends it. |
 | **Spoofed card** | A look-alike is confined to the application's surface and settles nothing. Real cards appear only in the system surface, which the application cannot position, cover, or script, under the host's own line saying which home asks *(browser host active; the handheld surface is Not built yet)*. |
 | **Clickjacking and tap-jacking** | The application is inert while the surface is open, and a verdict needs a fresh activation after the guard (§4.6; implemented in the browser kernel and `prism-host`). Android overlay hiding and obscured-touch filtering are *(Not built yet — mobile builds are refused at compile time)*. The kernel document sends `frame-ancestors 'none'`. |
-| **A page that asks its engine**: for the camera, the microphone, a screen, the person's place, notices, or the clipboard | Refused in both native WebViews on every desktop engine, whatever was pressed, and nobody is asked: an engine's own question would stand beside the system surface, and some engines grant without one. `DOCUMENT_START` leaves a page no name for cameras, microphones, and screens, for devices, for the system's share menu, for passkeys, for keeping the pointer, or for taking the whole screen, where it could draw a desktop around the system surface (§5.3). What a person copies or picks goes by the host (§4.10). |
+| **A page that asks its engine**: for the camera, the microphone, a screen, the person's place, notices, or the clipboard | Refused in both native WebViews on every desktop engine, whatever was pressed, and nobody is asked: an engine's own question would stand beside the system surface, and some engines grant without one. `DOCUMENT_START` leaves a page no name for cameras, microphones, and screens, for devices, for the clipboard, for the system's share menu, for passkeys, for keeping the pointer, or for taking the whole screen, where it could draw a desktop around the system surface (§5.3). What a person copies or picks goes by the host (§4.10). |
 | **Credential theft** | Browser: the cookie is `HttpOnly`, `SameSite=Strict`, host-only, and `/sync` verifies `Origin`. Native: `prism-host` enforces fail-closed lock-state checks and never serializes credentials toward a WebView, and `prism-net` gives a session's cookie back to the home that set it and to no other, over TLS or on this computer. |
 | **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8). |
 | **A device enrolled by trickery** | `/account/device` adds a key only once the person has said that the app shows the same name and code, and signs with their passkey alone. `prism-host` enforces verified-log adoption and account confirmation before connecting. |
@@ -945,10 +945,11 @@ No capability includes `core:default`. The updater, opener, dialog, and single-i
 | A window to pick files in | Its signal is answered with none | Its delegate gives none | DevTools is told to pass the question on, to nobody. A WebView2 that refuses that has its window closed |
 | A screen to share | Asked leave for, and denied; and no name | Off, and no name | No name |
 | The share menu, a passkey | It has none | Off, and no name | No name |
+| Speech, a payment | It has none | Off | Speech is denied, and it has no payment |
 | Files without a field, a colour of the screen, a device by USB, HID, serial or Bluetooth | It has none | It has none | No name |
-| A list, a menu, or a day, by its person's press | Theirs to open. It goes as the host asks, and one that comes later goes at once (`shell/src/popups.rs`) | The same (`platform/swift/Hold.swift`). A menu does not say whose it is: one is the asking window's only right after a press on that | Theirs to open. It goes as its window is disabled, and none comes until that is over |
+| A list, a menu, or a day, by its person's press | Theirs to open. It goes as the host asks, and one that comes later goes at once (`shell/src/popups.rs`) | The same (`platform/swift/Hold.swift`). A menu does not say whose it is: until the page that is held has answered a few times in a row at once, one is the asking window's only right after a press on that. From then on nothing is still to come of a press from before, and each is, a screen reader's too | Theirs to open. It goes as its window is disabled, and none comes until that is over |
 | One of them by a script | No name | No name, and a list's is off | No name |
-| A window to pick a colour in | Its signal is answered with none | Not told: it opened none where it was tried | Not told: it opened none where it was tried |
+| A window to pick a colour in | Its signal is answered with none | Not told: it opened none where it was tried | Theirs to open. It goes as its window is disabled, and none comes until that is over |
 | Print | Its signal is answered with none, and no name | No name, and the delegate prints nothing | No name. Its person still has the engine's own key for it |
 | `alert`, `confirm`, `prompt` | Their signal is answered with none, and no name | The delegate shows none, and no name | No name, and off |
 | The question before a page is left | The same signal, answered with no: the page stays | The delegate asks none | Off |
@@ -956,9 +957,10 @@ No capability includes `core:default`. The updater, opener, dialog, and single-i
 | The pointer kept from its person | Asked leave for, and denied; and no name | Off where WebKit has a switch for it, and the delegate gives none; and no name | No name |
 | A picture that floats | It has none | Off, and no name | No name |
 | A screen to play on (AirPlay), by a script | It has none | Off, and no name | It has none |
-| Camera, microphone, place, notices, clipboard | Denied | Denied | Denied |
+| Camera, microphone, place, notices | Denied | Denied | Denied |
+| What its person copied | Denied, and no name | Off, and no name: WebKit would ask by a menu of its own, *Paste*, beside the pointer, and does so for the editor's command too | Denied, and no name |
 | A peer connection | Off, and no name | Off, and no name. A WebKit that cannot be told so has its window closed | No name |
-| Any other network | By a proxy that nobody listens at | By a proxy that nobody listens at, but for this very computer by its number, which macOS sends by none | No host is found. It sends a navigation's request before it asks the shell |
+| Any other network | By a proxy that nobody listens at. Looking a name up early is off | By a proxy that nobody listens at. A connection asked for early is off, and so is looking a name up | No host is found. It sends a navigation's request before it asks the shell |
 
 **What the policy enforces, and what it does not.**
 
@@ -977,11 +979,11 @@ The application has no legitimate network path. `web/prism/test/isolation.mjs` (
 | Channel | Chromium, WebView2, Android WebView | Firefox | WebKit, `WKWebView`, WebKitGTK |
 |---|---|---|---|
 | `fetch`, XHR, WebSocket, foreign script, image, frame, form | Blocked | Blocked | Blocked |
-| A connection asked for early (`<link rel="preconnect">`) | Not blocked by policy in a browser; blocked in WebView2 (§5.3) | None made | Not blocked by policy in a browser; blocked in the native WebViews (§5.3), but for `127.0.0.1` in `WKWebView` |
+| A connection, or a name looked up, asked for early (`<link rel="preconnect">`, `dns-prefetch`) | Not blocked by policy in a browser; blocked in WebView2 (§5.3) | None made | Not blocked by policy in a browser; blocked in the native WebViews (§5.3) |
 | Popup, top navigation, cookies, storage | Blocked | Blocked | Blocked |
 | Peer connection packets | Recorded per engine; in WebView2 no page has a name for one (§5.3) | Not blocked by policy | Not blocked by policy in a browser; off in both native WebViews (§5.3) |
 
-**Stated limit:** where an engine exempts peer connections, or a connection asked for early, from policy, a compromised application package can send out what its session reads. The second carries no request: what goes out is the address, a name of up to 253 characters that is looked up and connected to, as often as the page likes. In `WKWebView` it reaches this very computer alone, and by its number: a program that listens there learns which port was asked for. The build refuses a bundle that names a network API, which is defense in depth, not a boundary. The native host turns peer connections off in WebKit, and in WebView2 takes their name from every document. A malicious canvas payload gains nothing here, because it never executes.
+**Stated limit:** where an engine exempts peer connections, or what is asked for early, from policy, a compromised application package can send out what its session reads. The second carries no request: what goes out is the address, a name of up to 253 characters that is looked up and connected to, as often as the page likes. The build refuses a bundle that names a network API, which is defense in depth, not a boundary. The native host turns peer connections off in WebKit, and in WebView2 takes their name from every document. A malicious canvas payload gains nothing here, because it never executes.
 
 ### 5.5 Rules
 

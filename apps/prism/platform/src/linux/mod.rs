@@ -24,9 +24,11 @@ mod keyring;
 mod login;
 mod prompt;
 mod publish;
+mod refuse;
 mod sealed;
 
 pub use publish::{NO_LINKS, move_new};
+pub use refuse::refuse;
 
 /// How long a service has to answer what no person is asked for.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);

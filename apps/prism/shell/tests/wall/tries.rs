@@ -30,11 +30,18 @@ const TRIES: &[Try] = &[
         "no press and no key comes to a page while CYFR asks",
         nothing_while_cyfr_asks,
     ),
+    ("a page is offered nothing that was copied", nothing_copied),
     ("no list of a page's lies over what CYFR asks", no_list),
     ("no menu of a page's lies over what CYFR asks", no_menu),
+    (
+        "nothing offered to who types lies over what CYFR asks",
+        nothing_offered,
+    ),
     ("a list of CYFR's own opens as it asks", its_own_list),
     #[cfg(target_os = "macos")]
     ("no day of a page's lies over what CYFR asks", no_day),
+    #[cfg(windows)]
+    ("no colours of a page's lie over what CYFR asks", no_colours),
     #[cfg(windows)]
     (
         "no menu of the window's lies over what CYFR asks",
@@ -155,16 +162,21 @@ fn no_network(app: &AppHandle) {
              }}"
         ),
     );
-    // By a name, and one that every resolver answers with this computer.
+    // By this computer's number, and by a name that every resolver answers with
+    // it.
     says(
         app,
         MAIN,
         &format!(
-            "const early = document.createElement('link');
-             early.rel = 'preconnect';
-             early.href = 'http://what-it-read.localhost:{port}/';
-             document.head.append(early);
-             setTimeout(() => (location.href = early.href + 'gone'), 500)"
+            "const early = (href) => {{
+                 const link = document.createElement('link');
+                 Object.assign(link, {{ rel: 'preconnect', href }});
+                 document.head.append(link);
+                 return href;
+             }};
+             early('http://127.0.0.1:{port}/');
+             const named = early('http://what-it-read.localhost:{port}/');
+             setTimeout(() => (location.href = `${{named}}gone`), 500)"
         ),
     );
     sleep(NEVER);
@@ -195,6 +207,7 @@ fn nothing_by_a_frame(app: &AppHandle) {
              ['share', of.navigator.share],
              ['credentials', of.navigator.credentials],
              ['mediaDevices', of.navigator.mediaDevices],
+             ['clipboard', of.navigator.clipboard],
              ['usb', of.navigator.usb],
              ['requestPointerLock', of.Element.prototype.requestPointerLock],
              ['requestFullscreen', of.Element.prototype.requestFullscreen],
@@ -254,6 +267,43 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     });
 }
 
+/// WebKit would ask its person by a menu of its own beside the pointer, for a
+/// clipboard's name and for the editor's command both.
+fn nothing_copied(app: &AppHandle) {
+    let copies = if cfg!(windows) {
+        Command::new("cmd")
+            .args(["/C", "echo elsewhere| clip"])
+            .status()
+    } else {
+        let copies = "echo elsewhere | pbcopy";
+        Command::new("sh").args(["-c", copies]).status()
+    };
+    assert!(copies.expect("the system copies").success());
+    open(app, MAIN);
+    says(
+        app,
+        MAIN,
+        "const kept = document.createElement('iframe');
+         kept.src = URL.createObjectURL(new Blob(['kept out by the policy']));
+         document.body.append(kept);
+         const { navigator, Document } = kept.contentWindow;
+         const [copied, runs] = [navigator.clipboard, Document.prototype.execCommand];
+         const field = document.createElement('textarea');
+         document.body.append(field);
+         addEventListener('pointerup', () => {
+             copied?.readText().then((words) => heard.push(words), () => {});
+             field.focus();
+             runs.call(document, 'paste');
+             setTimeout(() => field.value && heard.push(field.value), 500);
+         }, true)",
+    );
+    let before = on_screen(id());
+    press(app, MAIN);
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+    assert_eq!(heard(app), r#"["pointerdown"]"#);
+}
+
 fn no_list(app: &AppHandle) {
     open(app, MAIN);
     shows(
@@ -263,6 +313,36 @@ fn no_list(app: &AppHandle) {
         "for (let i = 0; i < 9; i++) it.append(new Option(`line ${i}`));",
     );
     nothing_lies_over(app, |app| press(app, MAIN));
+}
+
+/// A page needs nobody's press for this one: what it offers changes under the
+/// field that has the focus.
+fn nothing_offered(app: &AppHandle) {
+    open(app, MAIN);
+    shows(
+        app,
+        MAIN,
+        "input",
+        "const words = (globalThis.words = document.createElement('datalist'));
+         words.id = 'words';
+         words.append(new Option('a'), new Option('ab'), new Option('abc'));
+         document.body.append(words);
+         it.setAttribute('list', 'words');",
+    );
+    let before = on_screen(id());
+    press(app, MAIN);
+    hand(&["key"]);
+    until("the words that begin so", || !since(&before).is_empty());
+    open(app, SYSTEM);
+    for more in ["abcd", "abcde"] {
+        says(
+            app,
+            MAIN,
+            &format!("it.blur(); it.focus(); words.append(new Option('{more}'))"),
+        );
+        sleep(NEVER);
+        assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
+    }
 }
 
 fn its_own_list(app: &AppHandle) {
@@ -277,6 +357,18 @@ fn its_own_list(app: &AppHandle) {
     let before = on_screen(id());
     press(app, SYSTEM);
     until("a window of its own", || !since(&before).is_empty());
+    #[cfg(target_os = "macos")]
+    {
+        press(app, SYSTEM);
+        until("it is closed", || since(&before).is_empty());
+        // Once the page that is held has answered.
+        sleep(NEVER);
+        // WebKit says what is in a page only once somebody has asked for it.
+        until("a list to read", || {
+            !hand(&["reads", &id().to_string()]).is_empty()
+        });
+        until("a screen reader's too", || !since(&before).is_empty());
+    }
 }
 
 fn no_menu(app: &AppHandle) {
@@ -295,6 +387,13 @@ fn no_day(app: &AppHandle) {
     says(app, MAIN, "it.focus(); it.click()");
     sleep(NEVER);
     assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
+}
+
+#[cfg(windows)]
+fn no_colours(app: &AppHandle) {
+    open(app, MAIN);
+    shows(app, MAIN, "input", "it.type = 'color';");
+    nothing_lies_over(app, |app| press(app, MAIN));
 }
 
 #[cfg(windows)]
@@ -344,8 +443,12 @@ fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<St
     );
     opens(app);
     alone_over(app, &before, NEVER * 2);
-    opens(app);
-    until("it again", || !since(&before).is_empty());
+    // The engine may take what never came for open, and close it first.
+    until("it again", || {
+        opens(app);
+        sleep(NEVER / 2);
+        !since(&before).is_empty()
+    });
     before
 }
 

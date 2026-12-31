@@ -15,11 +15,14 @@ use tauri::WebviewWindow;
 
 #[cfg(target_os = "linux")]
 pub(crate) fn every_window(of: &WebviewWindow) -> tauri::Result<()> {
-    use gtk::prelude::{ObjectExt as _, ToValue as _};
+    use gtk::prelude::{ObjectExt as _, ObjectType as _, ToValue as _};
     of.with_webview(|webview| {
         // Each asks whether it was seen to. One that was, and was given
         // nothing, comes to nothing.
         let webview = webview.inner();
+        if let Some(view) = std::ptr::NonNull::new(webview.as_ptr().cast()) {
+            prism_platform::refuse(view);
+        }
         for asks in [
             "enter-fullscreen",
             "print",

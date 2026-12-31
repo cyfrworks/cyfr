@@ -29,17 +29,20 @@ import WebKit
 @MainActor private let refusing = Refusing()
 
 /// Where nothing of macOS' listens. All goes there but what names this very
-/// computer by its number, which macOS sends by no proxy.
+/// computer by its number, which macOS sends by no proxy: a page's early
+/// connection there is among `refused`.
 private let nowhere = NWEndpoint.hostPort(host: "127.0.0.1", port: 9)
 
 /// WebKit's own names for what no page of the program's gets of it. A name that
 /// is taken away by a script is there again in a frame whose document has not
 /// come, or is kept out: WebKit runs none in what stands there until then.
 private let refused: Set<String> = [
-  "ContactPickerAPIEnabled", "DigitalCredentialsEnabled", "MediaDevicesEnabled", peers,
-  "PictureInPictureAPIEnabled", "PointerLockEnabled", "RemotePlaybackEnabled",
-  "ScreenCaptureEnabled", "SelectShowPickerEnabled", "WebAuthenticationEnabled",
-  "WebShareEnabled", "WirelessPlaybackTargetAPIEnabled",
+  "ApplePayEnabled", "AsyncClipboardAPIEnabled", "ContactPickerAPIEnabled",
+  "DOMPasteAccessRequestsEnabled", "DigitalCredentialsEnabled",
+  "LinkDNSPrefetchEnabled", "LinkPreconnect", "MediaDevicesEnabled", peers,
+  "PictureInPictureAPIEnabled", "PointerLockEnabled",
+  "RemotePlaybackEnabled", "ScreenCaptureEnabled", "SelectShowPickerEnabled", "SpeechRecognitionEnabled",
+  "WebAuthenticationEnabled", "WebShareEnabled", "WirelessPlaybackTargetAPIEnabled",
 ]
 
 /// The one that goes round the content policy and the proxy both.

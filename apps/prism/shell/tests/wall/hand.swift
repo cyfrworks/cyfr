@@ -33,6 +33,28 @@ case "press", "menu":
   for kind in [.mouseMoved] + kinds {
     posts(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: button))
   }
+case "reads":
+  // As a screen reader presses the list that is in a program's windows, by no
+  // pointer and no key.
+  let program = AXUIElementCreateApplication(pid_t(numbers[0]))
+  let its = { (one: AXUIElement, what: String) -> CFTypeRef? in
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(one, what as CFString, &value)
+    return value
+  }
+  for says in ["AXEnhancedUserInterface", "AXManualAccessibility"] {
+    AXUIElementSetAttributeValue(program, says as CFString, kCFBooleanTrue)
+  }
+  sleep(1)
+  var all = [program]
+  while let one = all.popLast() {
+    if its(one, kAXRoleAttribute) as? String == kAXPopUpButtonRole {
+      AXUIElementPerformAction(one, kAXPressAction as CFString)
+      print("pressed")
+      break
+    }
+    all += its(one, kAXChildrenAttribute) as? [AXUIElement] ?? []
+  }
 case "key":
   // The one that has the A.
   for isDown in [true, false] {
@@ -47,5 +69,5 @@ case "close":
     AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
     if let button { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
   }
-default: fatalError("windows PID, press X Y, menu X Y, key or close PID")
+default: fatalError("windows PID, press X Y, menu X Y, key, reads PID or close PID")
 }

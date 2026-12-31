@@ -366,7 +366,7 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
         });
     }
     let app = app.clone();
-    popups::hears(&window, move || alone(&app));
+    popups::keeps_closed(&window, move || alone(&app));
     Ok(())
 }
 
