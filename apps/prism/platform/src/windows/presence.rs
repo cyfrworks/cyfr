@@ -53,7 +53,8 @@ async fn asked(title: &str) -> std::result::Result<(), PresenceError> {
         &said,
         UserConsentVerifier::RequestVerificationAsync,
     )
-    .map_err(|_| PresenceError::Failed)?;
+    // A Windows that cannot be asked has no way to tell who is there.
+    .map_err(|_| PresenceError::Unavailable)?;
     // One that was answered has nothing to take away.
     let came = or_taken_away(prompt.clone(), || drop(prompt.Cancel())).await;
     came.map_or(Err(PresenceError::Failed), told)

@@ -8,7 +8,7 @@
 use prima::device::Id;
 use prima::device::cert::Certificate;
 use prima::device::proof::Challenge;
-use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent};
+use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, retry_after_s};
 use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
@@ -820,11 +820,7 @@ async fn strangers_where_a_device_is_keep_it_from_nothing_it_has() {
     stranger.signs_in(None).await;
     assert!(matches!(stranger.hears().await, FromHome::Refused { .. }));
     assert_eq!(stranger.closes().await, Close::TryAgain.code());
-    let after = stranger
-        .socket
-        .reason
-        .strip_prefix("rate_limited; retry_after_s=");
-    let after: u64 = after.expect("it says when").parse().unwrap();
+    let after = retry_after_s(&stranger.socket.reason).expect("it says when");
     assert!((1..=60).contains(&after), "{after}");
 
     // The device that is let in proves its key again by tries of its own.

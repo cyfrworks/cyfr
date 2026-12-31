@@ -45,7 +45,7 @@ export function readRequest(map) {
 
 const isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES
 
-function isText(value) {
+export function isText(value) {
   return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)
 }
 

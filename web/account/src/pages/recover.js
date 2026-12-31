@@ -11,6 +11,8 @@
 //   that account, answers the request, a sign-in at once, and a change
 //   once the person presses for it, under what it signs. A request that
 //   runs out meanwhile leaves the passkey added;
+// - with `device=`, the CYFR app's request that the device page sent along: a
+//   passkey is made in this browser, which then goes back there with it;
 // - by itself, the account's own page: add a passkey, remove a key, add
 //   another recovery code, or replace everything.
 //
@@ -33,6 +35,7 @@ import {Unreachable} from "../network.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
+import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
@@ -131,8 +134,16 @@ export async function run(doc, env) {
   let place
   let request = null
   let change = null
+  const params = new URLSearchParams(env.location.hash.slice(1))
+  const device = params.get("device")
   try {
-    const params = new URLSearchParams(env.location.hash.slice(1))
+    if (device !== null) {
+      const app = await readDevice(device)
+      if (isOver(app, env.now())) {
+        showWayToApp(doc, app)
+        refuse("sign_in_over")
+      }
+    }
     if (params.has("request")) {
       request = readSigned(params.get("request"), env.now())
       change = await named(request)
@@ -162,7 +173,7 @@ export async function run(doc, env) {
   }
 
   // What the page was opened for, once the account can be used.
-  const goAhead = () => (request && !recovery.spoiled ? welcome() : draw())
+  const goAhead = () => ((request || device !== null) && !recovery.spoiled ? welcome() : draw())
 
   // Whether a change is still to be tried again, which no other one overtakes:
   // then the page says what to press.
@@ -211,7 +222,8 @@ export async function run(doc, env) {
 
   const welcome = async () => {
     $(doc, "make-name").textContent = await recovery.name()
-    for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
+    if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app"
+    else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
     only(doc, "make")
   }
 
@@ -225,7 +237,8 @@ export async function run(doc, env) {
   const make = $(doc, "make-passkey")
   make.addEventListener("click", async () => {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
-    if (!recovery.landed) return
+    if (recovery.landed?.kind !== "add_key") return
+    if (device !== null) return goToDevice(env, device)
     only(doc, "added")
     if (request.purpose === "sign_in") await goOn()
   })
