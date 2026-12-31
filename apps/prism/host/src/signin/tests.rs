@@ -22,7 +22,7 @@ impl Device {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::empty(watch));
         Self {
-            sign_in: SignIn::new(holder.clone(), ORIGIN, None, None),
+            sign_in: SignIn::new(holder.clone(), ORIGIN, None),
             holder,
             draw: FakeDraw::default(),
             log: FakeLog::new(1),
@@ -84,8 +84,7 @@ impl Device {
     /// The process ends and another starts, with what was kept.
     fn restarted(&mut self, kept: Option<Pending>, link: Option<&str>, now: Millis) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        let known = self.sign_in.known();
-        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account, known);
+        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account);
         self.sign_in.started(kept, link, now)
     }
 }
@@ -133,8 +132,10 @@ fn the_request_names_the_offered_key_and_no_return_address() {
     };
     let names: Vec<&str> = request.as_object().unwrap().names().collect();
     let all = [
+        "account",
         "attempt",
         "code",
+        "expires_at",
         "holder_kind",
         "key",
         "kid",
@@ -154,6 +155,9 @@ fn the_request_names_the_offered_key_and_no_return_address() {
         ("Alice's laptop".into(), "chip".into())
     );
     assert_eq!(said("known"), known.to_string());
+    assert_eq!(said("account"), device.log.account().to_string());
+    let ends = request.get("expires_at").and_then(Value::as_integer);
+    assert_eq!(ends, Some(pending.attempt.expires_at));
     let Step::Waiting { name, code } = shown else {
         panic!("{shown:?}");
     };
@@ -619,7 +623,7 @@ fn a_stale_record_never_costs_the_device_its_key() {
         }
         let known = Some(device.holder.key());
         let account = device.sign_in.account().cloned();
-        device.sign_in = SignIn::new(device.holder.clone(), ORIGIN, account, known);
+        device.sign_in = SignIn::new(device.holder.clone(), ORIGIN, account);
         device.sign_in.started(Some(pending.clone()), None, 5);
         (device, pending, known)
     };

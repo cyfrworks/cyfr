@@ -8,8 +8,8 @@ use prism_host::links::Page;
 use super::open;
 use crate::Shell;
 
-pub(crate) fn provider(page: &Page) {
-    open::address(page.as_str());
+pub(crate) fn provider(shell: &Shell, page: &Page) {
+    open::address(shell, page.as_str());
 }
 
 /// A grant came back that is not open here.
