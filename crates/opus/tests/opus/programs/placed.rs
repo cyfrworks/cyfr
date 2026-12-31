@@ -497,27 +497,28 @@ async fn a_program_is_renewed_where_it_was_made_ready() {
         let none = none.write(arca::Lane::Normal, |_| Ok::<_, Refusal>(()));
         none.await.unwrap();
     };
-    let mut wrote = home.sanctum.store().signal(opus::PROGRAMS_CHANGED);
-    let mut opens = std::pin::pin!(home.opens("shell"));
-    tokio::select! {
-        biased;
-        wrote = wrote.changed() => wrote.unwrap(),
-        _ = &mut opens => panic!("it was opened before it was written down"),
-    }
-    is_written().await;
-    // From here it reads what the program is given, and tells the service then.
-    // The writer is at something else until it has asked, so it is not answered
-    // before it waits.
-    let (lets_go, waits) = std::sync::mpsc::channel();
     let store = home.sanctum.store();
-    let mut keeps = std::pin::pin!(store.write(arca::Lane::Normal, move |_| {
-        waits.recv().unwrap();
-        Ok::<_, Refusal>(())
-    }));
-    assert!(stops(&mut keeps, 0).await.is_none());
-    assert!(stops(&mut opens, 0).await.is_none());
-    lets_go.send(()).unwrap();
-    keeps.await.unwrap();
+    let mut opens = std::pin::pin!(home.opens("shell"));
+    // Once it is written down it reads what the program is given, and tells the
+    // service then. It goes on only while the writer is at something else, so
+    // whatever it asks of that is not answered before it waits.
+    loop {
+        is_written().await;
+        let is_written_down = home.lists().await[0]["sessions"] != json!([]);
+        let (lets_go, waits) = std::sync::mpsc::channel();
+        let mut keeps = std::pin::pin!(store.write(arca::Lane::Normal, move |_| {
+            waits.recv().unwrap();
+            Ok::<_, Refusal>(())
+        }));
+        assert!(stops(&mut keeps, 0).await.is_none());
+        assert!(stops(&mut opens, 0).await.is_none());
+        lets_go.send(()).unwrap();
+        // It may have taken the writer longer than anything should.
+        drop(keeps.await);
+        if is_written_down {
+            break;
+        }
+    }
     is_written().await;
     group.state().nodes[ONE].0.has(usual(), [7; 32]);
     let other = person(people().seated[1]);
@@ -525,10 +526,22 @@ async fn a_program_is_renewed_where_it_was_made_ready() {
     opened.unwrap();
     let session = opens.await.unwrap();
     home.types("shell", session, "typed").await.unwrap();
-    tokio::time::pause();
-    tokio::time::sleep(Duration::from_secs(35)).await;
-    tokio::time::resume();
-    home.types("shell", session, "typed").await.unwrap();
+    // Each renewal is on a socket, which a clock that is ahead does not wait for.
+    let node = group.at(ONE);
+    for _ in 0..7 {
+        node.holds(Operation::Renew);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(5)).await;
+        tokio::time::resume();
+        // Nothing else ends this wait where the home renews no more. A lease is over
+        // after 15 seconds, so a slow machine does not come this far.
+        let heard = node.until_heard(Operation::Renew);
+        let heard = tokio::time::timeout(Duration::from_secs(60), heard).await;
+        heard.expect("nothing is renewed any more");
+        node.lets_go(Operation::Renew);
+        node.until_answered(Operation::Renew).await;
+        home.types("shell", session, "typed").await.unwrap();
+    }
     assert_eq!(group.at(ONE).running().len(), 2);
 }
 
