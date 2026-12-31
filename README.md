@@ -128,47 +128,89 @@ For another provider's models—paid or free—create an OpenRouter account and 
 
 ## The CYFR app
 
-The CYFR app is Prism in a window of its own, for all the CYFRs you are in. It runs none itself: `cyfr up` does that, on this computer or another.
+The CYFR app opens your CYFRs in a window of its own, in place of a browser. It does not run one: [set one up](#quick-start), or join somebody else's by their invitation.
 
-### Install it
+### Download it
 
-Its files are on the [release's page](https://github.com/cyfrworks/cyfr/releases). The release's note says which systems it has the app for.
+From the [release's page](https://github.com/cyfrworks/cyfr/releases), whose note says which systems it has the app for:
 
-| System | File | Install it |
-|---|---|---|
-| macOS 14 or later, on Apple silicon | `CYFR-<version>-macos-arm64.dmg` | Open it and drag CYFR to **Applications** |
-| Windows 10 or later | `CYFR-<version>-windows-x64.exe`, or `-windows-arm64.exe` on Arm | Open it. It needs no administrator, and installs for you alone |
-| Ubuntu 24.04, Debian 13, or later | `CYFR-<version>-linux-amd64.deb`, or `-linux-arm64.deb` on Arm | `sudo apt install ./CYFR-<version>-linux-amd64.deb` |
-| Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm`, or `-linux-arm64.rpm` on Arm | `sudo dnf install ./CYFR-<version>-linux-amd64.rpm` |
+| System | File |
+|---|---|
+| macOS 14 or later, on Apple silicon | `CYFR-<version>-macos-arm64.dmg` |
+| Windows 10 or later | `CYFR-<version>-windows-x64.exe` |
+| Ubuntu 24.04, Debian 13, or later | `CYFR-<version>-linux-amd64.deb` |
+| Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm` |
 
-The Linux packages are not signed. [Check the download](#verifying-releases) before you install one.
+Windows and Linux on an Arm processor take the one with `arm64`.
 
-**Windows warns you.** The installer is not signed yet, so Windows says "Windows protected your PC". [Check the download](#verifying-releases), then press **More info** and **Run anyway**. Where Windows offers no **Run anyway**, leave its protection on and use CYFR in your browser.
+### Check it and install it
+
+**On a Mac,** open it and drag CYFR to **Applications**. It is signed and notarised, and macOS checks that as you open it.
+
+**On Windows and Linux** it is not signed, so check first that it is CYFR's own and nobody has changed it. Download `checksums.txt` and `checksums.txt.sigstore.json` beside it, and get `cosign`:
+
+| System | How |
+|---|---|
+| Windows | `winget install Sigstore.Cosign --rename cosign`, then open a new PowerShell |
+| Ubuntu 26.04, Debian 13 | `sudo apt install cosign` |
+| Any other | [Sigstore's page](https://docs.sigstore.dev/cosign/system_config/installation/) |
+
+Then run these lines, with your release in the second. On Windows, in PowerShell:
+
+```powershell
+cd ~\Downloads
+$Release = "0.5.0"
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json `
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com `
+  --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$Release"; `
+if ($?) { foreach ($File in Get-Item CYFR-$Release-windows-*.exe) {
+  $Known = Select-String checksums.txt -Pattern (Get-FileHash $File).Hash -Quiet
+  "$($File.Name): $(if ($Known) { 'OK' } else { 'NOT CYFR''S' })" } }
+```
+
+On Linux:
+
+```bash
+cd ~/Downloads
+RELEASE=0.5.0
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$RELEASE" &&
+sha256sum --check --ignore-missing checksums.txt
+```
+
+It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. Then install it:
+
+- **Ubuntu:** open it, and press **Install** twice. App Center says of every package from a file "Unknown publisher", "Potentially unsafe", and that it "may threaten your system and personal data".
+- **Debian,** or Ubuntu's terminal: `sudo apt install ~/Downloads/CYFR-*.deb`
+- **Fedora:** `sudo dnf install ~/Downloads/CYFR-*.rpm`
+- **Windows:** open it. It says "Windows protected your PC": press **More info** and **Run anyway**. Where there is no **Run anyway**, leave the protection on and use CYFR in your browser.
 
 ### Sign in
 
-1. Press **Sign in**. Your browser opens on your account's page. If you have no `@name` yet, press **Get your @name** there first.
+1. Open CYFR and press **Sign in**. Your browser opens at [cyfr.run](https://cyfr.run). If you have no account there yet, press **Get your @name** first.
 2. Press **They match** there only if the app shows the same name and code. Then use your passkey.
 3. Back in the app, press **This is me**.
 4. Under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an address](#reaching-it-from-other-devices) that begins with `https://`.
 
-**On Linux** the app keeps its key in your desktop's keyring, and asks through polkit whether it is you before you sign for a change. Without a keyring it cannot sign you in, and without polkit it signs for nothing. It says so, and your browser can do both. The screen lockers `swaylock` and `hyprlock` do not tell it that the screen is locked: it goes on signing behind them.
+**On Linux** the app needs your desktop's keyring to sign you in, and polkit, by which the system asks for your password, to approve a change. Where one is missing it says so, and your browser is the way.
 
 ### Update it
 
-The app asks when a newer release is there. Press **Update**. On macOS and Windows it installs it and starts again. On Linux it fetches and checks the package, and shows the command that installs it.
+The app asks when a newer release is there. Press **Update**. On macOS and Windows it starts again as the new one. On Linux it checks the new package and shows the command that installs it.
 
-Keep the app and your CYFR at the same release. An app of another release may not open your CYFR. It then says which of the two to update.
+Keep the app and your CYFR at the same release. If it cannot open your CYFR, it says which one to update.
 
 ### Remove it
 
-| System | How | What stays |
-|---|---|---|
-| macOS | Drag CYFR from **Applications** to the Bin | `~/Library/Application Support/run.cyfr.app` |
-| Windows | **Settings → Apps → Installed apps** | `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data** |
-| Linux | `sudo apt remove cyfr`, or `sudo dnf remove cyfr` | `~/.local/share/run.cyfr.app`, and "CYFR: the key of this device" in your keyring |
+- **macOS:** drag CYFR from **Applications** to the Trash.
+- **Windows:** **Settings → Apps → Installed apps**.
+- **Linux:** `sudo apt remove cyfr`, or `sudo dnf remove cyfr`.
 
-What stays is the app's key and its list of your CYFRs, so that it opens them again if you install it again. If you will not, delete that too, and remove the computer from [your devices](https://cyfr.run/account/devices).
+### What only some need
+
+- **What stays after a removal** is the app's key and its list of your CYFRs: on a Mac in `~/Library/Application Support/run.cyfr.app`, on Windows in `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data**, and on Linux in `~/.local/share/run.cyfr.app` and as "CYFR: the key of this device" in your keyring. To be rid of it, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
 ## In Prism
 
@@ -538,36 +580,13 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 ## Verifying releases
 
-The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch.
+The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it, and refuse on any mismatch.
 
-To check a download by hand, [install cosign](https://docs.sigstore.dev/cosign/system_config/installation/). Then download `checksums.txt` and `checksums.txt.sigstore.json` from the same release into the folder your file is in, and open a terminal there. On Windows, that is Git Bash.
-
-Say which release it is, as `VERSION=0.5.0`, and copy the line of your file:
-
-| Your file | Its line |
-|---|---|
-| The CYFR app for macOS | `FILE=CYFR-$VERSION-macos-arm64.dmg` |
-| The CYFR app for Windows | `FILE=CYFR-$VERSION-windows-x64.exe` |
-| The CYFR app for Ubuntu or Debian | `FILE=CYFR-$VERSION-linux-amd64.deb` |
-| The CYFR app for Fedora | `FILE=CYFR-$VERSION-linux-amd64.rpm` |
-| `cyfr` for Linux | `FILE=cyfr_${VERSION}_linux_amd64.tar.gz` |
-
-On a Windows or Linux computer with an Arm processor, write `arm64` for `x64` or `amd64`. Then run this, on a Mac with `shasum -a 256` for `sha256sum`:
-
-```bash
-cosign verify-blob \
-  --bundle checksums.txt.sigstore.json \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$VERSION" \
-  checksums.txt &&
-awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
-```
-
-The file is CYFR's if it says `Verified OK`, and then your file's name and `OK`.
+By hand, the lines for [the app on Linux](#check-it-and-install-it) check whatever file of the release lies beside `checksums.txt`. On a Mac `cosign` comes by `brew install cosign`, and the last line is `shasum -a 256 --check --ignore-missing checksums.txt`.
 
 ### Verifying the browser kernel a CYFR serves
 
-1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `VERSION` to that release tag and run the `cosign verify-blob` command above, ending at `checksums.txt`. Continue only if the signature verifies.
+1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `RELEASE` to that release and run the `cosign verify-blob` command [for Linux](#check-it-and-install-it), without its last line. Continue only if the signature verifies.
 2. Fetch the first page of your CYFR and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
 3. Check the SHA-256 of the downloaded script against the verified release entry.
 
