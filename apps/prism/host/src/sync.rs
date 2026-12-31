@@ -146,13 +146,14 @@ pub enum Out {
         to: Owner,
         reason: String,
     },
-    /// The session ended before a call was answered. One that `may_be_done`
-    /// was on its way, and is made once: nobody can tell what became of it.
-    /// Any other can be made under another session as it was.
+    /// The session ended before a call was answered. It can be made under
+    /// another session as it was, unless it is made `once`.
     Unanswered {
         to: Owner,
         call: Call,
+        /// It was on its way.
         may_be_done: bool,
+        once: bool,
     },
     /// Another opening of the same home, under the same session.
     Activation(Activation),
@@ -174,8 +175,19 @@ struct Asked {
     /// It is made once at the most, and is not sent again where its answer is
     /// lost.
     once: bool,
+    /// The home does something for it: one that is signed for and names no card
+    /// only asks for one.
+    does: bool,
     sent: bool,
+    /// It was sent, over this line or one that fell.
+    left: bool,
     http: bool,
+}
+
+impl Asked {
+    fn may_be_done(&self) -> bool {
+        self.left && self.does
+    }
 }
 
 struct Stream {
@@ -400,7 +412,8 @@ impl Sync {
             if let Some(to) = asked.owner {
                 out.push(Out::Unanswered {
                     to,
-                    may_be_done: asked.sent && asked.once,
+                    may_be_done: asked.may_be_done(),
+                    once: asked.once,
                     call: asked.call,
                 });
             }
@@ -430,11 +443,14 @@ impl Sync {
         let once = declared.is_none_or(|it| it.replay == Replay::Never && !it.signed);
         let http = declared.is_some_and(|it| it.http)
             || Self::frame(number, &call).len() > MAX_FRAME_BYTES;
+        let does = call.confirmation.is_some() || declared.is_none_or(|it| !it.signed);
         let asked = Asked {
             owner: Some(owner),
             call,
             once,
+            does,
             sent: false,
+            left: false,
             http,
         };
         self.calls.insert(number, asked);
@@ -475,14 +491,14 @@ impl Sync {
                     continue;
                 }
                 if asked.http {
-                    asked.sent = true;
+                    (asked.sent, asked.left) = (true, true);
                     out.push(Out::Post {
                         number: *number,
                         call: asked.call.clone(),
                     });
                 } else if room > 0 {
                     room -= 1;
-                    asked.sent = true;
+                    (asked.sent, asked.left) = (true, true);
                     out.push(Out::Send(Text(Self::frame(*number, &asked.call))));
                 }
             }
@@ -581,6 +597,28 @@ impl Sync {
         self.calls
             .retain(|_, asked| asked.owner.is_some() || asked.sent);
         out
+    }
+
+    /// Whoever made the call of `owner` wants it no more. One that is not on its
+    /// way is never sent, and nobody hears what any other comes to. Answers
+    /// whether it may have been done.
+    pub fn take_back(&mut self, owner: Owner) -> bool {
+        let mut calls = self.calls.values_mut();
+        let Some(asked) = calls.find(|it| it.owner == Some(owner)) else {
+            return false;
+        };
+        asked.owner = None;
+        let may_be_done = asked.may_be_done();
+        self.calls
+            .retain(|_, asked| asked.owner.is_some() || asked.sent);
+        may_be_done
+    }
+
+    /// Whether the call of `owner` was on its way, over this line or one that
+    /// fell, and so may have been done.
+    pub fn may_be_done(&self, owner: Owner) -> bool {
+        let mut calls = self.calls.values();
+        calls.any(|it| it.owner == Some(owner) && it.may_be_done())
     }
 
     /// What the socket brought.
