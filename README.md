@@ -210,6 +210,7 @@ Keep the app and your CYFR at the same release. If it cannot open your CYFR, it 
 ### What only some need
 
 - **What stays after a removal** is the app's key and its list of your CYFRs: on a Mac in `~/Library/Application Support/run.cyfr.app`, on Windows in `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data**, and on Linux in `~/.local/share/run.cyfr.app` and as "CYFR: the key of this device" in your keyring. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **A lost or stolen computer:** [shut it out](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
 ## In Prism
@@ -374,6 +375,23 @@ An administrator invites someone from **Security**, in the bar at the top: **Inv
 - **Settings → People** lists the invitations nobody has used, and takes one back. When whoever gave it stops being an administrator, or CYFR is restored from a snapshot, it opens nothing.
 
 The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, stops their schedules and shares, and ends for good what others shared with them by name. What they kept stays sealed until they are let back in, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+
+## If a computer is lost or stolen
+
+From another one, in this order. The first two count at once, the others usually within five minutes.
+
+1. In each of your CYFRs, press **Security**. Under **Devices**, press **Remove** beside the computer, then **Sign**.
+2. There, under **Where you are signed in**, press **Sign out** at every place that does not say *this browser* or *this app*.
+3. At [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the computer.
+4. If its browser had a passkey of yours, first sign that computer out of whatever keeps your passkeys: your Google or Apple account, or a password manager. A new passkey would reach it too. Then **Remove** the old one on the same page. If that is the one you are using, go to [cyfr.run/account/recover](https://cyfr.run/account/recover) with your recovery code: **Add a passkey**, then **Remove** the old one.
+
+The last two also shut out whatever that computer or passkey had let in, maybe a computer of your own. Press **Let back in** beside it, under **Security**.
+
+**Not sure what it had?** With your recovery code, **Replace everything** ends every passkey, device and code of your account at one press. Save the new code, add a passkey, and sign in anew.
+
+**Can you do none of this now?** An administrator of the CYFR can shut you out of it at once, and the thief with you: **Settings → People → Remove from this CYFR**. It ends your shares and takes you out of shared threads. Have them let you back in once the above is done.
+
+**Did your CYFR itself run on it?** Then whoever has it may have all that is in it. End its credentials where you got them.
 
 ## Running it
 
