@@ -902,6 +902,39 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     assert_eq!(app.shown["page"]["page"], "sign_in");
 }
 
+/// Who presses as a card runs out, is taken back or changes is not told
+/// that somebody answered in their name.
+#[test]
+fn a_late_answer_is_told_what_the_home_said_and_no_more() {
+    let refuses = |class, reason, says: &'static str| json!({"refusal": GateRejection::from(Refusal::new(class, Reason::new(reason), says))});
+    for says in ["This card has expired.", "This card was withdrawn."] {
+        let mut app = App::live();
+        app.card("alice", &line(1));
+        app.verdict("deny");
+        let late = refuses(Class::Conflict, "card_settled", says);
+        app.answers("alice", "system.settle", &late);
+        let page = &app.shown["page"];
+        assert_eq!(
+            (&page["notice"], &page["says"]),
+            (&"late".into(), &says.into())
+        );
+    }
+    let mut app = App::live();
+    app.card("alice", &line(1));
+    app.verdict("deny");
+    let changed = refuses(
+        Class::Stale,
+        "card_changed",
+        "This card changed. Look at it again.",
+    );
+    app.answers("alice", "system.settle", &changed);
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    let mut newer = line(1);
+    (newer["revision"], newer["state"]) = (1.into(), "left".into());
+    app.card("alice", &newer);
+    assert_eq!(app.shown["card"]["revision"], 1);
+}
+
 /// A call is kept for its card in the session it was made in, and no longer.
 #[test]
 fn a_call_that_waits_for_a_card_ends_with_its_session() {
