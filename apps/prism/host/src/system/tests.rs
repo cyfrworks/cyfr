@@ -570,6 +570,21 @@ fn a_card_is_signed_for_the_home_that_asks_alone() {
 }
 
 #[test]
+fn a_card_that_offers_no_answer_here_is_not_asked() {
+    let mut desk = Desk::new();
+    let unanswerable = |nth| card_of(nth, json!({"kind": "restore_checklist", "verdicts": []}));
+    assert!(desk.card("alice", unanswerable(1)).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    // Nor any longer, once it offers none.
+    let mut desk = Desk::showing(line(1));
+    let answerless = card_of(1, json!({"verdicts": [], "revision": 1}));
+    assert_eq!(
+        desk.card("alice", answerless),
+        ["closed withdrawn", "destroyed"]
+    );
+}
+
+#[test]
 fn cards_come_one_at_a_time_in_their_order() {
     let mut desk = Desk::showing(line(1));
     assert!(desk.card("bob", line(2)).is_empty());

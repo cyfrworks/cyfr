@@ -1051,8 +1051,9 @@ fn prompt_of(stage: &Stage) -> Option<Act> {
 fn ended(card: &Card, stage: &Stage) -> Why {
     match card.state {
         CardState::Expired => Why::Expired,
-        CardState::Withdrawn => Why::Withdrawn,
-        CardState::Open | CardState::Left | CardState::Settled => match stage {
+        // One that waits still and offers no answer here any more is not asked.
+        CardState::Withdrawn | CardState::Open | CardState::Left => Why::Withdrawn,
+        CardState::Settled => match stage {
             Stage::Settling(verdict) if card.verdict == Some(*verdict) => Why::Answered,
             Stage::Settling(_)
             | Stage::Guarded { .. }

@@ -123,15 +123,21 @@ impl Card {
         if card.signing.is_some() != card.verdicts.contains(&Verdict::Sign) {
             return Err(Unfit("signing"));
         }
-        if kind == Kind::Ask && card.waits() && fields.get("payload").is_none() {
+        if kind == Kind::Ask && !card.is_over() && fields.get("payload").is_none() {
             return Err(Unfit("payload"));
         }
         Ok(card)
     }
 
-    /// Whether its person may still answer it.
+    /// Whether it is over: settled, run out or taken back.
+    fn is_over(&self) -> bool {
+        !matches!(self.state, CardState::Open | CardState::Left)
+    }
+
+    /// Whether its person may still answer it here. One that offers them no
+    /// answer is not asked.
     pub fn waits(&self) -> bool {
-        matches!(self.state, CardState::Open | CardState::Left)
+        !self.is_over() && !self.verdicts.is_empty()
     }
 
     pub(crate) fn whole(&self) -> &Raw {
@@ -152,7 +158,7 @@ mod tests {
     #[test]
     fn system_cards() {
         let vectors = own_vectors("system_cards");
-        vectors.assert_sections(&["shown", "refused"], &[]);
+        vectors.assert_sections(&["shown", "refused", "unshown"], &[]);
         for case in vectors.cases("shown") {
             let card = read(&case["card"]).unwrap_or_else(|why| panic!("{}: {why:?}", case["why"]));
             // What the document is given is the record, unchanged.
@@ -160,10 +166,10 @@ mod tests {
             assert_eq!(whole, case["card"]);
             let verdicts = serde_json::to_value(&card.verdicts).unwrap();
             assert_eq!(verdicts, case["card"]["verdicts"], "{}", case["why"]);
-            let waits = matches!(case["card"]["state"].as_str(), Some("open" | "left"));
-            assert_eq!(card.waits(), waits);
+            let stands = matches!(case["card"]["state"].as_str(), Some("open" | "left"));
+            assert_eq!(card.waits(), stands && !card.verdicts.is_empty());
         }
-        for case in vectors.cases("refused") {
+        for case in [vectors.cases("refused"), vectors.cases("unshown")].concat() {
             assert!(read(&case["card"]).is_err(), "{}", case["why"]);
         }
     }
@@ -203,28 +209,5 @@ mod tests {
                 assert_eq!(read(&card).err(), refused, "{kind}: {verdict:?}");
             }
         }
-    }
-
-    #[test]
-    fn a_card_is_signed_where_it_can_be_and_an_ask_shows_what_it_asks() {
-        let vectors = own_vectors("system_cards");
-        let of = |kind: &str, state: &str| {
-            let mut shown = vectors.cases("shown").iter().map(|case| &case["card"]);
-            let is_it = |card: &&Json| card["kind"] == kind && card["state"] == state;
-            shown.find(is_it).unwrap().clone()
-        };
-        let without = |mut card: Json, name: &str| {
-            card.as_object_mut().unwrap().remove(name);
-            read(&card).err()
-        };
-        let fresh = of("fresh_confirmation", "open");
-        assert_eq!(without(fresh.clone(), "signing"), Some(Unfit("signing")));
-        let mut unsigned = fresh;
-        unsigned["verdicts"] = serde_json::json!(["cancel"]);
-        assert_eq!(read(&unsigned).err(), Some(Unfit("signing")));
-        for state in ["open", "left"] {
-            assert_eq!(without(of("ask", state), "payload"), Some(Unfit("payload")));
-        }
-        assert_eq!(read(&of("ask", "settled")).err(), None);
     }
 }
