@@ -257,14 +257,17 @@ class App(unittest.TestCase):
         said = self.passes("note", self.app_folder, FOR_RELEASE="true")
         # Each file has a line, and each says for whom it is.
         self.assertEqual([line for line in said.splitlines() if line.startswith("- ")], [
-            "- **Mac, with Apple silicon (M1 or later):** `CYFR-1.2.3-macos-arm64.dmg`",
+            "- **Mac, macOS 14 or later, with Apple silicon, not Intel:** `CYFR-1.2.3-macos-arm64.dmg`",
             "- **Windows, on most PCs (Intel or AMD):** `CYFR-1.2.3-windows-x64.exe`",
             "- **Windows, on an Arm processor:** not in this release. Not windows-arm64 yet.",
-            "- **Ubuntu and Debian, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.deb`",
-            "- **Fedora, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.rpm`",
-            "- **Ubuntu and Debian, on an Arm processor:** not in this release. Not linux-arm64 yet.",
-            "- **Fedora, on an Arm processor:** not in this release. Not linux-arm64 yet.",
+            "- **Ubuntu 24.04 or later and Debian 13 or later, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.deb`",
+            "- **Fedora 40 or later, on most PCs (Intel or AMD):** `CYFR-1.2.3-linux-amd64.rpm`",
+            "- **Ubuntu 24.04 or later and Debian 13 or later, on an Arm processor:** not in this release. Not linux-arm64 yet.",
+            "- **Fedora 40 or later, on an Arm processor:** not in this release. Not linux-arm64 yet.",
         ])
+        self.assertTrue(said.endswith("\n\nAnywhere else, open your CYFR in a browser. It needs no app.\n"))
+        oldest = json.loads((ROOT / "apps/prism/shell/tauri.conf.json").read_text())["bundle"]["macOS"]["minimumSystemVersion"]
+        self.assertIn(f"macOS {oldest.removesuffix('.0')} or later", said)
         self.assertNotIn("app.tar.gz", said)
         self.assertNotIn("test", said)
         # What anybody could have put in its place.

@@ -53,15 +53,16 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 PACKAGE = ROOT / "apps/prism/package"
 NAMES = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
 # Each system the app is for, by the processor as a person knows it, and what
-# each file that it is installed from is for.
+# each file that it is installed from is for, with the oldest that takes it
+# (architecture/modules/prism.md §4.15).
 SYSTEMS = {
-    "macos-arm64": "with Apple silicon (M1 or later)",
+    "macos-arm64": "with Apple silicon, not Intel",
     "windows-x64": "on most PCs (Intel or AMD)",
     "windows-arm64": "on an Arm processor",
     "linux-amd64": "on most PCs (Intel or AMD)",
     "linux-arm64": "on an Arm processor",
 }
-FILES = {".dmg": "Mac", ".exe": "Windows", ".deb": "Ubuntu and Debian", ".rpm": "Fedora"}
+FILES = {".dmg": "Mac, macOS 14 or later", ".exe": "Windows", ".deb": "Ubuntu 24.04 or later and Debian 13 or later", ".rpm": "Fedora 40 or later"}
 # An Ed25519 key as PKCS #8 has it, and its public half as SPKI does, before the
 # 32 bytes of each.
 PKCS8, SPKI = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
@@ -263,6 +264,7 @@ def note(folder):
             has = f"`{file}`" if path.exists() else f"not in this release. {said[system]}"
             unsigned = path.exists() and path.suffix == ".exe" and not windows_signature(path)
             print(f"- **{FILES[path.suffix]}, {processor}:** {has}" + (". It is not signed yet, so Windows warns you before it opens it." if unsigned else ""))
+    print("\nAnywhere else, open your CYFR in a browser. It needs no app.")
 
 
 def new_key(file):
