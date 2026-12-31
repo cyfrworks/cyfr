@@ -32,7 +32,7 @@ export interface Painted {
 }
 
 const GRID = 32;
-const FONT = "system-ui, sans-serif";
+export const FONT = "system-ui, sans-serif";
 
 /** Where a hold is on the board: the middle of the side it names, or of the node; inside a scene, the middle of the scene. */
 export function holdPoint(store: CanvasStore, hold: Hold | undefined): Point | undefined {

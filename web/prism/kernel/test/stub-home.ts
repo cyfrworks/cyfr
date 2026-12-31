@@ -52,6 +52,7 @@ export interface StubHome {
   /** Every text frame a kernel sent over `/sync`, in order. */
   heard: string[];
   /** The canvas page returned for today's thread. */
+  get canvas(): Json | undefined;
   set canvas(page: Json | undefined);
   /** Keeps fixture bytes and returns their blob name for the canvas page's assets. */
   storeAsset(bytes: Uint8Array): string;
@@ -576,6 +577,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "canvas.read":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
         return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
+      case "canvas.apply": {
+        if (args.thread !== thread || !canvas) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
+        // A hand adds a node, or says where one stands. Whoever follows the canvas is told.
+        const revision = canvas.revision + 1;
+        const nodes = args.ops.map(({ add, set }: Json) => {
+          if (add) return { ...add, order: 0, made: revision, changed: revision, by: { person: ME, through: "hand" } };
+          const was = canvas?.nodes.find(({ node }: Json) => node === set.node);
+          return { ...was, rect: { ...was.rect, ...set.rect }, changed: revision };
+        });
+        canvas = { ...canvas, revision, nodes: [...canvas.nodes.filter(({ node }: Json) => !nodes.some((one: Json) => one.node === node)), ...nodes] };
+        const batch = { revision, by: { person: ME, through: "hand" }, at: Date.now(), nodes, gone: [], assets: [] };
+        publish("canvas.changes", revision, { batch }, args.thread);
+        return { ok: { applied: { revision, replaced: [], more: 0 } } };
+      }
+      case "canvas.act":
+        if (args.thread !== thread || !canvas) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
+        return { ok: { acted: { revision: canvas.revision, told: true } } };
       case "canvas.tell":
         if (!knows(args.thread)) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
         return { ok: { told: {} } };
@@ -838,6 +856,9 @@ document.getElementById("sign").onclick = () => {
     opened,
     heard,
     probes,
+    get canvas() {
+      return canvas;
+    },
     set canvas(page: Json | undefined) {
       canvas = page;
     },
