@@ -459,6 +459,7 @@ async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
             code: Code {
                 manifest: Digest::of(version.as_bytes()),
                 tool: tool.map(|tool| Digest::of(tool.as_bytes())),
+                is_own: false,
             },
             ..asks(&me, 100 * nth + number, "", kind.made.clone())
         };
@@ -514,18 +515,93 @@ async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
     }
 }
 
+/// An Aqua makes versions of what was made in its athanor, and of nothing that
+/// ships or comes from a registry: that alone does a card say.
+#[tokio::test]
+async fn a_card_says_that_an_aqua_makes_versions_of_what_was_made_here_alone() {
+    let (home, me) = home_that_asks().await;
+    for (number, is_own) in [(1, false), (2, true)] {
+        let mut line = asks(&me, number, "a tool", gets("open.example"));
+        line.code.is_own = is_own;
+        let card = asked_card(home.checks(line).await);
+        let shown = home.card(&me, card).await;
+        let said = match is_own {
+            true => format!("{VERSIONS}, also one that your Aqua makes"),
+            false => VERSIONS.to_owned(),
+        };
+        assert!(facts(&shown).contains(&("Always means", &said, false)));
+        answer(home.says(&me, card, "deny").await);
+    }
+}
+
+/// What is always allowed is kept for as long as its tool has a version that is
+/// chosen: as another is chosen, a tool that has none any more loses all of it,
+/// and as the entry goes, every tool that has a version of it does.
+#[tokio::test]
+async fn an_answer_goes_with_the_last_chosen_version_of_its_tool() {
+    let (home, me) = home_that_asks().await;
+    let version = |of: &str, by: &str, is_chosen: bool| ToolVersion {
+        manifest: Digest::of(of.as_bytes()),
+        tool: Digest::of(by.as_bytes()),
+        is_chosen,
+        is_own: false,
+    };
+    let by = |number: u64, tool: &str| asks(&me, number, tool, gets("open.example"));
+    let is_kept = async |number, tool| is_allowed(&home.checks(by(number, tool)).await);
+    let tells = async |now: Vec<ToolVersion>, is_there: bool| {
+        let (gate, cards) = (home.sanctum.gate(), home.sanctum.cards());
+        let call = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+        let told = home.sanctum.store().write(Lane::Normal, move |tx| {
+            let grant = call.enter(tx)?;
+            match is_there {
+                true => cards.chosen(tx, &grant, &now),
+                false => cards.ends(tx, &grant, &now),
+            }
+        });
+        told.await.unwrap();
+    };
+    for (number, tool) in [(1, "one"), (2, "other"), (3, "beside")] {
+        home.asked_and(&me, by(number, tool), "allow_always").await;
+    }
+
+    let both = [
+        version("1.0.0", "one", true),
+        version("2.0.0", "one", false),
+        version("3.0.0", "other", true),
+    ];
+    tells(both.to_vec(), true).await;
+    assert!(is_kept(4, "one").await && is_kept(5, "other").await);
+
+    let [first, second, third] = both;
+    let is_chosen = false;
+    let back = vec![first, second, ToolVersion { is_chosen, ..third }];
+    tells(back.clone(), true).await;
+    assert!(is_kept(6, "one").await && !is_kept(7, "other").await);
+    assert_eq!(home.stands(&me).await.len(), 2);
+
+    // The entry goes, and with it what a tool of it has by now, chosen or not.
+    home.asked_and(&me, by(8, "other"), "allow_always").await;
+    tells(back, false).await;
+    assert!(!is_kept(9, "one").await && !is_kept(10, "other").await);
+    assert!(is_kept(11, "beside").await);
+    assert_eq!(home.stands(&me).await.len(), 1);
+}
+
 /// As a version is chosen, what waits for it says which tool it is from then on,
 /// and what waits for one that is chosen no more that it is none: the card may be
 /// always allowed then, or may not, and whoever saw it before looks again.
 #[tokio::test]
 async fn a_card_that_waits_is_of_the_tool_its_version_is_now() {
     let (home, me) = home_that_asks().await;
-    let version = |of: &str, is_chosen: bool| Code {
+    let version = |of: &str, is_chosen: bool| ToolVersion {
         manifest: Digest::of(of.as_bytes()),
-        tool: is_chosen.then(|| Digest::of(b"a tool")),
+        tool: Digest::of(b"a tool"),
+        is_chosen,
+        is_own: false,
     };
-    let asked = async |number, code| {
+    let asked = async |number, version: ToolVersion| {
         let line = asks(&me, number, "", gets("open.example"));
+        let code = version.code();
         asked_card(home.checks(Line { code, ..line }).await)
     };
     let first = asked(1, version("1.0.0", false)).await;
@@ -832,6 +908,7 @@ async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
         let code = Code {
             manifest: Digest::of(manifest.as_bytes()),
             tool: line.code.tool.filter(|_| is_chosen),
+            is_own: false,
         };
         Line { code, ..line }
     };

@@ -106,6 +106,7 @@ fn version(number: &str, is_chosen: bool) -> Code {
     Code {
         manifest: Digest::of(number.as_bytes()),
         tool: is_chosen.then(manifest),
+        is_own: false,
     }
 }
 

@@ -34,7 +34,9 @@ use prima::{
     OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, Stage,
     StandingId, Stream, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Code, Defining, Definition, Fact, FactKind, Line, LineKind, To};
+use sanctum::cards::{
+    Checked, Code, Defining, Definition, Fact, FactKind, Line, LineKind, To, ToolVersion,
+};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
     ChannelHandlers, ChannelList, ChannelPair, SystemCards, SystemHandlers, SystemSettle,
@@ -113,7 +115,7 @@ const REAGENT: &str = "r:local.http:2.0.4";
 /// The same, whichever version of it.
 const TOOL: &str = "r:local.http";
 /// What a card says beside what is always allowed to it.
-const VERSIONS: &str = "In every version of r:local.http that you use from the same maker, also one that your Aqua makes";
+const VERSIONS: &str = "In every version of r:local.http that you use from the same maker";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 

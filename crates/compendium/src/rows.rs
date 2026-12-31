@@ -13,7 +13,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::entry::compare_versions;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
-use sanctum::cards::Code;
+use sanctum::cards::{Code, ToolVersion};
 
 use crate::Put;
 use crate::activation::{Active, Follows};
@@ -131,11 +131,8 @@ pub(crate) struct Held {
 impl Held {
     /// The code it is, to whoever is asked for leave by it.
     pub(crate) fn code(&self) -> Code {
-        code_of(
-            &self.manifest.entry,
-            self.manifest.digest,
-            (&self.provenance, self.chosen),
-        )
+        let from = (&self.provenance, self.chosen);
+        tool_version(&self.manifest.entry, self.manifest.digest, from).code()
     }
 
     /// Its artifact, in the scope of the rows it was read from.
@@ -148,13 +145,18 @@ impl Held {
     }
 }
 
-/// The code of a version of `entry` whose manifest is `manifest`: which tool it
-/// is goes by where it is `from`, and it is that tool to nobody before it was
-/// `chosen`.
-fn code_of(entry: &EntryRef, manifest: Digest, (from, chosen): (&Provenance, bool)) -> Code {
-    Code {
+/// A version of `entry` whose manifest is `manifest`, as Sanctum is told of it:
+/// which tool it is goes by where it is `from`.
+fn tool_version(
+    entry: &EntryRef,
+    manifest: Digest,
+    (from, is_chosen): (&Provenance, bool),
+) -> ToolVersion {
+    ToolVersion {
         manifest,
-        tool: chosen.then(|| from.tool(entry)),
+        tool: from.tool(entry),
+        is_chosen,
+        is_own: matches!(from.origin(), Origin::Built | Origin::Forked),
     }
 }
 
@@ -239,8 +241,8 @@ pub(crate) fn held(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Ref
 pub(crate) struct Listed {
     pub(crate) version: String,
     pub(crate) manifest: Digest,
-    /// To whoever is asked for leave by it.
-    pub(crate) code: Code,
+    /// Which tool it is, and whether to anybody yet.
+    pub(crate) stands: ToolVersion,
     /// Whose it is, as a person reads it.
     pub(crate) maker: String,
     pub(crate) origin: Origin,
@@ -258,7 +260,7 @@ impl Record for Listed {
         Ok(Self {
             version: row.text("version")?.to_owned(),
             manifest,
-            code: code_of(&entry, manifest, (&from, chosen(row)?)),
+            stands: tool_version(&entry, manifest, (&from, chosen(row)?)),
             maker: from.maker(),
             origin: from.origin(),
             pulled: from.pulled(),
@@ -276,10 +278,13 @@ pub(crate) fn versions(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<L
     Ok(listed)
 }
 
-/// The code of every version of `entry`.
-pub(crate) fn codes(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<Code>, Refusal> {
+/// Every version of `entry`, as Sanctum is told of them.
+pub(crate) fn tool_versions(
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+) -> Result<Vec<ToolVersion>, Refusal> {
     let versions = versions(rows, entry)?.into_iter();
-    Ok(versions.map(|it| it.code).collect())
+    Ok(versions.map(|it| it.stands).collect())
 }
 
 /// An entry as a list of them has it.
@@ -757,17 +762,20 @@ pub(crate) fn activate(
     rows.run(change, row)?;
     if before.is_none_or(|before| before.active.version != next.active.version) {
         let versions = versions(rows, &version.entry)?;
-        let is_chosen = |it: &Listed| it.code.tool.is_some();
         let now = &next.active.version;
         if !versions
             .iter()
-            .any(|it| it.version == *now && is_chosen(it))
+            .any(|it| it.version == *now && it.stands.is_chosen)
         {
             rows.run(ADD_CHOSEN, [row[0], row[1]])?;
         }
         // Whoever goes back turns away from every later one.
         let is_later = |it: &&Listed| compare_versions(&it.version, now).is_gt();
-        for later in versions.iter().filter(is_later).filter(|it| is_chosen(it)) {
+        for later in versions
+            .iter()
+            .filter(is_later)
+            .filter(|it| it.stands.is_chosen)
+        {
             let at = [row[0], ("version", Value::Text(&later.version))];
             rows.run(DROP_CHOSEN_VERSION, at)?;
         }

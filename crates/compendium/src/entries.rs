@@ -15,7 +15,7 @@ use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
-use sanctum::cards::{Code, Fact};
+use sanctum::cards::{Code, Fact, ToolVersion};
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
@@ -368,7 +368,7 @@ impl Entries {
             }
             rows::change(&rows, entry, stood, now, &allowance)?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
-            cards.chosen(tx, &grant, &rows::codes(&rows, entry)?)?;
+            cards.chosen(tx, &grant, &rows::tool_versions(&rows, entry)?)?;
             Ok(chosen(next.active.revision))
         });
         activated.await
@@ -414,7 +414,7 @@ impl Entries {
             has_read(&op, &drew_on(&rows, &entry)?);
             let cards = core.sanctum.cards();
             let whole = Whole::of(&rows, &entry)?;
-            let codes = whole.codes();
+            let versions = whole.tool_versions();
             if let Some(before) = whole.active {
                 let asks = deactivating(&entry, &before)?;
                 if let Leave::Asked(card) = cards.turn(tx, &op, asks)? {
@@ -423,7 +423,7 @@ impl Entries {
                 rows::deactivate(&rows, &entry, &before)?;
             }
             cards.forgets(tx, &grant, &entry, Some(&EntryActivate::NAME))?;
-            cards.ends(tx, &grant, &codes)?;
+            cards.ends(tx, &grant, &versions)?;
             Ok(Acted::Done(entry))
         });
         deactivated.await
@@ -449,12 +449,12 @@ impl Entries {
                 // It ran by this name until here, as one that is deactivated did.
                 op.takes_away(tx)?;
             }
-            let codes = whole.codes();
+            let versions = whole.tool_versions();
             whole.remove(&rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
             let cards = core.sanctum.cards();
             cards.forgets(tx, &grant, &entry, None)?;
-            cards.ends(tx, &grant, &codes)?;
+            cards.ends(tx, &grant, &versions)?;
             Ok(Acted::Done(entry))
         });
         removed.await
@@ -699,11 +699,12 @@ fn allowed_by(held: &Held, before: Option<&Activated>, versions: &[Listed]) -> O
         return None;
     }
     let ran = &before?.active.version;
-    let ran = versions.iter().find(|it| it.version == *ran)?.code.tool;
-    let tool = Some(held.provenance.tool(entry));
+    let ran = versions.iter().find(|it| it.version == *ran)?.stands.tool;
+    let tool = held.provenance.tool(entry);
+    let is_known = |it: &Listed| it.stands.is_chosen && it.stands.tool == tool;
     let said = if ran == tool {
         "Goes on: the version you use now is from the same maker."
-    } else if versions.iter().any(|it| it.code.tool == tool) {
+    } else if versions.iter().any(is_known) {
         "What you allowed the version you use now does not go on: it is from another maker. What \
          you allowed those from this one before holds again."
     } else {
@@ -782,9 +783,9 @@ impl Whole {
         there.then_some(whole).ok_or(NOT_FOUND)
     }
 
-    /// The code of each of its versions.
-    fn codes(&self) -> Vec<Code> {
-        self.versions.iter().map(|it| it.code).collect()
+    /// Its versions, as Sanctum is told of them.
+    fn tool_versions(&self) -> Vec<ToolVersion> {
+        self.versions.iter().map(|it| it.stands).collect()
     }
 
     /// What a turn's person is asked before all of it goes.

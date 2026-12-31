@@ -303,8 +303,8 @@ impl Seed {
                 Met::New => runs(&rows, one)?,
                 Met::Another | Met::Held => {
                     if Entries::follow(&rows, &one.0)? == Release::Advance {
-                        let codes = rows::codes(&rows, one.entry())?;
-                        self.core.sanctum.cards().chosen(tx, grant, &codes)?;
+                        let versions = rows::tool_versions(&rows, one.entry())?;
+                        self.core.sanctum.cards().chosen(tx, grant, &versions)?;
                     }
                 }
                 Met::Theirs => {}

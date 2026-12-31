@@ -178,6 +178,9 @@ pub struct Code {
     /// that, and holds for every version of it. None for a version that nobody
     /// chose yet: it goes by no such answer, and leaves none.
     pub tool: Option<Digest>,
+    /// Whether it was made in its person's athanor, where their Aqua makes
+    /// versions of it too.
+    pub is_own: bool,
 }
 
 impl Code {
@@ -186,6 +189,29 @@ impl Code {
         Self {
             manifest: one,
             tool: Some(one),
+            is_own: false,
+        }
+    }
+}
+
+/// One version of an entry as it is stored. What its person always allows a tool
+/// is kept for as long as one of its versions is chosen, and no longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolVersion {
+    pub manifest: Digest,
+    /// The tool it is a version of, chosen or not.
+    pub tool: Digest,
+    pub is_chosen: bool,
+    pub is_own: bool,
+}
+
+impl ToolVersion {
+    /// It, as whoever is asked for leave by it knows it.
+    pub fn code(&self) -> Code {
+        Code {
+            manifest: self.manifest,
+            tool: self.is_chosen.then_some(self.tool),
+            is_own: self.is_own,
         }
     }
 }
@@ -1466,27 +1492,28 @@ impl Cards {
     /// Has what waits for an answer say of each of `versions`, all there are of an
     /// entry of `owner`'s of which one was chosen in `tx`, which tool it is from
     /// then on, or that it is none: what was asked before is always allowed, or
-    /// is allowed once alone, as what is asked after.
+    /// is allowed once alone, as what is asked after. A tool that is left with no
+    /// chosen version by that loses all it was always allowed.
     pub fn chosen<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
-        versions: &[Code],
+        versions: &[ToolVersion],
     ) -> Result<(), Refusal> {
         deck::are_now(&self.core.rows_mut(tx), owner.athanor(), versions)
     }
 
     /// Takes back all that `owner` always allowed the entry of `versions`, all
-    /// there are of it, which is removed or switched off in `tx`, and withdraws
-    /// what any of them waits for: whichever is used by that name from then on
-    /// asks for all of it again.
+    /// there are of it, which is removed or switched off in `tx`, whoever made
+    /// each and whether or not it was chosen, and withdraws what any of them waits
+    /// for: whichever is used by that name from then on asks for all of it again.
     pub fn ends<'x>(
         &self,
         tx: &WriteTx<'x>,
         owner: &AthanorGrant<'x>,
-        versions: &[Code],
+        versions: &[ToolVersion],
     ) -> Result<(), Refusal> {
-        deck::ends_code(&self.core.rows_mut(tx), owner.athanor(), versions)
+        deck::ends_tools(&self.core.rows_mut(tx), owner.athanor(), versions)
     }
 
     /// What the environment of `program` of `owner`'s holds of their vault, if

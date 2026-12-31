@@ -4,7 +4,7 @@
 //! The cards as rows: how one is raised, what it shows, who may answer it
 //! with what, and what becomes of it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::marker::PhantomData;
 
 use arca::{AthanorRead, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
@@ -32,10 +32,10 @@ use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::called::{self, quoted};
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Checked, Code, Confirmed, Content, Defined, Defining,
+    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
     Definition, Disclosure, Fact, FactKind, Lent, Line, LineKind, MAX_PATH_BYTES, Program,
-    ProgramKey, StorageAction, ToolServer, Withdrawal, is_of, pieces, preview, spelled,
-    spelled_but, unshowable,
+    ProgramKey, StorageAction, ToolServer, ToolVersion, Withdrawal, is_of, pieces, preview,
+    spelled, spelled_but, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -2398,13 +2398,14 @@ fn tools_of(server: &str) -> String {
 
 /// Drops all that was always allowed to the tools of `versions`, and withdraws
 /// what any of them waits for.
-pub(crate) fn ends_code(
+pub(crate) fn ends_tools(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
-    versions: &[Code],
+    versions: &[ToolVersion],
 ) -> Result<(), Refusal> {
-    for tool in versions.iter().filter_map(|it| it.tool) {
-        rows.drop_answers_to(athanor, &tool)?;
+    let tools: HashSet<_> = versions.iter().map(|it| it.tool).collect();
+    for tool in &tools {
+        rows.drop_answers_to(athanor, tool)?;
     }
     withdraw_code(rows, athanor, |it| {
         versions.iter().any(|of| of.manifest == it)
@@ -2428,14 +2429,22 @@ pub(crate) fn withdraw_code(
 }
 
 /// Has the cards that wait for what any of `versions` asked be of the tool it is
-/// now, or of none.
+/// now, or of none, and drops all that was always allowed to a tool of which none
+/// of them is chosen.
 pub(crate) fn are_now(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
-    versions: &[Code],
+    versions: &[ToolVersion],
 ) -> Result<(), Refusal> {
+    let tools: HashSet<_> = versions.iter().map(|it| it.tool).collect();
+    let chosen = versions.iter().filter(|it| it.is_chosen);
+    let used: HashSet<_> = chosen.map(|it| it.tool).collect();
+    for tool in tools.difference(&used) {
+        rows.drop_answers_to(athanor, tool)?;
+    }
     for mut row in rows.cards_waiting(athanor)? {
         let now = versions.iter().find(|it| row.manifest == Some(it.manifest));
+        let now = now.map(ToolVersion::code);
         if let Some(code) = now.filter(|it| it.tool != row.tool) {
             row.tool = code.tool;
             keep(rows, &mut row)?;
@@ -2855,12 +2864,16 @@ fn shown(
     };
     // One more for each thing that allowing it always would allow.
     let about = best.about.iter().map(|it| pieces("", it).count());
-    let versions = line.entry.as_ref().map(|_| {
-        format!(
-            "In every version of {tool} that you use from the same maker, also one that your Aqua \
-             makes"
-        )
-    });
+    // An Aqua makes versions of what was made here, and of nobody else's.
+    let aquas = if line.code.is_own {
+        ", also one that your Aqua makes"
+    } else {
+        ""
+    };
+    let versions = line
+        .entry
+        .as_ref()
+        .map(|_| format!("In every version of {tool} that you use from the same maker{aquas}"));
     let takes = facts.len() + about.sum::<usize>() + usize::from(versions.is_some());
     if takes > MAX_FACTS || !facts.iter().all(bounded) {
         // Where it is mostly for how many read there, that is said.

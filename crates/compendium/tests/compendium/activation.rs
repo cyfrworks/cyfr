@@ -467,6 +467,37 @@ async fn a_version_that_its_person_went_back_from_is_allowed_nothing_any_more() 
     }
 }
 
+/// What is built or forked in its person's athanor is their own, where their
+/// Aqua makes versions of it too. What ships and what comes from a registry is
+/// not, whatever its name.
+#[tokio::test]
+async fn a_version_is_its_athanors_own_only_where_it_was_made_there() {
+    let forked = Provenance::Forked {
+        from: entry(ONE),
+        manifest: Digest::of(b"what it was forked from"),
+    };
+    let built = Provenance::Built {
+        build: RunId::mint(1, numbered(1)),
+        source_revision: 1,
+        toolchain: "a toolchain".to_owned(),
+        toolchain_digest: None,
+        libraries: Vec::new(),
+    };
+    let home = Live::new().await;
+    for (minor, from, is_own) in [
+        (0, Provenance::Seed {}, false),
+        (1, pulled("registry.example", None), false),
+        (2, built, true),
+        (3, forked, true),
+    ] {
+        let named = format!("{TOOL}:1.{minor}.0");
+        home.keeps(&named, from).await;
+        assert_eq!(home.code(&named).await.is_own, is_own, "{named}");
+        home.activates(&named).await;
+        assert_eq!(home.code(TOOL).await.is_own, is_own, "{named}");
+    }
+}
+
 /// Where versions from two makers were chosen by one name, the list of what is
 /// always allowed says whose each is, and says it of no other entry.
 #[tokio::test]
@@ -492,6 +523,47 @@ async fn two_tools_of_one_name_are_told_apart_by_whose_they_are() {
             format!("{TOOL}, from https://registry.example, held to no key,"),
         ]
     );
+}
+
+/// What a person always allows is kept for as long as its tool has a version
+/// that is chosen. Whoever goes back past the only one of another maker ends all
+/// that this one was allowed: it is listed no more, and however that version is
+/// chosen again it asks for everything.
+#[tokio::test]
+async fn what_the_last_chosen_version_of_a_maker_was_allowed_goes_with_it() {
+    let (open, held) = (
+        pulled("registry.example", None),
+        pulled("registry.example", Some("one")),
+    );
+    for how in ["gone back from", "switched off", "removed"] {
+        let home = Live::new().await;
+        for (named, from) in [(ONE, &open), (NEXT, &held)] {
+            home.keeps(named, from.clone()).await;
+            home.activates(named).await;
+            home.always(named).await;
+        }
+        assert_eq!(home.allowed().await.len(), 2, "{how}");
+
+        home.activates(ONE).await;
+        assert_eq!(home.allowed().await, [TOOL], "{how}");
+        assert!(home.is_allowed(ONE, ALWAYS).await, "{how}");
+        match how {
+            "switched off" => home.switches_off(TOOL).await,
+            "removed" => {
+                home.removes(TOOL).await;
+                home.keeps(ONE, open.clone()).await;
+                home.keeps(NEXT, held.clone()).await;
+            }
+            _ => {}
+        }
+        let is_there = how == "gone back from";
+        assert_eq!(home.allowed().await.len(), usize::from(is_there), "{how}");
+        home.activates(NEXT).await;
+        assert!(!home.is_allowed(NEXT, ALWAYS).await, "{how}");
+        // The one before was never turned away from.
+        home.activates(ONE).await;
+        assert_eq!(home.is_allowed(ONE, ALWAYS).await, is_there, "{how}");
+    }
 }
 
 /// What comes by the name of a tool from another place, or signed by another key,

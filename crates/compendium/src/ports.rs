@@ -33,7 +33,7 @@ impl EntryFacts for Facts {
     ) -> Result<Vec<(Digest, String)>, Refusal> {
         let mut makers = Vec::new();
         for it in rows::versions(rows, entry)? {
-            let of = it.code.tool.map(|tool| (tool, it.maker));
+            let of = it.stands.is_chosen.then_some((it.stands.tool, it.maker));
             makers.extend(of.filter(|of| !makers.contains(of)));
         }
         Ok(makers)
