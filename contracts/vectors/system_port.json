@@ -134,6 +134,13 @@
       {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$1"}}]},
       {"says": {"t": "answer", "token": "$1", "yes": false}, "gives": [{"answer": false}, {"tell": {"t": "close", "token": "$1", "why": "answered"}}]}
     ]},
+    {"why": "a question of the host's own is of no home, and waits for whatever is shown", "steps": [
+      {"page": {"page": "unlock", "with": "pin"}, "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": null}, "page": {"page": "unlock", "with": "pin"}}}]},
+      {"ask": "update", "facts": [{"label": "The newer one", "value": "2.2.0", "untrusted": false}], "home": null, "gives": []},
+      {"says": {"t": "closed", "token": "$1"}, "gives": [{"unanswered": true}, {"tell": {"t": "close", "token": "$1", "why": "answered"}}, {"tell": {"t": "ask", "showing": {"token": "$2", "home": null}, "ask": "update", "facts": [{"label": "The newer one", "value": "2.2.0", "untrusted": false}]}}]},
+      {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$2"}}]},
+      {"says": {"t": "answer", "token": "$2", "yes": true}, "gives": [{"answer": true}, {"tell": {"t": "close", "token": "$2", "why": "answered"}}]}
+    ]},
     {"why": "a card the system closed waits still, and is shown again", "steps": [
       {"card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8701", "revision": 0, "kind": "line", "state": "open", "title": "Send a request (1)", "facts": [{"label": "To", "value": "example.com", "untrusted": false}], "verdicts": ["deny", "allow_once"]}, "home": "https://alice.example", "gives": [{"tell": {"t": "card", "showing": {"token": "$1", "home": {"name": "Alice", "origin": "https://alice.example", "account": "alice"}}, "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8701", "revision": 0, "kind": "line", "state": "open", "title": "Send a request (1)", "facts": [{"label": "To", "value": "example.com", "untrusted": false}], "verdicts": ["deny", "allow_once"]}}}]},
       {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$1"}}]},

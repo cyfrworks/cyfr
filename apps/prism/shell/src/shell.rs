@@ -31,7 +31,7 @@ use tokio::sync::Notify;
 
 use crate::rest::{self, account, copy, grants, homes, open, pick, save};
 use crate::store::Kept;
-use crate::{links, windows};
+use crate::{links, update, windows};
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -154,6 +154,10 @@ impl Shell {
         }
     }
 
+    pub(crate) fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
     pub(crate) fn network(&self) -> &Network {
         &self.network
     }
@@ -229,6 +233,12 @@ impl Shell {
         self.app.exit(code);
     }
 
+    /// Ends the program and starts the one that is in its place now.
+    pub(crate) fn restart(&self) {
+        self.quit.store(true, Ordering::Release);
+        self.app.request_restart();
+    }
+
     pub(crate) fn is_quit(&self) -> bool {
         self.quit.load(Ordering::Acquire)
     }
@@ -293,6 +303,7 @@ impl Shell {
                     prompt.abort();
                 }
             }
+            Act::Update(version) => update::take(self, version),
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider(page) => grants::provider(self, &page),

@@ -38,6 +38,7 @@ pub mod teller;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 pub mod transport;
+pub mod update;
 mod wire;
 
 pub use prima;

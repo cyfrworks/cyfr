@@ -617,10 +617,17 @@ impl Desk {
                 let asks = match text(asks) {
                     "open_link" => Asks::OpenLink,
                     "download" => Asks::Download,
+                    "update" => Asks::Update,
+                    "newer" => Asks::Newer,
                     other => panic!("{other}"),
                 };
-                let (place, facts) = (self.place(&step["home"]), each(&step["facts"], fact));
-                let (number, acts) = self.surface.ask(place, asks, facts, now).unwrap();
+                let facts = each(&step["facts"], fact);
+                let (number, acts) = if step["home"].is_null() {
+                    self.surface.ask_last(asks, facts, now)
+                } else {
+                    let place = self.place(&step["home"]);
+                    self.surface.ask(place, asks, facts, now).unwrap()
+                };
                 self.number = number;
                 acts
             }

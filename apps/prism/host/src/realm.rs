@@ -149,6 +149,9 @@ pub enum Act {
         accept: Vec<String>,
         many: bool,
     },
+    /// The person said yes to this release: the app becomes it, or
+    /// `Homes::not_updated` is told why it did not.
+    Update(Version),
     /// Opens the page in the system's browser, and says so by
     /// `Homes::replied`.
     Browse {
@@ -294,6 +297,8 @@ enum Opened {
         asker: Asker,
         link: Option<Address>,
     },
+    /// Whether the app is to become this release.
+    Update(Version),
 }
 
 pub struct Homes {
@@ -321,6 +326,8 @@ pub struct Homes {
     opened: BTreeMap<u64, Opened>,
     /// What was typed and is not sealed yet, by its page's number.
     entering: BTreeMap<u64, Entered>,
+    /// The release its person was last told of.
+    said: Option<Version>,
     /// The last number given to a call of the host's own. The cards of each
     /// home are read as none.
     last: u64,
@@ -381,6 +388,7 @@ impl Homes {
             generation: 0,
             opened: BTreeMap::new(),
             entering: BTreeMap::new(),
+            said: None,
             last: 0,
         }
     }
@@ -1030,15 +1038,15 @@ impl Homes {
                     home,
                     submit,
                 } => self.submitted(number, home, submit, now, acts),
-                system::Act::Answered { number, yes } => {
-                    if let Some(Opened::Question { asker, link }) = self.opened.remove(&number) {
-                        match (yes, link) {
-                            (true, Some(page)) => acts.push(Act::Browse { asker, page }),
-                            (true, None) => acts.push(Act::Agreed { asker }),
-                            (false, _) => self.reply(asker, &Reply::Cancelled, acts),
-                        }
-                    }
-                }
+                system::Act::Answered { number, yes } => match self.opened.remove(&number) {
+                    Some(Opened::Question { asker, link }) => match (yes, link) {
+                        (true, Some(page)) => acts.push(Act::Browse { asker, page }),
+                        (true, None) => acts.push(Act::Agreed { asker }),
+                        (false, _) => self.reply(asker, &Reply::Cancelled, acts),
+                    },
+                    Some(Opened::Update(version)) if yes => acts.push(Act::Update(version)),
+                    _ => {}
+                },
                 system::Act::Closed { number } => {
                     self.entering.remove(&number);
                     match self.opened.remove(&number) {
@@ -1052,7 +1060,8 @@ impl Homes {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                         }
-                        None => {}
+                        // Nothing is not a yes.
+                        Some(Opened::Update(_)) | None => {}
                     }
                 }
             }
@@ -1319,7 +1328,7 @@ impl Homes {
             self.synced(&home, out, now, acts);
         }
         let is_its = |opened: &Opened| match opened {
-            Opened::Own => false,
+            Opened::Own | Opened::Update(_) => false,
             Opened::Form(asker) | Opened::Question { asker, .. } => asker.generation == generation,
         };
         let pages: Vec<u64> = self
@@ -1546,7 +1555,7 @@ impl Homes {
 
     fn cancel(&mut self, asker: Asker, now: Now, acts: &mut Vec<Act>) {
         let is_its = |opened: &Opened| match opened {
-            Opened::Own => false,
+            Opened::Own | Opened::Update(_) => false,
             Opened::Form(it) | Opened::Question { asker: it, .. } => *it == asker,
         };
         let number = self
@@ -1902,3 +1911,4 @@ impl Realm {
 mod account;
 #[cfg(test)]
 mod tests;
+mod update;

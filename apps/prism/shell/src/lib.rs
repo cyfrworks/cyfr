@@ -31,7 +31,14 @@ use shell::Shell;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    let app = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let updater = update::plugin(&context);
+    let updates = updater.is_some();
+    let mut builder = tauri::Builder::default();
+    if let Some(updater) = updater {
+        builder = builder.plugin(updater);
+    }
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
             commands::bridge_listen,
@@ -41,16 +48,19 @@ pub fn run() {
             commands::system_answer,
             commands::system_closed,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
             let kept = store::read();
             app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
             app.state::<Shell>().begin(kept.pending);
+            if updates {
+                update::watch(app.handle().clone());
+            }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the program can be started");
     app.run(|app, event| match event {
         // The framework ends a program that has no window. This one has none

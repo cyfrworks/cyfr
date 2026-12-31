@@ -193,6 +193,8 @@ pub struct Sync {
     calls: BTreeMap<u64, Asked>,
     streams: BTreeMap<u64, Stream>,
     retry: Millis,
+    /// Which release the home last said it is.
+    of: Option<Version>,
 }
 
 impl Sync {
@@ -209,7 +211,14 @@ impl Sync {
             calls: BTreeMap::new(),
             streams: BTreeMap::new(),
             retry: FIRST_RETRY_MS,
+            of: None,
         }
+    }
+
+    /// Which release the home is, as it said last. None before it said so,
+    /// and of a build of no release.
+    pub fn home_release(&self) -> Option<&Version> {
+        self.of.as_ref()
     }
 
     pub fn state(&self) -> State {
@@ -601,8 +610,10 @@ impl Sync {
     }
 
     fn ready(&mut self, ready: Ready, now: Steady) -> Vec<Out> {
+        let of = ready.release.as_deref().map(Version::parse);
+        self.of = of.and_then(Result::ok).filter(is_one);
         if !self.catalog.agrees(ready.catalog) {
-            return self.disagree(ready.release.as_deref());
+            return self.disagree();
         }
         // A home names no session to whoever has none here.
         let Some(session) = ready.session else {
@@ -663,10 +674,9 @@ impl Sync {
     }
 
     /// The home is on another catalog, or does not say which it is on.
-    fn disagree(&mut self, release: Option<&str>) -> Vec<Out> {
+    fn disagree(&mut self) -> Vec<Out> {
         // A build of no release says nothing of its age.
-        let home = release.and_then(|release| Version::parse(release).ok());
-        let both = home.filter(|home| is_one(home) && is_one(&self.release));
+        let both = self.of.as_ref().filter(|_| is_one(&self.release));
         let older = match both.map(|home| home.cmp_precedence(&self.release)) {
             Some(std::cmp::Ordering::Less) => Older::Home,
             Some(std::cmp::Ordering::Greater) => Older::Host,

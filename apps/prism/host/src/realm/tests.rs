@@ -166,6 +166,7 @@ impl App {
                     signin::Act::SignedIn(_) => "signed in".to_owned(),
                     signin::Act::Show(_) => panic!("it is shown here"),
                 },
+                Act::Update(version) => format!("update {version}"),
                 Act::Provider(page) => format!("provider {}", page.host()),
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
                 Act::NotFinished => "not finished".to_owned(),
@@ -221,6 +222,11 @@ impl App {
     }
 
     fn connects(&mut self, name: &str, activation: &str, nth: u8) {
+        self.connects_as(name, activation, nth, "2.1.0");
+    }
+
+    /// The same, of a home that is of this release.
+    fn connects_as(&mut self, name: &str, activation: &str, nth: u8, release: &str) {
         let now = self.now();
         let acts = self.homes.connect(&origin(name), now).unwrap();
         self.done(acts);
@@ -230,7 +236,7 @@ impl App {
             name,
             &json!({"t": "ready", "activation": activation,
             "session_id": session(nth), "session_expires": 1, "app": "",
-            "catalog": CATALOG_DIGEST, "release": "2.1.0"}),
+            "catalog": CATALOG_DIGEST, "release": release}),
         );
     }
 
@@ -1743,4 +1749,100 @@ fn a_program_that_can_show_nothing_ends() {
         }
         assert!(!last.is_empty());
     }
+}
+
+/// What the last question asks, and its facts.
+fn asked(app: &App) -> (String, Vec<(String, String)>) {
+    let facts = app.shown["facts"].as_array().unwrap();
+    let of = |fact: &Json| {
+        (
+            text(&fact["label"]).to_owned(),
+            text(&fact["value"]).to_owned(),
+        )
+    };
+    (
+        text(&app.shown["ask"]).to_owned(),
+        facts.iter().map(of).collect(),
+    )
+}
+
+fn version(text: &str) -> Version {
+    Version::parse(text).unwrap()
+}
+
+fn fact_of(label: &str, value: &str) -> (String, String) {
+    (label.to_owned(), value.to_owned())
+}
+
+#[test]
+fn an_update_is_asked_about_first_and_names_the_homes_it_leaves_behind() {
+    let mut app = App::live();
+    app.connects_as("alice", ACT, 1, "2.0.9");
+    app.homes
+        .enroll(origin("carol"), "carol", "alice@account")
+        .unwrap();
+    app.did.clear();
+    let now = app.now();
+    let acts = app.homes.newer(version("2.2.0"), None, now);
+    app.done(acts);
+    let facts = vec![
+        fact_of("This app", "2.1.0"),
+        fact_of("The newer one", "2.2.0"),
+        fact_of("Older CYFRs, which may need an update too", "alice, bob"),
+        fact_of("CYFRs that have not said how old they are", "carol"),
+    ];
+    assert_eq!(asked(&app), ("update".to_owned(), facts));
+    assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
+    assert_eq!(app.did(), [""; 0], "nothing is done before the answer");
+    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
+    assert_eq!(app.did(), ["update 2.2.0"]);
+
+    // It did not come to anything: its person is told why, and may try again.
+    let now = app.now();
+    let why = crate::update::NotUpdated::NotFetched;
+    let acts = app.homes.not_updated(version("2.2.0"), why, now);
+    app.done(acts);
+    let (ask, facts) = asked(&app);
+    assert_eq!((&*ask, &*facts[0].0), ("update", "Not updated"));
+    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": false}));
+    assert_eq!(app.did(), [""; 0]);
+}
+
+#[test]
+fn no_older_release_is_asked_about_and_none_twice() {
+    let mut app = App::live();
+    for (of, asks) in [
+        ("2.1.0", false),
+        ("2.0.0", false),
+        ("2.2.0", true),
+        ("2.2.0", false),
+        ("2.3.0", true),
+    ] {
+        app.shown = Json::Null;
+        let now = app.now();
+        let acts = app.homes.newer(version(of), None, now);
+        app.done(acts);
+        assert_eq!(app.shown != Json::Null, asks, "{of}");
+        if asks {
+            app.responds(Command::SystemClosed, json!({"t": "closed"}));
+            assert_eq!(app.did(), [""; 0], "one that is closed is no yes");
+        }
+    }
+}
+
+#[test]
+fn where_the_system_installs_the_app_its_person_is_told_how() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app
+        .homes
+        .newer(version("2.2.0"), Some("sudo it".to_owned()), now);
+    app.done(acts);
+    let (ask, facts) = asked(&app);
+    assert_eq!(
+        (&*ask, facts.last()),
+        ("newer", Some(&fact_of("Install it with", "sudo it")))
+    );
+    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
+    assert_eq!(app.did(), [""; 0], "the app does nothing of it");
 }
