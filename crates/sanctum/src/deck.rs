@@ -621,6 +621,10 @@ pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> 
 
 /// What a card of a line that a run asked names its asker by.
 const RUN: &str = "run:";
+/// The same of a line that a turn asked.
+const TURN: &str = "turn:";
+/// The operation by which a turn deletes a file or a folder.
+const DELETING: &str = "file.delete";
 
 /// How the card of a line names who asked it: one attempt of a run, which is
 /// its fence, or a turn. A turn's fence rises with each of its steps, and it
@@ -629,7 +633,7 @@ const RUN: &str = "run:";
 pub(crate) fn asker(by: Actor, fence: Generation) -> Option<String> {
     match by {
         Actor::Run { id, .. } => Some(format!("{RUN}{id}:{}", fence.get())),
-        Actor::Turn { id, .. } => Some(format!("turn:{id}")),
+        Actor::Turn { id, .. } => Some(format!("{TURN}{id}")),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => None,
     }
 }
@@ -973,8 +977,15 @@ pub(crate) fn item(
 fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let line = row.line.as_deref().unwrap_or_default();
     let card = answered_as(catalog, row);
-    let asks = if line_of(line) == Some(LineName::Operation) {
-        let named = line.split(':').nth(1).and_then(OpName::parse);
+    // A turn's card for deleting is of the path, and names no operation. What a
+    // reagent deletes is its own to say.
+    let deletes = row.asker.starts_with(TURN) && line.starts_with("storage:delete:");
+    let named = match line_of(line) {
+        Some(LineName::Operation) => line.split(':').nth(1),
+        _ => deletes.then_some(DELETING),
+    };
+    let asks = if let Some(named) = named {
+        let named = OpName::parse(named);
         named.and_then(|name| catalog.operation(&name)?.sentence)
     } else {
         match card {
@@ -3644,7 +3655,7 @@ pub(crate) fn withdraw(
     let rows = core.rows_mut(tx);
     let (name, person) = match asker {
         Actor::Run { id, principal } => (format!("{RUN}{id}"), principal),
-        Actor::Turn { id, person } => (format!("turn:{id}"), person),
+        Actor::Turn { id, person } => (format!("{TURN}{id}"), person),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Ok(()),
     };
     let Some(athanor) = rows.athanor_of(person)? else {
