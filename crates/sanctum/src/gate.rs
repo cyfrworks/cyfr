@@ -38,7 +38,7 @@ use crate::live::{Holder, holder};
 use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
-use crate::rows::DecisionRow;
+use crate::rows::{DecisionRow, Through};
 use crate::source::{Event, Source, as_json};
 use crate::tables::Rows;
 use crate::taken::{self, Taking};
@@ -601,6 +601,9 @@ pub(crate) struct Found {
     pub(crate) athanor: AthanorId,
     /// The standing it acts by (`Caller::standing`).
     pub(crate) via: Option<StandingId>,
+    /// The device or the session it calls by itself. None for whatever acts for
+    /// its person.
+    pub(crate) through: Option<Through>,
     /// The revisions of the rows it stood on.
     pub(crate) standing: StandingRev,
 }
@@ -2202,6 +2205,11 @@ impl<S: Stream> Grant<S> {
     /// Whose rights these are.
     pub fn person(&self) -> PersonId {
         self.basis.found.person
+    }
+
+    /// The rows the subscription was admitted by.
+    pub(crate) fn found(&self) -> Found {
+        self.basis.found
     }
 
     /// What the subscription was opened by, as `Admitted::came_by` says of a

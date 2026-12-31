@@ -39,6 +39,7 @@ use crate::cards::{
 };
 use crate::channels;
 use crate::custody::Reader;
+use crate::devices;
 use crate::entropy;
 use crate::flow;
 use crate::gate::{Admission, Basis, Execution, Found, Met, Named};
@@ -46,10 +47,12 @@ use crate::grants;
 use crate::handlers::BINDING;
 use crate::instead;
 use crate::ops::SystemBroaden;
-use crate::ops::system::{self, SystemSettleArgs, Verdict};
+use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
 use crate::ports::BegunBy;
-use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept};
+use crate::rows::{
+    AnswerRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept, Through,
+};
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
@@ -559,7 +562,13 @@ fn asked_as(catalog: &Catalog, row: &CardRow) -> authority::Card {
 /// confirmation of an operation its catalog file says so of.
 fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
     let asked = OpName::parse(&row.asker).and_then(|name| catalog.operation(&name));
-    row.kind == CardKind::Fresh && asked.is_some_and(|decl| decl.reduces_authority == Reduces::Yes)
+    row.kind == CardKind::Fresh && asked.is_some_and(only_takes)
+}
+
+/// Whether `decl` takes authority away and gives none, whatever it is called
+/// with.
+fn only_takes(decl: &OpDecl) -> bool {
+    decl.reduces_authority == Reduces::Yes
 }
 
 /// What is so as `surface` answers `row`, with the home's storage as it was
@@ -1016,6 +1025,7 @@ pub(crate) fn item(
     };
     let catalog = &core.catalog;
     let mut payload = None;
+    let mut undone = None;
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
@@ -1057,6 +1067,8 @@ pub(crate) fn item(
                 } => title.clone(),
                 Purpose::Confirm { title: None, .. } | Purpose::SignIn => String::new(),
             };
+            let is_signed = row.verdict == Some(Verdict::Sign);
+            undone = (!waits(row) && !is_signed).then(|| undone_of(&record));
             let signs = may.contains(&Verdict::Sign);
             (
                 system::CardKind::FreshConfirmation,
@@ -1075,6 +1087,10 @@ pub(crate) fn item(
     }
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     Ok(system::Card {
+        answered_on: row
+            .answered_on
+            .clone()
+            .filter(|_| state == system::CardState::Settled),
         asked_at: (row.state == CardState::Left).then(|| row.id.minted_at()),
         card: row.id,
         deadline: row.deadline,
@@ -1088,9 +1104,16 @@ pub(crate) fn item(
         signing,
         state,
         title,
+        undone,
         verdict: row.verdict,
         verdicts: may,
     })
+}
+
+/// What is so still, since nobody signed for the change of `record`.
+fn undone_of(record: &Record) -> String {
+    let stands = devices::stands_still(record);
+    stands.unwrap_or_else(|| "Nothing was changed.".to_owned())
 }
 
 /// What is said on a card of a line or an ask beside its title, where it
@@ -1250,6 +1273,14 @@ impl Signing<'_> {
     }
 }
 
+/// Whether `row` is asked of whoever `found` is. A change that only takes away
+/// is its beginner's alone to sign for or to call off, whatever else its person
+/// is signed in by: that may be the very thing that is to go, or something it
+/// let in. To anybody else there is no such card.
+pub(crate) fn is_asked_of(row: &CardRow, found: &Found) -> bool {
+    row.asked_of.is_none() || row.asked_of == found.through
+}
+
 /// Whether `row` is a confirmation of one call: of the operation `asker`, with
 /// the arguments of `digest`, in `athanor`.
 fn is_of_call(row: &CardRow, athanor: AthanorId, (asker, digest): (&OpName, Digest)) -> bool {
@@ -1259,16 +1290,16 @@ fn is_of_call(row: &CardRow, athanor: AthanorId, (asker, digest): (&OpName, Dige
         && row.digest == digest
 }
 
-/// The card `named` that `call` was repeated with, if it is one of that very
-/// call.
+/// The card `named` that `call` of `found`'s was repeated with, if it is one of
+/// that very call and asked of them.
 fn repeated_with(
     rows: &Rows<'_, '_>,
-    athanor: AthanorId,
+    found: &Found,
     call: (&OpName, Digest),
     named: Option<CardId>,
 ) -> Kept<Option<CardRow>> {
     let row = named.map(|named| rows.card(named)).transpose()?.flatten();
-    Ok(row.filter(|row| is_of_call(row, athanor, call)))
+    Ok(row.filter(|row| is_of_call(row, found.athanor, call) && is_asked_of(row, found)))
 }
 
 /// Whether `met`, which `found` calls, names a card whose signature this very
@@ -1280,7 +1311,7 @@ pub(crate) fn is_used(rows: &Rows<'_, '_>, met: &Met, found: &Found) -> Result<b
     let Named::Operation(name) = &met.named else {
         return Ok(false);
     };
-    let row = repeated_with(rows, found.athanor, (name, met.digest), met.confirmation);
+    let row = repeated_with(rows, found, (name, met.digest), met.confirmation);
     let row = row.map_err(|why| Refusal::from(why).at(Stage::Fresh))?;
     Ok(row.is_some_and(|row| row.state == CardState::Spent))
 }
@@ -1306,10 +1337,10 @@ pub(crate) fn fresh(
     if confirmed.as_ref().is_err_and(is_refused) {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
-        let athanor = change.basis.found.athanor;
+        let found = &change.basis.found;
         let call = (&change.decl.name, change.digest);
-        for row in rows.cards_waiting(athanor).map_err(read)? {
-            if is_of_call(&row, athanor, call) {
+        for row in rows.cards_waiting(found.athanor).map_err(read)? {
+            if is_of_call(&row, found.athanor, call) && is_asked_of(&row, found) {
                 withdrawn(&rows, row, now).map_err(read)?;
             }
         }
@@ -1336,9 +1367,10 @@ fn is_confirmed(
     let (decl, found) = (change.decl, &change.basis.found);
     decl.fresh.ok_or(NOT_SIGNED.at(Stage::Fresh))?;
     let call = (&decl.name, change.digest);
-    let of_this_call = |row: &CardRow| is_of_call(row, found.athanor, call);
+    let of_this_call =
+        |row: &CardRow| is_of_call(row, found.athanor, call) && is_asked_of(row, found);
     let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
-    let named = repeated_with(&rows, found.athanor, call, change.confirmation).map_err(read)?;
+    let named = repeated_with(&rows, found, call, change.confirmation).map_err(read)?;
     match named.as_ref().map(|row| (row.state, row.verdict)) {
         // The same call may have used it since this one was looked at
         // (`is_used`).
@@ -1457,6 +1489,8 @@ fn is_confirmed(
         verdict: None,
         deadline: Some(deadline),
         seq: 0,
+        asked_of: found.through.filter(|_| only_takes(decl)),
+        answered_on: None,
     };
     raise(&rows, &mut row).map_err(read)?;
     Err(GateRejection::confirm(card))
@@ -1630,7 +1664,7 @@ pub(crate) fn confirmed<'x>(
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let found = &admission.basis.found;
     let call = (&admission.named, admission.digest);
-    let row = repeated_with(&rows, found.athanor, call, admission.confirmation)?;
+    let row = repeated_with(&rows, found, call, admission.confirmation)?;
     let mut row = row.ok_or(NOT_SIGNED)?;
     if row.state == CardState::Spent {
         return Err(USED);
@@ -3145,6 +3179,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
         verdict: None,
         deadline,
         seq: 0,
+        asked_of: None,
+        answered_on: None,
     };
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
         return Ok(Checked::Asked(card));
@@ -3228,7 +3264,7 @@ pub(crate) fn waiting(
     now: u64,
 ) -> Result<CardRow, Refusal> {
     let row = rows.card(settlement.card)?;
-    let own = |row: &CardRow| row.athanor == found.athanor;
+    let own = |row: &CardRow| row.athanor == found.athanor && is_asked_of(row, found);
     let row = row.filter(own).ok_or(NOT_FOUND)?;
     let surface = Surface::of(rows, found.via)?;
     let so = circumstances(core, &row, surface)?;
@@ -3305,6 +3341,22 @@ fn attempt_of(row: &CardRow) -> Option<Execution> {
     })
 }
 
+/// Where `found`'s person is, as they know it: a device by the name
+/// they let it in by, a browser by the address it is at, a chat by what it is
+/// called.
+pub(crate) fn answered_on(rows: &Rows<'_, '_>, found: &Found) -> Kept<Option<AnsweredOn>> {
+    let named = match (found.via, found.through) {
+        (Some(chat), _) => {
+            let called = rows.channel(chat)?.and_then(|chat| chat.called());
+            called.map(|called| (On::Chat, called))
+        }
+        (None, Some(Through::Device(kid))) => rows.device(&kid)?.map(|it| (On::Device, it.name)),
+        (None, Some(Through::Session(id))) => rows.session(id)?.map(|it| (On::Browser, it.address)),
+        (None, None) => None,
+    };
+    Ok(named.map(|(kind, name)| AnsweredOn { kind, name }))
+}
+
 /// Settles a card with a verdict its surface may give. The first answer
 /// wins, and a later one is told what that was. A card that has waited past
 /// its time expires here, and one whose run is at work no more is withdrawn,
@@ -3320,7 +3372,7 @@ pub(crate) fn settle(
 ) -> Result<Result<u64, Refusal>, Refusal> {
     let found = &admission.basis.found;
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    let own = |row: &CardRow| row.athanor == found.athanor;
+    let own = |row: &CardRow| row.athanor == found.athanor && is_asked_of(row, found);
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
         let row = current(&rows, row, now)?;
         // One that was left for its person outlives whoever asked.
@@ -3341,6 +3393,7 @@ pub(crate) fn settle(
     }
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
+    row.answered_on = answered_on(&rows, found)?;
     match settlement.verdict {
         Verdict::AllowOnce if row.asker.starts_with(TURN) => {
             row.deadline = Some(now + TURN_USE_MS);

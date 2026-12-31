@@ -27,7 +27,7 @@ use crate::gate::{
 };
 use crate::people;
 use crate::rates::Counted;
-use crate::rows::{AthanorRow, DecisionRow, StandingState};
+use crate::rows::{AthanorRow, DecisionRow, StandingState, Through};
 use crate::shared_threads::Seats;
 use crate::standings::{self, Acting};
 use crate::tables::{Rows, SanctumTables};
@@ -157,6 +157,7 @@ pub(crate) fn whose(
         person,
         athanor: athanor.id,
         via,
+        through: None,
         standing: StandingRev(Revision(revision)),
     })
 }
@@ -166,27 +167,29 @@ fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal>
     Ok(rows.person(person)?.is_some_and(|row| row.administers()))
 }
 
-/// Whether what `person` calls by goes on, as the rows have it: the session
-/// was not ended, and the device is let in. Whoever holds either is told
-/// only after its row has committed, and others read meanwhile.
+/// What `person` calls by, if it goes on, as the rows have it: the session was
+/// not ended, and the device is let in. Whoever holds either is told only after
+/// its row has committed, and others read meanwhile.
 fn goes_on(
     rows: &Rows<'_, '_>,
     person: PersonId,
     session: Option<&Session>,
     device: Option<&Connection>,
-) -> Result<(), Refusal> {
+) -> Result<Option<Through>, Refusal> {
+    let mut through = None;
     if let Some(session) = session {
-        let row = rows.session(session.id())?;
-        if row.is_none_or(|row| row.ended) {
+        let row = rows.session(session.id())?.filter(|row| !row.ended);
+        let row = row.ok_or(ENDED)?;
+        let unlocked_by = row.device.map(Through::Device);
+        through = unlocked_by.or(Some(Through::Session(row.id)));
+    }
+    if let Some(device) = device {
+        if !devices::stands(rows, device.kid, person)? {
             return Err(ENDED);
         }
+        through = Some(Through::Device(device.kid));
     }
-    if let Some(device) = device
-        && !devices::stands(rows, device.kid, person)?
-    {
-        return Err(ENDED);
-    }
-    Ok(())
+    Ok(through)
 }
 
 /// What a call or a subscription is of, as its catalog file declares it.
@@ -254,7 +257,7 @@ impl Asked {
         }
         let person = self.caller.person().ok_or(NOBODY)?;
         let via = self.caller.standing();
-        let found = whose(&rows, person, via)?;
+        let mut found = whose(&rows, person, via)?;
         // Whoever calls by what is over is told that, and nothing of who
         // sits where.
         let (session, device) = (self.caller.session(), self.caller.device());
@@ -262,7 +265,7 @@ impl Asked {
         if going.is_some_and(|it| it.is_over(tx.now())) {
             return Err(ENDED);
         }
-        goes_on(&rows, person, session, device)?;
+        found.through = goes_on(&rows, person, session, device)?;
         match self.reach {
             // Whoever has no seat there, an administrator like anyone, is
             // told what they are of a thread that is not there.

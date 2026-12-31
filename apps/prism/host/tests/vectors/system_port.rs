@@ -15,11 +15,11 @@ use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
 use prism_host::sync::State;
-use prism_host::system::card::Card;
+use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
-    SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Over,
+    Page, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
@@ -162,13 +162,29 @@ fn page_of(json: &Json) -> Page {
             later: json.get("later").is_some_and(|it| it == true),
         },
         "notice" => Page::Notice(match text(&json["notice"]) {
-            "card" => Notice::Card {
+            "card" => Notice::Card(Box::new(Over {
                 title: string(&json["title"]),
                 why: WHYS
                     .into_iter()
                     .find(|why| serde_json::to_value(why).unwrap() == json["why"])
                     .expect("a card ends so"),
-            },
+                verdict: json
+                    .get("verdict")
+                    .map(|it| Verdict::parse(text(it)).unwrap()),
+                answered_on: json.get("answered_on").map(|it| {
+                    let on = AnsweredOn {
+                        kind: match text(&it["kind"]) {
+                            "device" => On::Device,
+                            "browser" => On::Browser,
+                            "chat" => On::Chat,
+                            other => panic!("{other}"),
+                        },
+                        name: string(&it["name"]),
+                    };
+                    Box::new(on)
+                }),
+                undone: json.get("undone").map(string),
+            })),
             "late" => Notice::Late {
                 title: string(&json["title"]),
                 says: string(&json["says"]),

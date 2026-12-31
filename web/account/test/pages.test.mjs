@@ -743,7 +743,7 @@ describe("/account/device and /account/devices", () => {
       const here = await listed(run, press, page.env, prepare)
       assert.deepEqual(here.name, ["Calls itself ", name], "the device said it, and not the page")
       assert.match(here.label, new RegExp(`^Device ${code}, added `))
-      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR.`, "no sentence has the name")
+      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR, and so does each computer that was let in with it.`, "no sentence has the name")
       const elsewhere = await listed(run, press, {...page.env, storage: memoryStorage()}, prepare)
       assert.deepEqual([elsewhere.name, elsewhere.label], [undefined, here.label], "no other browser knows it")
     }
@@ -1715,7 +1715,7 @@ describe("/account/recover", () => {
     const short = [identity.keys.passkey_2.kid, third.kid].map((kid) => kid.slice(7, 23).match(/.{4}/g).join(" "))
     assert.deepEqual(alike.map((label) => label.match(/^Passkey, added .* \(([0-9a-f ]{19})\)$/)?.[1]), short)
     rows[1].children[1].click()
-    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR.`)
+    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, and so does each computer that was let in with it.`)
   })
 
   test("an answer the page cannot read keeps the entry, and Try again finds it landed", async () => {
@@ -3297,7 +3297,7 @@ describe("ways on", () => {
     const row = doc.getElementById("keys").children[0]
     const [label, ask] = row.children
     ask.click()
-    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR.`, "Remove", "Keep"])
+    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, and so does each computer that was let in with it.`, "Remove", "Keep"])
     row.children[3].click()
     assert.deepEqual(row.children, [label, ask])
     assert.equal(net.logs.get(account.identifier).length, 2)

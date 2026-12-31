@@ -129,6 +129,11 @@ impl Homes {
                     self.ends(home, State::SignedOut, now, acts);
                     self.ended_by(home, now, acts);
                     self.check_account(now, acts);
+                    // It says hello once more: only then does the home say by
+                    // what that was, and how the device comes back.
+                    acts.extend(self.at_the_door(home, now, |channel, device| {
+                        channel.start(None, device, now.steady)
+                    }));
                     continue;
                 }
             };

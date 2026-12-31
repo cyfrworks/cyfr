@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The System Layer: the cards the home asks its person, one at a time and in
-// the order they came, and what its person chose goes back to the home. A
-// card that is not of what they are at can be set aside, and waits.
+// The System Layer: the cards the home asks its person, one at a time, what
+// they asked for here first and then in the order they came, and what they
+// chose goes back to the home. A card that is not of what they are at can be
+// set aside, and waits.
 
 import { type Card, CardDialog, type Verdict, readCard, runsOut } from "./card.ts";
 import type { Guard } from "./guard.ts";
@@ -23,6 +24,10 @@ export interface Answers {
   shown(): void;
   /** Whether a call of this tab's own waits for `card`: such a card is not set aside. */
   own(card: Card): boolean;
+  /** Whether `card` was answered here. */
+  answered(card: Card): boolean;
+  /** `card`, which its person was looking at, is over, and not by their answer here. */
+  over(card: Card): void;
   /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
   later(count: number, until: number | undefined): void;
 }
@@ -56,10 +61,10 @@ export class SystemLayer {
     return this.#first() !== undefined;
   }
 
-  /** The card that is asked: the first that waits and was not set aside. */
+  /** The card that is asked, of those that wait and were not set aside: one that a call of this tab's own waits for, before those of whatever else is at work, however many it asks. Then the first. */
   #first(): Card | undefined {
-    for (const card of this.#waiting.values()) if (!this.#aside.has(card.card)) return card;
-    return undefined;
+    const asked = [...this.#waiting.values()].filter(({ card }) => !this.#aside.has(card));
+    return asked.find((card) => card.verdicts.includes("sign") && this.#answers.own(card)) ?? asked[0];
   }
 
   /** How many cards wait, those that were set aside among them. */
@@ -84,6 +89,7 @@ export class SystemLayer {
       this.#waiting.set(card.card, card);
     }
     else {
+      if (this.#asked.card?.card === card.card && !this.#answers.answered(card)) this.#answers.over(card);
       this.#waiting.delete(card.card);
       // A card that is over is set aside no more.
       this.#aside.delete(card.card);

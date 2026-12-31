@@ -652,6 +652,62 @@ fn a_card_that_offers_no_answer_here_is_not_asked() {
     assert_eq!(desk.shown["page"]["notice"], "card");
 }
 
+/// A card that goes as its person looks at it says where it was answered, with
+/// what, and what is so still. What they answered here they know.
+#[test]
+fn a_card_that_was_called_off_elsewhere_says_where_and_what_is_so_still() {
+    let undone = "\u{201c}tomas-pc\u{201d} is still not let in here.";
+    let on = json!({"kind": "device", "name": "home-pc"});
+    let over = json!({"revision": 1, "state": "settled", "verdicts": [], "verdict": "deny",
+        "answered_on": on, "undone": undone});
+    let mut desk = Desk::showing(line(1));
+    let ends = desk.card("alice", card_of(1, over.clone()));
+    assert_eq!(ends, ["closed settled_elsewhere", "shown"]);
+    let page = &desk.shown["page"];
+    assert_eq!(
+        (&page["notice"], &page["why"]),
+        (&json!("card"), &json!("settled_elsewhere"))
+    );
+    assert_eq!(
+        (&page["verdict"], &page["answered_on"], &page["undone"]),
+        (&json!("deny"), &on, &json!(undone))
+    );
+
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(
+        desk.card("alice", card_of(1, over)),
+        ["closed answered", "destroyed"]
+    );
+}
+
+/// Whatever else is at work may ask as much as it likes: what a call made here
+/// waits for is asked next.
+#[test]
+fn ones_own_card_is_asked_before_what_anything_else_asks() {
+    let mut desk = Desk::showing(line(1));
+    for nth in 2..40 {
+        desk.card("alice", line(nth));
+    }
+    let now = desk.now();
+    let own = confirmation(40);
+    let acts = desk.surface.own(&home("alice"), own.id, false, now);
+    assert!(desk.heard(acts).is_empty());
+    assert!(
+        desk.card("alice", own).is_empty(),
+        "nothing is taken from under a hand"
+    );
+    desk.arm();
+    desk.verdict("deny");
+    desk.settled(1, Ok(()));
+    assert_eq!(desk.shown["card"]["card"], card_id(40).to_string());
+    desk.arm();
+    desk.verdict("cancel");
+    desk.settled(40, Ok(()));
+    assert_eq!(desk.shown["card"]["card"], card_id(2).to_string());
+}
+
 #[test]
 fn cards_come_one_at_a_time_in_their_order() {
     let mut desk = Desk::showing(line(1));

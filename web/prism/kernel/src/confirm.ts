@@ -99,6 +99,8 @@ export class Confirmations implements Home {
   readonly #dropped = new Set<string>();
   /** The card this page came back from the account's pages for: what is kept for it is the home's to judge, and nothing here throws it away. */
   #returning: string | undefined;
+  /** The cards that were answered here, whatever that came to. */
+  readonly #answers = new Set<string>();
   /** Whether every card that waits has been heard of since the cards were last read from their start. */
   #listed = false;
   readonly #now: () => number;
@@ -300,6 +302,11 @@ export class Confirmations implements Home {
     return op === "entry.publish" && typeof args?.entry === "string" && from !== undefined ? { entry: args.entry, from } : undefined;
   }
 
+  /** Whether `card` was answered here. */
+  answers(card: string): boolean {
+    return this.#answers.has(card);
+  }
+
   /** Whether the call `card` was raised for is this tab's to make again. */
   holds(card: string): boolean {
     return this.#asked(card) !== undefined;
@@ -314,6 +321,7 @@ export class Confirmations implements Home {
   clear(): void {
     this.#store.removeItem(WAITING);
     this.#dropped.clear();
+    this.#answers.clear();
     this.#open.clear();
     for (const card of [...this.#waits.keys()]) this.#end(card, false);
   }
@@ -413,6 +421,7 @@ export class Confirmations implements Home {
     const kept = this.#asked(card);
     if (!kept) return { outcome: { refusal: elsewhere() } };
     const { session_id: _, deadline: __, title, from, ...asked } = kept;
+    this.#answers.add(card);
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
     if ("refusal" in settled) {
       // A card there is none of, or that is over, is signed no more: its call is kept no longer, and is not made again, since the home would ask anew for one whose card ended unsigned. One that only changed, or that the home could not answer for now, may be signed yet.
@@ -424,6 +433,7 @@ export class Confirmations implements Home {
 
   /** Settles a card that needs no signature. */
   settle(card: Card, verdict: string): Promise<Outcome> {
+    this.#answers.add(card.card);
     if (verdict === "cancel" || verdict === "deny") this.forget(card.card);
     return this.#sync.call("system.settle", { card: card.card, revision: card.revision, verdict }, crypto.randomUUID());
   }

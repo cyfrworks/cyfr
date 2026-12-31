@@ -241,7 +241,7 @@ Every authoritative user prompt is a **card** owned exclusively by `sanctum::car
 
 1. **Surfaces render and relay; Sanctum decides.** Prism's two hosts, chat bridges, and the `cyfr` CLI all read the same row and call `system.settle`. Any surface submitting an unauthorized verdict is rejected.
 2. **Server-authored display.** Card text comes directly from the persisted server record; untrusted fields are explicitly labeled, control-character-stripped, and rendered inert.
-3. **Single settler.** Only the user owning the run, turn, or change can settle its card.
+3. **Single settler.** Only the user owning the run, turn, or change can settle its card. **A change that only takes authority away is its beginner's alone** (§6.2).
 4. **Single-use exact execution.** The first settlement wins, and what was allowed executes once, byte for byte.
 5. **Closed surface-verdict matrix.** `contracts/authority.json` enumerates every legal `(card, surface, verdict)` triple ([sanctum.md](modules/sanctum.md) §4.10). Anything unlisted is refused, and the conformance suite exercises the entire matrix.
 6. **Only the system surface shows a card.** A trusted host presents every card in a container the application cannot draw in, script, or send input to, under the host's own line naming the home, its origin, and the account. The application learns that its host is asking and never what. Nothing drawn on a canvas is a card: pressing anything there makes a `canvas.act`, and `system.settle` takes a card's ID, which no node holds.
@@ -300,6 +300,8 @@ A fresh confirmation is an account-key signature over the digest of the stored c
 | Promoting a user to home administrator | Grants home-wide administrative authority |
 | Re-enabling any authority suspended by a declared restore | Prevents untrusted restored state from reactivating silently |
 | Erasing an archived athanor or its disk storage | Irreversible data destruction |
+
+**Nobody can hold up their own removal.** The card of a signed change that only takes authority away, by the catalog's word (`reduces_authority: true`), which removing a device and erasing an archived athanor are, is asked of whoever began it and of nobody else: the device, over its sessions and a lock, or in a browser the session. The home holds that, not the pages (`deck::is_asked_of`). To every other session, device, and chat of the same person there is no such card: it is in no stream of theirs, and whoever settles it, signs it, reads it, or repeats its call is answered as if it had never been raised. So a device that is to go, a browser on the same computer, and whatever it let in are told nothing before it is done, and can neither call it off nor use its signature. They may ask for a removal of their own, on a card of its own, and whoever is quicker is signed for first; the one that was shut out is told where that was done, and how it comes back. What is left to them is this: one session of a person's may sign out another, so a removal that was begun in a browser ends with its session. One that was begun on a device does not, and taking the device's key off the account is held up by no session at any home.
 
 This table is immutable across all homes—no setting disables any row. Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table. Readmitting a device that a declared restore put out takes a passkey alone, wherever it is given: no device's key does ([sanctum.md](modules/sanctum.md) §4.13).
 

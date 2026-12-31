@@ -304,6 +304,12 @@ impl Home {
         )
     }
 
+    /// `me` signs `other`, a session of theirs, out.
+    pub(super) async fn ends_session_of(&self, me: &Caller, other: &Caller) {
+        let args = raw(json!({ "session": other.session().unwrap().id() }));
+        answer(call!(self, me, SessionEnd, SessionHandlers::end, args));
+    }
+
     /// Removes `account`'s device, which `me` signs for.
     pub(super) async fn removes_device(&self, me: &Caller, account: &Account) {
         let args = json!({ "device": account.device_kid() });
@@ -483,7 +489,8 @@ async fn a_device_connects_under_the_last_certificate_it_was_issued_and_renews_b
 
 /// A device nobody knows, one that waits, one that was removed and one of
 /// somebody else's are refused by one and the same refusal, over a channel
-/// and to a person who names one.
+/// and to a person who names one. Only one that was removed is told so itself,
+/// as it says hello and proves its key.
 #[tokio::test]
 async fn nobody_learns_why_a_device_is_none_of_theirs() {
     let home = home_of_both();
@@ -572,11 +579,12 @@ async fn nobody_learns_why_a_device_is_none_of_theirs() {
     // Removed.
     home.removes_device(&me, &alice).await;
     assert_eq!(renews(client(&alice)).await, unknown);
+    assert_eq!(why_not(home.connects(&bob, ORIGIN, &hers).await), unknown);
     assert_eq!(why_not(home.connects(&alice, ORIGIN, &hers).await), unknown);
-    assert_eq!(
-        why_not(home.says_hello(&alice, ORIGIN, None).await),
-        unknown
-    );
+    let by_its_key = why_not(home.says_hello(&alice, ORIGIN, None).await);
+    not_let_in(&by_its_key);
+    let says = by_its_key.message;
+    assert!(says.starts_with("This device was removed here"), "{says}");
     assert_eq!(told(&bob_here, kid).await, nothing);
     assert_eq!(whole(home.settles(&me, &alice, "admit").await), nothing[0]);
 }

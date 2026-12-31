@@ -3,6 +3,8 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
+use std::fmt;
+
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
@@ -20,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::authority::StandingKind;
 use crate::called::quoted;
-use crate::ops::system::Verdict;
+use crate::ops::system::{AnsweredOn, Verdict};
 
 pub(crate) type Kept<T> = Result<T, StoreError>;
 
@@ -226,6 +228,31 @@ pub(crate) struct SessionRow {
     pub(crate) ended: bool,
 }
 
+/// What a person calls by: a device of theirs, whichever session it is in, or
+/// one session of a browser's that no device unlocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Through {
+    Device(Digest),
+    Session(SessionId),
+}
+
+impl Through {
+    pub(crate) fn parse(kept: &str) -> Option<Self> {
+        let session = || SessionId::parse(kept).ok().map(Self::Session);
+        let device = Digest::parse(kept).ok().map(Self::Device);
+        device.or_else(session)
+    }
+}
+
+impl fmt::Display for Through {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(kid) => kid.fmt(f),
+            Self::Session(id) => id.fmt(f),
+        }
+    }
+}
+
 /// Where a device stands with its person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeviceState {
@@ -236,7 +263,7 @@ pub(crate) enum DeviceState {
 }
 
 /// One device of one person, by the id of its key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeviceRow {
     pub(crate) kid: Digest,
     pub(crate) person: PersonId,
@@ -259,6 +286,19 @@ pub(crate) struct DeviceRow {
     /// knew of it lets nobody back in.
     pub(crate) unread: bool,
     pub(crate) at: u64,
+    /// What it ended by, where that is known and it is let in no more.
+    pub(crate) ended_by: Option<EndedBy>,
+}
+
+/// What a device ended by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EndedBy {
+    /// Its person removed it, there.
+    Person(AnsweredOn),
+    /// The key that had let it in is gone from their account: that of the device
+    /// of this name, or a passkey.
+    Key(Option<String>),
 }
 
 /// The home's setup token, as it is kept: its digest alone.
@@ -579,7 +619,7 @@ pub(crate) enum CardState {
 }
 
 /// One card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CardRow {
     pub(crate) id: CardId,
     pub(crate) athanor: AthanorId,
@@ -614,6 +654,11 @@ pub(crate) struct CardRow {
     pub(crate) deadline: Option<u64>,
     /// The place of its last change among every change to any card.
     pub(crate) seq: u64,
+    /// Who alone is asked it, whichever other devices and sessions its person
+    /// has. None for a card that every surface of theirs is asked.
+    pub(crate) asked_of: Option<Through>,
+    /// Where its person answered it.
+    pub(crate) answered_on: Option<AnsweredOn>,
 }
 
 /// One change to one card: what was so of it from then until its next.

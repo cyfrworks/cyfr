@@ -108,6 +108,8 @@ function rings(store = new FakeStore()) {
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     own: ({ card }) => confirmations.holds(card),
+    answered: ({ card }) => confirmations.answers(card),
+    over() {},
     shown() {},
     later() {},
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),

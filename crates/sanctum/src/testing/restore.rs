@@ -148,6 +148,8 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         verdict: answered.then_some(Verdict::AllowOnce),
         deadline: None,
         seq: 0,
+        asked_of: None,
+        answered_on: None,
     }
 }
 
@@ -453,6 +455,7 @@ fn things(
             suspended: at == 4,
             unread: false,
             at: 2,
+            ended_by: None,
         })?;
     }
     // A token nobody has opened: what a restore must not leave open.
