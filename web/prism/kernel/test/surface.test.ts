@@ -291,18 +291,11 @@ test("what the host says is over is only read, and its one key waits for the gua
   assert.equal((form().elements[0] as FakeElement).hidden, true);
 });
 
-test("a card says that its home is out of reach, and that it stands for one that was signed", () => {
-  const { shows, says, card } = surfaced();
-  const token = shows({ t: "card", card: line });
-  says({ t: "changes", token, lost: true });
-  assert.match(card.textContent, /Reconnecting…/);
-  says({ t: "changes", token, lost: false });
-  assert.doesNotMatch(card.textContent, /Reconnecting…/);
-  says({ t: "changes", token, lost: true });
-  // The next card says nothing of the last one's home.
+test("a card that stands for one its person signed says that nothing was done", () => {
+  const { shows, card, labels } = surfaced();
   shows({ t: "card", card: fresh, own: true, again: true });
-  assert.doesNotMatch(card.textContent, /Reconnecting…/);
   assert.match(card.textContent, /Nothing was done: something changed since you signed/);
+  assert.deepEqual(labels(), ["Cancel", "Sign"]);
 });
 
 test("a page there is nothing to show of is closed as it comes", () => {

@@ -1129,8 +1129,8 @@ impl Homes {
     /// hears of it, is told.
     fn reaches(&mut self, home: &Home, is: bool, now: Now, acts: &mut Vec<Act>) {
         let lost = !is;
-        let told = self.surface.reaches(home, is);
-        self.tells(told, acts);
+        let shown = self.surface.reaches(home, is, now.steady);
+        self.surfaced(shown, now, acts);
         let pages: Vec<(u64, bool)> = self
             .opened
             .iter()

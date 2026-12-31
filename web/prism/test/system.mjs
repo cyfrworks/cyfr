@@ -5,7 +5,7 @@
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
 // and not before the host's guard is over, is set aside, and says what
-// became of it and of its home, a page keeps what was typed in
+// became of it, a page keeps what was typed in
 // it, what its person is done with stands until the host has it go, the
 // kernel's own forms read and call their home by the host, and all
 // of it is laid out in the app's window.
@@ -130,10 +130,9 @@ async function run(keep, pictures) {
 
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
-  await says({ t: "changes", token: "lost", lost: true });
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /something changed since you signed.*for \d+ more seconds.*Reconnecting…/);
-  await picture("card-again-lost");
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /something changed since you signed.*for \d+ more seconds/);
+  await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
   await arms("over");
@@ -146,7 +145,7 @@ async function run(keep, pictures) {
   await arms("unfinished");
   await picture("not-finished");
   await says({ t: "close", token: "unfinished", why: "answered" });
-  step("a card says that it stands for one that was signed and that its home is out of reach, and what is over is said on a page that is only read");
+  step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));

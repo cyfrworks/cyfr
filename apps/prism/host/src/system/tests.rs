@@ -982,36 +982,98 @@ fn a_card_that_ends_before_its_persons_eyes_is_said_to_have() {
     );
 }
 
+/// Has `home` be reached, or not.
+fn reach(desk: &mut Desk, name: &str, is: bool) -> Vec<String> {
+    let now = desk.now();
+    let acts = desk.surface.reaches(&home(name), is, now);
+    desk.heard(acts)
+}
+
+/// No window stands over the other homes for a home that cannot answer:
+/// whatever its person was doing with the card, it goes, and is back when
+/// its home is.
 #[test]
-fn a_card_says_that_its_home_is_out_of_reach() {
-    let lost = |told: Option<ToSystem>| {
-        let told: Json = serde_json::from_str(&told?.write()).unwrap();
-        Some((told["t"].as_str()?.to_owned(), told["lost"].as_bool()?))
-    };
-    let changes = |lost: bool| Some(("changes".to_owned(), lost));
+fn a_card_goes_while_its_home_is_out_of_reach_and_is_asked_again_after() {
+    // As it stands, before or after the guard.
     let mut desk = Desk::showing(line(1));
-    assert_eq!(lost(desk.surface.reaches(&home("bob"), false)), None);
+    assert!(reach(&mut desk, "bob", false).is_empty(), "another home's");
     assert_eq!(
-        lost(desk.surface.reaches(&home("alice"), false)),
-        changes(true)
+        reach(&mut desk, "alice", false),
+        ["closed withdrawn", "destroyed"]
     );
-    // Said once, and again as it changes.
-    assert_eq!(lost(desk.surface.reaches(&home("alice"), false)), None);
     assert_eq!(
-        lost(desk.surface.reaches(&home("alice"), true)),
-        changes(false)
+        (desk.surface.busy(), desk.surface.waiting(&home("alice"))),
+        (None, 1)
     );
-    // The next card says so from the first, where its home is.
-    assert!(desk.card("bob", line(2)).is_empty());
+    // Another home's is asked meanwhile, and a page opens.
+    assert!(reach(&mut desk, "bob", true).is_empty());
+    assert_eq!(desk.card("bob", line(2)), ["shown"]);
     desk.arm();
     desk.verdict("deny");
+    assert_eq!(desk.settled(2, Ok(())), ["closed answered", "destroyed"]);
+    // One that comes for the home that is away waits with the first.
+    assert!(desk.card("alice", line(3)).is_empty());
+    assert_eq!(reach(&mut desk, "alice", true), ["shown"]);
+    assert_eq!(asked(&desk), Some(("alice", "Card 1")));
+
+    // One this app itself waits for, which is not set aside.
+    let mut desk = Desk::showing(line(1));
+    let now = desk.now();
+    let acts = desk.surface.own(&home("alice"), card_id(1), false, now);
+    desk.heard(acts);
+    desk.arm();
+    assert!(desk.closed().is_empty());
     assert_eq!(
-        desk.settled(1, Ok(())),
-        ["closed answered", "shown", "changes true"]
+        reach(&mut desk, "alice", false),
+        ["closed withdrawn", "destroyed"]
     );
-    // A page of that home says nothing of it here.
+    assert_eq!(reach(&mut desk, "alice", true), ["shown"]);
+    assert_eq!(desk.shown["own"], true);
+
+    // One whose person is being asked whether they are there: nothing is
+    // signed for it, then or later.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    assert_eq!(
+        reach(&mut desk, "alice", false),
+        ["end prompt", "closed withdrawn", "destroyed"]
+    );
+    assert!(desk.attends().is_empty());
+    assert_eq!(reach(&mut desk, "alice", true), ["shown"]);
+
+    // One whose answer is on its way is not asked again before that has
+    // come to something.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    assert_eq!(desk.verdict("deny"), ["settle Deny"]);
+    assert_eq!(
+        reach(&mut desk, "alice", false),
+        ["closed withdrawn", "destroyed"]
+    );
+    assert!(reach(&mut desk, "alice", true).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 1);
+    // The home took it, and says so by the card itself.
+    assert!(desk.settled(1, Ok(())).is_empty());
+    let settled = card_of(
+        1,
+        json!({"state": "settled", "verdicts": [], "verdict": "deny"}),
+    );
+    assert!(desk.card("alice", settled).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    // Or it did not, and the card is asked again.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    reach(&mut desk, "alice", false);
+    reach(&mut desk, "alice", true);
+    let busy = Err(refused(Class::Unavailable, "busy", "Not now."));
+    assert_eq!(desk.settled(1, busy), ["shown"]);
+    assert_eq!(asked(&desk), Some(("alice", "Card 1")));
+
+    // A page of a home that is away stands, and says so itself.
     let mut desk = Desk::new();
-    desk.surface.reaches(&home("alice"), false);
+    reach(&mut desk, "alice", false);
     let now = desk.now();
     let (_, acts) = desk
         .surface

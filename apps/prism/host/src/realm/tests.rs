@@ -470,15 +470,20 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
 }
 
 #[test]
-fn a_card_says_while_its_home_is_out_of_reach() {
+fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
     let mut app = App::live();
     app.card("bob", &line(1));
     app.loses("alice");
-    assert!(app.heard.is_empty(), "another home's");
+    assert!(app.homes.surface.is_open(), "another home's");
     app.loses("bob");
-    assert_eq!(app.heard.pop().unwrap()["lost"], true);
+    assert!(!app.homes.surface.is_open());
+    // Its person goes on with their other home, and with the list of them.
+    app.told.clear();
+    app.app(&host(1, "homes"));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["homes"][1]["waiting"], 1);
+    app.closes();
     app.reconnects("bob", ACT, 1);
-    assert_eq!(app.heard.pop().unwrap()["lost"], false);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
 }
 
