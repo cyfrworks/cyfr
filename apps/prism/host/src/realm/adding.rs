@@ -295,21 +295,21 @@ impl Homes {
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
                     "unreached",
-                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs. This app goes on trying.",
+                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs. This app goes on trying until you close this window.",
                 ),
             ),
             Door::Untrusted => (
                 Some(Note::Untrusted {}),
                 not_added(
                     "untrusted",
-                    "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address. This app goes on trying.",
+                    "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address. This app goes on trying until you close this window.",
                 ),
             ),
             Door::Failed(None) => (
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
                     "not_this_time",
-                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through. This app goes on trying.",
+                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through. This app goes on trying until you close this window.",
                 ),
             ),
             Door::Failed(Some((class, message))) => {

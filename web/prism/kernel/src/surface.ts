@@ -29,10 +29,12 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 /** What a call comes to whose form is gone: nobody is there to be told. */
 const GONE = () => refused("cancelled", "form_closed", "");
 
+/** How long a sign-in may take, as the host counts it (`native_sign_in.json`, `attempt_ms`). */
+const SIGN_IN_LASTS = "ten minutes";
 /** Why a sign-in came to nothing, and what to do about it. */
 const FAILED: Record<Failure, string> = {
   not_answered: "You did not sign in in your browser. Try again when you are ready.",
-  expired: "That took longer than ten minutes. Try again.",
+  expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
   not_listed: "Your account does not list this computer. Try again, and confirm in your browser that both show the same code.",
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
@@ -68,8 +70,8 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]>
   unlike: ["It and this app do not match. Update both.", "browser"],
   stopped: ["It stopped again and again on this computer.", "open"],
 };
-/** What the waiting page says to whoever called the sign-in off in the browser: nothing tells the app of that. */
-const CALLED_OFF = "Called it off in the browser? Press Cancel here too.";
+/** What the waiting page says beside the check: how long there is, and what to do where the sign-in was called off in the browser, of which nothing tells the app. */
+const CALLED_OFF = `Finish there within ${SIGN_IN_LASTS}. Called it off in the browser? Press Cancel here too.`;
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
 /** What the letters behind an account's name are, where its person is asked whether it is theirs: so it is "this" account, which the account's pages call "your" to whoever has just made it. Of an account that holds no name, nothing is said of one. */

@@ -6,6 +6,7 @@
 // to (contracts/vectors/system_port.json).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { GUARD_MS } from "../src/guard.ts";
@@ -214,7 +215,11 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const [waits, only, off] = await step({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
   assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\. If the name or the code is not the same there, press Cancel\..*Laptop.*96aa d24e a69f 89ca/);
   // Nothing tells the app that its person called it off in the browser: the page says what to do then.
-  assert.match(waits, /89caCalled it off in the browser\? Press Cancel here too\./);
+  // How long there is is said while there is time, by the number the host counts with.
+  const { limits } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/native_sign_in.json", import.meta.url), "utf8"));
+  assert.equal(limits.attempt_ms, 10 * 60_000);
+  assert.match(waits, /89caFinish there within ten minutes\. Called it off in the browser\? Press Cancel here too\./);
+  assert.match((await step({ step: "failed", why: "expired" }, "Try again"))[0], /That took longer than ten minutes\. Try again\./);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);

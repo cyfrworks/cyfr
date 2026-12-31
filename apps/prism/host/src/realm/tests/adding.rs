@@ -289,6 +289,13 @@ fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
         app.adds(CAROL);
         tries(&mut app);
         assert_eq!(app.says_why(), format!("say \"{reason}\""));
+        // That it is tried again is said for as long as it is so: until the
+        // page is closed (`whoever_closes_the_page_adds_nothing`).
+        let goes_on = match lets {
+            Lets::Later => "is asked again.",
+            _ => "This app goes on trying until you close this window.",
+        };
+        assert!(app.said.contains(goes_on), "{reason}: {}", app.said);
         // The page stands as it is, whatever is typed in it, and says it once.
         let page = app.shown.clone();
         let heard = app.carol().texts.len();

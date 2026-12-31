@@ -102,6 +102,8 @@ struct App {
     kept: Option<Kept>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
+    /// The words of what the surface was last told is refused.
+    said: String,
     /// Who asked last for text on the clipboard.
     copies: Option<Asker>,
 }
@@ -139,6 +141,7 @@ impl App {
             heard: Vec::new(),
             kept: None,
             did: Vec::new(),
+            said: String::new(),
             copies: None,
         }
     }
@@ -215,6 +218,7 @@ impl App {
                         self.shown = told;
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
+                        self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
                     } else if told["t"] == "ret" || told["t"] == "changes" {
                         assert_eq!(told["token"], self.shown["showing"]["token"]);
                         self.heard.push(told);
