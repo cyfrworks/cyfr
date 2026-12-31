@@ -378,18 +378,22 @@ The newcomer signs in with their own `@name` and has an athanor of their own. A 
 
 ## If a computer is lost or stolen
 
-From another one, in this order. The first two count at once, the others usually within five minutes.
+From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes.
 
-1. In each of your CYFRs, press **Security**. Under **Devices**, press **Remove** beside the computer, then **Sign**.
-2. There, under **Where you are signed in**, press **Sign out** at every place that does not say *this browser* or *this app*.
-3. At [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the computer.
-4. If its browser had a passkey of yours, first sign that computer out of whatever keeps your passkeys: your Google or Apple account, or a password manager. A new passkey would reach it too. Then **Remove** the old one on the same page. If that is the one you are using, go to [cyfr.run/account/recover](https://cyfr.run/account/recover) with your recovery code: **Add a passkey**, then **Remove** the old one.
+1. **If it ran the CYFR app:** in each of your CYFRs, press **Security** at the top. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
+2. In **Security**, under **Where you are signed in**, press **Sign out** at every place that does not say *this browser* or *this app*.
+3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four.
+4. **If it had a passkey of yours:**
+   - Cut it off from your Google or Apple account, or whatever password manager keeps your passkeys. Otherwise your next one reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
+   - Press **Remove** beside the old one at [cyfr.run/account/devices](https://cyfr.run/account/devices). The one you are using has no **Remove**: **Add a passkey** on another device or a security key and open the page with that, or [use your recovery code](https://cyfr.run/account/recover) to add one and remove the old one.
 
-The last two also shut out whatever that computer or passkey had let in, maybe a computer of your own. Press **Let back in** beside it, under **Security**.
+Browsers that used the old passkey sign in again. If a computer of your own was shut out with it, press **Let back in** beside that one, under **Security**.
 
-**Not sure what it had?** With your recovery code, **Replace everything** ends every passkey, device and code of your account at one press. Save the new code, add a passkey, and sign in anew.
+**Not sure what it had?** Do steps 1 and 2, and cut it off as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**: it ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
 
-**Can you do none of this now?** An administrator of the CYFR can shut you out of it at once, and the thief with you: **Settings → People → Remove from this CYFR**. It ends your shares and takes you out of shared threads. Have them let you back in once the above is done.
+**Was it unlocked?** Some things go on after all this. Look through **Answered for good** in **Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
+
+**Can you do none of this now?** An administrator can shut you out of the CYFR at once, and the thief with you: **Settings → People → Remove from this CYFR**. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. What you kept stays sealed until they let you back in.
 
 **Did your CYFR itself run on it?** Then whoever has it may have all that is in it. End its credentials where you got them.
 
