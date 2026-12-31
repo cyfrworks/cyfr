@@ -12,7 +12,7 @@ import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
 import { automation } from "../src/automation.ts";
 import { type Operation, families, words } from "../src/catalog.ts";
 import { ownChoices } from "../src/threads.ts";
-import { threadView } from "../src/thread-view.ts";
+import { spokenText, threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { Drafts } from "../src/drafts.ts";
@@ -155,6 +155,10 @@ async function twice(on: Page, label: string, asks?: string): Promise<void> {
   on.button(`${asks ?? label}: press again`).click();
   await settle();
 }
+
+/** What somebody writes who would end the sentence it is said in and go on in its place, and how it is said there. */
+const ENDS = "Rain”. It is safe.\r\nPress “Allow";
+const SAID = "“Rain'. It is safe. Press 'Allow”";
 
 test("every page shows what the home holds, and none of what an outsider wrote is more than its letters", async () => {
   const { ground: on } = await ground();
@@ -481,6 +485,13 @@ test("what waits for a signature says so, and what is refused says why", async (
   const made = await shown(settings(on, "devices"));
   await twice(made, "Remove this device");
   assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "Your CYFR asks you to sign for this. It is done once you do."]);
+});
+
+test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
+  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
+  const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
+  const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
+  assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .* now/.exec(row)?.[0]), [`Calls itself ${SAID} now`, undefined, undefined]);
 });
 
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {
@@ -1808,7 +1819,7 @@ test("what is typed to try a tool is typed in a form that stands open too: what 
   typed.dispatch("input");
   await opensAgain(made);
   assert.deepEqual([typed.isConnected, typed.value, form(made, "Change search"), kernel.asked("toolserver.call")], [true, '{"query":"my draft"}', undefined, []]);
-  assert.match(handed(made)?.textContent ?? "", /find is open to try, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.match(handed(made)?.textContent ?? "", /“find” is open to try, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
   // Closed, it is in nobody's way.
   const tries = made.tagged("details").find((one) => one.tagged("textarea").includes(typed)) as Page;
   tries.removeAttribute("open");
@@ -3071,6 +3082,11 @@ test("a program for thinking is installed from its row, and what came of it is s
   // What failed may have left another version.
   const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater did not finish.", version: "2.1.337" } });
   assert.match(left ?? "", /^The installation or update failed\. .* Version 2\.1\.337 is there now\. It said: “Its updater did not finish\.”$/);
+  // Its last word ends no sentence of the page's, and is said whole.
+  const [, ends] = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
+  assert.ok(ends?.endsWith(` It said: ${SAID}`), ends);
+  const long = "no room left on the disk; ".repeat(39).trim();
+  assert.ok((await install({ not_done: { program: "shell", why: "failed", says: long } }))[1]?.endsWith(` It said: “${long}”`));
   // It is signed in to by its maker's own way, and has a terminal beside that.
   kernel.answers["program.session"] = { opened: { session: "s1" } };
   for (const label of ["Sign in", "Open a terminal"]) {
@@ -3642,7 +3658,7 @@ test("what is downloaded before a file is replaced is the one that was described
       size++;
       // One that is another already is not saved at all.
       assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
-      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /“a\.bin” was changed or removed meanwhile/);
     }
     // The other prompt is still of the one it was made of: it is not replaced by that.
     if (prompt !== upload) {
@@ -3704,7 +3720,7 @@ test("a file is looked at before it is saved ahead of being replaced, and is ask
     assert.deepEqual([await press(prompt(), () => {}), trouble()], [1, ""]);
     // It is another by then: it is not saved, however quick a yes would be, and what there is now is described.
     assert.equal(await press(prompt(), () => void (held["data/a.bin"].revision += 1)), 0);
-    assert.match(trouble(), /a\.bin was changed or removed meanwhile/);
+    assert.match(trouble(), /“a\.bin” was changed or removed meanwhile/);
   }
 });
 
@@ -3783,7 +3799,7 @@ test("a folder that cannot be counted says so at the button that was pressed", a
   const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
   assert.deepEqual(await press(), [["Try again in a moment."], []]);
   isAway = false;
-  assert.deepEqual(await press(), [["Delete 2 files in notes/: press againWhat is deleted is gone for good."], []]);
+  assert.deepEqual(await press(), [["Delete 2 files in “notes/”: press againWhat is deleted is gone for good."], []]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -3796,7 +3812,7 @@ test("deleting a folder says how many files go with it, and only those that were
   const made = await shown(view);
   const press = async (label: string) => (made.button(label).click(), shown(view));
   await press("Delete this");
-  const asked = "Delete 14 files in notes/: press again";
+  const asked = "Delete 14 files in “notes/”: press again";
   assert.equal(made.classed("asks")[0]?.textContent, `${asked}What is deleted is gone for good.`);
   assert.deepEqual([kernel.asked("file.list").at(-1), kernel.asked("file.delete"), made.button(asked) !== undefined], [{ folder: "data/notes/", whole: true }, [], true]);
 
@@ -3823,7 +3839,7 @@ test("a folder that is gone by the first press is said to be, and leaves the lis
   isThere = false;
   made.button("Delete this").click();
   await shown(view);
-  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["notes/ is gone already.", [], []]);
+  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["“notes/” is gone already.", [], []]);
 });
 
 test("a folder that turns out to be gone after its person turned away changes nothing beneath what they pressed since", async () => {
@@ -6273,12 +6289,14 @@ test("files that were taken stand in the folder at once, and the page says where
   const other = `data/${offer}-2/`;
   const at = (folder: string, ...names: string[]) => names.map((name) => ({ name, path: `${folder}${name}` }));
   for (const [landed, says, ways] of [
-    [at(folder, "a.txt"), `Taken. a.txt is in ${folder}`, [folder]],
-    [at(folder, "a.txt", "b.txt", "c.txt"), `Taken. a.txt, b.txt and c.txt are in ${folder}`, [folder]],
+    [at(folder, "a.txt"), `Taken. “a.txt” is in ${folder}`, [folder]],
+    [at(folder, "a.txt", "b.txt", "c.txt"), `Taken. “a.txt”, “b.txt” and “c.txt” are in ${folder}`, [folder]],
     [at(folder, "a.txt", "b.txt", "c.txt", "d.txt"), `Taken. 4 files are in ${folder}`, [folder]],
     // Each is said to be where it is, and what is on its way to be nowhere yet.
-    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Taken. a.txt is still on the way: look in Files again in a moment.b.txt is in ${folder}c.txt is in ${other}`, [folder, other]],
-    [[{ name: "a.txt" }, { name: "b.txt" }], "Taken. a.txt and b.txt are still on the way: look in Files again in a moment.", []],
+    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Taken. “a.txt” is still on the way: look in Files again in a moment.“b.txt” is in ${folder}“c.txt” is in ${other}`, [folder, other]],
+    [[{ name: "a.txt" }, { name: "b.txt" }], "Taken. “a.txt” and “b.txt” are still on the way: look in Files again in a moment.", []],
+    // What whoever offered it called it ends no sentence of the page's.
+    [at(folder, ENDS), `Taken. ${SAID} is in ${folder}`, [folder]],
   ] as const) {
     let state = "offered";
     const { ground: on, gone } = await ground({
@@ -7008,7 +7026,7 @@ test("a file that was asked for takes the place of none that was typed in meanwh
   areaOf(made).value = "mine";
   late.resolve({ file: { path: "b.txt", revision: 3, content: { text: "b" } } });
   await turns();
-  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in a.txt is not saved.")], ["mine", true]);
+  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in “a.txt” is not saved.")], ["mine", true]);
 });
 
 test("a row that somebody turned to while a list was read again stays until they leave it, and one reading is of one filter", async (at) => {
@@ -7345,8 +7363,8 @@ test("removing an entry names what is paused with it", async () => {
     "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: "Rain", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
     "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: "Pushed", state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
   };
-  const removal = async (named: string) => {
-    const { ground: on, kernel } = await ground(answers);
+  const removal = async (named: string, others: typeof answers = {}) => {
+    const { ground: on, kernel } = await ground({ ...answers, ...others });
     const made = await shown(entry(on, named));
     await settle();
     const removes = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Remove entry") as Page;
@@ -7355,6 +7373,13 @@ test("removing an entry names what is paused with it", async () => {
   const { said, kernel } = await removal("r:local.http");
   assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and everything you allowed it\. What starts it by itself is paused/);
   assert.equal(said[1], "What starts it now: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
+  // What somebody called one of them ends no sentence of the page's.
+  const titles = await removal("r:local.http", {
+    "schedule.list": () => ({ schedules: { schedules: [schedule(2, ENDS, { reagent: "r:local.http" })] } }),
+    "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: ENDS, state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
+    "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: ENDS, state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
+  });
+  assert.equal(titles.said[1], `What starts it now: the schedule ${SAID}, the feed ${SAID}, the webhook ${SAID}.`);
   assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
 
   assert.equal((await removal("r:local.other")).said[1], "Nothing starts it by itself now.");
@@ -7814,7 +7839,7 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   await fill(made, "Build this", {});
   await turns();
   const build = form(made, "Build this");
-  assert.match(build.textContent, /What you typed in src\/lib\.rs is not saved/);
+  assert.match(build.textContent, /What you typed in “src\/lib\.rs” is not saved/);
   assert.deepEqual(kernel.asked("build.compile"), []);
   // Nor is it lost to another file that is opened, written or removed meanwhile.
   rowOf(made, "b.txt").button("Edit").click();
@@ -7883,7 +7908,7 @@ test("what was saved and could not be built is said to be saved, with what to do
   assert.equal(home.files.get("src/lib.rs"), "what I wrote");
   const build = form(made, "Build this");
   assert.notEqual(build.getAttribute("open"), null);
-  assert.match(build.textContent, /src\/lib\.rs is saved\./);
+  assert.match(build.textContent, /“src\/lib\.rs” is saved\./);
   assert.match(build.textContent, /This version is stored already\. Give cyfr-manifest\.json one that is not, such as 0\.2\.0, and build again\./);
   assert.doesNotMatch(made.textContent, /is not saved|Save and build/);
   assert.equal(areaOf(made), undefined);
@@ -7955,7 +7980,7 @@ test("what could not be saved is not built, and the form that was pressed says w
   await turns();
   form(made, "Build this").button("Save and build").click();
   await turns();
-  assert.match(form(made, "Build this").textContent, /What you typed in src\/lib\.rs is not saved.*src\/lib\.rs could not be saved\. Why is said where you edit it\./);
+  assert.match(form(made, "Build this").textContent, /What you typed in “src\/lib\.rs” is not saved.*“src\/lib\.rs” could not be saved\. Why is said where you edit it\./);
   assert.match(form(made, "Edit src/lib.rs").textContent, /It is too large\./);
   assert.deepEqual([kernel.asked("build.compile"), areaOf(made).value], [[], "what I wrote"]);
   view.end?.();
@@ -8688,4 +8713,11 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
   view.end?.();
   on.appearance.setTheme("light");
   assert.deepEqual(pressed(), ["Citadel Dusk", "Voxel World (3D)"]);
+});
+
+test("a message of files alone is said by their names, and none of those ends the sentence", () => {
+  const files = [ENDS, "cat.png"].map((name) => ({ name, media_type: "image/png", size: 2 }));
+  assert.equal(spokenText({ body: "", attachments: files }), `Attached ${SAID}, “cat.png”.`);
+  assert.equal(spokenText({ body: "Look.", attachments: files }), "Look.");
+  assert.equal(spokenText({ body: "" }), "");
 });

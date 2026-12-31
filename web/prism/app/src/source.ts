@@ -11,7 +11,7 @@ import { Refused } from "./kernel.ts";
 import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row, untilCancelled } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
-import type { Choice } from "../../shared/src/names.ts";
+import { type Choice, quoted } from "../../shared/src/names.ts";
 import { type Written, raised, starter } from "./starters.ts";
 import { there, whole } from "./there.ts";
 
@@ -184,7 +184,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   /** Whether what is open has to be saved or given up first, which is said there. */
   function isInTheWay(): boolean {
     if (!edited || !isUnsaved()) return false;
-    page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
+    page.say(`What you typed in ${quoted(edited.called)} is not saved. Save it or cancel it first.`);
     focuses(edited.area);
     return true;
   }
@@ -226,9 +226,9 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
         send: "Save",
         over: {
           async there() {
-            const now = await stoodAt(path, () => `${called} was changed elsewhere since you opened it. ${KEPT}`);
+            const now = await stoodAt(path, () => `${quoted(called)} was changed elsewhere since you opened it. ${KEPT}`);
             // A source is at no revision where there is none: what is written then begins it anew.
-            const gone = now.revision === 0 ? `The whole source of ${own}` : called;
+            const gone = now.revision === 0 ? `The whole source of ${own}` : quoted(called);
             return now.now ? now : { ...now, now: { says: `${gone} was removed elsewhere since you opened it. ${KEPT}`, shown: [], send: "Write it again" } };
           },
         },
@@ -332,17 +332,17 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
             both.disabled = isBuiltNext = false;
             if (edited === at) {
               // Its own form says why, and shows what is there where that is the reason.
-              unsaved.textContent = `${at.called} could not be saved. Why is said where you edit it.`;
+              unsaved.textContent = `${quoted(at.called)} could not be saved. Why is said where you edit it.`;
               return at.form.scrollIntoView({ block: "nearest" });
             }
             // Its files are listed as they are now, whatever comes of the build.
             await again();
             // It is gone from this form where that was closed meanwhile.
             if (!both.isConnected) return;
-            await compile.send(`${at.called} is saved.`);
+            await compile.send(`${quoted(at.called)} is saved.`);
             compile.scrollIntoView({ block: "nearest" });
           }, { class: "send" });
-          return { revision: 0, now: { says: `What you typed in ${at.called} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
+          return { revision: 0, now: { says: `What you typed in ${quoted(at.called)} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
         },
         refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version is stored already. Give cyfr-manifest.json one that is not, such as ${raised(latest)}, and build again.` : undefined),
       },
@@ -353,7 +353,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     const answer = await page.does(() => kernel.call("build.validate", { entry: own }));
     if (!answer) return;
     if ("invalid" in answer) return page.say(answer.invalid.message);
-    const unsaved = edited && isUnsaved() ? ` What you typed in ${edited.called} is not saved, and is not in it.` : "";
+    const unsaved = edited && isUnsaved() ? ` What you typed in ${quoted(edited.called)} is not saved, and is not in it.` : "";
     page.feedback(`cyfr-manifest.json and the names in it are in order, for ${answer.valid.entry}. Only a build shows whether the code is right.${unsaved}`);
   });
 

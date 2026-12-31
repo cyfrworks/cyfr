@@ -19,6 +19,7 @@ import { type Ledger, surfaced, unsurfaced } from "./preflight.ts";
 import { type CanvasStore, type Outcome, type Seen, labelOf } from "./store.ts";
 import type { Acted, Did, FormField, KindName, Kinds, NodeId, NodeView, Param, Placed, Pointing, Revision, Unit, Value } from "./types.ts";
 import { ACTED, kindOf, propsOf } from "./types.ts";
+import { quoted } from "../../../shared/src/names.ts";
 
 /** What the second layer is drawn with. */
 export interface Drawing {
@@ -121,13 +122,20 @@ const KIND: Record<KindName, string> = {
   measure: "Measure",
 };
 
-/** What a node is called where it has no name of its own. */
-export function called(view: NodeView): string {
+/** What a node is called by what whoever drew it wrote, where they wrote anything. */
+function named(view: NodeView): string | undefined {
   const kind = kindOf(view);
   const props = view.is[kind as keyof typeof view.is] as { title?: string; label?: string; says?: string; text?: string } | undefined;
   // Plain words a node shows are its name where it has none: the first line of them, cut short.
   const shown = kind === "note" || kind === "shape" || kind === "annotation" ? props?.text?.split("\n")[0]?.slice(0, 40) : undefined;
-  return view.name ?? props?.title ?? props?.label ?? props?.says ?? (shown || KIND[kind]);
+  return view.name ?? props?.title ?? props?.label ?? props?.says ?? (shown || undefined);
+}
+/** What a node is called by itself, in a row or a heading: by its kind where it has no name of its own. */
+export const called = (view: NodeView): string => named(view) ?? kindName(view);
+/** What a node is called among other words: what somebody wrote is taken for none of them. */
+export function calledAmong(view: NodeView): string {
+  const own = named(view);
+  return own === undefined ? kindName(view) : quoted(own);
 }
 export const kindName = (view: NodeView): string => KIND[kindOf(view)];
 
@@ -151,8 +159,8 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
   }
   // The way to all of a tile of the thread stands in the strip, which nothing clips, however long the tile is.
   const shows = propsOf(view, "box")?.shows;
-  if (shows !== undefined) parts.push(button("Open in full", () => drawing.showTile(shows), { class: "cv-all", "aria-label": `Open what ${called(view)} shows, to read all of it and answer it` }));
-  if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
+  if (shows !== undefined) parts.push(button("Open in full", () => drawing.showTile(shows), { class: "cv-all", "aria-label": `Open what ${calledAmong(view)} shows, to read all of it and answer it` }));
+  if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${calledAmong(view)} on the whole stage` }));
   if (!view.locked) parts.push(button("Remove", () => drawing.remove(view.node), { class: "cv-remove", "aria-label": `Remove ${called(view)}`, title: "Undo brings it back" }));
   return el("div", { class: `cv-strip${acted || kind === "form" || shows !== undefined ? " cv-told" : ""}` }, ...parts);
 }
@@ -515,7 +523,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let plot: Plot | undefined;
   let named: (() => void) | undefined;
   let end: (() => void) | undefined;
-  if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${called(view)} is not drawn: ${placeholder}`)];
+  if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${calledAmong(view)} is not drawn: ${placeholder}`)];
   else {
     switch (kind) {
       case "box":
@@ -562,7 +570,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
         content = [];
         break;
       default:
-        content = [el("p", { class: "quiet" }, called(view) === kindName(view) ? `${kindName(view)}, on the board.` : `${called(view)}: ${kindName(view).toLowerCase()}, on the board.`)];
+        content = [el("p", { class: "quiet" }, called(view) === kindName(view) ? `${kindName(view)}, on the board.` : `${calledAmong(view)}: ${kindName(view).toLowerCase()}, on the board.`)];
     }
   }
   const body = el("div", { class: "cv-content" }, ...content);

@@ -30,6 +30,10 @@ import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
 import type { AssetId, Blob, CanvasPort, NodeId, Pick, Point, Placed, Surface } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
+import { quoted } from "../../../shared/src/names.ts";
+
+/** A node as it is said among other words: by the name somebody gave it, or as `otherwise` where it has none. */
+const among = (name: string | undefined, otherwise: string): string => (name === undefined ? otherwise : quoted(name));
 
 /** Where a scene is looked at from: an orbit about a point, in metres and radians, with the field in degrees. */
 export interface Look {
@@ -877,14 +881,14 @@ export class Viewports {
     for (const node of drawn) {
       const ready = shown.models.get(blobOf(node.node) as Blob);
       if (!ready || skipped.has(node.node)) continue;
-      const called = node.name ?? "A model";
+      const called = among(node.name, "A model");
       notes.push(...ready.model.missing.map((why) => `${called}: ${why}`));
       // An avatar is drawn as its file stands where nothing plays it.
       if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`);
       if (node.stale) notes.push(`${called} is being made anew. This is its last result.`);
     }
     delete shown.why;
-    shown.notes = [...[...skipped].map(([node, why]) => `${store.view(node)?.name ?? node} is not drawn: ${why}`), ...new Set(notes)].join(" ");
+    shown.notes = [...[...skipped].map(([node, why]) => `${among(store.view(node)?.name, node)} is not drawn: ${why}`), ...new Set(notes)].join(" ");
     this.#says(shown);
     shown.views.replaceChildren(...[{ name: "Everything", look: "whole" as const }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
     shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("span", { class: "cv-word" }, says)));

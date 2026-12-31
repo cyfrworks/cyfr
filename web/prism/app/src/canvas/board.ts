@@ -20,7 +20,7 @@ import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, STILL, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, calledAmong, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import { type Spoken, itemsOf } from "./landmarks.ts";
@@ -497,7 +497,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function notice({ node, by, says }: Notice): void {
     const of = node === undefined ? undefined : store.view(node);
-    const line = el("li", {}, `${of ? `${called(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
+    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
     notices.append(line);
     clock.after(NOTICE_MS, () => line.remove());
   }

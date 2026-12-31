@@ -15,7 +15,7 @@ import { CHATS, type Forms } from "./forms.ts";
 import { readList } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
-import { apart, titled } from "../../shared/src/names.ts";
+import { apart, quoted, titled } from "../../shared/src/names.ts";
 
 /** Something its person can do about one thing here. One that `takes` something away, or refuses it, is done whoever the line says is signed in; anything else waits for that. */
 type Act = [label: string, op: string, args: Record<string, unknown>, takes?: "takes"];
@@ -44,7 +44,7 @@ const isOver = ({ when }: Record<string, unknown>) => isObject(when) && typeof w
 
 /** What is paused of the schedules, feeds and webhooks `listed`, and has something left to start, as rows of `row`. No list says why: whatever paused one, a signature has it act again. */
 function paused(kind: string, listed: readonly Record<string, unknown>[] | undefined, row: (of: unknown, name: unknown, stands: string, acts: Act[]) => Row): Row[] {
-  return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], one.title ?? one.label, ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
+  return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], quoted(String(one.title ?? one.label)), ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
 }
 
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
@@ -68,7 +68,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const { home } = forms;
   /** A button that changes something: a press that was on its way before the page was there changes nothing, and neither does one before the kernel's line says who is signed in, but where it only takes something away. */
   const gives = (label: string, run: () => unknown, takes?: "takes") => forms.guard.button(label, () => void run(), {}, takes ? "guard" : "all");
-  /** One thing, how it stands, and what its person can do about it. Of its name the first `most` letters are the ones it is found by, or all of them. */
+  /** One thing, how it stands, and what its person can do about it. What somebody called it is `quoted`, since what is said of it goes on in the same sentence. Of its name the first `most` letters are the ones it is found by, or all of them. */
   const row = (of: unknown, name: unknown, stands: string, acts: Act[], most = Infinity): Row => ({ of, name, made: (called) => {
     const keys = el("div", { class: "beside" });
     const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), stands), keys);
@@ -80,7 +80,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
         if (!("refusal" in outcome)) {
-          made.replaceChildren(el("p", {}, `${called}: done.`));
+          made.replaceChildren(el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), ": done."));
           forms.changed();
         }
         // A change to sign for is asked by the home's card, over this page.
@@ -107,20 +107,20 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
-    return seen === undefined ? "" : `, which calls itself ${seen} now,`;
+    return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
   const devices = [
-    ...(waiting ?? []).map(({ device, name }) => row(device, name, " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
-    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
-    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
-    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
+    ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
+    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
+    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
   const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
   const listed = listedIn(signedIn);
   /** The paired device that opened a session, by the name it has here. */
   const by = (opened: unknown) => {
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
-    return opened === undefined ? "" : `, opened by ${typeof name === "string" ? name : "a paired device"}`;
+    return opened === undefined ? "" : `, opened by ${typeof name === "string" ? quoted(name) : "a paired device"}`;
   };
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
@@ -181,9 +181,9 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
     const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
-    return row(channel, label ?? CHATS[String(platform)]?.[0] ?? "Another chat app", ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
+    return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
   });
-  const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, name, " suspended", [["Use again", "system.reenable", { item: entry }]]));
+  const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here.", [
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
