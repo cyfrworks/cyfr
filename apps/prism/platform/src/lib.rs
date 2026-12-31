@@ -166,7 +166,8 @@ mod publishing {
         assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&to).unwrap(), "one");
         assert_eq!(fs::read_to_string(&from).unwrap(), "two");
-        fs::remove_dir_all(&folder).unwrap();
+        // A Mac keeps files of its own beside these on some disks.
+        let _ = fs::remove_dir_all(&folder);
     }
 
     /// As on a disk that has neither the one step nor links.
@@ -184,6 +185,6 @@ mod publishing {
         let refused = super::take(&from, &to).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&to).unwrap(), "one");
-        fs::remove_dir_all(&folder).unwrap();
+        let _ = fs::remove_dir_all(&folder);
     }
 }
