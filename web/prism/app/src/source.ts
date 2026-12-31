@@ -141,8 +141,8 @@ interface Unsaved {
 /** That of each entry, for as long as the application is open. */
 const unsaved = new WeakMap<Ground["kernel"], Map<string, Unsaved>>();
 
-/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page: `asked` for by its person, by itself, or `now` whatever is open there. */
-export function source(ground: Ground, page: Page, named: string, again: (why?: "asked" | "itself" | "now") => Promise<void>) {
+/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page, as its person `isAsked` for or by itself, and `shows` draws what was read and waits. */
+export function source(ground: Ground, page: Page, named: string, again: (isAsked?: boolean) => Promise<void>, shows: () => unknown) {
   const { kernel } = ground;
   let over = false;
   /** The entry itself, whatever it was asked for by. */
@@ -426,7 +426,7 @@ export function source(ground: Ground, page: Page, named: string, again: (why?: 
       logged.replaceChildren();
     }
     const state = el("span", { role: "status" }, stands(build));
-    const look = button("Show the new version", () => again("now"), { hidden: "" });
+    const look = button("Show the new version", shows, { hidden: "" });
     const follow = async () => {
       const now = (await find(ground, named).catch(() => undefined))?.build;
       if (over || mine !== followed) return;
@@ -435,7 +435,7 @@ export function source(ground: Ground, page: Page, named: string, again: (why?: 
       if (!now || goesOn(now)) return void (waits = setTimeout(follow, ASKED_EVERY));
       look.hidden = now.state !== "built";
       if (now.reason === "failed") await log(build.build, (sentence) => page.notes(sentence));
-      if (now.state === "built") await again("itself");
+      if (now.state === "built") await again(false);
     };
     if (goesOn(build)) waits = setTimeout(follow, ASKED_EVERY);
     return part("Last build", row(build.entry, state, button("Log", () => log(build.build)), look), logged);

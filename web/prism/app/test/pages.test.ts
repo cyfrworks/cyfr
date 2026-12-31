@@ -5826,6 +5826,76 @@ test("what somebody opened, typed or turned to on an entry's page stays as an an
   }
 });
 
+test("Show it draws what was read already, and takes nothing that is opened after it", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const version = (version: string) => ({ version, digest: fixtureDigest(1), origin: "built", stored_at: 1 });
+  for (const label of ["Show it", "Show the new version"]) {
+    let isBuilt = false;
+    const { ground: on, kernel } = await ground({
+      "entry.inspect": () => ({ entry: { entry: "r:local.mine", active: "0.1.0", origin: "built", described: { version: "0.1.0", digest: fixtureDigest(1), manifest: {} }, versions: [...(isBuilt ? [version("0.2.0")] : []), version("0.1.0")], build: { build: fixtureId("exec", 1), entry: "r:local.mine:0.2.0", state: isBuilt ? "built" : "queued" } } }),
+    });
+    const view = entry(on, "r:local.mine");
+    const made = await shown(view);
+    form(made, "Switch this off").open = true;
+    isBuilt = true;
+    at.mock.timers.tick(3000);
+    await turns();
+    const asked = kernel.asked("entry.inspect").length;
+    assert.equal(rowOf(made, "0.2.0"), undefined);
+    made.button(label).click();
+    // It stands there as the press is over: there is no answer to wait for that could come later.
+    assert.ok(rowOf(made, "0.2.0"), label);
+    const run = form(made, "Run");
+    run.open = true;
+    (run.tagged("input")[0] as Page).value = "api#mine";
+    at.mock.timers.tick(3000);
+    await turns();
+    assert.deepEqual([kernel.asked("entry.inspect").length, run.isConnected, run.tagged("input")[0]?.value], [asked, true, "api#mine"], label);
+    view.end?.();
+  }
+});
+
+test("the version that its person looks at stays theirs, as a page that waited is drawn and as one is read meanwhile", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const version = (version: string) => ({ version, digest: fixtureDigest(1), origin: "built", stored_at: 1 });
+  const considered = (made: Page) => made.tagged("h2").map(({ textContent }) => textContent).filter((said) => /^What .+ says of itself$/.test(said) && !said.startsWith("What it"));
+  for (const isLate of [false, true]) {
+    let isBuilt = false;
+    const late = later<unknown>();
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry: asked }: Json) => {
+        const of = asked.split(":")[2];
+        const said = { entry: { entry: "r:local.mine", active: "0.1.0", origin: "built", ...(isBuilt ? { offered: "0.2.0" } : {}), described: { version: of ?? "0.1.0", digest: fixtureDigest(1), manifest: {} }, versions: [...(isBuilt ? [version("0.2.0")] : []), version("0.1.0"), version("0.0.9")], build: { build: fixtureId("exec", 1), entry: "r:local.mine:0.2.0", state: isBuilt ? "built" : "queued" } } };
+        return isLate && of === "0.0.9" ? late.promise.then(() => said) : said;
+      },
+    });
+    const view = entry(on, "r:local.mine");
+    const made = await shown(view);
+    const run = form(made, "Run");
+    run.open = true;
+    const asks = async () => {
+      rowOf(made, "0.0.9").button("What it says of itself").click();
+      await turns();
+    };
+    // Asked for while the page waits to be drawn, or before it was read again and answered only after.
+    if (isLate) await asks();
+    isBuilt = true;
+    at.mock.timers.tick(3000);
+    await turns();
+    if (!isLate) await asks();
+    late.resolve(undefined);
+    await turns();
+    assert.deepEqual(considered(made), ["What 0.0.9 says of itself"]);
+    run.button("Cancel").click();
+    (document.body as unknown as Page).focus();
+    at.mock.timers.tick(250);
+    await turns();
+    assert.ok(rowOf(made, "0.2.0"));
+    assert.deepEqual(considered(made), ["What 0.0.9 says of itself"]);
+    view.end?.();
+  }
+});
+
 test("a file that was asked for takes the place of none that was typed in meanwhile", async () => {
   const home = writes("r:local.mine", { revision: 3, origin: "built" });
   home.files.set("a.txt", "a").set("b.txt", "b");

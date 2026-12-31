@@ -240,20 +240,21 @@ export function entry(ground: Ground, named: string, file?: string): View {
   };
   /** What a version that may be chosen says of itself, before it is. */
   const considered = el("div", {});
-  const considering = turns();
   /** The one its person asked for last: it stays theirs however often the page is drawn. */
   let wanted: string | undefined;
-  /** Reads what `version` says of itself, for `considered`. It is nothing where that is not known, or another was asked for since. */
+  /** Turns at asking for one: what the page reads by itself takes none. */
+  const considering = turns();
+  /** Reads what `version` says of itself, for `considered`. */
   const considers = async ({ entry, described: known }: Inspected, version: string | undefined, say: (sentence: string) => void): Promise<HTMLElement | undefined> => {
-    const isMine = considering();
-    const answer = version !== undefined && version !== known?.version && await page.does(() => kernel.call("entry.inspect", { entry: at(entry, version) }), `What ${version} says of itself could not be read.`, (sentence) => void (isMine() && say(sentence)));
+    const answer = version !== undefined && version !== known?.version && await page.does(() => kernel.call("entry.inspect", { entry: at(entry, version) }), `What ${version} says of itself could not be read.`, say);
     const described = answer ? ("entry" in answer ? answer.entry.described : undefined) : known?.version === version ? known : undefined;
-    return isMine() && described ? part(`What ${version} says of itself`, facts(described.manifest)) : undefined;
+    return described ? part(`What ${version} says of itself`, facts(described.manifest)) : undefined;
   };
   /** Shows what `version` says of itself, as its person asked. */
   const considersIt = async (inspected: Inspected, version: string) => {
-    const says = await considers(inspected, version, (sentence) => page.say(sentence));
-    if (!says) return;
+    const isMine = considering();
+    const says = await considers(inspected, version, (sentence) => void (isMine() && page.say(sentence)));
+    if (!says || !isMine()) return;
     wanted = version;
     considered.replaceChildren(says);
     considered.scrollIntoView({ block: "nearest" });
@@ -274,9 +275,10 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const at = document.activeElement;
     return isOpen || (isAt(about, from) && !(at && stays(at) && (isAsked || at.closest(".form"))));
   };
-  /** Reads the entry and draws its page: `asked` for by its person, by itself, or `now` whatever is open there. Why it could not is said in sight where somebody asked. */
-  const read = async (reads: "asked" | "itself" | "now" = "asked") => {
-    const isAsked = reads !== "itself";
+  /** What was read and is not drawn yet, for its person is at something, and which reading that is. */
+  let waiting: { of: number; draw(): void } | undefined;
+  /** Reads the entry and draws its page. Why it could not is said in sight where its person `isAsked` for. */
+  const read = async (isAsked = true) => {
     const from = isAsked ? document.activeElement : null;
     const mine = ++readings;
     const isLast = () => !over && mine === readings;
@@ -289,32 +291,39 @@ export function entry(ground: Ground, named: string, file?: string): View {
       const offered = await defaults(answer.entry, adds);
       if (!isLast()) return;
       const { entry: inspected } = answer;
+      const wantedThen = wanted;
       const says = await considers(inspected, candidate(inspected), adds);
       if (!isLast()) return;
-      const isHeld = () => shown && reads !== "now" && isLast() && takes(from, isAsked);
-      if (isHeld()) {
-        const made = inspected.versions.find(({ version, origin }) => isMine(origin) && !known.has(version));
-        unbuilt.hidden = made !== undefined;
-        news.replaceChildren(part(made ? "Built" : "Changed",
-          el("p", { class: "quiet", role: "status" }, `${made ? `Version ${made.version} is built.` : "This entry is another now."} It is shown here once you are done with what you have open, or now, which closes that.`),
-          el("div", { class: "acts" }, button("Show it", () => read("now")))));
-      }
-      onceFree(isHeld, () => {
-        if (!isLast()) return;
+      const draw = () => {
+        if (waiting?.of !== mine || !isLast()) return;
+        waiting = undefined;
         const at = document.activeElement as HTMLElement | null;
-        considered.replaceChildren(...(says ? [says] : []));
+        // What its person asked for since that was read is what they look at.
+        if (wanted === wantedThen || wanted === inspected.active) considered.replaceChildren(...(says ? [says] : []));
         about.replaceChildren(...drawn(inspected, offered));
         // What stays was taken out and put in again, and has the focus it had.
         if (at && at !== document.activeElement && about.contains(at)) focuses(at, { preventScroll: true });
         known = new Set(inspected.versions.map(({ version }) => version));
         shown = true;
-      });
+      };
+      waiting = { of: mine, draw };
+      const isHeld = () => shown && waiting?.of === mine && isLast() && takes(from, isAsked);
+      if (isHeld()) {
+        const made = inspected.versions.find(({ version, origin }) => isMine(origin) && !known.has(version));
+        unbuilt.hidden = made !== undefined;
+        news.replaceChildren(part(made ? "Built" : "Changed",
+          el("p", { class: "quiet", role: "status" }, `${made ? `Version ${made.version} is built.` : "This entry is another now."} It is shown here once you are done with what you have open, or now, which closes that.`),
+          el("div", { class: "acts" }, button("Show it", shows))));
+      }
+      onceFree(isHeld, draw);
     } else if (!shown) {
       about.replaceChildren(button("Try again", () => read()));
     }
   };
   const again = () => read();
-  const written = source(ground, page, named, read);
+  /** Draws at once what was read and waits, which closes what is open just then and nothing that is opened after it. Where another reading is under way, that is asked for instead. */
+  const shows = () => (waiting?.of === readings ? waiting.draw() : void read());
+  const written = source(ground, page, named, read, shows);
   const input = (fields: object) => fields as Record<string, unknown>;
 
   /** Where the way to a key to publish with stands, and where a release that has to be signed says how, and takes its signature. */
@@ -541,7 +550,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     return part(`Files of ${versionOf(version)}`, list.element, shown);
   }
 
-  void read("itself");
+  void read(false);
   return {
     element: page.element,
     end() {
