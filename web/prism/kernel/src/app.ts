@@ -34,6 +34,8 @@ export interface Between {
   draft(draft: string): void;
   /** Holds which page of the application its person is on. */
   page(page: Page): void;
+  /** Asks again the cards that were set aside. */
+  cards(): void;
   /** Whether something is there that its person has not seen. */
   unread(unread: boolean): void;
   /** Which application this is, by the name its home gives it: a call of its that is signed for is its own to hear of afterwards. */
@@ -50,7 +52,10 @@ const MOST: Record<Open["is"], number> = { call: 56, stream: 60, waits: 128 };
 type Reply = Outcome & { bytes?: ArrayBuffer[] };
 const cancelled: Reply = { ok: { cancelled: {} } };
 /** How large a file is, as the page that lists it says it. */
-const weighs = (size: number) => (size < 1000 ? `${size} ${size === 1 ? "byte" : "bytes"}` : size < 1_000_000 ? `${(size / 1000).toFixed(1)} kB` : `${(size / 1_000_000).toFixed(1)} MB`);
+export const weighs = (size: number) => (size < 1000 ? `${size} ${size === 1 ? "byte" : "bytes"}` : size < 1_000_000 ? `${(size / 1000).toFixed(1)} kB` : `${(size / 1_000_000).toFixed(1)} MB`);
+
+/** What a file is saved as: the last name of its `path`, with nothing in it that a screen or a disk reads as more than letters. */
+export const savedAs = (path: string) => path.replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
 
 /** The kernel's end of the port to one page of the application. */
 export class Bridge {
@@ -250,6 +255,9 @@ export class Bridge {
       }
       case "pick":
         return this.#pick(message.arg, called);
+      case "cards":
+        this.#on.cards();
+        return { ok: { shown: {} } };
       case "security":
         return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
       case "secret_form":
@@ -334,8 +342,7 @@ export class Bridge {
       }
       // This page holds all of it until it is saved.
       if (size > LIMITS.download_bytes) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
-      // Its own name, with nothing in it that a screen or a disk reads as more than letters.
-      name ||= String("path" in of ? of.path : piece.name).replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
+      name ||= savedAs(String("path" in of ? of.path : piece.name));
       if (from === 0) {
         // A card or a form may have come while it was read.
         const refusal = this.#covered();

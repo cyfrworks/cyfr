@@ -31,7 +31,11 @@ use shell::Shell;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default().manage(links::Early::new());
+    // A Mac starts a program once by itself.
+    #[cfg(not(target_os = "macos"))]
+    let app = app.plugin(links::one_program());
+    let app = app
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
             commands::bridge_listen,
@@ -40,12 +44,14 @@ pub fn run() {
             commands::system_submit,
             commands::system_answer,
             commands::system_closed,
+            commands::system_call,
         ])
         .setup(|app| {
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
             let kept = store::read();
+            rest::begin(app.handle())?;
             app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
             app.state::<Shell>().begin(kept.pending);
             Ok(())
@@ -57,6 +63,12 @@ pub fn run() {
         // between one surface and the next, and ends when it is quit.
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                links::came(app, Some(url.into()));
+            }
         }
         // By now the window's label is free for the next.
         RunEvent::WindowEvent {

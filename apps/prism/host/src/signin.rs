@@ -308,6 +308,11 @@ impl SignIn {
         }
     }
 
+    /// The host of the account service, as a person knows it.
+    pub(crate) fn accounts(&self) -> String {
+        self.directory.home().host().to_owned()
+    }
+
     pub fn directory(&self) -> &Address {
         &self.directory
     }

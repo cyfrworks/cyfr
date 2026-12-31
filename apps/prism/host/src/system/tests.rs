@@ -3,7 +3,7 @@
 
 use serde_json::{Value as Json, json};
 
-use super::page::{HomeRow, SignInPage, UnlockWith};
+use super::page::{HomeRow, SignInPage};
 use super::*;
 use crate::keys::{HolderError, Presence as _};
 use crate::lock::DeviceState;
@@ -141,6 +141,10 @@ impl Desk {
                 }
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
+                Act::Call { op, .. } => format!("call {op}"),
+                Act::Copy { .. } => "copy".to_owned(),
+                Act::Visit { .. } => "visit".to_owned(),
+                Act::SignOut { .. } => "sign out".to_owned(),
                 Act::Answered { yes, .. } => format!("answered {yes}"),
                 Act::Closed { .. } => "unanswered".to_owned(),
             };
@@ -167,6 +171,13 @@ impl Desk {
                 Some(field) => format!("say {field}"),
                 None => format!("say: {}", refusal.refusal().reason.as_str()),
             },
+            ToSystem::Ret { id, came, .. } => match came {
+                form::Came::Ok { .. } => format!("ret {id}"),
+                form::Came::Refused { refusal } => {
+                    format!("ret {id}: {}", refusal.refusal().reason.as_str())
+                }
+            },
+            ToSystem::Changes { lost, .. } => format!("changes {lost}"),
             ToSystem::Close { .. } => {
                 let why = written["why"].as_str().unwrap();
                 (why != "replaced").then(|| format!("closed {why}"))?
@@ -197,6 +208,7 @@ impl Desk {
             "verdict" => Command::SystemVerdict,
             "submit" => Command::SystemSubmit,
             "answer" => Command::SystemAnswer,
+            "call" => Command::SystemCall,
             _ => Command::SystemClosed,
         };
         let text = Zeroizing::new(message.to_string());
@@ -705,9 +717,7 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::Unlock {
-        with: UnlockWith::Pin,
-    };
+    let page = || Page::SignIn(SignInPage::Start);
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -807,9 +817,7 @@ fn a_dismissed_card_comes_back_and_a_dismissed_page_is_closed() {
     );
     assert_ne!(desk.token, token);
     let mut desk = Desk::new();
-    desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    desk.page(Page::SignIn(SignInPage::Start));
     let token = desk.token.clone();
     let heard = desk.respond(json!({"t": "closed", "token": token}));
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -829,7 +837,7 @@ fn nothing_opens_over_what_is_presented() {
     let now = desk.now();
     assert_eq!(
         desk.surface.open_page(place("alice"), page(), now).err(),
-        Some(Unopened::Busy(Busy::Card))
+        Some(Busy::Card)
     );
     let asked = desk
         .surface
@@ -846,11 +854,6 @@ fn nothing_opens_over_what_is_presented() {
 
     let mut desk = Desk::new();
     let now = desk.now();
-    let long = Page::Secret {
-        kinds: vec![prima::teller::CredentialKind::ApiKey; 201],
-    };
-    let refused = desk.surface.open_page(place("alice"), long, now).err();
-    assert_eq!(refused, Some(Unopened::TooLong));
     let (_, acts) = desk
         .surface
         .ask(place("alice"), Asks::Download, fact(), now)
@@ -858,7 +861,7 @@ fn nothing_opens_over_what_is_presented() {
     assert_eq!(desk.heard(acts), ["shown"]);
     assert_eq!(
         desk.surface.open_page(place("alice"), page(), now).err(),
-        Some(Unopened::Busy(Busy::Question))
+        Some(Busy::Question)
     );
     let token = desk.token.clone();
     let yes = json!({"t": "answer", "token": token, "yes": true});
@@ -891,7 +894,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     desk.arm();
     assert_eq!(desk.submit(show("https://bob.example")), ["say home"]);
     assert_eq!(
-        desk.submit(json!({"page": "unlock", "secret": "123456"})),
+        desk.submit(json!({"page": "sign_in", "act": {"start": {}}})),
         ["say page"]
     );
     assert_eq!(
@@ -902,13 +905,13 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     // It was not done: the page is there again, and says why.
     let now = desk.now();
     let no = refused(Class::Unavailable, "not_reached", "It was not reached.");
-    let acts = desk.surface.finish(number, Err(no), now);
+    let acts = desk.surface.finish(number, no, now);
     assert_eq!(desk.heard(acts), ["shown", "say: not_reached"]);
     desk.arm();
     desk.submit(show("https://alice.example"));
-    let acts = desk.surface.finish(number, Ok(()), now);
+    let acts = desk.surface.close(number, now);
     assert_eq!(desk.heard(acts), ["closed answered", "destroyed"]);
-    assert!(desk.surface.finish(number, Ok(()), now).is_empty());
+    assert!(desk.surface.close(number, now).is_empty());
 }
 
 #[test]
@@ -990,12 +993,68 @@ fn the_document_is_told_what_the_port_says() {
     );
 }
 
+fn security() -> Page {
+    Page::Form(Box::new(form::Shown {
+        form: Form::Security,
+        accounts: "account.example".into(),
+        entry: None,
+        done: None,
+    }))
+}
+
+/// A form's calls are of the presentation that made them: what is shown again
+/// has none, and numbers its own from the first.
+#[test]
+fn a_forms_calls_go_with_its_presentation() {
+    let mut desk = Desk::new();
+    let number = desk.page(security());
+    let call = |desk: &Desk, id: u64, op: &str| json!({"t": "call", "token": desk.token, "id": id, "op": op, "args": {}});
+    for id in 1..=32 {
+        let call = call(&desk, id, "vault.list");
+        assert_eq!(desk.respond(call), ["call vault.list"]);
+    }
+    let more = call(&desk, 33, "vault.list");
+    assert_eq!(desk.respond(more), ["ret 33: busy"]);
+    assert!(
+        desk.surface
+            .came(number, 1, Ok(Raw::of(&prima::json::object([]))))
+            .is_some()
+    );
+    let more = call(&desk, 34, "vault.list");
+    assert_eq!(desk.respond(more), ["call vault.list"]);
+    // The window it stands over is another now, and it is shown anew.
+    let now = desk.now();
+    let acts = desk.surface.owned_anew(now);
+    assert_eq!(desk.heard(acts), ["destroyed", "shown"]);
+    assert!(
+        desk.surface
+            .came(number, 2, Ok(Raw::of(&prima::json::object([]))))
+            .is_none()
+    );
+    let first = call(&desk, 1, "vault.list");
+    assert_eq!(desk.respond(first), ["call vault.list"]);
+}
+
+/// What is at work stays through the end of its window, and whatever is said
+/// of it by then says it anew.
+#[test]
+fn what_is_at_work_outlasts_its_window() {
+    let mut desk = Desk::new();
+    let number = desk.page(Page::Works { lost: false });
+    let (instance, now) = (desk.instance, desk.now());
+    let acts = desk.surface.gone(instance, now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    assert!(desk.surface.works(number, false, now).is_empty());
+    let acts = desk.surface.works(number, true, now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    let acts = desk.surface.close(number, now);
+    assert_eq!(desk.heard(acts), ["closed answered", "destroyed"]);
+}
+
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    let number = desk.page(Page::SignIn(SignInPage::Start));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1030,18 +1089,16 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    let number = desk.page(Page::SignIn(SignInPage::Start));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
-    desk.submit(json!({"page": "unlock", "secret": "123456"}));
+    desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     // What is being carried out is not interrupted: it goes after.
     assert!(owned(&mut desk).is_empty());
     desk.card("alice", line(1));
     let instance = desk.instance;
     let now = desk.now();
-    let acts = desk.surface.finish(number, Ok(()), now);
+    let acts = desk.surface.close(number, now);
     assert_eq!(desk.heard(acts), ["closed answered", "destroyed", "shown"]);
     assert_ne!(desk.instance, instance);
     // Nor is a decision, and what is shown again for it is shown there.

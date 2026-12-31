@@ -128,14 +128,14 @@ fn each_message_is_taken() {
         }
     };
     for (name, form) in [
-        ("secret_form", Form::Secret(None)),
+        ("secret_form", Form::Secret),
         ("pair_form", Form::Pair),
         ("share_form", Form::Share),
         ("security", Form::Security),
-        ("homes", Form::Homes),
     ] {
-        assert_eq!(act(host(0, name)), HostAct::Form(form));
+        assert_eq!(act(host(0, name)), HostAct::Form(form, None));
     }
+    assert_eq!(act(host(0, "homes")), HostAct::Homes);
     let with = |name: &str, arg: Json| {
         let mut msg = host(0, name);
         msg["arg"] = arg;
@@ -493,14 +493,19 @@ fn what_is_told_is_in_the_envelope() {
     };
     let mut home = json!({"t": "home", "home": {"origin": "https://alice.example",
         "name": "Alice", "epoch": 1, "activation": "", "state": "lost"}});
-    assert_eq!(json_of(&bridge.home(&says, None, None)), home);
+    assert_eq!(json_of(&bridge.home(&says, Beside::default())), home);
     home["draft"] = "Hel".into();
-    assert_eq!(json_of(&bridge.home(&says, Some("Hel"), None)), home);
+    let mut beside = Beside {
+        draft: Some("Hel"),
+        ..Beside::default()
+    };
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
     home["page"] = "settings.registries".into();
-    assert_eq!(
-        json_of(&bridge.home(&says, Some("Hel"), PageName::parse("settings.registries"))),
-        home
-    );
+    beside.page = PageName::parse("settings.registries");
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
+    home["signed"] = true.into();
+    beside.signed = true;
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
     let state = json!({"t": "sys_state", "open": true, "waiting": 2});
     assert_eq!(json_of(&Bridge::sys_state(true, 2)), state);
 }

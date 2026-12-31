@@ -32,10 +32,10 @@ pub mod proof;
 pub mod realm;
 pub mod refusals;
 pub mod release;
+pub mod saving;
 pub mod signin;
 pub mod sync;
 pub mod system;
-pub mod teller;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 pub mod transport;

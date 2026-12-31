@@ -14,7 +14,7 @@ use prima::{Activation, GateRejection, SessionId, b64};
 use prism_host::Raw;
 use prism_host::assets::{Asset, DESK_CACHE_BYTES, MAX_ASSET_BYTES, Media};
 use prism_host::bridge::{
-    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_ACCEPT, MAX_ARGS_BYTES,
+    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, MAX_ACCEPT, MAX_ARGS_BYTES,
     MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_DOWNLOAD_BYTES, MAX_DRAFT_BYTES, MAX_MESSAGE_BYTES,
     MAX_MESSAGE_DEPTH, MAX_PATH_CHARS, MAX_PICKED, MAX_PICKED_BYTES, MAX_PICKED_TOGETHER, Payload,
     Picked, Refused, Reply, Saved, is_within_a_pick,
@@ -26,8 +26,10 @@ use prism_host::links::MAX_ADDRESS_CHARS;
 use prism_host::outside::{Clock as _, Now};
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
+use prism_host::saving::{name_of, weighs};
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
+use prism_host::system::form::Form;
 use prism_host::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakePresence,
     at_the_doors, following, wait_for,
@@ -84,21 +86,27 @@ const fn lane(lane: Lane) -> &'static str {
     }
 }
 
+/// The generation and the number of a request of the application's.
+fn asked(asker: Asker) -> [u64; 2] {
+    match asker {
+        Asker::App { generation, id } => [generation, id],
+        Asker::Form { .. } => panic!("no form asked"),
+    }
+}
+
 fn act_json(act: &HostAct) -> (&'static str, Option<Json>) {
     match act {
-        HostAct::Form(Form::Secret(entry)) => {
-            ("secret_form", entry.map(|it| it.to_string().into()))
-        }
-        HostAct::Form(form) => {
+        HostAct::Form(form, entry) => {
             let name = match form {
-                Form::Secret(_) => "secret_form",
+                Form::Secret => "secret_form",
                 Form::Pair => "pair_form",
                 Form::Share => "share_form",
                 Form::Security => "security",
-                Form::Homes => "homes",
             };
-            (name, None)
+            (name, entry.map(|it| it.to_string().into()))
         }
+        HostAct::Homes => ("homes", None),
+        HostAct::Cards => ("cards", None),
         HostAct::OpenLink(page) => ("open_link", Some(page.as_str().into())),
         HostAct::Copy(copied) => ("copy", Some(copied.0.as_str().into())),
         HostAct::Download(Saved::File { path }) => {
@@ -220,6 +228,7 @@ fn reply_of(ok: &Json) -> Reply {
             "closed" => FormEnd::Closed,
             other => panic!("{other}"),
         }),
+        "shown" => Reply::Shown,
         "opened" => Reply::Opened,
         "copied" => Reply::Copied,
         "saved" => Reply::Saved,
@@ -258,6 +267,7 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         "unread",
         "sizes",
         "picks",
+        "saves",
         "answers",
         "framing",
         "exchanges",
@@ -314,6 +324,11 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
             "{}",
             case["why"]
         );
+    }
+    for case in vectors.cases("saves") {
+        let path = case["path"].as_str().unwrap();
+        assert_eq!(case["name"], name_of(path), "{path}");
+        assert_eq!(case["weighs"], weighs(case["size"].as_u64().unwrap()));
     }
 }
 
@@ -510,7 +525,7 @@ fn a_home_is_told_by_its_state() {
         told["epoch"] = 1.into();
         told["state"] = state.name().into();
         assert_eq!(
-            heard(&agreed().home(&says, None, None)),
+            heard(&agreed().home(&says, Beside::default())),
             json!({"t": "home", "home": told})
         );
     }
@@ -629,12 +644,9 @@ impl Host {
                 Act::DestroyMain { .. } | Act::CreateSystem { .. } | Act::DestroySystem { .. } => {
                     windows.push(act);
                 }
-                Act::Copy { asker, text } => self
-                    .did
-                    .push(json!({"copy": text.0, "for": [asker.generation, asker.id]})),
-                Act::GiveUp { asker } => self
-                    .did
-                    .push(json!({"gives_up": true, "for": [asker.generation, asker.id]})),
+                Act::Copy { asker, text } => {
+                    self.did.push(json!({"copy": text.0, "for": asked(asker)}))
+                }
                 Act::ToSystem { told, .. } => {
                     let told = read_json(&told.write());
                     if let Some(token) = told.pointer("/showing/token") {
@@ -768,7 +780,7 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                     called = 1;
                 }
                 ("did", asker) => {
-                    let asker = Asker {
+                    let asker = Asker::App {
                         generation: integer(&asker[0]),
                         id: integer(&asker[1]),
                     };
