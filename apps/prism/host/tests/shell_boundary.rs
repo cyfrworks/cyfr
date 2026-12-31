@@ -327,7 +327,12 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "",
             &["prism-host +default", "zeroize +alloc"],
         ),
-        ("platform", "dependencies", LINUX, &["zbus +tokio"]),
+        (
+            "platform",
+            "dependencies",
+            LINUX,
+            &["zbus +blocking-api +tokio"],
+        ),
         (
             "platform",
             "dependencies",

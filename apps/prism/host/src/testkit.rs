@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
@@ -213,6 +213,8 @@ pub enum Holds {
 pub struct FakeHolder {
     watch: Arc<dyn LockWatch>,
     seeds: Mutex<Seeds>,
+    /// Whether what keeps them is locked itself.
+    is_locked: AtomicBool,
 }
 
 fn opened(seed: &[u8; 32]) -> Seed {
@@ -239,6 +241,7 @@ impl FakeHolder {
         Self {
             watch,
             seeds: Mutex::default(),
+            is_locked: AtomicBool::new(false),
         }
     }
 
@@ -246,6 +249,18 @@ impl FakeHolder {
     pub fn of_seed(seed: [u8; 32]) -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
         Self::new(seed, watch)
+    }
+
+    /// Locks what keeps the keys, or opens it.
+    pub fn lock(&self, is_locked: bool) {
+        self.is_locked.store(is_locked, Ordering::Release);
+    }
+
+    fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
+        if self.is_locked.load(Ordering::Acquire) {
+            return Err(HolderError::Locked);
+        }
+        Ok(held(&self.seeds))
     }
 
     /// The public half of the device's own key.
@@ -266,7 +281,7 @@ impl FakeHolder {
         if self.watch.state() != DeviceState::Unlocked {
             return Err(HolderError::Locked);
         }
-        let seed = held(&self.seeds).own.ok_or(HolderError::Absent)?;
+        let seed = self.open()?.own.ok_or(HolderError::Absent)?;
         Ok(opened(&seed).sign(message))
     }
 }
@@ -282,23 +297,23 @@ impl Holder for FakeHolder {
 
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
         let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
-        held(&self.seeds).pending = Some(seed);
+        self.open()?.pending = Some(seed);
         Ok(public(&seed))
     }
 
     fn adopt(&self) -> Result<(), HolderError> {
-        let mut seeds = held(&self.seeds);
+        let mut seeds = self.open()?;
         seeds.own = Some(seeds.pending.take().ok_or(HolderError::Absent)?);
         Ok(())
     }
 
     fn destroy_pending(&self) -> Result<(), HolderError> {
-        let gone = held(&self.seeds).pending.take();
+        let gone = self.open()?.pending.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
     fn destroy_device(&self) -> Result<(), HolderError> {
-        let gone = held(&self.seeds).own.take();
+        let gone = self.open()?.own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 

@@ -141,6 +141,8 @@ fn step_json(step: &Step) -> Json {
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
+            Failure::KeyLocked => "key_locked",
+            Failure::LockUnwatched => "lock_unwatched",
         }}),
     }
 }
