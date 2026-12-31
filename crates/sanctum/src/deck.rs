@@ -2594,12 +2594,12 @@ fn shown(
     let about = best.about.iter().map(|it| pieces("", it).count());
     let takes = facts.len() + about.sum::<usize>();
     if takes > MAX_FACTS || !facts.iter().all(bounded) {
-        // Where it is for how many read there, that is said.
+        // Where it is mostly for how many read there, that is said.
         let readers = facts.iter().filter(|it| is_of(&it.label, flow::READ_BY));
         let (of_them, all) = readers.fold((0, 0), |(facts, all), fact| {
             (facts + 1, all + fact.value.split(", ").count())
         });
-        return Err(if of_them > 1 && takes - of_them < MAX_FACTS {
+        return Err(if of_them * 2 > takes {
             too_many_read(all)
         } else {
             MORE_THAN_A_CARD
