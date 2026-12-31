@@ -88,7 +88,7 @@ fn failing_for(why: &Refusal, at: &At) -> FailingFor {
 /// each time it is asked.
 fn fails(rows: &impl ScopedRead, why: &Refusal, at: &At) -> Result<FailingFor, Refusal> {
     let reason = failing_for(why, at);
-    if let (FailingFor::Starting, At::Program(name)) = (&reason, at)
+    if let (FailingFor::Starting, At::Program(name)) = (reason, at)
         && Programs::was_given_up(rows, name)?
     {
         return Ok(FailingFor::Program);

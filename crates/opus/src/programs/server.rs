@@ -437,7 +437,7 @@ impl Programs<'_> {
         let Some(program) = super::rows::program(rows, name)? else {
             return Ok(false);
         };
-        let sessions = super::rows::sessions_of(rows, &program.id)?;
+        let sessions = super::rows::sessions_of(rows, &program.server)?;
         let mut ended = sessions.iter().filter(|it| {
             let is_its = it.way == Way::Mcp && it.epoch == program.epoch;
             is_its && it.reason.is_some()
