@@ -837,8 +837,7 @@ fn a_log_that_nobody_waits_for_any_more_says_nothing() {
 fn a_key_that_does_not_open_is_named_to_nobody() {
     let mut device = Device::signed_out();
     let known = device.sign_in.known_kid().unwrap();
-    assert!(device.sign_in.is_untried());
-    assert_eq!(device.sign_in.tried(false), [], "nobody is signed in");
+    assert_eq!(device.sign_in.shut(), [], "nobody is signed in");
     let acts = device.sign_in.start("Laptop", &device.draw, 10);
     let account = device.log.account();
     assert_eq!(asked(&acts, "account"), Some(account.to_string()));
@@ -855,8 +854,28 @@ fn a_key_that_does_not_open_is_named_to_nobody() {
         .returned(&device.done(pending, pending.kid), 12);
     assert!(is_confirming(&device.read(12)));
     device.sign_in.confirm(12);
+    assert!(device.sign_in.is_signed_in());
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
-    // The next one that is tried opens, and is tried no more.
-    assert_eq!(device.sign_in.tried(true), []);
-    assert!(!device.sign_in.is_untried());
+}
+
+#[test]
+fn whoever_was_in_by_a_key_that_does_not_open_says_anew_that_the_account_is_theirs() {
+    let mut device = Device::signed_out();
+    device.sign_in.account.as_mut().unwrap().signed_in = true;
+    let told = Act::Show(Step::Failed(Failure::KeyUnopened));
+    assert_eq!(device.sign_in.shut(), [told]);
+    assert!(!device.sign_in.is_signed_in() && device.sign_in.is_by_key());
+    let acts = device.sign_in.start("Laptop", &device.draw, 10);
+    let [Act::Remember(account), Act::Keep(pending), ..] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    assert!(!account.signed_in);
+    // The key opens now, which signs nobody in who has begun anew.
+    assert_eq!(device.sign_in.opened(), []);
+    device.log.add(device.offered(pending));
+    device
+        .sign_in
+        .returned(&device.done(pending, pending.kid), 11);
+    assert!(is_confirming(&device.read(11)));
+    assert!(!device.sign_in.is_signed_in());
 }

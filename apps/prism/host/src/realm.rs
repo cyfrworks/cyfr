@@ -28,6 +28,7 @@ use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
 
+use self::account::Trial;
 use self::adding::Adding;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -394,6 +395,7 @@ pub struct Homes {
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
+    trial: Trial,
     /// Whether the person closed the last page of the host's own that there
     /// was, and did not send anything from it.
     dismissed: bool,
@@ -466,6 +468,7 @@ impl Homes {
             kept: Kept::default(),
             adding: None,
             step: Step::Start,
+            trial: Trial::default(),
             dismissed: false,
             device: device_name(device),
             grants: Grants::default(),
@@ -1420,7 +1423,7 @@ impl Homes {
     pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if state == DeviceState::Unlocked && self.keys.is_unlocked() {
-            self.tries_key(now, &mut acts);
+            self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
             return acts;
         }
@@ -1985,11 +1988,15 @@ impl Homes {
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(self.trial.again)
             .min()
     }
 
     pub fn tick(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
+        if self.trial.again.is_some_and(|at| now.steady >= at) {
+            self.tries_key(now, &mut acts);
+        }
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)

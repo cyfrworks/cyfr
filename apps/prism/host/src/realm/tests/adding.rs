@@ -122,6 +122,8 @@ impl App {
         assert_eq!(self.row_of(CAROL).get("note"), None);
         assert_eq!(self.carol().open.len(), open + 1, "unlocked there");
         assert_eq!(self.keeps(), [("carol.example".to_owned(), true)]);
+        self.finds("carol", ACT, 1);
+        assert_eq!(self.row_of(CAROL)["state"], "live");
         // From the next start on it is known by that key.
         self.carol().heard.clear();
         self.starts_again();
@@ -489,7 +491,24 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     app.is_there_again();
 }
 
-/// The app of a person who moved to another computer with all they had.
+#[test]
+fn a_home_is_said_hello_to_by_a_key_that_it_has_not_let_in() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    // The account lists the key that this device had no more.
+    app.signs_in("start", &mut FakeLog::new(1), "alice");
+    app.is_there_again();
+}
+
+/// The app of a person who is signed in, and whose device's key does not
+/// open: they moved to another computer with all they had, or the key store
+/// is late.
 fn moved() -> (App, FakeLog) {
     let mut app = App::asks_to_add(Lets::In);
     app.homes.kept.account = app.homes.sign_in.account().cloned();
@@ -498,19 +517,43 @@ fn moved() -> (App, FakeLog) {
     (app, FakeLog::new(1))
 }
 
+impl App {
+    /// All the tries there are at a key that does not open.
+    fn tries_the_key(&mut self) {
+        for _ in 0..5 {
+            self.pass(1_000);
+        }
+    }
+
+    fn unlocks(&mut self) {
+        self.watch.set(DeviceState::Unlocked);
+        let now = self.now();
+        let acts = self.homes.device(DeviceState::Unlocked, now);
+        self.done(acts);
+    }
+
+    fn is_kept_signed_in(&self) -> bool {
+        let account = self.kept.as_ref().unwrap().account.as_ref();
+        account.unwrap().signed_in
+    }
+}
+
 #[test]
 fn a_key_of_another_computer_has_its_person_sign_in_again() {
     let (mut app, mut log) = moved();
-    let (before, texts) = (app.holder.key(), app.carol().texts.len());
-    app.starts_again();
+    let before = app.holder.key();
     let says = json!({"page": "sign_in", "step": "failed", "why": "key_unopened",
         "account": {"id": log.account().to_string(), "name": "alice"}});
-    assert_eq!(app.shown["page"], says);
-    assert!(!app.homes.is_signed_in() && app.homes.homes.is_empty());
-    assert_eq!(app.carol().texts.len(), texts, "nobody went there");
-    // It says so again at each start, and names that key to nobody.
-    app.starts_again();
-    assert_eq!(app.homes.sign_in.known(), None);
+    // It says so at each start.
+    for _ in 0..2 {
+        app.starts_again();
+        app.tries_the_key();
+        assert_eq!(app.shown["page"], says);
+        assert!(!app.homes.is_signed_in() && app.homes.homes.is_empty());
+        let now = app.now();
+        let acts = app.homes.main_gone(app.homes.generation, now);
+        app.done(acts);
+    }
     app.carol().heard.clear();
     app.carol().lets = Lets::Wait;
     app.signs_in("start", &mut log, "alice");
@@ -521,27 +564,59 @@ fn a_key_of_another_computer_has_its_person_sign_in_again() {
 }
 
 #[test]
-fn a_key_is_tried_once_the_device_is_unlocked_and_until_it_opened() {
+fn a_key_store_that_is_late_signs_nobody_out() {
+    // It is there a moment after the app.
+    let (mut app, _) = moved();
+    app.starts_again();
+    let open = app.carol().open.len();
+    app.holder.shuts(false);
+    app.pass(1_000);
+    assert!(app.homes.is_signed_in());
+    assert_eq!(app.carol().open.len(), open + 1, "and the home at once");
+
+    // It is so late that the person was asked to sign in: they are in again
+    // as they unlock the device, or press the page's button.
+    for presses in [false, true] {
+        let (mut app, _) = moved();
+        app.starts_again();
+        app.tries_the_key();
+        assert_eq!(app.shown["page"]["why"], "key_unopened");
+        assert!(app.is_kept_signed_in(), "nor is it written down");
+        app.holder.shuts(false);
+        app.did();
+        if presses {
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        } else {
+            app.unlocks();
+        }
+        assert!(app.homes.is_signed_in() && app.homes.at(&origin("carol")).is_some());
+        assert!(!app.did().contains(&"open".to_owned()), "no browser");
+        assert!(!app.homes.surface.is_open());
+    }
+    // One that fails while the app runs signs nobody out either.
+    let (mut app, _) = moved();
+    app.holder.shuts(false);
+    app.starts_again();
+    app.holder.shuts(true);
+    app.unlocks();
+    app.tries_the_key();
+    assert!(app.homes.is_signed_in());
+}
+
+#[test]
+fn a_key_is_tried_once_the_device_is_unlocked() {
     let (mut app, _) = moved();
     app.watch.set(DeviceState::Locked);
     app.starts_again();
+    app.tries_the_key();
     assert!(app.homes.is_signed_in(), "nothing can tell yet");
-    let unlocks = |app: &mut App| {
-        app.watch.set(DeviceState::Unlocked);
-        let now = app.now();
-        let acts = app.homes.device(DeviceState::Unlocked, now);
-        app.done(acts);
-    };
-    unlocks(&mut app);
+    app.unlocks();
+    app.tries_the_key();
     assert_eq!(app.shown["page"]["why"], "key_unopened");
-    // A key store that fails while the app runs signs nobody out.
-    let mut app = App::asks_to_add(Lets::In);
-    app.homes.kept.account = app.homes.sign_in.account().cloned();
-    app.adds(CAROL);
-    app.starts_again();
-    app.holder.shuts(true);
-    unlocks(&mut app);
-    assert!(app.homes.is_signed_in());
+    // Whoever begins to sign in is out from then on, also where they do not
+    // go through with it.
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert!(!app.is_kept_signed_in());
 }
 
 #[test]

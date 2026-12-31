@@ -16,7 +16,7 @@ use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
 use crate::links::{Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
-use crate::outside::Now;
+use crate::outside::{Now, Steady, Tries};
 use crate::signin::{self, Account, Directory, Failure, Step};
 use crate::system::page::{Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
@@ -50,6 +50,15 @@ fn page_of(step: Step, account: Option<&Account>) -> SignInPage {
     }
 }
 
+/// The trial of the device's key after a start.
+#[derive(Default)]
+pub(super) struct Trial {
+    /// It opened.
+    is_over: bool,
+    tries: Tries,
+    pub(super) again: Option<Steady>,
+}
+
 impl Homes {
     pub fn is_signed_in(&self) -> bool {
         self.sign_in.is_signed_in()
@@ -81,19 +90,46 @@ impl Homes {
         acts
     }
 
-    /// Tries the device's key until it has opened once. One that does not came
-    /// here with everything its person had on another computer, and stays that
-    /// one's: they are asked to sign in, which gives this one a key of its own.
-    /// What a key store refuses after that is tried again (`channel`).
+    /// Tries the device's key until it has opened once: a few times over some
+    /// seconds, since a key store may be late, and again as the device is
+    /// unlocked. One that does not open came here with everything its person
+    /// had on another computer, and stays that one's: they are asked to sign
+    /// in, which gives this one a key of its own. What a key store refuses
+    /// after that is tried again (`channel`).
     pub(super) fn tries_key(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self.sign_in.is_untried()
-            && let Some(opens) = self.keys.opens()
-        {
-            let done = self.sign_in.tried(opens);
-            if !done.is_empty() {
-                acts.extend(self.signed_out(done, now));
-            }
+        self.trial.again = None;
+        if self.trial.is_over || !self.sign_in.is_by_key() {
+            return;
         }
+        match self.keys.opens() {
+            Some(true) => {
+                self.key_opened(now, acts);
+                acts.extend(self.wake(now));
+            }
+            Some(false) => {
+                self.trial.again = self.trial.tries.again(now.steady);
+                if self.trial.again.is_none() {
+                    let done = self.sign_in.shut();
+                    if !done.is_empty() {
+                        acts.extend(self.signed_out(done, now));
+                    }
+                }
+            }
+            // It is locked.
+            None => {}
+        }
+    }
+
+    /// The trial begins anew, where it is not over.
+    pub(super) fn tries_key_anew(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.trial.tries.reset();
+        self.tries_key(now, acts);
+    }
+
+    fn key_opened(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.trial.is_over = true;
+        let done = self.sign_in.opened();
+        self.signed(done, now, acts);
     }
 
     /// Presents the page of the sign-in, where there is none and nobody is
@@ -150,8 +186,19 @@ impl Homes {
 
     /// What the person sent from the sign-in's page.
     pub(super) fn signs_in(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
-        // What is begun names the key this device holds only where it opens.
-        self.tries_key(now, acts);
+        let begins = matches!(act, SignInAct::Start | SignInAct::Another);
+        if begins && !self.trial.is_over {
+            // What is begun names the key of this device where it opens, and
+            // whoever was out for that alone need not begin.
+            match self.keys.opens() {
+                Some(true) => self.key_opened(now, acts),
+                Some(false) => drop(self.sign_in.shut()),
+                None => {}
+            }
+            if self.is_signed_in() {
+                return;
+            }
+        }
         let done = match act {
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Another => self
