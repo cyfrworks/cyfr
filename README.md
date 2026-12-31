@@ -136,12 +136,12 @@ From the [release's page](https://github.com/cyfrworks/cyfr/releases), whose not
 
 | System | File |
 |---|---|
-| macOS 14 or later, on Apple silicon | `CYFR-<version>-macos-arm64.dmg` |
+| macOS 14 or later, on Apple silicon, not Intel | `CYFR-<version>-macos-arm64.dmg` |
 | Windows 10 or later | `CYFR-<version>-windows-x64.exe` |
-| Ubuntu 24.04, Debian 13, or later | `CYFR-<version>-linux-amd64.deb` |
+| Ubuntu 24.04 or later, Debian 13 or later | `CYFR-<version>-linux-amd64.deb` |
 | Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm` |
 
-Windows and Linux on an Arm processor take the one with `arm64`.
+Windows and Linux on an Arm processor take the one with `arm64`. Anywhere else, on a phone too, open your CYFR in a browser. It needs no app.
 
 Before you install it, you can read [what it talks to and what it puts on your computer](#what-it-talks-to-and-what-it-puts-on-your-computer).
 
