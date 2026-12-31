@@ -4,7 +4,8 @@
 // The desktop app's system document in a browser, under its own policy and
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
-// and not before the host's guard is over, and is set aside, a page keeps what was typed in
+// and not before the host's guard is over, is set aside, and says what
+// became of it, a page keeps what was typed in
 // it, what its person is done with stands until the host has it go, the
 // kernel's own forms read and call their home by the host, and all
 // of it is laid out in the app's window.
@@ -62,7 +63,14 @@ async function run(keep, pictures) {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
     }), [WINDOW.width, WINDOW.height, true], name);
-    if (pictures) await writeFile(join(pictures, `${++shots}-${name}.png`), await page.screenshot());
+    if (!pictures) return;
+    shots++;
+    // As it looks by day and by night.
+    for (const look of ["light", "dark"]) {
+      await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: look }] });
+      await writeFile(join(pictures, `${String(shots).padStart(2, "0")}-${name}-${look}.png`), await page.screenshot());
+    }
+    await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
   const spot = (label) => call((label) => {
     const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button")].find((made) => made.textContent === label).getBoundingClientRect();
@@ -100,6 +108,7 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "two", why: "answered" });
   await says({ t: "card", showing: { token: "aside", seq: 3, home: alice }, card });
   await arms("aside");
+  await picture("card-later");
   await press("Later");
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "aside" }]);
   await says({ t: "close", token: "aside", why: "answered" });
@@ -118,6 +127,25 @@ async function run(keep, pictures) {
   assert.equal(await call(() => document.querySelector("dialog[open] input").value), "carol");
   await picture("homes-refused");
   step("a page takes what is typed at once, sends it, and keeps it where the host does not take it");
+
+  await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
+  await arms("lost");
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /something changed since you signed.*for \d+ more seconds/);
+  await picture("card-again");
+  await says({ t: "close", token: "lost", why: "expired" });
+  await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
+  await arms("over");
+  await picture("card-over");
+  await press("Close");
+  await sleep(50);
+  assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "over" }]);
+  await says({ t: "close", token: "over", why: "answered" });
+  await says({ t: "page", showing: { token: "unfinished", seq: 5, home: null }, page: { page: "notice", notice: "not_finished" } });
+  await arms("unfinished");
+  await picture("not-finished");
+  await says({ t: "close", token: "unfinished", why: "answered" });
+  step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));

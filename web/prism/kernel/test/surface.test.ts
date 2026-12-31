@@ -267,6 +267,37 @@ test("what the page sent and the host held back is said to be pressed again", as
   assert.equal(answered.length, 2);
 });
 
+test("what the host says is over is only read, and its one key waits for the guard as a no does", async () => {
+  const { shows, says, wait, form, button, answered, labels } = surfaced();
+  says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "notice", notice: "card", title: "Send a request (1)", why: "settled_elsewhere" } });
+  assert.match(form().textContent, /Answered somewhere else.*Nothing more to do here\..*Card.*Send a request \(1\)/);
+  assert.equal((form().elements[0] as FakeElement).textContent, `Alice https://alice.example ${ALICE}`);
+  assert.deepEqual(labels(), ["Close"]);
+  wait(10 * GUARD_MS);
+  button("Close").click();
+  await settle();
+  assert.deepEqual(answered, []);
+  says({ t: "arm", token: "t" });
+  button("Close").click();
+  await settle();
+  assert.deepEqual(answered, [{ t: "closed", token: "t" }]);
+  for (const [why, title] of [["expired", "Too late to answer"], ["withdrawn", "No longer asked"]]) {
+    shows({ t: "page", page: { page: "notice", notice: "card", title: "Send", why } });
+    assert.match(form().textContent, new RegExp(`${title}.*Nothing was allowed\\.`));
+  }
+  // One of no home stands under no line.
+  shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
+  assert.match(form().textContent, /That account was not connected.*Connect it again from its credential\./);
+  assert.equal((form().elements[0] as FakeElement).hidden, true);
+});
+
+test("a card that stands for one its person signed says that nothing was done", () => {
+  const { shows, card, labels } = surfaced();
+  shows({ t: "card", card: fresh, own: true, again: true });
+  assert.match(card.textContent, /Nothing was done: something changed since you signed/);
+  assert.deepEqual(labels(), ["Cancel", "Sign"]);
+});
+
 test("a page there is nothing to show of is closed as it comes", () => {
   const { says, answered, form, card } = surfaced();
   says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "none" } });

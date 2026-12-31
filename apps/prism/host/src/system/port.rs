@@ -95,6 +95,9 @@ pub enum ToSystem {
         /// A call made in this app waits for it: it cannot be set aside.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         own: bool,
+        /// It is asked in the place of one its person signed.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     Page {
         showing: Showing,

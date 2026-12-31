@@ -17,7 +17,7 @@ use crate::oauth::{Authorizing, Returned};
 use crate::outside::Now;
 use crate::signin::{self, Directory, Failure, Pending, Step};
 use crate::sync::Sync;
-use crate::system::page::{Page, SignInAct, SignInPage};
+use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::wire::Raw;
 
 /// What a step is on the page. A failure is said by its name: the page has
@@ -58,7 +58,7 @@ impl Homes {
         // A grant is of the session that asked for it, and that ended with
         // its process.
         if matches!(link.and_then(Return::parse), Some(Return::Grant { .. })) {
-            acts.push(Act::NotFinished);
+            acts.extend(self.says(Notice::NotFinished, now));
         }
         acts
     }
@@ -134,10 +134,16 @@ impl Homes {
                     let held = self.at(home).map(|at| &self.homes[at]);
                     held.is_some_and(|it| it.epoch == epoch && it.session.is_some())
                 };
-                acts.push(match of {
-                    Some(Returned::Redeem(it)) if is_its(&it.home, it.epoch) => Act::Redeem(it),
-                    Some(Returned::Redeem(_) | Returned::NotFinished) | None => Act::NotFinished,
-                });
+                // One that is not open here is said to be so, and its person
+                // may begin again.
+                match of {
+                    Some(Returned::Redeem(it)) if is_its(&it.home, it.epoch) => {
+                        acts.push(Act::Redeem(it));
+                    }
+                    Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
+                        acts.extend(self.says(Notice::NotFinished, now));
+                    }
+                }
             }
             Some(back) => {
                 let done = self.sign_in.returned(&back, now.wall);

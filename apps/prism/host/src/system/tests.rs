@@ -72,6 +72,8 @@ struct Desk {
     instance: u64,
     /// The last presentation's, as its document was told it.
     token: String,
+    /// What the last presentation shows, as its document was told it.
+    shown: Json,
     /// Every prompt that was asked for.
     prompts: Vec<CardFace>,
 }
@@ -90,6 +92,7 @@ impl Desk {
             keys,
             instance: 0,
             token: String::new(),
+            shown: Json::Null,
             prompts: Vec::new(),
         }
     }
@@ -164,6 +167,7 @@ impl Desk {
             | ToSystem::Page { showing, .. }
             | ToSystem::Ask { showing, .. } => {
                 self.token.clone_from(&showing.token);
+                self.shown = written;
                 "shown".to_owned()
             }
             ToSystem::Arm { token } => {
@@ -182,8 +186,9 @@ impl Desk {
                 }
             },
             ToSystem::Changes { lost, .. } => format!("changes {lost}"),
-            ToSystem::Close { .. } => {
-                let why = written["why"].as_str().unwrap();
+            ToSystem::Close { why, .. } => {
+                let why = serde_json::to_value(why).unwrap();
+                let why = why.as_str().unwrap();
                 (why != "replaced").then(|| format!("closed {why}"))?
             }
         })
@@ -515,17 +520,17 @@ fn a_decision_that_is_over_never_signs() {
         (
             "settled elsewhere",
             &settled,
-            &["end prompt", "closed settled_elsewhere", "destroyed"],
+            &["end prompt", "closed settled_elsewhere", "shown"],
         ),
         (
             "expired",
             &expired,
-            &["end prompt", "closed expired", "destroyed"],
+            &["end prompt", "closed expired", "shown"],
         ),
         (
             "withdrawn",
             &withdrawn,
-            &["end prompt", "closed withdrawn", "destroyed"],
+            &["end prompt", "closed withdrawn", "shown"],
         ),
         (
             "revoked",
@@ -602,8 +607,9 @@ fn a_card_that_offers_no_answer_here_is_not_asked() {
     let answerless = card_of(1, json!({"verdicts": [], "revision": 1}));
     assert_eq!(
         desk.card("alice", answerless),
-        ["closed withdrawn", "destroyed"]
+        ["closed withdrawn", "shown"]
     );
+    assert_eq!(desk.shown["page"]["notice"], "card");
 }
 
 #[test]
@@ -688,7 +694,7 @@ fn a_settlement_the_home_did_not_take_is_asked_again() {
     desk.arm();
     desk.verdict("deny");
     let heard = desk.card("alice", card_of(1, over("allow_once")));
-    assert_eq!(heard, ["closed settled_elsewhere", "destroyed"]);
+    assert_eq!(heard, ["closed settled_elsewhere", "shown"]);
 }
 
 #[test]
@@ -919,6 +925,164 @@ fn a_card_that_is_set_aside_is_so_until_it_is_over() {
 }
 
 #[test]
+fn a_card_that_ends_before_its_persons_eyes_is_said_to_have() {
+    for (state, why) in [
+        ("settled", "settled_elsewhere"),
+        ("expired", "expired"),
+        ("withdrawn", "withdrawn"),
+    ] {
+        let mut desk = Desk::showing(line(1));
+        let over = card_of(1, json!({"state": state, "verdicts": [], "revision": 1}));
+        let closed = format!("closed {why}");
+        assert_eq!(desk.card("alice", over), [closed.as_str(), "shown"]);
+        // Under its home's own line, by what it was called.
+        let notice = json!({"page": "notice", "notice": "card", "title": "Card 1", "why": why});
+        assert_eq!(desk.shown["page"], notice);
+        assert_eq!(desk.shown["showing"]["home"]["name"], "alice");
+        // It is only read, and nothing is sent from it.
+        desk.arm();
+        assert_eq!(desk.submit(json!({"page": "notice"})), ["say page"]);
+        assert_eq!(
+            desk.closed(),
+            ["unanswered", "closed answered", "destroyed"]
+        );
+    }
+    // So is one whose answer came too late. One whose session is over goes
+    // with all of its home's, and is not.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    let late = Err(refused(Class::Conflict, "settled", "It was answered."));
+    assert_eq!(desk.settled(1, late), ["closed settled_elsewhere", "shown"]);
+    assert_eq!(desk.shown["page"]["why"], "settled_elsewhere");
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    let now = desk.now();
+    let acts = desk.surface.over(&home("alice"), now);
+    assert_eq!(
+        desk.heard(acts),
+        ["end prompt", "closed revoked", "destroyed"]
+    );
+    // One that was never before its person goes unsaid, and so does one
+    // that they answered.
+    let mut desk = Desk::showing(line(1));
+    assert!(desk.card("alice", line(2)).is_empty());
+    let over = card_of(2, json!({"state": "expired", "verdicts": []}));
+    assert!(desk.card("alice", over).is_empty());
+    desk.arm();
+    desk.verdict("deny");
+    let settled = card_of(
+        1,
+        json!({"state": "settled", "verdicts": [], "verdict": "deny"}),
+    );
+    assert_eq!(
+        desk.card("alice", settled),
+        ["closed answered", "destroyed"]
+    );
+}
+
+/// Has `home` be reached, or not.
+fn reach(desk: &mut Desk, name: &str, is: bool) -> Vec<String> {
+    let now = desk.now();
+    let acts = desk.surface.reaches(&home(name), is, now);
+    desk.heard(acts)
+}
+
+/// No window stands over the other homes for a home that cannot answer:
+/// whatever its person was doing with the card, it goes, and is back when
+/// its home is.
+#[test]
+fn a_card_goes_while_its_home_is_out_of_reach_and_is_asked_again_after() {
+    // As it stands, before or after the guard.
+    let mut desk = Desk::showing(line(1));
+    assert!(reach(&mut desk, "bob", false).is_empty(), "another home's");
+    assert_eq!(
+        reach(&mut desk, "alice", false),
+        ["closed withdrawn", "destroyed"]
+    );
+    assert_eq!(
+        (desk.surface.busy(), desk.surface.waiting(&home("alice"))),
+        (None, 1)
+    );
+    // Another home's is asked meanwhile, and a page opens.
+    assert!(reach(&mut desk, "bob", true).is_empty());
+    assert_eq!(desk.card("bob", line(2)), ["shown"]);
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(desk.settled(2, Ok(())), ["closed answered", "destroyed"]);
+    // One that comes for the home that is away waits with the first.
+    assert!(desk.card("alice", line(3)).is_empty());
+    assert_eq!(reach(&mut desk, "alice", true), ["shown"]);
+    assert_eq!(asked(&desk), Some(("alice", "Card 1")));
+
+    // One this app itself waits for, which is not set aside.
+    let mut desk = Desk::showing(line(1));
+    let now = desk.now();
+    let acts = desk.surface.own(&home("alice"), card_id(1), false, now);
+    desk.heard(acts);
+    desk.arm();
+    assert!(desk.closed().is_empty());
+    assert_eq!(
+        reach(&mut desk, "alice", false),
+        ["closed withdrawn", "destroyed"]
+    );
+    assert_eq!(reach(&mut desk, "alice", true), ["shown"]);
+    assert_eq!(desk.shown["own"], true);
+
+    // One whose person is being asked whether they are there: nothing is
+    // signed for it, then or later.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    assert_eq!(
+        reach(&mut desk, "alice", false),
+        ["end prompt", "closed withdrawn", "destroyed"]
+    );
+    assert!(desk.attends().is_empty());
+    assert_eq!(reach(&mut desk, "alice", true), ["shown"]);
+
+    // One whose answer is on its way is not asked again before that has
+    // come to something.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    assert_eq!(desk.verdict("deny"), ["settle Deny"]);
+    assert_eq!(
+        reach(&mut desk, "alice", false),
+        ["closed withdrawn", "destroyed"]
+    );
+    assert!(reach(&mut desk, "alice", true).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 1);
+    // The home took it, and says so by the card itself.
+    assert!(desk.settled(1, Ok(())).is_empty());
+    let settled = card_of(
+        1,
+        json!({"state": "settled", "verdicts": [], "verdict": "deny"}),
+    );
+    assert!(desk.card("alice", settled).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    // Or it did not, and the card is asked again.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    reach(&mut desk, "alice", false);
+    reach(&mut desk, "alice", true);
+    let busy = Err(refused(Class::Unavailable, "busy", "Not now."));
+    assert_eq!(desk.settled(1, busy), ["shown"]);
+    assert_eq!(asked(&desk), Some(("alice", "Card 1")));
+
+    // A page of a home that is away stands, and says so itself.
+    let mut desk = Desk::new();
+    reach(&mut desk, "alice", false);
+    let now = desk.now();
+    let (_, acts) = desk
+        .surface
+        .open_page(place("alice"), security(), now)
+        .unwrap();
+    assert_eq!(desk.heard(acts), ["shown"]);
+}
+
+#[test]
 fn a_card_this_app_waits_for_is_not_set_aside() {
     let own = |told: &ToSystem| {
         let told: Json = serde_json::from_str(&told.write()).unwrap();
@@ -927,7 +1091,11 @@ fn a_card_this_app_waits_for_is_not_set_aside() {
     let mut desk = Desk::new();
     let now = desk.now();
     // The call came to wait before its card was here.
-    assert!(desk.surface.own(&home("alice"), card_id(1), now).is_empty());
+    assert!(
+        desk.surface
+            .own(&home("alice"), card_id(1), false, now)
+            .is_empty()
+    );
     let acts = desk.surface.card(place("alice"), line(1), now);
     let [Act::Create(_)] = &acts[..] else {
         panic!("a surface is made: {acts:?}");
@@ -948,23 +1116,32 @@ fn a_card_this_app_waits_for_is_not_set_aside() {
     // A call comes to wait for a card that is presented: it is so anew, and
     // says that it cannot be set aside.
     desk.arm();
-    let acts = desk.surface.own(&home("bob"), card_id(1), desk.now());
+    let acts = desk
+        .surface
+        .own(&home("bob"), card_id(1), false, desk.now());
     let [Act::Tell(ToSystem::Close { .. }), Act::Tell(told)] = &acts[..] else {
         panic!("it is presented anew: {acts:?}");
     };
     assert_eq!(own(told), Some(true.into()));
     assert!(
         desk.surface
-            .own(&home("bob"), card_id(1), desk.now())
+            .own(&home("bob"), card_id(1), false, desk.now())
             .is_empty()
     );
     // And for one that was set aside: it is asked again.
     let mut desk = Desk::showing(line(1));
     desk.arm();
     desk.closed();
-    let acts = desk.surface.own(&home("alice"), card_id(1), desk.now());
+    let acts = desk
+        .surface
+        .own(&home("alice"), card_id(1), true, desk.now());
     assert_eq!(desk.heard(acts), ["shown"]);
     assert_eq!(desk.surface.aside(), 0);
+    // It is asked in the place of one that was signed, and says so.
+    assert_eq!(
+        (&desk.shown["own"], &desk.shown["again"]),
+        (&true.into(), &true.into())
+    );
 }
 
 #[test]

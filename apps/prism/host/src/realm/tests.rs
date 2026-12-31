@@ -173,7 +173,6 @@ impl App {
                 },
                 Act::Provider(page) => format!("provider {}", page.site()),
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
-                Act::NotFinished => "not finished".to_owned(),
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Copy { .. } => "copy".to_owned(),
@@ -467,6 +466,24 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
     let asking = |open: bool| json!({"t": "sys_state", "open": open, "waiting": 0});
     assert_eq!(told, [asking(true), asking(false)]);
     assert!(!app.sent["alice"].iter().any(|frame| frame["t"] == "call"));
+}
+
+#[test]
+fn a_card_of_a_home_that_is_out_of_reach_stands_in_nobodys_way() {
+    let mut app = App::live();
+    app.card("bob", &line(1));
+    app.loses("alice");
+    assert!(app.homes.surface.is_open(), "another home's");
+    app.loses("bob");
+    assert!(!app.homes.surface.is_open());
+    // Its person goes on with their other home, and with the list of them.
+    app.told.clear();
+    app.app(&host(1, "homes"));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["homes"][1]["waiting"], 1);
+    app.closes();
+    app.reconnects("bob", ACT, 1);
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
 }
 
 #[test]
@@ -950,7 +967,13 @@ fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
         }
         let first = app.answers("alice", op_name, &needs(1));
         for (signed, answer) in [(1, needs(2)), (2, json!({"ok": {"done": {}}}))] {
-            app.signs(signed);
+            app.card("alice", &confirmation("alice", signed));
+            // The second stands for the first, which was signed, and says so.
+            assert_eq!(app.shown["own"], true);
+            assert_eq!(app.shown.get("again").is_some(), signed == 2);
+            app.verdict("sign");
+            app.attends();
+            app.answers("alice", "system.settle", &json!({"ok": {}}));
             let again = app.answers("alice", op_name, &answer);
             assert_eq!(again["confirmation"], card_id(signed).to_string());
             assert_eq!(
@@ -1814,14 +1837,20 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.done(acts);
         app.did()
     };
+    let not_finished = json!({"page": "notice", "notice": "not_finished"});
     let mut app = begun();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
-    assert_eq!(returns(&mut app), ["not finished"]);
+    assert!(!app.homes.surface.is_open());
+    // A second return is of nothing that is open here, and is said to be.
+    assert!(returns(&mut app).is_empty());
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open());
     let mut app = begun();
     app.reconnects("alice", ACT, 2);
+    assert!(returns(&mut app).is_empty());
     assert_eq!(
-        returns(&mut app),
-        ["not finished"],
+        app.shown["page"], not_finished,
         "the session that asked is over"
     );
     // One that names no page a person is sent to is said so, and leads nowhere.
@@ -1837,7 +1866,7 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     let now = app.now();
     let acts = app.homes.begin(None, Some(&link), now);
     app.done(acts);
-    assert_eq!(app.did(), ["not finished"]);
+    assert_eq!(app.shown["page"], not_finished);
 }
 
 /// With no home left there is no application to add one from.

@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::form;
 use crate::sync::State;
-use crate::system::port::AccountFace;
+use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
 
 /// The most homes the switcher lists.
@@ -58,6 +58,18 @@ pub enum SignInPage {
     Failed { why: String },
 }
 
+/// What the host says of something that is over. It is only read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "notice", rename_all = "snake_case")]
+pub enum Notice {
+    /// The card that was asked is over, by its home's word: what it was
+    /// called, and why.
+    Card { title: String, why: Why },
+    /// What came back from a provider's page is of no connection that is
+    /// open here.
+    NotFinished,
+}
+
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
@@ -72,6 +84,7 @@ pub enum Page {
     Works {
         lost: bool,
     },
+    Notice(Notice),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,7 +154,8 @@ impl Submit {
                 ))
             }
             // A form calls its home, and sends nothing here.
-            Page::Form(_) | Page::Works { .. } => Err(Unfit("page")),
+            // Nor does what is only read.
+            Page::Form(_) | Page::Works { .. } | Page::Notice(_) => Err(Unfit("page")),
         }
     }
 }

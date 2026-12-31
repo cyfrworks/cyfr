@@ -18,7 +18,7 @@ import type { Home } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
-import type { Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
+import type { Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
 
 /** What is said while the system asks whether its person is there. */
 const PRESENCE = "Your computer asks whether it is you.";
@@ -47,6 +47,15 @@ const STANDS: Record<HomeRow["state"], string> = {
   mismatch: "of another version than this app",
   signed_out: "signed out",
 };
+
+/** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
+const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
+  settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
+  expired: ["Too late to answer", "Nothing was allowed."],
+  withdrawn: ["No longer asked", "Nothing was allowed."],
+};
+/** What is said of a provider's page that led back to nothing that is open here. */
+const NOT_FINISHED = ["That account was not connected", "Connect it again from its credential."] as const;
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
@@ -202,6 +211,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask("Your CYFRs", homes.length > 0 ? "" : "None is here yet.", [...rows, el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, { page: "homes", act: { add: { address: address.value.trim() } } }), { sends: "Add", closes: "Close" });
   }
 
+  /** Says what is over. It is only read, and its one key says that its person has. */
+  function says(form: FormDialog, notice: Notice): void {
+    if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
+    const [title, sentence] = ENDED[notice.why];
+    void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
+  }
+
   /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */
   function formsOf(mine: Presented, home: HomeFace, accounts: string): Forms {
     const its: Home = {
@@ -268,6 +284,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (page.page === "sign_in") signIn(mine, form, page);
     else if (page.page === "homes") homes(mine, form, page);
     else if (page.page === "works") form.works({ publishes: false, lost: page.lost });
+    else if (page.page === "notice") says(form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
@@ -280,7 +297,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     tell(message) {
       if (message.t === "card") {
         begins(message.showing, () => undefined);
-        return asked.show(message.card, { again: false, aside: !message.own });
+        return asked.show(message.card, { again: message.again === true, aside: !message.own });
       }
       if (message.t === "page") return shows(message.showing, message.page);
       if (message.t === "ask") {
