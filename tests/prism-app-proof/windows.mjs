@@ -72,11 +72,9 @@ const WINDOWS = {
       },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
-      /** They press its window, which need not be in front, and then the keys that close it. */
+      /** By its window's own button, which needs no keyboard: an app that was opened under the lock has none until something in it was pressed. */
       async closes() {
-        await desk.presses("title bar", "CYFR");
-        await wait(500);
-        await desk.keys("alt+F4");
+        await desk.presses("button", "Close");
         await until("the app's end", async () => !(await isRunning()));
       },
       /** Windows locks the session, as by the key for it. */

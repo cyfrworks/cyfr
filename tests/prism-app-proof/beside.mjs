@@ -112,7 +112,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     if (homes) await appendFile(join(pictures, "homes.log"), (await homes.log()).replace(/setup#\w+/g, "setup#…"));
     pages?.close();
     await homes?.remove(isFailed);
-    if (!(isFailed && keeps)) await rm(scratch, { recursive: true, force: true });
+    // Windows lets go of a file a moment after whoever had it open has ended.
+    if (!(isFailed && keeps)) await rm(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
   try {
     const { python, isSystems } = system;
