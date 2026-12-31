@@ -151,12 +151,6 @@ fn no_network(app: &AppHandle) {
 
 fn nothing_while_cyfr_asks(app: &AppHandle) {
     open(app, MAIN);
-    // Its person is at the application as it asks.
-    press(app);
-    until("the press is the page's", || {
-        heard(app).contains("pointerdown")
-    });
-    says(app, MAIN, "heard.length = 0");
     open(app, SYSTEM);
     press(app);
     hand(&["key"]);
@@ -238,11 +232,15 @@ fn there<T: Send + 'static>(
 }
 
 /// Opens the window of `label` as the shell does, with a page that notes what
-/// it hears.
+/// it hears. The application is before its person, as they start it: else what
+/// is on the screen already may lie over it and take the press.
 fn open(app: &AppHandle, label: &'static str) {
     there(app, move |app| {
         windows::make(app, label, u64::from(id()), Made).expect("it is made");
         windows::arrange(app);
+        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
+            main.set_focus().expect("it comes to the front");
+        }
     });
     until("its page", || {
         asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
