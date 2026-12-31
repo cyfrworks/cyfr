@@ -5,6 +5,7 @@ package homes
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -225,6 +226,54 @@ func TestNoHomeIsClosedToAskForItsKeys(t *testing.T) {
 		}
 		b.did("start replicated", "row open act")
 	}, slowly)
+}
+
+// A home that is asked for its keys while a restore of it has yet to be run opens by itself as if nobody had
+// asked: as it is tried again, or once the question is over where it is due meanwhile.
+func TestAHomeThatIsAskedForItsKeysOpensByItselfAllTheSame(t *testing.T) {
+	declared := func(b bench) {
+		b.Helper()
+		if _, err := b.node.Unbar(b.Context(), "one"); err != nil {
+			b.Fatal(err)
+		}
+		b.take()
+	}
+	for _, asked := range []bool{false, true} {
+		goes(t, store.Barred, settled, func(b bench) {
+			declared(b)
+			b.refused()
+			if asked {
+				if err := b.node.Keys(b.Context(), "one"); err != nil {
+					t.Error(err)
+				}
+			}
+			time.Sleep(time.Minute)
+			b.is(store.Open)
+		}, ends(75), lives)
+	}
+	for _, restored := range []bool{true, false} {
+		goes(t, map[bool]store.State{true: store.Barred, false: store.Closed}[restored], settled, func(b bench) {
+			if restored {
+				declared(b)
+			}
+			b.machine.custody = func(context.Context, string) error {
+				time.Sleep(time.Second)
+				if is := b.home.now(); is != store.Closed {
+					t.Errorf("it is %s as its teller is asked", is)
+				}
+				return nil
+			}
+			b.home.mu.Lock()
+			b.home.due = sql.Null[int64]{V: time.Now().Add(500 * time.Millisecond).UnixMilli(), Valid: true}
+			b.home.arrange()
+			b.home.mu.Unlock()
+			if err := b.node.Keys(b.Context(), "one"); err != nil {
+				t.Error(err)
+			}
+			b.is(store.Open)
+			b.opened([]string{"custody", "row waking", "start replicated"}, "row not due")
+		}, lives)
+	}
 }
 
 // What comes of the teller of a home on standby is only while it is one.

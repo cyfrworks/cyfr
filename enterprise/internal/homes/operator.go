@@ -113,19 +113,28 @@ func (h *Home) takes(ctx context.Context, from []store.State, drains bool, do fu
 		}
 		return fmt.Errorf("the home is %s", h.state)
 	}
-	h.aside = make(chan struct{})
+	h.apart()
 	h.mu.Unlock()
 	defer h.back()
-	// How it ended is no matter here, but that it did, and is written down.
-	if err := h.close(ctx, false); err != nil {
-		h.mu.Lock()
-		closed := h.life == nil
-		h.mu.Unlock()
-		if !closed {
-			return err
+	if drains {
+		// How it ended is no matter here, but that it did, and is written down.
+		if err := h.close(ctx, false); err != nil {
+			h.mu.Lock()
+			closed := h.life == nil
+			h.mu.Unlock()
+			if !closed {
+				return err
+			}
 		}
 	}
 	return do(ctx)
+}
+
+// apart has nobody open the home until frees, itself among them: what it is to open for is due then.
+// It is called with mu.
+func (h *Home) apart() {
+	h.aside = make(chan struct{})
+	h.arrange()
 }
 
 // back has the home be anybody's again that somebody had aside, and may have

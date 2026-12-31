@@ -135,7 +135,7 @@ func (n *Node) asks(ctx context.Context, id string, does func(ctx context.Contex
 			home.mu.Unlock()
 			return ErrAwake
 		}
-		home.aside = make(chan struct{})
+		home.apart()
 		defer func() {
 			home.mu.Lock()
 			defer home.mu.Unlock()
