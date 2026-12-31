@@ -71,6 +71,13 @@ async function fills(form, values) {
 const keyOf = (within, label) => within.locator("button").filter({ hasText: exactly(label) }).first();
 /** Presses it. */
 const presses = (within, label) => keyOf(within, label).click();
+/** How long the kernel keeps a page that is only read from being closed, in milliseconds. */
+const GUARD_MS = 400;
+/** Closes the kernel's page that has nothing to send, once it has stood for the guard's time, as its person does who has read it. */
+async function shuts(page) {
+  await sleep(GUARD_MS + 100);
+  await presses(page.locator("dialog.form[open]"), "Close");
+}
 /** Goes to a page of the application by its keys, one after another. */
 async function goes(page, ...labels) {
   for (const label of labels) await presses(app(page), label);
@@ -134,7 +141,7 @@ async function main(browser) {
     // It is said to be done, over the page that was left to sign, which has it by then.
     assert.deepEqual(await said(page), ["Use a registry", "It is used from now on."]);
     if (pictured) await pictures(page, `${pictured}-used`);
-    await presses(page.locator("dialog.form[open]"), "Close");
+    await shuts(page);
     await app(page).locator(".row").filter({ hasText: REGISTRY }).first().waitFor({ timeout: 30_000 });
   };
   /** Holds the namespace `proof` to the key `signer` at the home `page` shows, or to none. */
@@ -211,7 +218,7 @@ async function main(browser) {
     const signed = await signs(page, keys, home, pictured && "credential");
     assert.deepEqual(await said(page), ["Stored", name], signed.shown);
     if (pictured) await pictures(page, "credential-stored");
-    await presses(page.locator("dialog.form[open]"), "Close");
+    await shuts(page);
   };
 
   // key
@@ -263,7 +270,7 @@ async function main(browser) {
     assert.match(signed.what, /^Publish this r:proof\.[a-z]+:\S+$/);
     const ended = await said(page);
     if (name) await pictures(page, `${name}-ended`);
-    await presses(page.locator("dialog.form[open]"), "Close");
+    await shuts(page);
     return { says, ...signed, ended };
   };
 

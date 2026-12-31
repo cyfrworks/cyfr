@@ -623,6 +623,7 @@ test("the application is told once that what its person signed for is done, and 
     for (let turn = 0; turn < 6; turn++) await settle();
     const what = JSON.stringify([from, outcome]);
     assert.deepEqual([told("signed"), back.said().filter(Boolean), back.status.textContent], [isDone ? 1 : 0, says, ""], what);
+    back.clock.advance(GUARD_MS);
     back.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await settle();
     assert.equal(told("refused"), isHanded ? 1 : 0, what);
@@ -660,11 +661,43 @@ test("while what was signed for is at work its word stands over the page and in 
   }
   assert.deepEqual(done.stands(), [true, WORKS, "true", "Working…"]);
   await done.ends({ ok: { removed: {} } });
-  assert.deepEqual(done.stands(), [true, ["Remove this device", "It was removed."], null, ""]);
-  done.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
+  const ENDED = [true, ["Remove this device", "It was removed."], null, ""];
+  assert.deepEqual(done.stands(), ENDED);
+  // Escape that was on its way to the word of something at work, which nothing closes, does not close how it ended: not the first, and not a second, which closes a dialog whatever its page says.
+  assert.deepEqual([done.form.dispatch("cancel").defaultPrevented, ...done.stands()], [true, ...ENDED]);
+  done.form.close();
   await settle();
-  assert.equal(done.form.open, false);
+  assert.deepEqual(done.stands(), ENDED);
+  // Nor does Enter or Space, which presses the `Close` that has the focus: that waits for the guard's time as well.
+  const close = () => done.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
+  close();
+  assert.deepEqual(done.stands(), ENDED);
+  // Escape in the last instant of the guard's time, which the browser tells of as a dialog that closed only after it: the word it came to is kept, whatever the time is by then.
+  done.clock.advance(GUARD_MS - 1);
+  close();
+  assert.deepEqual(done.stands(), ENDED);
+  done.form.dispatch("cancel");
+  done.clock.advance(1);
+  done.form.close();
+  await settle();
+  assert.deepEqual(done.stands(), ENDED);
+  // That is so once. Now that it has stood, Escape closes it as ever, held back or not.
+  assert.equal(done.form.dispatch("cancel").defaultPrevented, false);
+  await settle();
+  assert.deepEqual([done.form.open, done.form.textContent.includes("It was removed.")], [false, false]);
   done.end();
+  // A word that Escape came to and that went with its session is not what a late closing brings back.
+  const next = await begins();
+  await next.ends({ ok: { removed: {} } });
+  next.form.dispatch("cancel");
+  next.home.last.heard.close();
+  next.clock.advance(250);
+  next.home.greet("app1", "act_1", OTHER);
+  await settle();
+  next.form.dispatch("close");
+  await settle();
+  assert.deepEqual([next.form.open, next.form.textContent.includes("It was removed.")], [false, false]);
+  next.end();
   // A lost connection has its own word in the bar. The call goes on once it is back, and so does its word.
   const lost = await begins();
   lost.home.last.heard.close();
@@ -699,7 +732,7 @@ test("while what was signed for is at work its word stands over the page and in 
 
 test("a publication that is at work says that it can take minutes and where its person can go on, but not while the connection is lost, and nothing else that is signed for does", async () => {
   const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` };
-  const LONG = "Publishing can take a few minutes. You can go on in another tab.";
+  const LONG = "Publishing can take a few minutes. Leave this tab open: you can go on in another.";
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
@@ -788,6 +821,7 @@ test("a call of the application's that is refused once it was signed for is hand
     const told = () => heard.messages.filter(({ t }) => t === "home").map(({ refused }) => refused);
     // Nothing is handed over while the kernel's own word stands over the application.
     assert.deepEqual(told().filter(Boolean), []);
+    kernel.clock.advance(GUARD_MS);
     kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await settle();
     return { kernel, heard, told, said };
@@ -812,6 +846,7 @@ test("a call of the application's that is refused once it was signed for is hand
     page.activeElement = page.body;
     page.tell("blur");
     assert.deepEqual([kernel.frames(), first.messages.some(({ refused }) => refused)], [[], false]);
+    kernel.clock.advance(GUARD_MS);
     kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await until(() => kernel.frames().length === 1);
     const anew = application(kernel);
@@ -1528,6 +1563,118 @@ test("what the bar asks says that it waits while the kernel does not know who is
   kernel.end();
 });
 
+test("while a dialog of the kernel's is open something of it has the focus: where the control that had it is disabled, taken away or drawn anew the dialog has it in that step, and a window that has the focus for a moment then takes no application down", async () => {
+  const kernel = await document_();
+  kernel.home.greet("app1");
+  application(kernel);
+  const page = globalThis.document as unknown as FakeDocument;
+  const channel = { channel: "std_01a09fee-045b-770b-b745-a62792bb8798", platform: "discord", state: "active", allow_once: false, chat: "general" };
+  const READS: Record<string, Json> = {
+    "pairing.waiting": { waiting: { devices: [] } },
+    "session.list": { listed: { more: false, devices: [], sessions: [] } },
+    "vault.list": { entries: { entries: [], more: false } },
+    "channel.list": { channels: { channels: [channel], more: false } },
+    "system.answers": { answers: { answers: [], more: false } },
+  };
+  let read = kernel.home.sent.length;
+  /** Answers what the Security page reads, and resolves to what else was called since. */
+  const reads = async () => {
+    await settle();
+    const rest: Json[] = [];
+    for (const call of kernel.home.sent.slice(read)) {
+      if (call.t === "call" && READS[call.op]) kernel.home.say({ t: "ret", id: call.id, ok: READS[call.op] });
+      else if (call.t === "call" && call.op !== "athanor.get") rest.push(call);
+    }
+    read = kernel.home.sent.length;
+    await settle();
+    return rest;
+  };
+  const key = (label: string) => kernel.form.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
+  /** Its person has the focus on `on`, as the page hears of it. */
+  const focuses = (on: FakeElement) => {
+    page.activeElement = on;
+    kernel.form.dispatch("focusin", { target: on });
+  };
+  /** What a browser does with the focus at its next frame: a control that is disabled or gone has it no more, and the page has it. */
+  const fixes = () => {
+    const at = page.activeElement;
+    if (at && at !== page.body && (at.disabled || !page.body.contains(at))) page.activeElement = page.body;
+  };
+  /** Another window has the focus for a moment, and gives it back before the kernel looks again. */
+  const flickers = () => {
+    fixes();
+    page.focused = false;
+    page.tell("blur");
+    page.focused = true;
+    kernel.clock.advance(0);
+    return [kernel.frames().length, kernel.form.all.find((made) => made.getAttribute("class") === "notice")?.hidden, page.activeElement === kernel.form];
+  };
+  const STAYS = [1, true, true];
+  kernel.header.querySelectorAll("button").find((made) => made.textContent === "Security")?.click();
+  while (!kernel.form.open) await reads();
+  assert.equal(kernel.frames().length, 1);
+
+  // Pause is disabled while it is asked for.
+  focuses(key("Pause"));
+  kernel.clock.advance(GUARD_MS);
+  key("Pause").click();
+  const [paused] = await reads();
+  assert.deepEqual([paused?.op, key("Pause").disabled, ...flickers()], ["channel.update", true, ...STAYS]);
+  // Refused, it can be pressed again, and has the focus again.
+  kernel.home.say({ t: "ret", id: paused?.id, refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  assert.deepEqual([key("Pause").disabled, page.activeElement === key("Pause")], [false, true]);
+
+  // Its row is drawn anew once it is done, with another of its keys having the focus by then.
+  kernel.clock.advance(GUARD_MS);
+  key("Pause").click();
+  const [again] = await reads();
+  focuses(key("Let it allow once"));
+  kernel.home.say({ t: "ret", id: again?.id, ok: { done: {} } });
+  await settle();
+  assert.deepEqual([key("Pause"), ...flickers()], [undefined, ...STAYS]);
+
+  // Continue is disabled while an invitation is asked for, with the field beside it.
+  kernel.clock.advance(GUARD_MS);
+  key("Invite someone").click();
+  await until(() => kernel.form.querySelectorAll("h2")[0]?.textContent === "Invite someone");
+  (kernel.form.querySelectorAll("input")[0] as FakeElement).value = "Robin";
+  focuses(key("Continue"));
+  kernel.clock.advance(GUARD_MS);
+  const proceed = key("Continue");
+  send(kernel.form);
+  const [invites] = await reads();
+  assert.deepEqual([invites?.op, proceed.disabled, ...flickers()], ["invitation.create", true, ...STAYS]);
+  kernel.home.say({ t: "ret", id: invites?.id, refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  assert.deepEqual([proceed.disabled, page.activeElement === proceed, kernel.frames().length], [false, true, 1]);
+  // A frame that takes the focus is taken down as ever.
+  page.activeElement = page.body;
+  page.tell("blur");
+  assert.deepEqual(kernel.frames(), []);
+  kernel.end();
+
+  // A row of a form that is taken away had the key that was pressed.
+  const next = await document_();
+  next.home.greet();
+  application(next).send({ t: "host", id: 1, act: "secret_form" });
+  await until(() => hasSaid(next));
+  const kind = next.form.querySelectorAll("select")[0] as FakeElement;
+  kind.value = "bundle";
+  kind.dispatch("change");
+  const of = (label: string) => next.form.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
+  next.clock.advance(GUARD_MS);
+  of("Add another").click();
+  const away = of("Take away");
+  const other = globalThis.document as unknown as FakeDocument;
+  other.activeElement = away;
+  next.form.dispatch("focusin", { target: away });
+  away.click();
+  await settle();
+  assert.deepEqual([of("Take away"), other.activeElement === next.form], [undefined, true]);
+  next.end();
+});
+
 test("an application that takes the focus under a card and gives it back at once is taken down as it takes it, and another window taking the focus takes nothing down", async () => {
   const kernel = await document_();
   kernel.home.greet("app1");
@@ -1542,6 +1689,24 @@ test("an application that takes the focus under a card and gives it back at once
   kernel.clock.advance(0);
   page.focused = true;
   assert.equal(kernel.frames().length, 1);
+  // Another window has it for a moment only, and the page's window has it back before anything looks again. What had the focus in the card has it still, so nothing of the page took it.
+  page.focused = false;
+  page.tell("blur");
+  page.focused = true;
+  kernel.clock.advance(0);
+  kernel.clock.advance(50);
+  assert.deepEqual([kernel.frames().length, kernel.system.all.find((made) => made.getAttribute("class") === "notice")?.hidden, page.activeElement === deny], [1, true, true]);
+  // Nothing of the card has the focus, as where its person pressed beside its answers. Another window for a moment reads the same then as a frame that took the focus and gave it back, so only what the page hears with the event counts: the application stays.
+  page.activeElement = page.body;
+  kernel.clock.advance(50);
+  page.focused = false;
+  page.tell("blur");
+  page.focused = true;
+  kernel.clock.advance(0);
+  kernel.clock.advance(50);
+  assert.deepEqual([kernel.frames().length, kernel.system.all.find((made) => made.getAttribute("class") === "notice")?.hidden], [1, true]);
+  page.activeElement = deny;
+  kernel.system.dispatch("focusin", { target: deny });
   // A script of the application takes the focus and hands it to the page's body before anything could look.
   page.activeElement = page.body;
   page.tell("blur");
@@ -2025,6 +2190,7 @@ test("only what the home itself refused is handed back, also where it was too bu
       await settle();
       // It is handed over once the kernel's own word of it is closed, and not before.
       assert.deepEqual(seen.messages.flatMap(({ refused }) => refused ? [refused] : []), [], kind);
+      kernel.clock.advance(GUARD_MS);
       kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
       await settle();
       const returned = seen.messages.flatMap(({ refused }) => refused ? [refused] : []);
@@ -2053,6 +2219,7 @@ test("a refusal that comes after another application or another session took the
       kernel.home.say(result);
       await settle();
       await settle();
+      kernel.clock.advance(GUARD_MS);
       kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
       await settle();
       // A newer application is loaded once the kernel's word is closed, as over any.

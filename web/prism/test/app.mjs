@@ -17,7 +17,7 @@ import { stubHome } from "../kernel/test/stub-home.ts";
 import { GlbFile, SQUARE, facts, painted } from "../app/test/canvas.ts";
 import { FILES, ME, OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
-import { APP, GUARD_MS, person, say } from "./person.mjs";
+import { APP, GUARD_MS, person, say, shut } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
@@ -675,7 +675,7 @@ await proof(async (keep) => {
     await answer("Connect this server", "Sign");
     await sign();
     await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
-    await page.call(KERNEL, click, "dialog.form button", "Close");
+    await page.call(KERNEL, shut, GUARD_MS);
     await page.waitFor(APP, `what the page says of it, in sight at ${width} wide over a list of six`, said);
     assert.equal(await page.call(APP, said), "Your change to taken was not made: You have a server called that already.");
     // Nothing was opened or filled in for it.
@@ -714,8 +714,8 @@ await proof(async (keep) => {
     await page.resize(width, 740);
     // By the pointer, as a person does: a script's press leaves the focus where it was, and the panel open.
     const pressed = async (selector, starts) => {
-      // What is where it stands once the page was drawn at its size.
-      await page.call(APP, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+      // What is where it stands once the page was drawn at its size. The kernel's page then draws with it: until it has, a browser gives a press over the frame to the kernel's page, as one on the frame itself, and the application hears nothing.
+      for (const where of [APP, KERNEL]) await page.call(where, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
       const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
       const { x, y } = await page.call(APP, (selector, starts) => {
         const { x, y, width, height } = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim().startsWith(starts) && made.checkVisibility()).getBoundingClientRect();
@@ -773,7 +773,7 @@ await proof(async (keep) => {
   });
   assert.deepEqual(behind, [], "no control that has the focus is behind the kernel's line");
   await page.resize(1280, 860);
-  await page.call(KERNEL, click, "dialog.form button", "Close");
+  await page.call(KERNEL, shut, GUARD_MS);
   await page.call(KERNEL, click, "button", "Sign out");
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   assert.equal(await page.call(KERNEL, () => document.querySelectorAll("iframe").length), 0);

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says, within } from "./browser.mjs";
 import { FRAME_POLICY } from "./frame-policy.mjs";
-import { ACCOUNT, APP, CARD, FORM, GUARD_MS, fill, person, say, send } from "./person.mjs";
+import { ACCOUNT, APP, CARD, FORM, GUARD_MS, fill, person, say, send, shut } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SECRET = "sk-test-not-a-real-key-4729";
@@ -143,7 +143,7 @@ async function slice() {
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form p").textContent), "PAIR-4729");
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(APP, () => document.documentElement.innerHTML.includes("PAIR-4729")), false);
-  await page.call(KERNEL, click, "dialog.form button", "Close");
+  await page.call(KERNEL, shut, GUARD_MS);
   const pairings = home.heard.map((text) => JSON.parse(text)).filter(({ op, confirmation }) => op === "channel.pair" && confirmation);
   assert.equal(pairings.length, 1);
   step("a bot's token is stored as a chat credential of its own, and a chat is paired with it once, its code shown by the kernel alone");
