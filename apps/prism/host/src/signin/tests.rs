@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-use prima::identity::sign_in::parse_fragment;
-
 use super::*;
 use crate::testkit::{FakeDraw, FakeHolder, FakeLockWatch, FakeLog, Holds, directory};
 
@@ -15,7 +13,7 @@ struct Device {
 }
 
 impl Device {
-    /// One nobody signed in on.
+    /// One nobody signed in on, of a person whose account has a passkey.
     fn new() -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::empty(watch));
@@ -23,7 +21,7 @@ impl Device {
             sign_in: SignIn::new(holder.clone(), directory(), None),
             holder,
             draw: FakeDraw::default(),
-            log: FakeLog::new(1),
+            log: with_passkey(1),
         }
     }
 
@@ -31,39 +29,42 @@ impl Device {
     fn signed_out() -> Self {
         let mut device = Self::new();
         let pending = device.start(0);
-        device.log.add(device.offered(&pending));
-        let back = device.done(&pending, pending.kid);
-        device.sign_in.returned(&back, 1);
-        device.read(1);
-        device.sign_in.confirm(1);
-        assert!(device.sign_in.is_signed_in());
+        let back = device.done(&pending);
+        assert!(is_in(&device.goes_through(&back, 1)));
         device.sign_in.sign_out();
         device
     }
 
     fn start(&mut self, now: Millis) -> Pending {
-        let acts = self.sign_in.start("Laptop", &self.draw, now);
-        let [
-            Act::Keep(pending),
-            Act::Show(Step::Waiting { .. }),
-            Act::Open(_),
-        ] = &acts[..]
-        else {
+        let acts = self.sign_in.start(&self.draw, now);
+        let [Act::Keep(pending), Act::Show(Step::Waiting), Act::Open(_)] = &acts[..] else {
             panic!("{acts:?}");
         };
         pending.clone()
     }
 
     /// The key a pending record is of, as the fake holder makes it.
-    fn offered(&self, pending: &Pending) -> crate::keys::PublicKey {
+    fn offered(&self, pending: &Pending) -> PublicKey {
         self.holder.create_pending(&pending.attempt).unwrap()
     }
 
-    fn done(&self, pending: &Pending, kid: Digest) -> Return {
+    /// What the pages hand back for a new key: the entry that lists it.
+    fn done(&self, pending: &Pending) -> Return {
         Return::Done {
             attempt: pending.attempt.id,
             account: self.log.account(),
-            kid,
+            signed: Signed::Entry(Box::new(self.log.signs(self.offered(pending)))),
+        }
+    }
+
+    /// And for a computer whose key the account lists: that the passkey was
+    /// used for the attempt.
+    fn proven(&self, pending: &Pending) -> Return {
+        let proof = self.log.proves(&pending.attempt.id, &pending.kid);
+        Return::Done {
+            attempt: pending.attempt.id,
+            account: self.log.account(),
+            signed: Signed::Proof(Box::new(proof)),
         }
     }
 
@@ -79,12 +80,40 @@ impl Device {
         self.sign_in.read(&self.log.account(), &directory, now)
     }
 
+    /// The directory takes what the app sent it.
+    fn takes(&mut self, acts: &[Act]) {
+        let [Act::Keep(pending), Act::Append(account, entry)] = acts else {
+            panic!("{acts:?}");
+        };
+        assert!(pending.is_sent && *account == self.log.account());
+        self.log.takes((**entry).clone());
+    }
+
+    /// `back` comes, and everything after it goes well: what the last reading
+    /// of the log comes to.
+    fn goes_through(&mut self, back: &Return, now: Millis) -> Vec<Act> {
+        let account = self.log.account();
+        assert_eq!(self.sign_in.returned(back, now), [Act::Read(account)]);
+        let acts = self.read(now);
+        if !matches!(&acts[..], [Act::Keep(_), Act::Append(..)]) {
+            return acts;
+        }
+        self.takes(&acts);
+        self.read(now)
+    }
+
     /// The process ends and another starts, with what was kept.
     fn restarted(&mut self, kept: Option<Pending>, link: Option<&str>, now: Millis) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
         self.sign_in = SignIn::new(self.holder.clone(), directory(), account);
         self.sign_in.started(kept, link, now)
     }
+}
+
+fn with_passkey(seed: u8) -> FakeLog {
+    let mut log = FakeLog::new(seed);
+    log.passkey();
+    log
 }
 
 fn shown(acts: &[Act]) -> Option<&Step> {
@@ -94,24 +123,39 @@ fn shown(acts: &[Act]) -> Option<&Step> {
     })
 }
 
-fn is_confirming(acts: &[Act]) -> bool {
-    matches!(shown(acts), Some(Step::ConfirmAccount(account)) if account.handle.as_deref() == Some("alice"))
+/// Whether that signs alice in, and is all.
+fn is_in(acts: &[Act]) -> bool {
+    matches!(acts, [Act::Forget, Act::Remember(it), Act::SignedIn { account, .. }]
+        if it.signed_in && it.identifier == *account && it.handle.as_deref() == Some("alice"))
 }
 
-fn link(pending: &Pending, account: Identifier) -> String {
-    let attempt = pending.attempt.id.encoded();
-    format!(
-        "run.cyfr.app:/account/done?attempt={attempt}&account={account}&kid={}",
-        pending.kid
-    )
+/// The link the pages come back by, with what `back` brings.
+fn link(back: &Return) -> String {
+    let Return::Done {
+        attempt,
+        account,
+        signed,
+    } = back
+    else {
+        panic!("{back:?}");
+    };
+    let signed = match signed {
+        Signed::Entry(entry) => object([
+            ("account", account.to_string().as_str().into()),
+            ("entry", entry.to_json()),
+        ]),
+        Signed::Proof(proof) => object([("proof", proof.to_json())]),
+    };
+    let (attempt, signed) = (attempt.encoded(), fragment(&signed));
+    format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}")
 }
 
 #[test]
 fn the_request_names_the_offered_key_and_no_return_address() {
     let mut device = Device::signed_out();
     let known = device.sign_in.known_kid().unwrap();
-    let acts = device.sign_in.start("Alice's laptop", &device.draw, 5_000);
-    let [Act::Keep(pending), Act::Show(shown), Act::Open(url)] = &acts[..] else {
+    let acts = device.sign_in.start(&device.draw, 5_000);
+    let [Act::Keep(pending), Act::Show(Step::Waiting), Act::Open(url)] = &acts[..] else {
         panic!("{acts:?}");
     };
     assert_eq!(pending.attempt.expires_at, 5_000 + ATTEMPT_MS);
@@ -129,95 +173,143 @@ fn the_request_names_the_offered_key_and_no_return_address() {
             .to_owned()
     };
     let names: Vec<&str> = request.as_object().unwrap().names().collect();
-    let all = [
-        "account",
-        "attempt",
-        "code",
-        "expires_at",
-        "holder_kind",
-        "key",
-        "kid",
-        "known",
-        "name",
-        "v",
-    ];
+    let all = ["account", "attempt", "expires_at", "key", "known", "v"];
     assert_eq!(names, all);
     let key: [u8; 32] = prima::b64::decode_url(&said("key"))
         .unwrap()
         .try_into()
         .unwrap();
-    assert_eq!(said("kid"), Digest::of(&key).to_string());
-    assert_eq!(said("code"), said("kid")["sha256:".len()..][..16]);
-    assert_eq!(
-        (said("name"), said("holder_kind")),
-        ("Alice's laptop".into(), "chip".into())
-    );
+    assert_eq!(pending.kid, Digest::of(&key));
     assert_eq!(said("known"), known.to_string());
     assert_eq!(said("account"), device.log.account().to_string());
     let ends = request.get("expires_at").and_then(Value::as_integer);
     assert_eq!(ends, Some(pending.attempt.expires_at));
-    let Step::Waiting { name, code } = shown else {
-        panic!("{shown:?}");
-    };
-    assert_eq!(name, "Alice's laptop");
-    assert_eq!(code.replace(' ', ""), said("code"));
-    assert_eq!(code.split(' ').map(str::len).collect::<Vec<_>>(), [4; 4]);
     // One attempt is open at a time.
-    assert!(
-        device
-            .sign_in
-            .start("again", &device.draw, 5_001)
-            .is_empty()
-    );
+    assert!(device.sign_in.start(&device.draw, 5_001).is_empty());
 }
 
+/// The pages sign, the app writes, and the log has the last word.
 #[test]
-fn a_done_a_listing_and_the_person_sign_in() {
+fn what_the_passkey_signed_is_written_by_the_app_and_signs_its_person_in() {
     let mut device = Device::new();
     let pending = device.start(0);
-    assert_eq!(pending.account, None);
-    device.log.add(device.offered(&pending));
-    let back = device.done(&pending, pending.kid);
-    let acts = device.sign_in.returned(&back, 10);
-    // The account is kept with the key before anything is read.
-    let [Act::Keep(kept), Act::Read(account)] = &acts[..] else {
+    assert_eq!(
+        (pending.account, pending.is_sent),
+        (None, false),
+        "whose it is, nobody knows yet"
+    );
+    let back = device.done(&pending);
+    let account = device.log.account();
+    assert_eq!(device.sign_in.returned(&back, 10), [Act::Read(account)]);
+    // It is kept that the entry was sent before it is.
+    let acts = device.read(20);
+    let [Act::Keep(kept), Act::Append(to, entry)] = &acts[..] else {
         panic!("{acts:?}");
     };
     assert_eq!(
-        (kept.account, *account),
-        (Some(device.log.account()), device.log.account())
+        (kept.account, kept.is_sent, *to),
+        (Some(account), true, account)
     );
+    assert_eq!(**entry, device.log.signs(device.offered(&pending)));
+    assert_eq!(device.holder.holds(), Holds::Pending);
     assert!(!device.sign_in.is_signed_in());
-    let acts = device.read(20);
-    assert!(is_confirming(&acts), "{acts:?}");
+    device.takes(&acts);
+    let acts = device.read(30);
+    assert!(is_in(&acts), "{acts:?}");
+    assert!(matches!(acts[2], Act::SignedIn { is_new: true, .. }));
     assert_eq!(device.holder.holds(), Holds::Own);
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
-    // Listed and adopted, and still nobody is signed in.
-    assert!(!device.sign_in.is_signed_in());
-    let acts = device.sign_in.confirm(30);
-    assert!(matches!(&acts[..], [Act::Remember(it), Act::SignedIn(_)] if it.signed_in));
     assert!(device.sign_in.is_signed_in());
-    assert!(device.sign_in.confirm(31).is_empty());
-    assert!(device.sign_in.start("Laptop", &device.draw, 32).is_empty());
+    assert!(device.sign_in.start(&device.draw, 32).is_empty());
 }
 
+/// Nobody hears whether an entry came there. It is sent again, and the log is
+/// what counts.
 #[test]
-fn a_known_key_is_confirmed_too() {
+fn an_entry_whose_answer_is_lost_is_sent_again() {
+    let mut device = Device::new();
+    let pending = device.start(0);
+    let account = device.log.account();
+    device.sign_in.returned(&device.done(&pending), 1);
+    let sent = device.read(2);
+    let [_, append] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    // It did not come there, or its directory does not answer.
+    let mut now = 2;
+    for directory in [device.answered(), Directory::Unreachable, device.answered()] {
+        device.sign_in.read(&account, &directory, now);
+        now = device.sign_in.due().unwrap();
+        assert_eq!(device.sign_in.tick(now), [append.clone()]);
+    }
+    // It did, twice or not.
+    device.takes(&sent);
+    assert!(is_in(&device.read(now)));
+}
+
+/// A computer that the account lists already keeps its key. Whoever sits there
+/// used the passkey, for this very attempt.
+#[test]
+fn a_known_key_signs_in_by_a_proof_that_the_passkey_was_used() {
     let mut device = Device::signed_out();
     let known = device.sign_in.known_kid().unwrap();
     let pending = device.start(100);
     assert_eq!(device.holder.holds(), Holds::Pending);
-    let back = device.done(&pending, known);
-    device.sign_in.returned(&back, 101);
-    let acts = device.read(102);
-    // The pending key is gone at once, and the device keeps the one it had.
-    assert_eq!(acts[0], Act::Forget);
-    assert!(is_confirming(&acts));
+    let entries = device.log.values().len();
+    let acts = device.goes_through(&device.proven(&pending), 101);
+    // The pending key is gone, and nothing was written.
+    assert!(is_in(&acts), "{acts:?}");
+    assert!(matches!(acts[2], Act::SignedIn { is_new: false, .. }));
     assert_eq!(device.holder.holds(), Holds::Own);
     assert_eq!(device.sign_in.known_kid(), Some(known));
-    assert!(!device.sign_in.is_signed_in());
-    device.sign_in.confirm(103);
-    assert!(device.sign_in.is_signed_in());
+    assert_eq!(device.log.values().len(), entries);
+
+    // One of another attempt is no return of this one, and one that another
+    // passkey made, or for another key, signs nobody in.
+    let mut device = Device::signed_out();
+    let before = device.start(100);
+    let old = device.proven(&before);
+    device.sign_in.cancel(101);
+    let pending = device.start(102);
+    let Return::Done { signed, .. } = old else {
+        panic!("{old:?}");
+    };
+    let account = device.log.account();
+    let attempt = pending.attempt.id;
+    let carried = Return::Done {
+        attempt,
+        account,
+        signed,
+    };
+    assert_eq!(device.sign_in.returned(&carried, 103), []);
+    let stranger = with_passkey(9);
+    for proof in [
+        stranger.proves(&attempt, &pending.kid),
+        device.log.proves(&attempt, &before.kid),
+    ] {
+        let mut device = Device::signed_out();
+        device.start(100);
+        device.sign_in.cancel(101);
+        let again = device.start(102);
+        assert_eq!(again.attempt.id, attempt, "the same are drawn again");
+        let signed = Signed::Proof(Box::new(proof));
+        let back = Return::Done {
+            attempt,
+            account,
+            signed,
+        };
+        let acts = device.goes_through(&back, 103);
+        assert_eq!(
+            acts,
+            [Act::Forget, Act::Show(Step::Failed(Failure::NotListed))]
+        );
+        assert!(!device.sign_in.is_signed_in());
+        assert_eq!(
+            device.sign_in.known_kid(),
+            Some(known),
+            "it keeps what it had"
+        );
+    }
 }
 
 #[test]
@@ -226,59 +318,74 @@ fn a_return_that_is_not_the_open_attempts_changes_nothing() {
     let pending = device.start(0);
     let other = AttemptId::draw(&device.draw);
     let account = device.log.account();
-    let (attempt, kid) = (pending.attempt.id, pending.kid);
+    let attempt = pending.attempt.id;
+    let done = |attempt, entry| Return::Done {
+        attempt,
+        account,
+        signed: Signed::Entry(Box::new(entry)),
+    };
+    let ours = device.log.signs(device.offered(&pending));
+    // What a stranger's link has the passkey sign is for the stranger's key.
+    let strangers = device.log.signs(PublicKey([8; 32]));
+    let mut removes = ours.clone();
+    removes.change = Change::RemoveKey { kid: pending.kid };
+    let mut recovers = ours.clone();
+    recovers.signer = Signer::Recovery(pending.kid);
     for (why, back, now) in [
-        (
-            "another attempt",
-            Return::Done {
-                attempt: other,
-                account,
-                kid,
-            },
-            1,
-        ),
-        (
-            "another key",
-            Return::Done {
-                attempt,
-                account,
-                kid: Digest::of(b"x"),
-            },
-            1,
-        ),
-        (
-            "too late",
-            Return::Done {
-                attempt,
-                account,
-                kid,
-            },
-            ATTEMPT_MS,
-        ),
+        ("another attempt", done(other, ours.clone()), 1),
+        ("another key", done(attempt, strangers), 1),
+        ("another change", done(attempt, removes), 1),
+        ("by a recovery key", done(attempt, recovers), 1),
+        ("too late", done(attempt, ours), ATTEMPT_MS),
         ("none of another", Return::None { attempt: other }, 1),
         ("none too late", Return::None { attempt }, ATTEMPT_MS),
     ] {
         assert!(device.sign_in.returned(&back, now).is_empty(), "{why}");
     }
+    assert!(device.sign_in.has_begun(&attempt) && !device.sign_in.has_begun(&other));
     // It is open still, and taken once.
-    let back = device.done(&pending, pending.kid);
+    let back = device.done(&pending);
     assert!(!device.sign_in.returned(&back, 2).is_empty());
     assert!(device.sign_in.returned(&back, 2).is_empty());
 }
 
+/// An entry has its place, its signer and its signature. One that does not
+/// follow is sent to nobody, and its key goes.
 #[test]
-fn a_key_no_log_lists_is_destroyed() {
-    let mut device = Device::new();
-    let pending = device.start(0);
-    let back = device.done(&pending, pending.kid);
-    device.sign_in.returned(&back, 1);
-    let acts = device.read(2);
-    assert_eq!(
-        acts,
-        [Act::Forget, Act::Show(Step::Failed(Failure::NotListed))]
-    );
-    assert_eq!(device.holder.holds(), Holds::Nothing);
-    assert_eq!(device.sign_in.account(), None);
+fn an_entry_that_does_not_follow_is_not_sent() {
+    type Spoils = fn(&mut Device, &mut Entry, PublicKey);
+    let spoils: [(&str, Spoils); 4] = [
+        ("the account changed meanwhile", |device, _, _| {
+            device.log.add(PublicKey([7; 32]));
+        }),
+        ("altered after it was signed", |_, entry, _| entry.at += 1),
+        ("by a passkey the account does not list", |_, entry, key| {
+            *entry = with_passkey(9).signs(key);
+        }),
+        ("by one that was removed", |device, entry, _| {
+            let Signer::Key(kid) = entry.signer else {
+                panic!("a passkey signed it");
+            };
+            device.log.remove(kid);
+        }),
+    ];
+    for (why, spoil) in spoils {
+        let mut device = Device::new();
+        let pending = device.start(0);
+        let key = device.offered(&pending);
+        let mut entry = device.log.signs(key);
+        spoil(&mut device, &mut entry, key);
+        let back = Return::Done {
+            attempt: pending.attempt.id,
+            account: device.log.account(),
+            signed: Signed::Entry(Box::new(entry)),
+        };
+        let acts = device.goes_through(&back, 1);
+        let told = Act::Show(Step::Failed(Failure::NotListed));
+        assert_eq!(acts, [Act::Forget, told], "{why}");
+        assert_eq!(device.holder.holds(), Holds::Nothing, "{why}");
+        assert_eq!(device.sign_in.account(), None, "{why}");
+    }
 }
 
 #[test]
@@ -304,9 +411,7 @@ fn a_log_that_cannot_be_trusted_adopts_nothing() {
         let mut device = Device::signed_out();
         let known = device.sign_in.known();
         let pending = device.start(0);
-        device.log.add(device.offered(&pending));
-        let back = device.done(&pending, pending.kid);
-        device.sign_in.returned(&back, 1);
+        device.sign_in.returned(&device.done(&pending), 1);
         let log = spoil(&mut device);
         let handle = Called::Held("alice".to_owned());
         let acts = device.sign_in.read(
@@ -342,12 +447,10 @@ fn a_name_is_what_was_read_last() {
             device.sign_in.account = None;
         }
         let pending = device.start(0);
-        device.log.add(device.offered(&pending));
-        let back = device.done(&pending, pending.kid);
-        device.sign_in.returned(&back, 1);
+        device.sign_in.returned(&device.proven(&pending), 1);
         let directory = named(&device, handle);
         let acts = device.sign_in.read(&device.log.account(), &directory, 2);
-        let Some(Step::ConfirmAccount(account)) = shown(&acts) else {
+        let [Act::Forget, Act::Remember(account), Act::SignedIn { .. }] = &acts[..] else {
             panic!("{acts:?}");
         };
         assert_eq!(account.handle, called, "{is_known}, {directory:?}");
@@ -356,7 +459,6 @@ fn a_name_is_what_was_read_last() {
     // And as its log is read again. A key that is gone from it is gone, whether
     // or not the name was read.
     let mut device = Device::signed_out();
-    device.sign_in.confirm(1);
     device.sign_in.account.as_mut().unwrap().signed_in = true;
     for (handle, called, is_new) in [
         (Called::Unread, alice(), false),
@@ -406,44 +508,29 @@ fn a_log_that_forks_is_not_trusted() {
 fn a_directory_that_does_not_answer_decides_nothing() {
     let mut device = Device::new();
     let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    let back = device.done(&pending, pending.kid);
-    device.sign_in.returned(&back, 1);
-    let acts = device
-        .sign_in
-        .read(&device.log.account(), &Directory::Unreachable, 2);
+    let (account, nothing) = (device.log.account(), Directory::Unreachable);
+    device.sign_in.returned(&device.done(&pending), 1);
+    let acts = device.sign_in.read(&account, &nothing, 2);
     assert_eq!(acts, [Act::Show(Step::Failed(Failure::Unreachable))]);
     assert_eq!(device.holder.holds(), Holds::Pending);
     assert_eq!(device.sign_in.due(), Some(252));
     // Trying to begin again asks it at once.
-    let acts = device.sign_in.start("Laptop", &device.draw, 100);
+    let acts = device.sign_in.start(&device.draw, 100);
     assert_eq!(acts, [Act::Show(Step::Failed(Failure::Unreachable))]);
-    assert_eq!(device.sign_in.tick(100), [Act::Read(device.log.account())]);
-    // Within the attempt's time it is still the read the `done` prompted.
-    assert!(is_confirming(&device.read(101)));
-
-    // Past it, the key is settled and nobody is asked anything.
-    let mut device = Device::new();
-    let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    device
-        .sign_in
-        .returned(&device.done(&pending, pending.kid), 1);
-    device
-        .sign_in
-        .read(&device.log.account(), &Directory::Unreachable, 2);
+    assert_eq!(device.sign_in.tick(100), [Act::Read(account)]);
+    // Within the attempt's time what the passkey signed is good still.
+    let sent = device.read(101);
+    device.takes(&sent);
+    // The entry came there, and nobody heard so before the time was over: the
+    // key is settled, and signs nobody in.
+    device.sign_in.read(&account, &nothing, 102);
     let mut now = ATTEMPT_MS;
     let acts = device.sign_in.tick(now);
     assert_eq!(acts, [Act::Show(Step::Failed(Failure::Expired))]);
     while now < ATTEMPT_MS + 60_000 {
         now = now.max(device.sign_in.due().unwrap());
-        assert_eq!(device.sign_in.tick(now), [Act::Read(device.log.account())]);
-        assert!(
-            device
-                .sign_in
-                .read(&device.log.account(), &Directory::Unreachable, now)
-                .is_empty()
-        );
+        assert_eq!(device.sign_in.tick(now), [Act::Read(account)]);
+        assert!(device.sign_in.read(&account, &nothing, now).is_empty());
     }
     let acts = device.read(now);
     assert!(
@@ -459,43 +546,31 @@ fn a_directory_that_does_not_answer_decides_nothing() {
 }
 
 #[test]
-fn a_key_is_kept_a_day_for_its_directory_and_no_longer() {
+fn a_key_that_was_sent_is_kept_a_day_for_its_directory_and_no_longer() {
     let mut device = Device::new();
     let pending = device.start(0);
-    device
-        .sign_in
-        .returned(&device.done(&pending, pending.kid), 1);
-    device
-        .sign_in
-        .read(&device.log.account(), &Directory::Unreachable, 2);
+    let (account, nothing) = (device.log.account(), Directory::Unreachable);
+    device.sign_in.returned(&device.done(&pending), 1);
+    device.read(2);
+    device.sign_in.read(&account, &nothing, 3);
     device.sign_in.tick(ATTEMPT_MS);
     device.sign_in.tick(ATTEMPT_MS);
-    device.sign_in.read(
-        &device.log.account(),
-        &Directory::Unreachable,
-        ATTEMPT_MS + KEPT_MS - 1,
-    );
+    let late = ATTEMPT_MS + KEPT_MS - 1;
+    device.sign_in.read(&account, &nothing, late);
     assert_eq!(device.holder.holds(), Holds::Pending);
     let due = device.sign_in.due().unwrap();
     assert_eq!(device.sign_in.tick(due), [Act::Forget]);
     assert_eq!(device.holder.holds(), Holds::Nothing);
 }
 
-/// Each way an attempt ends leaves a signed-out device signed out, however
-/// its account lists the offered key and the known one.
+/// Each way an attempt ends leaves the app signed out. A key that was never
+/// sent anywhere is on no account and goes at once, asking nobody. One that
+/// was is asked after, and is the device's where the account lists it.
 #[test]
 fn an_attempt_that_ends_signs_nobody_in() {
     type Ends = fn(&mut Device, &Pending) -> Vec<Act>;
-    let ends: [(&str, Ends, Step); 4] = [
+    let ends: [(&str, Ends, Step); 3] = [
         ("cancelled", |it, _| it.sign_in.cancel(5), Step::Start),
-        (
-            "none",
-            |it, pending| {
-                let attempt = pending.attempt.id;
-                it.sign_in.returned(&Return::None { attempt }, 5)
-            },
-            Step::Failed(Failure::NotAnswered),
-        ),
         (
             "expired",
             |it, _| it.sign_in.tick(ATTEMPT_MS),
@@ -508,58 +583,54 @@ fn an_attempt_that_ends_signs_nobody_in() {
         ),
     ];
     for (why, end, says) in ends {
-        for enrolled in [true, false] {
+        let mut device = Device::signed_out();
+        let known = device.sign_in.known_kid();
+        let pending = device.start(0);
+        let acts = end(&mut device, &pending);
+        assert_eq!(acts, [Act::Forget, Act::Show(says.clone())], "{why}");
+        assert_eq!(device.sign_in.known_kid(), known, "{why}");
+        assert_eq!(device.holder.holds(), Holds::Own, "{why}");
+
+        for landed in [true, false] {
             let mut device = Device::signed_out();
             let known = device.sign_in.known_kid().unwrap();
             let pending = device.start(0);
-            if enrolled {
-                device.log.add(device.offered(&pending));
+            // The account lists the key that this device has, and another one
+            // is signed for it all the same.
+            device.log.remove(known);
+            device.sign_in.returned(&device.done(&pending), 1);
+            let sent = device.read(2);
+            let [Act::Keep(pending), _] = &sent[..] else {
+                panic!("{sent:?}");
+            };
+            let pending = pending.clone();
+            if landed {
+                device.takes(&sent);
             }
             let acts = end(&mut device, &pending);
-            // A `done` may have been lost after the page had written.
-            assert_eq!(
-                acts,
-                [Act::Show(says.clone()), Act::Read(device.log.account())],
-                "{why}"
-            );
+            let shows = Act::Show(says.clone());
+            let asks = Act::Read(device.log.account());
+            let expected = if why == "a restart" {
+                vec![shows, asks]
+            } else {
+                vec![shows]
+            };
+            assert_eq!(acts, expected, "{why}");
             let acts = device.read(ATTEMPT_MS + 1);
             assert_eq!(shown(&acts), None, "{why}");
-            let held = if enrolled { pending.kid } else { known };
+            let held = if landed { pending.kid } else { known };
             assert_eq!(device.sign_in.known_kid(), Some(held), "{why}");
-            assert_eq!(device.holder.key().kid(), held, "{why}");
             assert_eq!(device.holder.holds(), Holds::Own, "{why}");
             assert!(!device.sign_in.is_signed_in(), "{why}");
-            assert!(device.sign_in.confirm(6).is_empty(), "{why}");
         }
     }
-}
-
-#[test]
-fn a_lost_first_return_ends_with_its_key() {
-    type Ends = fn(&mut Device, &Pending) -> Vec<Act>;
-    let ends: [Ends; 3] = [
-        |it, _| it.sign_in.cancel(5),
-        |it, _| it.sign_in.tick(ATTEMPT_MS),
-        |it, pending| it.restarted(Some(pending.clone()), None, 5),
-    ];
-    for end in ends {
-        let mut device = Device::new();
-        let pending = device.start(0);
-        // The page had enrolled it, and nobody here can know.
-        device.log.add(device.offered(&pending));
-        let acts = end(&mut device, &pending);
-        assert_eq!(acts[0], Act::Forget);
-        assert!(
-            !acts.iter().any(|act| matches!(act, Act::Read(_))),
-            "it guesses no account"
-        );
-        assert_eq!(device.holder.holds(), Holds::Nothing);
-        let again = device.start(ATTEMPT_MS + 1);
-        assert_ne!(
-            (again.attempt.id, again.kid),
-            (pending.attempt.id, pending.kid)
-        );
-    }
+    // None came back: nothing was signed, or nobody said so.
+    let mut device = Device::new();
+    let attempt = device.start(0).attempt.id;
+    let acts = device.sign_in.returned(&Return::None { attempt }, 5);
+    let told = Act::Show(Step::Failed(Failure::NotAnswered));
+    assert_eq!(acts, [Act::Forget, told]);
+    assert_eq!(device.holder.holds(), Holds::Nothing);
 }
 
 #[test]
@@ -567,16 +638,21 @@ fn a_return_that_starts_the_app_comes_before_anything_is_decided() {
     // A first enrollment, whose key would be destroyed without it.
     let mut device = Device::new();
     let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    let back = link(&pending, device.log.account());
+    let done = device.done(&pending);
+    let back = link(&done);
     let acts = device.restarted(Some(pending.clone()), Some(&back), 5);
-    assert!(
-        matches!(&acts[..], [Act::Keep(_), Act::Read(_)]),
-        "{acts:?}"
-    );
-    assert!(is_confirming(&device.read(6)));
-    device.sign_in.confirm(7);
-    assert!(device.sign_in.is_signed_in());
+    assert_eq!(acts, [Act::Read(device.log.account())]);
+    assert!(device.sign_in.has_begun(&pending.attempt.id));
+    let sent = device.read(6);
+    let [Act::Keep(kept), _] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let kept = kept.clone();
+    // The process ends once more, as the entry was sent, and the same link
+    // comes again: the account lists the key by now.
+    device.takes(&sent);
+    device.restarted(Some(kept), Some(&back), 7);
+    assert!(is_in(&device.read(8)));
 
     // One that is not of the kept attempt, or comes too late, is no return.
     for (back, now) in [
@@ -603,44 +679,25 @@ fn a_restart_with_nothing_pending_does_nothing() {
 }
 
 #[test]
-fn a_log_that_comes_after_the_attempt_asks_nobody() {
+fn a_log_that_comes_after_the_attempt_signs_nobody_in() {
     let mut device = Device::new();
     let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    device
-        .sign_in
-        .returned(&device.done(&pending, pending.kid), 1);
+    device.sign_in.returned(&device.done(&pending), 1);
+    let sent = device.read(2);
+    device.takes(&sent);
     // Nothing has ticked since: the read itself looks at the time.
     let acts = device.read(ATTEMPT_MS);
-    assert_eq!(shown(&acts), None);
-    assert!(device.sign_in.confirm(ATTEMPT_MS).is_empty());
+    assert_eq!(shown(&acts), Some(&Step::Failed(Failure::Expired)));
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
     assert!(!device.sign_in.is_signed_in());
-}
-
-#[test]
-fn an_account_is_confirmed_in_its_attempts_time() {
+    // And one that was not sent by then is not sent any more.
     let mut device = Device::new();
     let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    device
-        .sign_in
-        .returned(&device.done(&pending, pending.kid), 1);
-    assert!(is_confirming(&device.read(2)));
-    let acts = device.sign_in.confirm(ATTEMPT_MS);
-    assert_eq!(acts, [Act::Show(Step::Failed(Failure::Expired))]);
-    assert!(!device.sign_in.is_signed_in());
-    // The person can say no as well.
-    let mut device = Device::new();
-    let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    device
-        .sign_in
-        .returned(&device.done(&pending, pending.kid), 1);
-    device.read(2);
-    assert_eq!(device.sign_in.cancel(3), [Act::Show(Step::Start)]);
-    assert!(device.sign_in.confirm(4).is_empty());
-    assert!(!device.sign_in.is_signed_in());
+    device.sign_in.returned(&device.done(&pending), 1);
+    let acts = device.read(ATTEMPT_MS);
+    let told = Act::Show(Step::Failed(Failure::Expired));
+    assert_eq!(acts, [Act::Forget, told]);
+    assert_eq!(device.holder.holds(), Holds::Nothing);
 }
 
 #[test]
@@ -760,7 +817,7 @@ fn a_log_is_read_for_whoever_presses_for_it_and_holds_up_no_sign_in() {
         let (account, nothing) = (device.log.account(), Directory::Unreachable);
         assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
         assert!(device.sign_in.due().is_some());
-        begins(&mut device.sign_in, "Laptop", &device.draw, 2);
+        begins(&mut device.sign_in, &device.draw, 2);
         assert!(device.sign_in.is_under_way());
     }
 }
@@ -785,12 +842,10 @@ fn an_account_that_is_closed_ends_the_sign_in_and_nothing_else() {
         (known, before)
     );
     assert_eq!(device.sign_in.due(), None);
-    // Nor does a key go that is offered as it closes: the log is read again
-    // once it can be, and may list it.
+    // Nor does an attempt end that is under way as it closes: the log is read
+    // again once it can be.
     let pending = device.start(2);
-    device.log.add(device.offered(&pending));
-    let back = device.done(&pending, pending.kid);
-    device.sign_in.returned(&back, 3);
+    device.sign_in.returned(&device.proven(&pending), 3);
     let acts = device
         .sign_in
         .read(&device.log.account(), &Directory::Closed, 4);
@@ -798,8 +853,8 @@ fn an_account_that_is_closed_ends_the_sign_in_and_nothing_else() {
     assert_eq!(device.holder.holds(), Holds::Pending);
     let due = device.sign_in.due().unwrap();
     assert_eq!(device.sign_in.tick(due), [Act::Read(device.log.account())]);
-    assert!(is_confirming(&device.read(due)));
-    assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
+    assert!(is_in(&device.read(due)));
+    assert_eq!(device.sign_in.known(), known);
 }
 
 #[test]
@@ -809,9 +864,14 @@ fn what_is_kept_reads_back() {
     assert_eq!(Pending::read(&pending.to_json()), Ok(pending.clone()));
     let first = Pending {
         account: None,
-        ..pending
+        ..pending.clone()
     };
     assert_eq!(Pending::read(&first.to_json()), Ok(first));
+    let sent = Pending {
+        is_sent: true,
+        ..pending
+    };
+    assert_eq!(Pending::read(&sent.to_json()), Ok(sent));
     let account = device.sign_in.account().unwrap();
     assert_eq!(Account::read(&account.to_json()).as_ref(), Ok(account));
     assert_eq!(Pending::read(&account.to_json()), Err(Unfit("pending")));
@@ -823,8 +883,12 @@ fn what_is_kept_reads_back() {
 fn a_stale_record_never_costs_the_device_its_key() {
     let left = |adopted: bool| {
         let mut device = Device::signed_out();
-        let pending = device.start(0);
-        device.log.add(device.offered(&pending));
+        let pending = Pending {
+            account: Some(device.log.account()),
+            is_sent: true,
+            ..device.start(0)
+        };
+        device.log.takes(device.log.signs(device.offered(&pending)));
         if adopted {
             device.holder.adopt().unwrap();
         } else {
@@ -886,7 +950,7 @@ fn another_account_takes_the_place_of_the_one_there_once_its_key_is_on_it() {
     let mut device = Device::signed_out();
     let (alices, known) = (device.log.account(), device.sign_in.known_kid().unwrap());
     let another = |device: &mut Device| {
-        let acts = device.sign_in.start_another("Laptop", &device.draw, 10);
+        let acts = device.sign_in.start_another(&device.draw, 10);
         assert_eq!(asked(&acts, "account"), None);
         assert_eq!(asked(&acts, "known"), Some(known.to_string()));
         let [Act::Keep(pending), ..] = &acts[..] else {
@@ -902,48 +966,42 @@ fn another_account_takes_the_place_of_the_one_there_once_its_key_is_on_it() {
     assert_eq!(device.sign_in.known_kid(), Some(known));
     // And so does whoever picks a passkey of that very account.
     let pending = another(&mut device);
-    device.sign_in.returned(&device.done(&pending, known), 12);
-    assert!(is_confirming(&device.read(12)));
-    device.sign_in.confirm(12);
+    let acts = device.goes_through(&device.proven(&pending), 12);
+    assert!(is_in(&acts) && matches!(acts[2], Act::SignedIn { is_new: false, .. }));
     assert_eq!(device.sign_in.known_kid(), Some(known));
     // Nobody changes accounts who is signed in.
-    let refused = device.sign_in.start_another("Laptop", &device.draw, 13);
+    let refused = device.sign_in.start_another(&device.draw, 13);
     assert_eq!(refused, []);
     device.sign_in.sign_out();
 
+    // Until the other one lists its key, the app is the first one's.
     let pending = another(&mut device);
-    device.log = FakeLog::new(2);
-    device.log.add(device.offered(&pending));
-    device
-        .sign_in
-        .returned(&device.done(&pending, pending.kid), 14);
-    assert!(is_confirming(&device.read(14)));
+    device.log = with_passkey(2);
+    device.sign_in.returned(&device.done(&pending), 14);
+    let sent = device.read(14);
+    assert_eq!(device.sign_in.account().unwrap().identifier, alices);
+    device.takes(&sent);
+    let acts = device.read(14);
+    assert!(is_in(&acts) && matches!(acts[2], Act::SignedIn { is_new: true, .. }));
     let account = device.sign_in.account().unwrap();
     assert_eq!(account.identifier, device.log.account());
-    assert!(
-        !account.signed_in,
-        "its person has not said that it is theirs"
-    );
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
-    device.sign_in.confirm(15);
-    assert!(device.sign_in.is_signed_in());
 }
 
 #[test]
 fn a_return_for_another_account_than_was_asked_for_is_told() {
     let mut device = Device::signed_out();
-    let (alices, known) = (device.log.account(), device.sign_in.known_kid());
+    let known = device.sign_in.known_kid();
     let pending = device.start(10);
-    let bobs = Return::Done {
+    let bobs = with_passkey(2);
+    let back = Return::Done {
         attempt: pending.attempt.id,
-        account: FakeLog::new(2).account(),
-        kid: pending.kid,
+        account: bobs.account(),
+        signed: Signed::Entry(Box::new(bobs.signs(device.offered(&pending)))),
     };
-    let acts = device.sign_in.returned(&bobs, 11);
+    let acts = device.sign_in.returned(&back, 11);
     let told = Act::Show(Step::Failed(Failure::OtherAccount));
-    assert_eq!(acts, [told, Act::Read(alices)]);
-    // The key that was offered is not on the account this app is of.
-    assert_eq!(device.read(12)[..1], [Act::Forget]);
+    assert_eq!(acts, [Act::Forget, told]);
     assert_eq!(device.holder.holds(), Holds::Own);
     assert_eq!(device.sign_in.known_kid(), known);
     assert!(!device.sign_in.is_signed_in());
@@ -952,87 +1010,84 @@ fn a_return_for_another_account_than_was_asked_for_is_told() {
 #[test]
 fn a_log_that_nobody_waits_for_any_more_says_nothing() {
     let mut device = Device::signed_out();
+    // An attempt is cancelled as its entry was sent, and asked after.
+    let pending = device.start(10);
+    device.log.remove(device.sign_in.known_kid().unwrap());
+    device.sign_in.returned(&device.done(&pending), 11);
+    let sent = device.read(11);
+    device.takes(&sent);
     let late = (device.log.account(), device.answered());
-    // An attempt is cancelled, and its account asked after the key.
-    device.start(10);
-    assert_eq!(device.sign_in.cancel(11)[1..], [Act::Read(late.0)]);
-    let acts = device.sign_in.start_another("Laptop", &device.draw, 12);
+    assert_eq!(device.sign_in.cancel(12), [Act::Show(Step::Start)]);
+    let acts = device.sign_in.start_another(&device.draw, 12);
     let [Act::Forget, Act::Keep(pending), ..] = &acts[..] else {
         panic!("{acts:?}");
     };
     assert_eq!(device.sign_in.read(&late.0, &late.1, 13), []);
-    device.log = FakeLog::new(2);
-    device.log.add(device.offered(pending));
-    let back = device.done(pending, pending.kid);
-    assert_eq!(device.sign_in.returned(&back, 14).len(), 2);
+    device.log = with_passkey(2);
+    let back = device.done(pending);
+    device.sign_in.returned(&back, 14);
     assert_eq!(device.sign_in.read(&late.0, &late.1, 15), []);
-    assert!(is_confirming(&device.read(16)));
+    let sent = device.read(16);
+    device.takes(&sent);
+    assert!(is_in(&device.read(16)));
 }
 
 #[test]
 fn a_key_that_does_not_open_is_named_to_nobody() {
     let mut device = Device::signed_out();
-    let known = device.sign_in.known_kid().unwrap();
     assert_eq!(device.sign_in.shut(), [], "nobody is signed in");
-    let acts = device.sign_in.start("Laptop", &device.draw, 10);
+    let acts = device.sign_in.start(&device.draw, 10);
     let account = device.log.account();
     assert_eq!(asked(&acts, "account"), Some(account.to_string()));
     assert_eq!(asked(&acts, "known"), None);
-    // The account lists it for the computer that has it: it is none of here.
     let [Act::Keep(pending), ..] = &acts[..] else {
         panic!("{acts:?}");
     };
-    let back = device.done(pending, known);
-    assert_eq!(device.sign_in.returned(&back, 11), []);
-    device.log.add(device.offered(pending));
-    device
-        .sign_in
-        .returned(&device.done(pending, pending.kid), 12);
-    assert!(is_confirming(&device.read(12)));
-    device.sign_in.confirm(12);
-    assert!(device.sign_in.is_signed_in());
+    // The account lists it for the computer that has it: it is none of here,
+    // and that the passkey was used signs nobody in by it.
+    let acts = device.goes_through(&device.proven(pending), 11);
+    let told = Act::Show(Step::Failed(Failure::NotListed));
+    assert_eq!(acts, [Act::Forget, told]);
+    let pending = device.start(12);
+    assert!(is_in(&device.goes_through(&device.done(&pending), 12)));
     assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
 }
 
 #[test]
-fn whoever_was_in_by_a_key_that_does_not_open_says_anew_that_the_account_is_theirs() {
+fn whoever_was_in_by_a_key_that_does_not_open_signs_in_anew() {
     let mut device = Device::signed_out();
     device.sign_in.account.as_mut().unwrap().signed_in = true;
     let told = Act::Show(Step::Failed(Failure::KeyUnopened));
     assert_eq!(device.sign_in.shut(), [told]);
     assert!(!device.sign_in.is_signed_in() && device.sign_in.is_by_key());
-    let acts = device.sign_in.start("Laptop", &device.draw, 10);
+    let acts = device.sign_in.start(&device.draw, 10);
     let [Act::Remember(account), Act::Keep(pending), ..] = &acts[..] else {
         panic!("{acts:?}");
     };
     assert!(!account.signed_in);
     // The key opens now, which signs nobody in who has begun anew.
     assert_eq!(device.sign_in.opened(), []);
-    device.log.add(device.offered(pending));
-    device
-        .sign_in
-        .returned(&device.done(pending, pending.kid), 11);
-    assert!(is_confirming(&device.read(11)));
     assert!(!device.sign_in.is_signed_in());
+    assert!(is_in(&device.goes_through(&device.proven(pending), 11)));
 }
 
 /// A keyring that is locked is no failure to have a key: its person can open
 /// it, and begin again.
 #[test]
 fn a_key_store_that_is_locked_is_said() {
-    let mut device = Device::signed_out();
+    let mut device = Device::new();
     let locked = Some(Step::Failed(Failure::KeyLocked));
     device.holder.lock(true);
-    let acts = device.sign_in.start("Laptop", &device.draw, 0);
+    let acts = device.sign_in.start(&device.draw, 0);
     assert_eq!((acts.len(), shown(&acts)), (1, locked.as_ref()));
     assert!(!device.sign_in.is_under_way());
 
     // It was open as the key was made, and is locked as the account lists it.
     device.holder.lock(false);
     let pending = device.start(0);
-    device.log.add(device.offered(&pending));
-    let back = device.done(&pending, pending.kid);
-    device.sign_in.returned(&back, 1);
+    device.sign_in.returned(&device.done(&pending), 1);
+    let sent = device.read(1);
+    device.takes(&sent);
     device.holder.lock(true);
     assert_eq!(shown(&device.read(2)), locked.as_ref());
     assert!(!device.sign_in.is_signed_in());

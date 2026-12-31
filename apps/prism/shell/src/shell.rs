@@ -361,6 +361,7 @@ impl Shell {
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
             Act::Read(account) => self.network.read(&account),
+            Act::Append(account, entry) => self.network.append(&account, &entry),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),

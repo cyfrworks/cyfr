@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use prima::device::Id;
-use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
@@ -36,7 +36,7 @@ use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
 use crate::catalog::{Catalog, Operation};
-use crate::channel::Channel;
+use crate::channel::{Channel, device_name};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
@@ -46,7 +46,7 @@ use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
-use crate::signin::{SignIn, Step, device_name};
+use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
@@ -123,6 +123,9 @@ pub enum Act {
     Guide,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
+    /// Sends the entry to the account's directory, whatever that answers, and
+    /// then reads its log. `Homes::account_read` is told what came of that.
+    Append(Identifier, Box<identity::Entry>),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
     /// `Homes::returned`'s.
     Provider {
@@ -543,7 +546,9 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
-    /// What this device calls itself, to the account pages and to its homes.
+    /// Whether the homes that were kept wait for their person to open one.
+    unopened: bool,
+    /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
     main: Main,
@@ -631,6 +636,7 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            unopened: false,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -2043,6 +2049,11 @@ impl Homes {
     fn switch(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if self.at(home).is_none() || self.shown() == Some(home) {
             return;
+        }
+        if std::mem::take(&mut self.unopened) {
+            for home in self.origins() {
+                acts.extend(self.connect(&home, None, now).unwrap_or_default());
+            }
         }
         if self.kept.shown.as_ref() != Some(home) {
             self.keeps(|kept| kept.shown = Some(home.clone()), acts);

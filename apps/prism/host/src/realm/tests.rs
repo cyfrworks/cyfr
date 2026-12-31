@@ -14,7 +14,7 @@ use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{self, ATTEMPT_MS, Attempt, Called, Directory};
+use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
@@ -252,6 +252,7 @@ impl App {
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
                 Act::Read(_) => "read".to_owned(),
+                Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
                 Act::StopUpdate => "stop update".to_owned(),
                 Act::CopyCommand { command, .. } => format!("copy {command}"),
@@ -2171,7 +2172,7 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
 /// However its computer is called, a home reads what the device calls itself,
 /// and it is what the account pages were told.
 #[test]
-fn a_device_calls_itself_the_same_everywhere() {
+fn a_home_is_told_what_the_device_calls_itself() {
     let long = "\u{5bb6}".repeat(30);
     for (written, name) in [
         // As Linux says what a computer is called.
@@ -2191,17 +2192,6 @@ fn a_device_calls_itself_the_same_everywhere() {
         let acts = homes.connect(&home, None, now).unwrap();
         at_the_doors(&mut homes, &mut doors, acts, now);
         assert_eq!(doors[home.as_str()].device_name, name);
-
-        let mut homes = homes_on(
-            written,
-            Keys::new(holder.clone(), watch, Box::new(|_| ())),
-            following(&holder, false),
-        );
-        let shown = homes
-            .sign_in
-            .start(&homes.device, &FakeDraw::default(), now.wall);
-        let is_name = |act: &signin::Act| matches!(act, signin::Act::Show(signin::Step::Waiting { name: it, .. }) if *it == name);
-        assert!(shown.iter().any(is_name), "{shown:?}");
     }
 }
 
@@ -2587,36 +2577,39 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     assert_eq!(app.did(), ["keep", "open"]);
     assert_eq!(app.shown["page"]["step"], "waiting");
+    // The account lists this device's key already: its person is asked for a
+    // passkey, and nothing is written.
     let mut log = FakeLog::new(1);
     log.add(holder.key());
-    let known = holder.key().kid();
-    let attempt = app.homes.sign_in.attempt().unwrap().encoded();
-    let account = log.account();
-    let link =
-        format!("run.cyfr.app:/account/done?attempt={attempt}&account={account}&kid={known}");
+    log.passkey();
+    let id = app.homes.sign_in.attempt().unwrap();
+    let attempt = Attempt { id, expires_at: 0 };
+    let offered = holder.create_pending(&attempt).unwrap().kid();
+    let proof = prima::json::object([("proof", log.proves(&id, &offered).to_json())]);
+    let signed = prima::identity::sign_in::fragment(&proof);
+    let attempt = id.encoded();
+    let link = format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}");
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
+    // Nothing is dialed before the log has said that it was theirs.
+    assert_eq!(
+        app.homes.connect(&origin("alice"), None, now).err(),
+        Some(SignedOut)
+    );
     let directory = Directory::Answered {
         log: log.values(),
         handle: Called::Held("alice".to_owned()),
     };
     let acts = app.homes.account_read(&log.account(), &directory, now);
     app.done(acts);
-    assert_eq!(app.did(), ["forget", "remember false"]);
+    // It is the account the app was of: the home there is comes before its
+    // person at once.
     assert_eq!(
-        app.shown["page"]["account"],
-        json!({"id": account.to_string(), "name": "alice"})
+        app.did(),
+        ["forget", "remember true", "create 1 alice.example"]
     );
-    // The account lists the key, and still nothing is dialed.
-    assert_eq!(
-        app.homes.connect(&origin("alice"), None, now).err(),
-        Some(SignedOut)
-    );
-    app.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
-    // The home there is comes before its person.
-    assert_eq!(app.did(), ["remember true", "create 1 alice.example"]);
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     let dialed = app.homes.connect(&origin("alice"), None, now).unwrap();

@@ -110,7 +110,7 @@ fn page_of(json: &Json) -> Page {
                 home: string(&it["home"]),
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
-                state: state(&it["state"]),
+                state: it.get("state").map(state),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
@@ -145,11 +145,6 @@ fn page_of(json: &Json) -> Page {
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
-                name: string(&json["name"]),
-                code: string(&json["code"]),
-            },
-            "confirm_account" => SignInPage::ConfirmAccount {
-                account: account(&json["account"]),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
@@ -179,6 +174,7 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "unasked" => Notice::Unasked,
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
@@ -239,7 +235,6 @@ fn submit_json(submit: &Submit) -> Json {
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
-            SignInAct::Confirm => json!({"confirm": {}}),
         }}),
     }
 }
