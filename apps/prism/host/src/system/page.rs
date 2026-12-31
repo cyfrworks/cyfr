@@ -35,10 +35,6 @@ pub const MAX_KEY_CHARS: usize = 64;
 pub const MAX_VALUE_CHARS: usize = 16_384;
 const MAX_CLIENT_ID_CHARS: usize = 255;
 const MAX_CLIENT_URL_CHARS: usize = 512;
-pub const PIN_DIGITS: usize = 6;
-pub const PASSPHRASE_WORDS: usize = 6;
-/// The most characters a passphrase or a recovery code has as it is typed.
-const MAX_TYPED_CHARS: usize = 512;
 
 /// One labelled fact, as cards have them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -102,14 +98,6 @@ pub struct HomeRow {
     pub shown: bool,
 }
 
-/// What opens the key where the system does not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UnlockWith {
-    Pin,
-    Passphrase,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
@@ -144,9 +132,6 @@ pub enum Page {
     Homes {
         homes: Vec<HomeRow>,
     },
-    Unlock {
-        with: UnlockWith,
-    },
     SignIn(SignInPage),
 }
 
@@ -169,7 +154,7 @@ impl Page {
                 ..
             } => &[devices.len(), answers.len(), suspended.len()],
             Self::Homes { homes } => &[homes.len()],
-            Self::Unlock { .. } | Self::SignIn(_) => &[],
+            Self::SignIn(_) => &[],
         };
         lists.iter().all(|length| *length <= MAX_LISTED)
     }
@@ -247,11 +232,11 @@ pub enum HomesAct {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInAct {
     Start,
     Cancel,
     Confirm,
-    Recover { code: Secret<String> },
 }
 
 /// What a person sends from a page.
@@ -266,7 +251,6 @@ pub enum Submit {
     Share(Audience),
     Security(SecurityAct),
     Homes(HomesAct),
-    Unlock(Secret<String>),
     SignIn(SignInAct),
 }
 
@@ -279,7 +263,6 @@ impl std::fmt::Debug for Submit {
             Self::Share(_) => "an audience",
             Self::Security(_) => "a change of who may act",
             Self::Homes(_) => "a change of the homes",
-            Self::Unlock(_) => "what opens the key",
             Self::SignIn(_) => "a step of a sign-in",
         })
     }
@@ -384,23 +367,6 @@ impl Submit {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 Ok(Self::Homes(homes_act(fields.need("act", case)?, homes)?))
-            }
-            Page::Unlock { with } => {
-                of("unlock")?;
-                fields.only("submit", &["page", "secret"], &[])?;
-                let secret = fields.need("secret", |it| {
-                    let typed = text(it, MAX_TYPED_CHARS)?;
-                    let whole = match with {
-                        UnlockWith::Pin => {
-                            typed.len() == PIN_DIGITS && typed.bytes().all(|b| b.is_ascii_digit())
-                        }
-                        UnlockWith::Passphrase => {
-                            typed.split_whitespace().count() == PASSPHRASE_WORDS
-                        }
-                    };
-                    whole.then(|| Secret::new(typed.to_owned()))
-                })?;
-                Ok(Self::Unlock(secret))
             }
             Page::SignIn(step) => {
                 of("sign_in")?;
@@ -637,13 +603,6 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
-        "recover" if begins => {
-            let fields = Fields::of(held, "act").ok()?;
-            fields.only("act", &["code"], &[]).ok()?;
-            SignInAct::Recover {
-                code: secret(fields.get("code")?, MAX_TYPED_CHARS)?,
-            }
-        }
         _ => return None,
     })
 }

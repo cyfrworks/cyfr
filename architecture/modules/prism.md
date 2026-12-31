@@ -224,15 +224,13 @@ type FromSystem =
 | `share` | `subject: {kind, ref, name}`, `people: {person, name}[]`, `threads: {thread, title}[]` | `audience`: `{person}`, `{thread}`, or `{everyone: {}}` |
 | `security` | `devices`, `answers`, `suspended`: each `{id, name, facts: Fact[]}[]`; `may_invite: boolean` | `act`: `{settle_device: {id, verdict}}`, `{readmit: {id}}`, `{forget: {id}}`, `{broaden: {id}}`, `{reenable: {id}}`, `{invite: {}}`, or `{sign_out: {}}` |
 | `homes` | `homes: {home, name, origin, state, waiting, shown}[]`: each home's connection state, how many of its cards wait, and which one the application shows | `act`: `{show: {home}}`, `{add: {address}}`, `{rename: {home, name}}`, or `{remove: {home}}` |
-| `unlock` | `with: "pin" \| "passphrase"` | `secret` |
-| `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, `{confirm: {}}`, or `{recover: {code}}` |
+| `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, or `{confirm: {}}` |
 
 | Bound | Value |
 |---|---|
 | A name; an address | 80; 2,048 characters |
 | `hosts`, `paths`, `methods` | 16 entries each, of at most 253, 2,048, and 8 characters |
 | `fields` | 16 entries; a `key` of at most 64 characters; a `value` of at most 16,384 |
-| A PIN; a passphrase | Exactly six digits; exactly six words |
 | Any list the host gives | 200 entries |
 
 A `submit` that is not its page's shape, names another page than the one presented, or passes a bound is not taken: nothing is called, the token stays live, and the host answers `say`, naming the field. A `submit` that is taken spends the token. The browser host needs no such port: its kernel document renders the same card and page modules in its own realm.
@@ -312,7 +310,7 @@ A `submit` that is not its page's shape, names another page than the one present
 
 No pending key outlives its attempt except while its directory is unreachable, none is ever adopted without a verified listing, and no listing signs the app in without the person's confirmation.
 
-**Recovery.** A recovery code is typed on the host's own page and never reaches the account pages. The host derives the recovery key from it and appends the offered key to the log itself (`recovery_code.json`).
+**Recovery.** A recovery code is typed on the account pages alone. The host has no page for one: whoever lost every passkey comes back to their account there first, and then signs in to the app.
 
 ### 4.3 Return links
 
@@ -410,7 +408,7 @@ A **presentation** is one showing of one card, page, or question. The host owns 
 
 ### 4.7 Host pages and secrets
 
-Host pages are not cards. Entering a secret, pairing a chat, choosing a share's audience, the Security page (where its person is signed in, devices, standing answers, suspended items, invitations, sign-out), unlocking the key, and the list of homes are pages of the system document. While the Security page is open it follows `session.changes`, and reads where its person is signed in again whenever that says so. Submitting one makes an ordinary call through the Gate, which raises a `FreshConfirmation` when required. An invitation's link is shown once, on a page that says it lets in one person, whoever signs in with it first, that it is to be sent privately, and until when it works. The page warns where the home's address is one that only its own computer answers at, `localhost` and every name under it among them, and copies the link at a press.
+Host pages are not cards. Entering a secret, pairing a chat, choosing a share's audience, the Security page (where its person is signed in, devices, standing answers, suspended items, invitations, sign-out), and the list of homes are pages of the system document. While the Security page is open it follows `session.changes`, and reads where its person is signed in again whenever that says so. Submitting one makes an ordinary call through the Gate, which raises a `FreshConfirmation` when required. An invitation's link is shown once, on a page that says it lets in one person, whoever signs in with it first, that it is to be sent privately, and until when it works. The page warns where the home's address is one that only its own computer answers at, `localhost` and every name under it among them, and copies the link at a press.
 
 **`kernel_only` operations**—`system.settle`, `system.cards`, `vault.intake`, `vault.put`, `vault.authorize`, and every other the catalog marks—are called only by a host's own code, from a generated list embedded in each host.
 
@@ -471,14 +469,14 @@ The account pages take no part in a grant. Return delivery on each platform is �
 
 ### 4.9 The device key and fresh confirmations
 
-A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for a signature, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks, delegating seed erasure to `Holder::lock`; platform key stores, OS lock watchers, OS user-presence prompts in `prism-platform`, live network/session transport, and memory page locking are Not built yet, and `apps/prism/shell` starts with refusing stubs and a no-op `Holder::lock` in `absent::parts()`.)*
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. What fills them on each platform is Not built yet: `prism-platform` answers that it has no key store, watch, or prompt, and `prism-net` reaches nothing.)*
 
 | Platform *(Not built yet)* | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
 |---|---|---|---|
 | iOS, macOS | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | — |
 | Android | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
 | Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
-| Linux | Sealed in the TPM under a six-digit PIN the chip checks and rate-limits | `chip` | Encrypted under a generated six-word passphrase stretched with Argon2id: `software`. Nothing hardware protects it; its strength is the passphrase's. |
+| Linux | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest | `software` | Where there is no keyring the app says so and offers the browser |
 
 **The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` *(Not built yet)* therefore watches the device's state itself, and `prism-host` holds the key to it:
 
@@ -497,18 +495,13 @@ pub trait LockWatch: Send + Sync {
 }
 ```
 
-- **Fail closed.** The holder unseals and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and a watch that cannot be registered leaves the holder locked with a direct error.
-- **On lock or suspend** `prism-host` calls `Holder::lock` to overwrite any open seed *(no-op in `apps/prism/shell`'s stub until a platform `Holder` is built)*, cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
+- **Fail closed.** The holder opens the seed and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and with a watch that cannot be registered nothing is ever signed, with a direct error.
+- **On lock or suspend** `prism-host` cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
 - **Where the platform also refuses**—a Secure Enclave or Keystore key bound to the unlocked device—that is a second wall, not the rule.
 
-**How long the seed is open.**
+**The seed is open for one signature**, on every platform: unsealed, used, overwritten, with no prompt of the key store's own. So there is nothing to overwrite at a lock, a suspend, a user switch, sign-out, or quit, and nothing for a person to unlock.
 
-| Platform | Open for |
-|---|---|
-| iOS, macOS, Android, Windows | One signature: unsealed, used, overwritten. No prompt. |
-| Linux | From the PIN or passphrase, asked once on the system surface, until the next lock. The seed stays in locked, non-dumpable memory, because a PIN asked for every signature would end unattended reconnects. A lock, a suspend, a user switch, sign-out, and quit each overwrite it. |
-
-- **Locked.** While locked, no proof is signed: the device channel cannot renew, the session lapses within 60 s, and the home shows `locked`. Unlocking resumes §4.1 from step 3; on Linux it asks the PIN again. A cancelled PIN prompt leaves it locked.
+- **Locked.** While locked, no proof is signed: the device channel cannot renew, the session lapses within 60 s, and the home shows `locked`. Unlocking resumes §4.1 from step 3 and asks nothing.
 - **Signing out** of the account ends every session with `session.lock`, closes every channel, ends the application's realm, and hides every home. The host records that it is signed out. The sealed key stays, and the next sign-in offers it as `known`; its being listed in the account's log reconnects nothing, at a restart or ever, until a sign-in is completed and confirmed (§4.2).
 - **Removal.** A home that closes the channel as `revoked` has its certificate deleted. When the account's log lists the key no more, the host destroys the key record, drops every home, clears the application's storage (§4.15), and shows sign-in.
 
@@ -517,13 +510,10 @@ pub trait LockWatch: Send + Sync {
 ```rust
 pub trait Holder: Send + Sync {
     fn kind(&self) -> HolderKind;                                    // Chip | Software
-    fn state(&self) -> HolderState;                                  // Absent | Pending | Locked | Open
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
     fn adopt(&self) -> Result<(), HolderError>;                      // a pending key the account's log lists
     fn destroy_pending(&self) -> Result<(), HolderError>;            // pending key only; never touches an enrolled key
     fn destroy_device(&self) -> Result<(), HolderError>;             // enrolled device key alone
-    fn unlock(&self, secret: Secret<String>) -> Result<(), HolderError>;
-    fn lock(&self);
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
     fn sign_confirmation(&self, attended: Attended, record: &ConfirmRecord) -> Result<Signature, HolderError>;
 }
@@ -531,15 +521,16 @@ pub trait Holder: Send + Sync {
 pub enum Unattended<'a> { Proof(&'a Proof), SignIn(&'a SignInRequest) }   // connect, renew, unlock, lock; a home's sign-in
 
 pub trait Presence: Send + Sync {
-    fn available(&self) -> PresenceKind;                             // Biometric | DeviceCredential | Pin | None
+    fn available(&self) -> PresenceKind;                             // Biometric | DeviceCredential | None
     fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>>;
+    fn end(&self, decision: u64);                                    // takes the prompt away, where it is still up
 }                                                                    // Cancelled | Failed | LockedOut | Unavailable
 ```
 
 - **Unattended signatures have a typed purpose.** `sign_unattended` takes a parsed proof or sign-in request and nothing else. It refuses anything that parses as a confirmation, so no reconnect path can sign one.
-- **Presence is bound to one pending decision.** `Presence::confirm` is called for a pending decision (§4.6), shows its card's title in the operating system's own prompt, and returns an `Attended` holding that card's ID, revision, and record digest. An `Attended` is not copyable, lasts 30 s, and is consumed by one `sign_confirmation`, which refuses a record whose digest is not the one it holds and refuses once its pending decision was cancelled.
+- **Presence is bound to one pending decision.** `Presence::confirm` is called for a pending decision (§4.6), shows its card's title in the operating system's own prompt where that takes one (polkit does not: the title stays on the system surface), and returns an `Attended` holding that card's ID, revision, and record digest. An `Attended` is not copyable, lasts 30 s, and is consumed by one `sign_confirmation`, which refuses a record whose digest is not the one it holds and refuses once its pending decision was cancelled.
 - **Presence is the host's check, not the key store's.** The same seed answers reconnect proofs unattended, so no key-store policy can demand a person for one signature and not another. Malware running as the person on an unlocked device is outside this boundary ([SECURITY.md](../SECURITY.md) §1.3).
-- **What stands in for presence.** Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on Linux, the key's PIN or passphrase asked again. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
+- **What stands in for presence.** Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on Linux, polkit asked for an action of CYFR's own that its person authorizes as themselves, by their login password or a fingerprint. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
 
 **Signing a `FreshConfirmation`.** The card arrives on lane 0 and is presented (§4.6). A validated *sign* becomes a pending decision; presence is asked for it; the host signs the stored record (`confirmation.json`) and settles with `system.settle {card, revision, verdict: "sign", signed}`. The host then repeats the waiting call with the same `idem`, naming the card. Answered with another card, because what was signed for stands otherwise by then, the call waits for that one as it did for the first. The waiting call is kept in host memory, bound to its home, epoch, and (for an application's call) WebView generation, and ends with any of them; if its card is cancelled or expires while the generation is still live, the application receives the home's `confirmation_required` refusal.
 
@@ -556,7 +547,7 @@ pub trait Presence: Send + Sync {
 
 A browser session alone signs nothing.
 
-**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, unlock PIN/passphrase inputs, recovery codes, OAuth codes, and sealing plaintext) on drop and delegates seed erasure to `Holder::lock` on lock or suspend. Production seed and session custody and erasure belong to the platform `Holder` and `Transport` implementations *(Not built yet — `apps/prism/shell` supplies a no-op `Holder::lock` and stub `Transport` in `absent::parts()`)*, and memory page locking is *(Not built yet)*. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap.
+**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, OAuth codes, and sealing plaintext) on drop. The seed is the platform `Holder`'s to overwrite after each signature, and the session is `prism-net`'s *(both Not built yet)*. No memory page is locked. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap.
 
 ### 4.10 Host actions
 

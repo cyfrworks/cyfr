@@ -114,16 +114,6 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
             SignInAct::Confirm => self.sign_in.confirm(now.wall),
-            SignInAct::Recover { code } => {
-                let submit = crate::system::page::Submit::SignIn(SignInAct::Recover { code });
-                let (number, home) = (self.sign_in_page.unwrap_or_default(), None);
-                acts.push(Act::Submitted {
-                    number,
-                    home,
-                    submit,
-                });
-                return;
-            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));

@@ -37,8 +37,7 @@ pub(crate) fn submitted(shell: &Shell, page: u64, submit: Submit) {
         | Submit::Secret(_)
         | Submit::Security(_)
         | Submit::Share(_)
-        | Submit::SignIn(_)
-        | Submit::Unlock(_) => {
+        | Submit::SignIn(_) => {
             shell.with(|homes, now| homes.finish(page, Err(unavailable()), now));
         }
     }
