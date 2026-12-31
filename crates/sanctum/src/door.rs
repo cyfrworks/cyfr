@@ -20,6 +20,7 @@ use prima::op::ScopeClass;
 use prima::{AthanorId, Class, OpName, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
+use crate::handlers::SERVES;
 use crate::ops::{DoorAllowAnswer, VaultPut};
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
@@ -229,7 +230,7 @@ fn is_an_administrators(core: &Core, card: &CardRow) -> Result<bool, Refusal> {
     Ok(match asked {
         Some(decl) if decl.name == VaultPut::NAME => {
             let (_, record) = deck::signing(card)?;
-            record.preview.details.contains_key("client.id")
+            record.preview.details.contains_key(SERVES)
         }
         Some(decl) => decl.scope == ScopeClass::Home,
         None => false,
