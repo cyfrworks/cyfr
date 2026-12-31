@@ -480,6 +480,10 @@
                   "more": true
                 },
                 "manifest": {},
+                "pulled": {
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "signed": true
+                },
                 "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
               },
               "entry": "t:local.weather-lookup:0.5.0",

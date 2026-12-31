@@ -104,36 +104,46 @@ export function servers(ground: Ground, page: Page): () => void {
   const edits = (form: HTMLElement, says = "A change is open"): void => {
     if (form.isConnected) editing = { form, says };
   };
-  /** Says how `server` stands, and has its tools read anew where they were read as it stood otherwise. */
-  const hears = (server: string, stands: Stands): void => {
-    standing.get(server)?.(stands);
-    if (offers?.server === server && offers.stands && !isSame(offers.stands, stands)) void offers.list.again();
-  };
-  const all = async (): Promise<Server[]> => {
-    const answer = await kernel.call("toolserver.list", {});
-    return "servers" in answer ? answer.servers.servers : [];
-  };
+  /** How each server stands, as the reading that began last says it: a reading is numbered as it begins, and what an earlier one says after that is old. */
+  const known = new Map<string, { at: number; stands: Stands }>();
+  let readings = 0;
+  /** The last reading of the whole list that was gone by. */
+  let whole = 0;
   let over = false;
   let waits: ReturnType<typeof setTimeout> | undefined;
-  const follows = turns();
-  /** Reads again how each stands for as long as one of them is still to answer. What else is on the page stays as it is. */
-  const follow = (there: Server[]): void => {
-    clearTimeout(waits);
-    const isLast = follows();
-    if (over || !there.some(isComing)) return;
+  /** Reads again how each stands for as long as one of them is still to answer, wherever that was read. What else is on the page stays as it is. */
+  const follow = (): void => {
+    const isAny = () => !over && [...known.values()].some(({ stands }) => isComing(stands));
+    if (waits !== undefined || !isAny()) return;
     waits = setTimeout(async () => {
-      const now = await all().catch(() => undefined);
-      if (over || !isLast()) return;
-      for (const { server, state, reason, tools } of now ?? []) hears(server, { state, reason, count: tools });
-      follow(now ?? there);
+      if (isAny()) await all().catch(() => undefined);
+      waits = undefined;
+      follow();
     }, ASKED_EVERY);
   };
+  /** Goes by what the reading `at` says of `server`, or by a later one where there was one, and has its tools read anew where they were read as it stood otherwise. */
+  const hears = (server: string, at: number, says: Stands): void => {
+    const held = known.get(server);
+    const last = held && held.at > at ? held : { at, stands: says };
+    const { stands } = last;
+    known.set(server, last);
+    standing.get(server)?.(stands);
+    if (offers?.server === server && offers.stands && !isSame(offers.stands, stands)) void offers.list.again();
+    follow();
+  };
+  const all = async (): Promise<Server[]> => {
+    const at = ++readings;
+    const answer = await kernel.call("toolserver.list", {});
+    const servers = "servers" in answer ? answer.servers.servers : [];
+    if (at > whole) {
+      whole = at;
+      for (const [server, { at: read }] of known) if (read < at && !servers.some((it) => it.server === server)) known.delete(server);
+      for (const { server, state, reason, tools } of servers) hears(server, at, { state, reason, count: tools });
+    }
+    return servers;
+  };
   const list = page.list(
-    async () => {
-      const items = await all();
-      follow(items);
-      return { items };
-    },
+    async () => ({ items: await all() }),
     ({ server, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
       const change = async () => {
@@ -153,7 +163,7 @@ export function servers(ground: Ground, page: Page): () => void {
         meta.replaceChildren(status, [reachedAt, `${count.toLocaleString()} ${count === 1 ? "tool" : "tools"}`, whyOf(stands)].filter(Boolean).join(" · "));
       };
       standing.set(server, tells);
-      hears(server, { state, reason, count: tools });
+      tells(known.get(server)?.stands ?? { state, reason, count: tools });
       return row(
         server,
         meta,
@@ -173,10 +183,11 @@ export function servers(ground: Ground, page: Page): () => void {
     let first: { of: string | undefined; stands: Stands } | undefined;
     const reads = turns();
     const reading = async (after?: string) => {
+      const at = ++readings;
       const answer = await kernel.call("toolserver.list", { server, ...(after ? { after } : {}) });
       if (!("tools" in answer)) throw new Missing("Its tools could not be read.");
       const { tools, next, of, state, reason, count } = answer.tools;
-      return { tools, next, of, stands: { state, reason, count } };
+      return { at, tools, next, of, stands: { state, reason, count } };
     };
     const list: Listing = page.list(
       async (after) => {
@@ -185,12 +196,12 @@ export function servers(ground: Ground, page: Page): () => void {
         let piece = await reading(after);
         const anew = after !== undefined && (piece.of !== first?.of || !isSame(piece.stands, first?.stands ?? piece.stands));
         if (anew) piece = await reading();
-        const { tools, next, of, stands } = piece;
+        const { at, tools, next, of, stands } = piece;
         if (isLast()) {
           if (anew || after === undefined) first = { of, stands };
           if (offers?.list === list) offers.stands = stands;
           // Where its tools are shown anew, that says how it stands.
-          if (offers?.server !== server || offers.list === list) standing.get(server)?.(stands);
+          if (offers?.server !== server || offers.list === list) hears(server, at, stands);
         }
         const says = unsettled(stands);
         return { items: tools, next, anew, says, asks: says === undefined ? undefined : () => check(server) };

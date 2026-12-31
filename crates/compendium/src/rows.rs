@@ -209,8 +209,7 @@ pub(crate) struct Listed {
     pub(crate) version: String,
     pub(crate) manifest: Digest,
     pub(crate) origin: Origin,
-    /// Of one that came from a registry: the digest of its image manifest, and
-    /// whether it was let in by a signature.
+    /// As its provenance has it (`Provenance::pulled`).
     pub(crate) pulled: Option<(Digest, bool)>,
     pub(crate) stored_at: u64,
     /// As the version it is of (`Held`).
@@ -224,12 +223,7 @@ impl Record for Listed {
             version: row.text("version")?.to_owned(),
             manifest: row.digest("manifest_digest")?,
             origin: from.origin(),
-            pulled: match from {
-                Provenance::Pulled {
-                    digest, signature, ..
-                } => Some((digest, signature.is_some())),
-                Provenance::Seed {} | Provenance::Built { .. } | Provenance::Forked { .. } => None,
-            },
+            pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
             drew_on: row.drew_on()?,
         })

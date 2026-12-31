@@ -249,6 +249,28 @@ impl Home {
         Ok(read(answered.await?.get()))
     }
 
+    /// How the server `mine` stands, as its person's page lists it: nothing is
+    /// asked of it.
+    async fn mine(&self) -> Value {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ToolserverList>(
+            &self.who,
+            raw(&json!({})),
+            |call| Box::pin(async move { ToolserverHandlers::list(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        read(answered.await.unwrap().get())["servers"]["servers"][0].clone()
+    }
+
+    /// Has the home ask by itself each server that is due.
+    async fn asks_by_itself(&self) {
+        self.opus.start();
+        let (cancel, rounds) = self.tasks.take("opus.tool_servers").unwrap();
+        cancel.cancel();
+        rounds.await;
+        self.tasks.settle().await;
+    }
+
     async fn disconnects(&self, server: &str) {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverDelete>(
@@ -1112,6 +1134,30 @@ async fn a_start_nobody_waits_for_is_given_up() {
     }
     let said = home.checks().await.unwrap();
     assert_eq!(said["checked"]["state"], "connected");
+}
+
+/// A program that never answers is given up between two times the home asks it
+/// by itself. It is said not to run from then on, though nobody asked again.
+#[tokio::test(start_paused = true)]
+async fn a_program_that_is_given_up_between_two_asks_does_not_go_on_starting() {
+    let (home, told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    told.greets_with(Greets::Never);
+    home.asks_by_itself().await;
+    let mine = home.mine().await;
+    assert_eq!(
+        (&mine["state"], &mine["reason"]),
+        (&json!("failing"), &json!("starting"))
+    );
+    // It is asked at 30, 90 and 210 seconds, and then at 450.
+    for _ in 0..20 {
+        home.clock.advance_ms(15_000);
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        home.asks_by_itself().await;
+    }
+    assert_eq!(told.greeted(), 1);
+    assert_eq!(home.stands().await.0, "ended");
+    assert_eq!(home.mine().await["reason"], "program");
 }
 
 /// Only a program that is used as one is a server, and one that is gone is

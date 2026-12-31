@@ -63,7 +63,7 @@ operations:
     comes_to: { written: done, changed: nothing, asked: asked }
     words:
       title: Write this source
-      sentence: Nothing runs by this. Read it under Entries before you let it be used.
+      sentence: Nothing runs by this. Read the source under Entries before you let it be used.
       labels: { entry: Entry, path: File, content: Content, remove: Remove }
 
 $defs:

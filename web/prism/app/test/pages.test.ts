@@ -5499,6 +5499,68 @@ test("a server that is still to answer is followed until it has, and nothing els
   assert.equal(kernel.calls.length, last);
 });
 
+test("a server that Retry finds starting is followed from there", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stands, kernel, says, presses } = await offering({ state: "failing", reason: "program" }, { "toolserver.check": () => (Object.assign(stands, { reason: "starting" }), { checked: { server: "search", state: "failing", reason: "starting" } }) });
+  const waits = async () => {
+    at.mock.timers.tick(3000);
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  await presses("Its tools");
+  assert.equal(says().pill, "Failing");
+  const before = kernel.calls.length;
+  await waits();
+  assert.equal(kernel.calls.length, before, "one that fails is asked about by its person alone");
+  assert.equal((await presses("Retry")).pill, "Connecting");
+  // It is given up, which ends the following as well.
+  Object.assign(stands, { reason: "program" });
+  await waits();
+  assert.deepEqual([says().pill, says().rows], ["Failing", 0]);
+  const last = kernel.calls.length;
+  await waits();
+  assert.equal(kernel.calls.length, last);
+  await presses("Retry");
+  Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+  await waits();
+  assert.deepEqual([says().pill, says().rows, says().notice], ["Connected", 1, ""]);
+});
+
+test("what an earlier reading of the servers says late changes nothing of a later one", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stands, view, kernel, says, presses } = await offering({ state: "failing", reason: "program" });
+  const turns = async () => {
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  const list = kernel.answers["toolserver.list"] as (args: Json) => Json;
+  const late: (() => void)[] = [];
+  /** Has what is asked for next be answered as it is now, once that is let go. */
+  const holds = (args: Json) => {
+    const answer = list(args);
+    kernel.answers["toolserver.list"] = list;
+    return new Promise((resolve) => late.push(() => resolve(answer)));
+  };
+  kernel.answers["toolserver.list"] = holds;
+  view.anew?.();
+  Object.assign(stands, { reason: "starting" });
+  view.anew?.();
+  await turns();
+  assert.equal(says().pill, "Connecting");
+  late.shift()?.();
+  await turns();
+  assert.equal(says().pill, "Connecting");
+  // Its tools were asked for as it was starting, and are told of after the list said otherwise.
+  Object.assign(stands, { state: "failing", reason: "starting", names: [] });
+  kernel.answers["toolserver.list"] = holds;
+  await presses("Its tools");
+  Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+  at.mock.timers.tick(3000);
+  await turns();
+  assert.equal(says().pill, "Connected");
+  late.shift()?.();
+  await turns();
+  assert.deepEqual([says().pill, says().rows, says().notice], ["Connected", 1, ""]);
+});
+
 test("whoever leaves the page of tool servers has it ask nothing more", async (at) => {
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const { view, kernel } = await offering({ state: "unasked" });

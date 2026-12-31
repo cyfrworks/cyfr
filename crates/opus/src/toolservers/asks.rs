@@ -13,7 +13,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
+use arca::{AthanorGrant, Head, Lane, ScopedRead, ScopedTx, Tx, WriteTx};
 use prima::json::Value;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
@@ -288,6 +288,19 @@ impl ToolServers<'_> {
                     (ask.asked_at, ask.due_at, ask.failed) = (None, Some(now), 0);
                 })?;
                 home.signal(ASKS);
+            }
+        }
+        Ok(())
+    }
+
+    /// The program `name` ended by its own fault. Each server of `rows` that is
+    /// this program and was last found to be starting does not run, whether or
+    /// not anybody waits for it or asks it again.
+    pub(crate) fn ends_starting(rows: &impl ScopedTx, name: &str) -> Result<(), Refusal> {
+        for server in rows::servers(rows)? {
+            let is_it = matches!(&server.at, At::Program(program) if program == name);
+            if is_it && matches!(server.reason, Some(FailingFor::Starting)) {
+                rows::failing(rows, &server, FailingFor::Program)?;
             }
         }
         Ok(())
