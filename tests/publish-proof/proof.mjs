@@ -100,9 +100,10 @@ async function signs(page, keys, home, name) {
   await card.waitFor({ timeout: 60_000 });
   const shown = (await card.innerText()).replace(/\s+/g, " ");
   if (name) await pictures(page, `${name}-card`);
-  // A card takes no approving press for a moment after it came, and after a form behind it went.
+  // A card takes no approving press for a moment after it came, after a form behind it went, and before its end was read.
   await waitFor(async () => {
     if (new URL(page.url()).pathname === "/account/sign") return true;
+    await card.evaluate((dialog) => void (dialog.scrollTop = dialog.scrollHeight)).catch(() => {});
     await card.getByRole("button", { name: "Sign", exact: true }).click({ timeout: 1_000 }).catch(() => {});
     await sleep(500);
     return new URL(page.url()).pathname === "/account/sign";

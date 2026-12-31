@@ -81,7 +81,7 @@ jobs:
         include:
           - name: amd64
             runner: ubuntu-latest
-            suites: workspace parts prism-native enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice teller shared-thread chat card consent hosting homes update link compose builder backends
+            suites: workspace parts prism-native enterprise keeper runner codex seed tooling hostd harness stack prism-rings locus slice desktop teller shared-thread chat card consent hosting homes update link compose builder backends
           - name: arm64
             runner: ubuntu-24.04-arm
             suites: workspace enterprise keeper runner codex hostd harness stack prism-rings teller shared-thread chat card

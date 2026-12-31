@@ -45,6 +45,8 @@ name: Suites
 #   chat        four paired chat transports and their channel ceilings
 #   card        card verdicts and a declared restore
 #   slice       the slice's proof: a person, a home and its Locus, whole
+#   desktop     the desktop app at a Linux desktop, used by a person, with a home
+#               and its Locus
 #   consent     what a person lets others do, sign in as, use and have, at homes
 #               started as they are released (tests/identity-proof and beside)
 #   hosting     the hosting daemon with real homes under it, on one node and
@@ -237,7 +239,7 @@ jobs:
   # on: Prism's build runs on no Windows.
   prism-native-documents:
     name: The documents of Prism's native client
-    if: contains(format(' {0} ', inputs.suites), ' prism-native ')
+    if: contains(format(' {0} ', inputs.suites), ' prism-native ') || contains(format(' {0} ', inputs.suites), ' desktop ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
     steps:
@@ -280,14 +282,16 @@ jobs:
         run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 
       # GTK and the rest of what the shell links are what it depends on.
-      - name: Set the Ubuntu image version for the package cache
+      - &webview-version
+        name: Set the Ubuntu image version for the package cache
         id: webview-image
         run: |
           if [[ -n ${ImageOS:-} && -n ${ImageVersion:-} ]]; then
             printf 'version=%s-%s\n' "$ImageOS" "$ImageVersion" >>"$GITHUB_OUTPUT"
           fi
 
-      - name: Set out the cached WebView packages
+      - &webview-cached
+        name: Set out the cached WebView packages
         id: webview-cache
         if: steps.webview-image.outputs.version != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -295,7 +299,8 @@ jobs:
           path: ${{ runner.temp }}/prism-webview/*.deb
           key: prism-webview-v1-${{ runner.arch }}-${{ steps.webview-image.outputs.version }}-${{ hashFiles('apps/prism/webview-packages.txt') }}
 
-      - name: Set aside the WebView packages from the mirror
+      - &webview-mirrored
+        name: Set aside the WebView packages from the mirror
         if: steps.webview-image.outputs.version != '' && steps.webview-cache.outputs.cache-hit != 'true'
         run: |
           mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
@@ -305,14 +310,16 @@ jobs:
           scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends --download-only \
             -o "Dir::Cache::archives=$archives" "${packages[@]}"
 
-      - name: Set aside the WebView package cache
+      - &webview-kept
+        name: Set aside the WebView package cache
         if: steps.webview-image.outputs.version != '' && steps.webview-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/prism-webview/*.deb
           key: ${{ steps.webview-cache.outputs.cache-primary-key }}
 
-      - name: Set up the WebView library the shell is built with
+      - &webview
+        name: Set up the WebView library the shell is built with
         run: |
           mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
           shopt -s nullglob
@@ -379,6 +386,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
+      # The runner's Windows asks its first person for their settings, over the
+      # whole screen, where shell/tests/wall has to press.
+      - name: Set aside what Windows on arm64 asks its first person
+        if: matrix.runner == 'windows-11-arm'
+        run: Stop-Process -Name WWAHost -Force -ErrorAction SilentlyContinue
+
       - *checkout
       - *rust
 
@@ -477,7 +490,7 @@ jobs:
   # would not keep.
   home-image:
     name: The home's image
-    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ') || contains(format(' {0} ', inputs.suites), ' slice ')
+    if: contains(format(' {0} ', inputs.suites), ' stack ') || contains(format(' {0} ', inputs.suites), ' locus ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' hosting ') || contains(format(' {0} ', inputs.suites), ' homes ') || contains(format(' {0} ', inputs.suites), ' update ') || contains(format(' {0} ', inputs.suites), ' link ') || contains(format(' {0} ', inputs.suites), ' compose ') || contains(format(' {0} ', inputs.suites), ' backends ') || contains(format(' {0} ', inputs.suites), ' slice ') || contains(format(' {0} ', inputs.suites), ' desktop ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -512,7 +525,7 @@ jobs:
   # role that starts it, built once here.
   locus-bins:
     name: The runner's binaries
-    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' slice ')
+    if: contains(format(' {0} ', inputs.suites), ' runner ') || contains(format(' {0} ', inputs.suites), ' teller ') || contains(format(' {0} ', inputs.suites), ' shared-thread ') || contains(format(' {0} ', inputs.suites), ' chat ') || contains(format(' {0} ', inputs.suites), ' card ') || contains(format(' {0} ', inputs.suites), ' consent ') || contains(format(' {0} ', inputs.suites), ' slice ') || contains(format(' {0} ', inputs.suites), ' desktop ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     steps:
@@ -1505,6 +1518,54 @@ jobs:
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
+
+  # The app is built here as a checkout builds it: a home's image and Locus's
+  # programs are a release's, where it is one that is proved.
+  desktop:
+    name: The desktop app, whole
+    needs: [home-image, locus-bins, prism-native-documents]
+    if: contains(format(' {0} ', inputs.suites), ' desktop ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+      - *webview-version
+      - *webview-cached
+      - *webview-mirrored
+      - *webview-kept
+      - *webview
+      - *native-documents
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up Prism's packages
+        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+
+      - name: Compile the app
+        run: cargo build --manifest-path apps/prism/Cargo.toml --locked -p prism
+
+      - *home-image-here
+      - *home-candidate
+      - *locus-bins-here
+
+      - name: Test the app at a desktop
+        run: tests/prism-app-proof/slice.sh "$RUNNER_TEMP/pictures"
+        env:
+          PRISM_APP: apps/prism/target/debug/prism
+          RELEASE_BOOT_IMAGE: cyfr:ci
+
+      - name: Set the pictures aside
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 7
 
   # Each takes the programs out of the home's image, and Locus's runner and role
   # from locus-bins. What writes a home before it is opened is built here, since

@@ -606,6 +606,8 @@ try {
   const steps = status.filter(({ t }) => t !== "idle" && t !== "busy");
   assert.deepEqual(steps.map(({ t, generation }) => (t === "exit" ? [t, generation] : [t])), [["ready"], ["exit", 1], ["ready"], ["exit", 2]]);
 
+  await home.rested();
+
   // A browser's request for an icon and the socket's tries while the home was closed.
   const expected = /favicon\.ico|WebSocket connection|ERR_CONNECTION|502/;
   // Each by its kind, where it was, and after which step: without what an address was asked, which may be a word somebody was given.

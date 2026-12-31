@@ -1044,14 +1044,16 @@ fn a_line_that_was_closed_comes_back_with_how_it_ended_alone() {
     assert!(app.is_stored(), "{}", app.shown);
 }
 
-/// The card is there before the answer that names it, and may be signed by
-/// then, or refused.
+/// The card is there before the answer that names it. It waits aside until
+/// then as one of a call that was begun elsewhere, and may be taken up and
+/// signed by then, or refused.
 #[test]
 fn a_card_that_is_over_before_its_call_is_answered_is_not_lost() {
     for is_signed in [true, false] {
         let mut home = Signing::new();
         home.way = Way::Late;
         let mut app = App::creates(&mut home);
+        app.takes_up();
         if is_signed {
             app.signs_for(&mut home);
         } else {

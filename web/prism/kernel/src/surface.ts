@@ -7,12 +7,12 @@
 // answer counts, by its own guard, and which calls a form may make: nothing
 // here is more than a wish.
 
-import { account, quoted } from "../../shared/src/names.ts";
+import { KEYRING_LOCKED, account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog, field, line } from "./form.ts";
-import { Forms } from "./forms.ts";
+import { Forms, SHARE } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
 import { type Outcome, undone } from "./outcome.ts";
@@ -36,7 +36,7 @@ const FAILED: Record<Failure, string> = {
   not_listed: "Your account does not list this computer. Try again, and confirm in your browser that both show the same code.",
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
-  no_key: "This computer could not make or keep a key for you.",
+  no_key: "This computer has no keyring that this app can keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app cannot tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
   other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
@@ -49,24 +49,27 @@ const STANDS: Record<HomeRow["state"], string> = {
   live: "connected",
   lost: "reconnecting…",
   locked: "locked, as this computer is",
+  key_locked: "your keyring is locked",
   mismatch: "of another version than this app",
   signed_out: "not let in",
 };
 
 /** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */
 const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]> = {
-  waits: ["It waits for you to let this computer in."],
+  waits: ["It waits for you to let this computer in.", "browser"],
   later: ["It cannot let this computer in now, and is asked again."],
   untrusted: ["Its certificate is none that this computer trusts, so nothing is sent there."],
   refused: ["It did not let this computer in.", "again"],
-  ended: ["It lets this computer in no more.", "again"],
-  no_home: ["What answers there is no CYFR.", "again"],
-  other_directory: ["Whoever uses it has their account elsewhere. This app cannot sign in there.", "again"],
+  ended: ["This CYFR no longer lets this computer in.", "again"],
+  no_home: ["What answers at this address is no CYFR.", "again"],
+  other_directory: ["Whoever uses it has their account elsewhere. This app cannot sign in there.", "browser"],
   app_older: ["This app is older than it. Update this app.", "browser"],
   home_older: ["It is older than this app. Update it with “cyfr update”, where it runs.", "browser"],
   unlike: ["It and this app do not match. Update both.", "browser"],
   stopped: ["It stopped again and again on this computer.", "open"],
 };
+/** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
+const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 /** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
 const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
   settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
@@ -76,15 +79,16 @@ const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, 
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */
-const NOT_FINISHED = ["That account was not connected", "Connect it again from its credential."] as const;
+const NOT_FINISHED = ["That account was not connected", "Connect it again under Settings, Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = ["Your last change was not saved", "This app could not write it on this computer, whose disk may be full. It tries again while it is open. If that fails too, the change is gone the next time you open it."] as const;
+
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
 
 /** What stands there while a form reads its home. */
-const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: "Share", security: "Security" };
+const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: SHARE, security: "Security" };
 
 /** What is presented now. */
 interface Presented {
@@ -143,7 +147,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Puts the home that asks on the line above what it asks, which a page of no home has not. */
   function whose(line: HTMLElement, home: HomeFace | null): void {
     line.hidden = home === null;
-    line.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
+    line.replaceChildren(...(home ? [el("div", {}, home.name), " ", el("div", {}, home.origin), " ", el("div", { class: "who" }, account(home.account.id, home.account.name))] : []));
   }
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
@@ -244,7 +248,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     };
     switch (page.step) {
       case "start":
-        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page), () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
+        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page), () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
       case "failed":
         return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
       case "waiting":
@@ -268,16 +272,19 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const says = (of as { says?: string } | undefined)?.says;
       const key = (label: string, act: Act) => goes(mine, form, label, does(act));
       const browser = () => key("Open in browser", { browse: { home } });
-      const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : key("Open", { show: { home } })];
+      const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("p", { class: "now" }, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
         el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
-        ...opens,
-        guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
-        guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep")));
+        el("div", { class: "beside" },
+          ...opens,
+          guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
+          guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep"))));
     };
-    const first = "Run “cyfr up” on the computer where your CYFR is to live, and paste the link it prints.";
-    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
+    /** Why it is locked, where that is the keyring: the system's own window for it may have been put away, and a press asks for it again. */
+    const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
+    const first = "Paste a CYFR’s address, or a link you were invited by. For a new one, run “cyfr up” on the computer where it is to live, and paste the link it prints.";
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...keyring, ...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
   /** Says that what was signed for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
@@ -292,6 +299,26 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
     const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
+  }
+
+  /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
+  function update(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "update" }>): void {
+    const begins = () => sends(mine, { page: "update" });
+    const named = (names: string[], says: string) => (names.length > 0 ? [el("p", {}, `${says} ${names.join(", ")}.`)] : []);
+    switch (page.step) {
+      case "asks":
+        return void form.ask("Update CYFR?", `Version ${page.newer} is ready. You have ${page.this}.`, [
+          ...named(page.older, "It may not open these until they are updated:"),
+          ...named(page.unknown, "These have not said their version yet:"),
+          ...(page.why ? [el("p", { class: "warning" }, page.why)] : []),
+        ], begins, { sends: "Update", closes: "Not now", onward: true });
+      case "fetching":
+        return void form.ask(`Fetching CYFR ${page.newer}…`, "Cancel, and nothing is changed.", [], undefined, { closes: "Cancel" });
+      case "installing":
+        return form.stands(`Installing CYFR ${page.newer}…`, "CYFR starts again by itself.");
+      case "fetched":
+        return void form.ask(`CYFR ${page.newer} is ready to install`, "Run this in a terminal, then open CYFR again.", [el("p", { class: "link" }, page.command)], begins, { sends: "Copy", closes: "Close", onward: true });
+    }
   }
 
   /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */
@@ -368,6 +395,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     else if (page.page === "homes") homes(mine, form, page);
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
+    else if (page.page === "update") update(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
