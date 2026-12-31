@@ -291,7 +291,7 @@ A system gets the native client once GitHub's machines have shown three things t
 | 2 | **The lock** | From the system's own word that the device is locked or suspended, nothing is signed and nothing is renewed, and the home's session lapses. After it is unlocked the app goes on by itself. |
 | 3 | **An update** | The app becomes the newer release that its key signed, and keeps its homes and its account. It refuses one that is not signed, is signed by another key, is no newer, or is another system's. On Linux the app verifies the package, and the system installs it over the older one. |
 
-`tests/prism-app-proof` shows all three on the package for each system and processor, on Linux at both kinds of screen, by GitHub's machines and before a release has it (`desktop.yml`).
+`tests/prism-app-proof` shows all three on the package for each system and processor, on Linux at both kinds of screen, by GitHub's machines and before a release has it (`desktop.yml`). That a session lapses where the lock's word did not reach its home is *(Not built yet)* there.
 
 **What only a person can show** is a list, and holds no release back. Whoever has the device tries it on the release's own package, and the release's note names what nobody has tried:
 
