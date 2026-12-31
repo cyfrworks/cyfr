@@ -139,7 +139,7 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
   }
   const browser = spawn(CHROME, ["--headless=new", "--remote-debugging-port=9222", `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
   const isRunning = async () => (await run("pgrep", ["-x", "prism"], { check: false })).code === 0;
-  const pagesOpen = new Set();
+  const pagesOpen = new Map();
   let pictured = 0;
 
   const desk = {
@@ -208,7 +208,7 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
     /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
     async tab(where, credentials = []) {
       const page = await until("the browser's page", () => theirs("127.0.0.1:9222", where).catch(() => undefined));
-      pagesOpen.add(page);
+      pagesOpen.set(page, where);
       await page.devtools("WebAuthn.enable");
       const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
       const { authenticatorId } = await page.devtools("WebAuthn.addVirtualAuthenticator", { options });
@@ -234,14 +234,14 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
     /** What the app itself said, for whoever looks into a failure. */
     async log() {
       const said = [`handed on: ${relay.handed.join(", ") || "nothing"}`];
-      for (const page of pagesOpen) said.push(`the browser shows: ${await page.call(/./, () => document.body.innerText).catch(String)}`);
+      for (const [page, where] of pagesOpen) said.push(`the browser shows at ${where}: ${await page.call(where, () => `${location.href.split("#").map((part, nth) => (nth ? part.length : part)).join(" ")} ${document.body.innerText}`).catch(String)}`);
       said.push((await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND subsystem == "run.cyfr.app"'], { check: false }))).split("\n").slice(-40).join("\n"));
       return said.join("\n");
     },
     async leaves() {
       hands.stdin.end();
       browser.kill();
-      for (const page of pagesOpen) await page.close().catch(() => {});
+      for (const page of pagesOpen.keys()) await page.close().catch(() => {});
       await appendFile(join(pictures, "homes.log"), (await homes.log()).replace(/setup#\w+/g, "setup#…"));
     },
   };
