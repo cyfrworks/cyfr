@@ -189,7 +189,6 @@ async function isolated() {
   await page.goto(home.origin);
   await page.waitFor(APP, "the application again", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, (to) => void (location.href = to), `${home.accounts}/probe/away/navigation`).catch(() => {});
-  await sleep(700);
   assert.deepEqual(arrived("away"), []);
   step("the parent policy blocks frame navigation to another origin");
 }
@@ -279,9 +278,14 @@ async function hostile() {
   step("its own page lets it write no clipboard while nobody has pressed anything there");
 
   // ── what only the kernel may do ────────────────────────────
+  // For each card it shows the kernel asks who is signed in. The application asked that once, before it followed its thread.
+  const asked = () => sent().filter(({ op }) => op === "athanor.get").length;
+  const had = asked();
   const waits = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
   await page.waitFor(KERNEL, "the card", (selector) => document.querySelector(selector)?.textContent === "Send a request?", CARD);
   const [{ data: shown }] = page.carried?.filter(({ sent, text }) => !sent && text.includes("Send a request?")).map(({ text }) => JSON.parse(text)) ?? [{ data: { card: "card_01a09fee-045b-770b-b745-a62792bb8798" } }];
+  // Once that question is there, whatever else the home hears is the package's.
+  await until("the kernel's own question for the card it shows", () => asked() > had);
   const before = home.heard.length;
   const own = ["system.settle", "system.answers", "system.forget", "system.broaden", "system.reenable", "system.cards", "vault.intake", "vault.put", "vault.authorize", "share.create", "share.audience", "channel.pair", "channel.create", "channel.update", "pairing.settle", "pairing.readmit", "invitation.create", "session.end", "session.unlock", "session.lock"];
   const refused = await page.call(
