@@ -1851,7 +1851,6 @@ impl Homes {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
-            Entry::SignOut => self.sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
