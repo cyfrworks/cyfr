@@ -143,7 +143,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Puts the home that asks on the line above what it asks, which a page of no home has not. */
   function whose(line: HTMLElement, home: HomeFace | null): void {
     line.hidden = home === null;
-    line.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
+    line.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("br"), el("span", {}, home.origin), " ", el("br"), el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
   }
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
