@@ -148,7 +148,7 @@ fn a_form_and_what_is_at_work_send_nothing() {
         entry: None,
         done: None,
     }));
-    for (page, name) in [(form, "form"), (Page::Works, "works")] {
+    for (page, name) in [(form, "form"), (Page::Works { later: false }, "works")] {
         for sent in [json!({"page": name}), json!({"page": name, "act": {}})] {
             assert_eq!(submit(&page, &sent).err(), Some(Unfit("page")), "{sent}");
         }

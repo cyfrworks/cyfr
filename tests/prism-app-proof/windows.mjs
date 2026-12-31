@@ -63,6 +63,8 @@ const WINDOWS = {
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
     const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
     return {
+      /** What stands behind the lock can be read there as ever. */
+      isReadLocked: true,
       /** Installs the app by its installer, over the one that is there. */
       async installs(file) {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);

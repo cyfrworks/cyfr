@@ -301,16 +301,29 @@ static class Hand
         if (!CreateProcessAsUserW(token, null, new StringBuilder($"\"{Environment.ProcessPath}\" opens \"{file}\""), 0, 0, false, 0x08000000, 0, null, ref startup, out _)) throw new Win32Exception();
     }
 
-    /// At the lock: puts its picture away, and types the password.
+    static void Pictured(string file)
+    {
+        var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
+        using var picture = new System.Drawing.Bitmap(screen.Width, screen.Height);
+        using (var into = System.Drawing.Graphics.FromImage(picture)) into.CopyFromScreen(screen.Left, screen.Top, 0, 0, picture.Size);
+        picture.Save(file);
+    }
+
+    /// At the lock: puts its picture away, and types the password. What it finds and leaves there is pictured beside FILE.
     static void Opens(string file)
     {
+        Pictured(file + "-1.png");
         Key(0x1B);
         Thread.Sleep(1000);
         Key(0x20);
         Thread.Sleep(2000);
+        Pictured(file + "-2.png");
         Writes(File.ReadAllText(file).Trim());
         Thread.Sleep(300);
+        Pictured(file + "-3.png");
         Key(0x0D);
+        Thread.Sleep(3000);
+        Pictured(file + "-4.png");
     }
 
     // ── one thing after another ───────────────────────────────
@@ -332,14 +345,7 @@ static class Hand
             case "goes": foreach (var it in Process.GetProcessesByName(rest[0])) if (it.MainWindowHandle != 0) SetForegroundWindow(it.MainWindowHandle); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
-            case "picture":
-                var screen = System.Windows.Forms.SystemInformation.VirtualScreen;
-                using (var picture = new System.Drawing.Bitmap(screen.Width, screen.Height))
-                {
-                    using (var into = System.Drawing.Graphics.FromImage(picture)) into.CopyFromScreen(screen.Left, screen.Top, 0, 0, picture.Size);
-                    picture.Save(rest[0]);
-                }
-                break;
+            case "picture": Pictured(rest[0]); break;
             case "locked": return IsLocked();
             case "locks": if (!LockWorkStation()) throw new Win32Exception(); break;
             default: throw new Never($"a hand that {what}");

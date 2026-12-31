@@ -560,8 +560,9 @@ impl Judge for Live {
             if !met.recorded && !met.once {
                 return Ok(Recorded::First(None));
             }
+            let unhanded = |why: Refusal| GateRejection::from(why).unhanded();
             if let Some(tried) = met.tried {
-                core.count(&[tried])?;
+                core.count(&[tried]).map_err(unhanded)?;
             }
             let row = DecisionRow {
                 admitted: true,
@@ -581,7 +582,8 @@ impl Judge for Live {
                     Err(why) if met.light && why == Refusal::from(StoreError::Depleted) => {
                         Ok(Recorded::First(None))
                     }
-                    decided => decided?,
+                    // What `once` finds of an earlier call is that one's own.
+                    decided => decided.map_err(unhanded)?,
                 };
             }
             if met.is_forgotten(core.store.now()) {

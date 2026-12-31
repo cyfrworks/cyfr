@@ -185,6 +185,7 @@ fn a_code_is_the_first_of_its_keys_name() {
         "names",
         "no_names",
         "requests",
+        "ends",
         "returns",
         "refused",
         "logs",
@@ -258,6 +259,14 @@ fn the_account_pages_are_opened_with_one_request() {
         assert_eq!(kept.to_json(), value(&case["kept"]), "{why}");
         assert_eq!(Pending::read(&kept.to_json()).as_ref(), Ok(kept));
         assert_eq!(step_json(shown), json!({"waiting": case["shown"]}), "{why}");
+        assert_eq!(integer(&request["expires_at"]), at + ATTEMPT_MS, "{why}");
+    }
+    // A page reads what this host opens it with, whichever of their clocks is
+    // ahead by no more than the room there is.
+    let room = integer(&vectors.section("limits")["clock_ms"]);
+    for case in vectors.cases("ends") {
+        let lasts = integer(&case["expires_at"]) - integer(&case["at"]);
+        assert_eq!(case["read"], lasts <= ATTEMPT_MS + room, "{}", case["why"]);
     }
 }
 

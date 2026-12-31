@@ -63,6 +63,7 @@ export async function lock(desk, hosts, said) {
   if (desk.isThere) await waits();
   else {
     await desk.locks();
+    if (desk.isReadLocked) await desk.sees(`Locked · ${host}`);
     await isAway();
     await desk.picture("locked");
     await desk.unlocks();
