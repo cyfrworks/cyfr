@@ -645,6 +645,7 @@ impl Homes {
         let out = then(&mut self.homes[at].sync);
         let mut acts = Vec::new();
         self.synced(home, out, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -1400,7 +1401,8 @@ impl Homes {
                 self.show_rows(now, acts);
             }
             // The system's own window for it comes, or it is open by now:
-            // either is told by the device's state, and the list says it.
+            // either is told by the device's state, and the list follows it.
+            // What was pressed is done, and the list stands.
             Submit::Homes(HomesAct::Unlock) => {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
@@ -1527,10 +1529,11 @@ impl Homes {
         if self.unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
-            return acts;
+        } else {
+            self.rest(now, &mut acts);
+            acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
         }
-        self.rest(now, &mut acts);
-        acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
+        self.follow_rows(now, &mut acts);
         acts
     }
 

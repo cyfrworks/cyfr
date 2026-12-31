@@ -1723,6 +1723,17 @@ fn a_locked_keyring_is_named_in_the_list_and_asked_again_from_it() {
     assert!(app.holder.create_pending(&attempt).is_ok(), "it was asked");
     assert_eq!(app.holder.asked(), 2);
     assert_eq!(app.shown["page"]["page"], "homes", "the list stands");
+    assert_eq!(app.shown["page"]["homes"][0]["state"], "key_locked");
+    // Its person opens it, and the list says so: by the device's word, and
+    // by each home's as it comes back.
+    app.watch.enter(DeviceState::Unlocked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::Unlocked, now);
+    app.done(acts);
+    assert_ne!(app.shown["page"]["homes"][0]["state"], "key_locked");
+    assert_ne!(app.shown["page"]["homes"][1]["state"], "key_locked");
+    app.connects("bob", ACT, 2);
+    assert_eq!(app.shown["page"]["homes"][1]["state"], "live");
 }
 
 /// With no CYFR yet there is no row to unlock the keyring from: each press

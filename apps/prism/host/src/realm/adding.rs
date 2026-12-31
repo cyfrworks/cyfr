@@ -440,6 +440,15 @@ impl Homes {
         self.surfaced(shown, now, acts);
     }
 
+    /// The list follows how each home stands, where it is open: it is shown
+    /// anew as a row of it comes to say something else.
+    pub(super) fn follow_rows(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let rows = self.switcher();
+        if self.surface.page(|page| *page == rows).is_none() {
+            self.show_rows(now, acts);
+        }
+    }
+
     pub fn rename(&mut self, home: &Home, name: &str, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if let Some(at) = self.at(home) {

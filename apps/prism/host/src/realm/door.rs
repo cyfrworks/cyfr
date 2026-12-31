@@ -83,6 +83,7 @@ impl Homes {
         let out = then(&mut enrolled.channel, &device);
         let mut acts = Vec::new();
         self.passed(home, out, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
