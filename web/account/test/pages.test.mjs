@@ -11,7 +11,7 @@ import {ed25519Key, follow, hash, next, passkeyAdded, signWith, userId, walk} fr
 import {ANSWER_MS, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
 import {made} from "../src/made.js"
-import {deviceAdded, here, listing, namedByPasskey, removing} from "../src/pages/common.js"
+import {deviceAdded, here, listing, namedByPasskey, removing, signedByPasskey} from "../src/pages/common.js"
 import {adding, readDevice, run as deviceRun} from "../src/pages/device.js"
 import {run as devicesRun} from "../src/pages/devices.js"
 import {deviceNames} from "../src/device_names.js"
@@ -687,6 +687,22 @@ describe("/account/device and /account/devices", () => {
     const prompts = page.prompts.length
     await page.at("remove").click()
     assert.deepEqual([page.shown(), page.prompts.length], [["removed"], prompts])
+  })
+
+  test("a passkey that is off the account by then takes no device off it, and is not asked", async () => {
+    const page = await openedByApp(asks(offered))
+    await page.press("match")
+    const place = await here(page.env)
+    const session = await namedByPasskey(page.env, place.directory)
+    const other = await generatedPasskey()
+    const added = await passkeyAdded({pub: unb64(other.public, 65), credentialId: unb64(other.credential_id, 1, 1023)})
+    await place.directory.append(page.identifier, await signedByPasskey(page.env, session, next(session.state, "add_key", added, {at: page.env.now(), signer: session.passkey.kid})))
+    const env = {...page.env, passkeys: await authenticator(other, page.identifier)}
+    await removing(env, place, await namedByPasskey(env, place.directory), session.passkey.kid)()
+    const [prompts, entries] = [page.prompts.length, page.net.logs.get(page.identifier).length]
+    await page.at("remove").click()
+    assert.deepEqual([page.shown(), page.at("remove-error").textContent], [["added"], words(new Refusal("unknown_passkey"))])
+    assert.deepEqual([page.prompts.length, page.net.logs.get(page.identifier).length], [prompts, entries])
   })
 
   // How each list of keys has a device: the name on its own, and the page's words.
