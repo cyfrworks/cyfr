@@ -309,21 +309,18 @@ static class Hand
         picture.Save(file);
     }
 
-    /// At the lock: puts its picture away, and types the password. What it finds and leaves there is pictured beside FILE.
+    /// At the lock: a key puts its picture away, and is taken out again where the password's field had it already. What is there at the end is pictured beside FILE.
     static void Opens(string file)
     {
-        Pictured(file + "-1.png");
-        Key(0x1B);
-        Thread.Sleep(1000);
         Key(0x20);
-        Thread.Sleep(2000);
-        Pictured(file + "-2.png");
+        Thread.Sleep(3000);
+        Key(0x08);
+        Key(0x08);
         Writes(File.ReadAllText(file).Trim());
         Thread.Sleep(300);
-        Pictured(file + "-3.png");
         Key(0x0D);
-        Thread.Sleep(3000);
-        Pictured(file + "-4.png");
+        Thread.Sleep(2000);
+        Pictured(file + ".png");
     }
 
     // ── one thing after another ───────────────────────────────
