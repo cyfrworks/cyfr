@@ -141,7 +141,7 @@ export function workspace(transport: Transport): void {
         if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
         pressed = undefined;
       }
-      const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -251,7 +251,7 @@ export function workspace(transport: Transport): void {
   function ways(): void {
     own.hidden = hasBar;
     waits.hidden = hasBar || cardsWait === 0;
-    waits.replaceChildren(symbol("waiting"), cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`);
+    waits.replaceChildren(symbol("waiting"), `${cardsWait}`, el("span", {}, cardsWait === 1 ? " card waiting" : " cards waiting"));
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */

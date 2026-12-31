@@ -160,7 +160,7 @@ export class WorldView {
       this.#pace.anew();
       this.#again();
       focuses(this.#ground, { preventScroll: true });
-    }), this.#browses, button("Back to Studio", () => to.leave(), { class: "primary" })));
+    }), this.#browses, button("Back to the board", () => to.leave(), { class: "primary" })));
     this.element = el("div", { class: "cv-world", hidden: "" }, this.#ground, this.#label, this.#note, this.#said, this.#panel, this.#failed);
     this.#hands();
   }
@@ -323,7 +323,7 @@ export class WorldView {
     this.#failed.toggleAttribute("data-over", picture !== undefined);
     this.#browses.hidden = !picture || !this.#to.elsewhere?.();
     this.#note.textContent = "";
-    this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
+    this.#why.textContent = `${why} Everything here is on the board too.`;
     // Whoever asked for the world, or was in it, goes on from what is said of it. Nobody is taken away from what they are writing elsewhere.
     const focused = document.activeElement as HTMLElement | null;
     let inPanel = false;
@@ -376,7 +376,7 @@ export class WorldView {
   #tellMore(): void {
     const { store } = this.#to;
     const { more, landmarks } = this.#survey;
-    if (this.#world && !this.#lostNow) this.#note.textContent = more > 0 ? `${more} more in Studio` : landmarks.length === 0 && store.standing === "live" ? "Nothing is on this canvas yet." : "";
+    if (this.#world && !this.#lostNow) this.#note.textContent = more > 0 ? `${more} more on the board` : landmarks.length === 0 && store.standing === "live" ? "Nothing is on this canvas yet." : "";
   }
 
   /** Has what draws stand as the document says now, where it does not yet. */
@@ -544,7 +544,7 @@ export class WorldView {
     const points = button("Point in chat", () => point(node), { class: "primary", "aria-pressed": "false" });
     const pointed = el("p", { class: "quiet cv-world-pointed", role: "status" });
     Object.assign(this.#parts, { point: points, pointed });
-    const acts = el("div", { class: "acts" }, points, shared && button("Ask my Aqua", () => askAqua(node), { class: "cv-world-ask" }), form === "crystal" && button("Open in Studio", () => leave(node)));
+    const acts = el("div", { class: "acts" }, points, shared && button("Ask my Aqua", () => askAqua(node), { class: "cv-world-ask" }), form === "crystal" && button("Open on the board", () => leave(node)));
     this.#panel.replaceChildren(top, shows, this.slot, acts, pointed);
     this.pickedChanged(this.#picked);
   }
@@ -585,7 +585,7 @@ export class WorldView {
           parts.push(copy);
         }
         if (shape?.text) parts.push(el("p", { class: "cv-text" }, shape.text));
-        if (isScene) parts.push(el("p", { class: "quiet" }, "A 3D scene of its own. It is looked at in Studio."));
+        if (isScene) parts.push(el("p", { class: "quiet" }, "A 3D scene of its own. It is looked at on the board."));
         return parts;
       },
     };

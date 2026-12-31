@@ -642,9 +642,9 @@ await proof(async (keep) => {
       return looks.colours > 5_000 && looks;
     });
   };
-  // From one to the next and back before any is loaded: nothing is made for what nobody waits for. Studio's own context goes with it, and comes back with its scenes.
+  // From one to the next and back before any is loaded: nothing is made for what nobody waits for. The board's own context goes with it, and comes back with its scenes.
   // Its surface is there before anything draws on it, and has the board's size only once something does.
-  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl")?.width > 300);
+  await page.waitFor(APP, "the board's 3D", () => document.querySelector("canvas.cv-gl")?.width > 300);
   await page.call(APP, () => {
     globalThis.contexts = [];
     globalThis.studio = document.querySelector("canvas.cv-gl");
@@ -656,9 +656,9 @@ await proof(async (keep) => {
       return made;
     };
     const press = (name) => [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
-    for (const name of ["Voxel", "Citadel", "Studio"]) press(name);
+    for (const name of ["Voxel", "Citadel", "Board"]) press(name);
   });
-  await page.waitFor(APP, "Studio's new 3D context and the loss of its old one", () =>
+  await page.waitFor(APP, "the board's new 3D context and the loss of its old one", () =>
     contexts.some(({ className }) => className === "cv-gl") && studio.getContext("webgl2").isContextLost());
   assert.deepEqual(await page.call(APP, () => contexts.map(({ className }) => className)), ["cv-gl"], "no context for a world nobody waited for");
   // Where there is no WebGL, a press of the pointer on a view leads on to the way back from it.
@@ -676,12 +676,12 @@ await proof(async (keep) => {
   });
   for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: middle.x, y: middle.y + top, button: "left", clickCount: 1 });
   await page.waitFor(APP, "what is said of a world that is not there", () => !document.querySelector(".cv-world-failed").hidden);
-  assert.deepEqual(await page.call(APP, () => [document.activeElement.textContent, document.querySelector(".cv-world-ground").inert]), ["Back to Studio", true]);
+  assert.deepEqual(await page.call(APP, () => [document.activeElement.textContent, document.querySelector(".cv-world-ground").inert]), ["Back to the board", true]);
   await page.call(APP, () => {
     webgl();
     document.activeElement.click();
   });
-  await page.waitFor(APP, "Studio, from there", () => document.querySelector("canvas.cv-gl") !== null);
+  await page.waitFor(APP, "the board, from there", () => document.querySelector("canvas.cv-gl") !== null);
   const [sunlit, torchlit] = [await seen("Voxel"), await seen("Citadel")];
   assert.deepEqual(await page.call(APP, () => [document.querySelectorAll("canvas.cv-gl").length, contexts.filter(({ canvas }) => !canvas.getContext("webgl2").isContextLost()).map(({ className }) => className)]), [0, ["cv-world-canvas"]], "one context at a time");
   assert.ok(sunlit.light > 1.5 * torchlit.light, `sunlit ${JSON.stringify(sunlit)}, torchlit ${JSON.stringify(torchlit)}`);
@@ -733,7 +733,7 @@ await proof(async (keep) => {
   };
   await page.call(APP, () => void (globalThis.took = () => 120));
   const before = await page.call(APP, surface);
-  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is on the board in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
+  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is on the board too.`, keys: ["Try 3D again", "Back to the board"], drawn: [false] });
   assert.deepEqual(await page.call(APP, surface), before, "the picture has the place of the world");
   const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
   assert.ok((await page.call(KERNEL, looksOf, (await page.screenshot()).toString("base64"), { ...before, y: Math.round(before.y + from) })).colours > 5_000, "and is what was last drawn");
@@ -747,7 +747,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the ways to walk it, in a hand", () => [...document.querySelectorAll(".cv-lens button")].every((made) => made.checkVisibility() && made.getBoundingClientRect().right <= innerWidth && made.getBoundingClientRect().height >= 40));
   assert.deepEqual(await page.call(APP, wide), []);
   await page.resize(1280, 860);
-  assert.equal(await page.call(APP, lens, "Studio"), false, "the world's drawing surface is off the page");
+  assert.equal(await page.call(APP, lens, "Board"), false, "the world's drawing surface is off the page");
   await page.waitFor(APP, "the board again", paints, "#35322a");
   assert.deepEqual(await page.call(APP, () => surfaces.map((canvas) => canvas.getContext("webgl2").isContextLost())), [true, true], "each world let go of its context");
   await appearance();
@@ -755,7 +755,7 @@ await proof(async (keep) => {
   await until("the look it began with", () => written().at(-1).theme === "system" && written().at(-1).lens === "studio");
   assert.equal(await page.call(APP, chosen), undefined);
   await today_();
-  step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
+  step("the ways to walk a thread are reached in a hand, and the board is as it was, with no WebGL context left behind");
 
   // A form of the application's whose call the home refuses only once it was signed for: its page says so before anything else, and opens the form again, as it was sent, once its person asks.
   /** Fills in the form to connect a server, and sends it. */

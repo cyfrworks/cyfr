@@ -3,7 +3,7 @@
 
 // How a person stands in this CYFR, its limits, and what was decided.
 
-import { el } from "../dom.ts";
+import { button, el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
 import { type Ground, Missing, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
 import type { Me } from "../people.ts";
@@ -75,12 +75,15 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
   return part("Limits", caps, over);
 }
 
+/** How a person's place here stands, in words. */
+const STANDS = { live: "in use", archived: "put away", purging: "being erased" } as const;
+
 /** How `me` stands here, and an administrator what everybody is held to. */
 function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
-  const yours = part("Your standing", called, facts({ administrator: me.administrator ? "Yes" : "No", kept: bytes(me.bytes), state: me.state }));
+  const yours = part("Your standing", called, facts({ "You administer this CYFR": me.administrator ? "Yes" : "No", "What is kept here for you takes": bytes(me.bytes), "Your place here is": STANDS[me.state] }));
   return { parts: [yours, me.administrator && limits(ground, page)] };
 }
 
@@ -88,7 +91,10 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
   const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
-  const others = page.list(async () => ({ items: (await people.others())() }), (_, __, called) => row(called, false), "Nobody else is here.", (one) => one);
+  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", async () => {
+    const answer = await page.does(() => kernel.call("shared_thread.pair", { person }), "That thread could not be begun.");
+    if (answer) ground.go({ page: "thread", thread: answer.paired.thread });
+  })), "Nobody else is here.", (one) => one);
   // Whoever comes, goes or is called something else is so in the list too.
   people.says(others.element, () => void others.again());
   const decisions = page.list(

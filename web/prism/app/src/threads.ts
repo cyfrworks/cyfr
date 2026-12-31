@@ -163,6 +163,9 @@ function marks(way: HTMLElement, is: boolean, besides?: string): void {
   else way.removeAttribute("aria-description");
 }
 
+/** An edge of the list. */
+type Side = "above" | "below";
+
 export class Threads {
   readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
   readonly #ground: Ground;
@@ -228,6 +231,10 @@ export class Threads {
   /** The parts that could not be read. */
   readonly #missing = new Map<Part, { says: string; again: () => unknown }>();
   readonly #groups = el("div", { class: "thread-groups" });
+  /** The two edges of the list. Each shows that the list goes on beyond it, and where a thread out of sight there has something unread, a way to it: none is new without a sign of it in sight. */
+  readonly #edges = { above: this.#edge("above", "New ↑", "Unread further up"), below: this.#edge("below", "New ↓", "Unread further down") };
+  /** Where the threads stand between the two. */
+  readonly #rows = el("div", { class: "thread-rows" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
   readonly #again = el("div", { class: "acts" });
 
@@ -238,6 +245,32 @@ export class Threads {
       this.#groups, this.#trouble, this.#again, this.#stopped, this.#begin(), this.#put,
     );
     ground.people.says(this.element, () => this.#draw());
+    this.#groups.append(this.#edges.above.element, this.#rows, this.#edges.below.element);
+    this.#groups.addEventListener("scroll", () => this.#looks());
+    new ResizeObserver(() => this.#looks()).observe(this.#groups);
+  }
+
+  #edge(side: Side, label: string, says: string): { way: HTMLElement; element: HTMLElement } {
+    const way = button(label, () => this.#beyond(side)[0]?.scrollIntoView({ block: "center" }), { "aria-label": says, hidden: "" });
+    return { way, element: el("div", { class: `thread-edge ${side}` }, way) };
+  }
+
+  /** The ways to what is unread that are out of sight beyond the edge of `side`, the nearest first. */
+  #beyond(side: Side): HTMLElement[] {
+    const { scrollTop: top, clientHeight: high } = this.#groups;
+    const middle = ({ offsetTop, offsetHeight }: HTMLElement) => offsetTop + offsetHeight / 2;
+    const unread = [...this.#groups.querySelectorAll(".news")].map(({ parentElement }) => parentElement as HTMLElement);
+    return side === "above" ? unread.filter((way) => middle(way) < top).reverse() : unread.filter((way) => middle(way) > top + high);
+  }
+
+  /** Says at each edge what is beyond it, as the list is drawn, scrolled, or given another height. */
+  #looks(): void {
+    const { scrollTop: top, clientHeight: high, scrollHeight: all } = this.#groups;
+    for (const side of ["above", "below"] as const) {
+      const { way, element } = this.#edges[side];
+      element.toggleAttribute("data-more", side === "above" ? top > 1 : top + high < all - 1);
+      way.hidden = this.#beyond(side).length === 0;
+    }
   }
 
   /** `way` leads to the list: it is marked for as long as anything is unread. */
@@ -664,7 +697,7 @@ export class Threads {
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
     if (more) marks(more, hidden.some(({ archived }) => archived === this.#archived));
-    this.#put.textContent = this.#archived ? "Show those in use" : "Show those put away";
+    this.#put.replaceChildren(symbol("stored"), this.#archived ? "Show those in use" : "Show those put away");
     marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
     const isAny = [...this.#unread.keys()].some((thread) => this.#isNews(thread));
     if (isAny !== this.#isAny) {
@@ -678,11 +711,12 @@ export class Threads {
       group("Shared threads", shared(sits)),
       group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];
-    this.#groups.replaceChildren(
+    this.#rows.replaceChildren(
       daily,
       ...groups.filter((group) => group !== false),
       ...(more ? [more] : []),
     );
+    this.#looks();
     if (at !== undefined) focuses(this.#links.get(at));
   }
 
