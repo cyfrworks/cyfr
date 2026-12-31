@@ -7,7 +7,7 @@
 
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
-import { type Child, type View, button, el, sure } from "./dom.ts";
+import { type Child, type View, button, el, focuses, sure } from "./dom.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -571,7 +571,7 @@ export class Page implements View {
     const close = () => {
       ends();
       folded.open = false;
-      summary.focus();
+      focuses(summary);
     };
     // No form element: a sandboxed page submits none.
     const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {
@@ -921,7 +921,7 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
       return button(`${words} ×`, () => {
         chosen = chosen.filter((other) => other !== of);
         show();
-        one.element.querySelector("select")?.focus();
+        focuses(one.element.querySelector("select"));
       }, { "aria-label": `Take ${words} off` });
     }));
   };
