@@ -1380,10 +1380,14 @@ impl Homes {
     /// its number.
     fn present(&mut self, page: Page, now: Now, acts: &mut Vec<Act>) -> u64 {
         let (number, shown) = self.surface.queue_page(None, page, now.steady);
-        self.opened.insert(number, Opened::Own(None));
+        self.presented(number, shown, now, acts);
+        number
+    }
+
+    fn presented(&mut self, page: u64, shown: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.opened.insert(page, Opened::Own(None));
         self.dismissed = false;
         self.surfaced(shown, now, acts);
-        number
     }
 
     /// Says something of the host's own that is over, once what is presented
@@ -1391,6 +1395,16 @@ impl Homes {
     pub fn says(&mut self, notice: Notice, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         self.present(Page::Notice(notice), now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    /// The same, before the list of the homes or a sign-in that stands there.
+    fn says_first(&mut self, notice: Notice, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        let page = Page::Notice(notice);
+        let (number, shown) = self.surface.tell_page(page, now.steady);
+        self.presented(number, shown, now, &mut acts);
         self.tell(&mut acts);
         acts
     }

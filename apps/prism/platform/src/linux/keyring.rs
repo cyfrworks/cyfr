@@ -206,6 +206,16 @@ impl Holder for Keyring {
         self.destroys(Which::Own)
     }
 
+    /// The key is the device's no more, whatever the keyring says. An item that
+    /// is locked away meanwhile goes as the next is made.
+    fn disown_device(&self) {
+        let key = self.records.read(Which::Own);
+        self.records.forgets(Which::Own);
+        if let Some(key) = key {
+            let _ = visits(|ring| ring.deletes(&key));
+        }
+    }
+
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
         self.signs(&what.message())
     }
@@ -224,12 +234,15 @@ impl Holder for Keyring {
 }
 
 impl Keyring {
-    /// The key is the device's no more, whatever the keyring says. An item that
-    /// is locked away meanwhile goes as the next is made.
+    /// Which key it is stays known until the keyring has it no more: whoever is
+    /// told that it is there still has it destroyed again.
     fn destroys(&self, which: Which) -> Result<(), HolderError> {
         let key = self.records.read(which).ok_or(HolderError::Absent)?;
-        self.records.forgets(which);
-        visits(|ring| ring.deletes(&key))
+        let gone = visits(|ring| ring.deletes(&key));
+        if matches!(gone, Ok(()) | Err(HolderError::Absent)) {
+            self.records.forgets(which);
+        }
+        gone
     }
 }
 
@@ -443,4 +456,49 @@ fn named(key: Option<&PublicKey>) -> HashMap<&'static str, String> {
     let app = ("application", "run.cyfr.app".to_owned());
     let key = key.map(|key| ("key", b64::encode_url(&key.0)));
     [app].into_iter().chain(key).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+    use std::process::{self, Command};
+
+    use super::*;
+
+    /// It runs once more in a process that has no bus to find a keyring on, and
+    /// leaves that of whoever runs it alone.
+    #[test]
+    fn a_key_that_stays_is_known_until_it_is_disowned() {
+        const BUS: &str = "DBUS_SESSION_BUS_ADDRESS";
+        const NO_BUS: &str = "unix:path=/nowhere";
+        if env::var(BUS).as_deref() != Ok(NO_BUS) {
+            let ran = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "system::keyring::tests::a_key_that_stays_is_known_until_it_is_disowned",
+                ])
+                .env(BUS, NO_BUS)
+                .output()
+                .unwrap();
+            let says = String::from_utf8_lossy(&ran.stdout);
+            assert!(says.contains("1 passed"), "{ran:?}");
+            return;
+        }
+        let folder = env::temp_dir().join(format!("prism-keyring-{}", process::id()));
+        let records = Records::of(&folder);
+        let makes = || records.begins(&Seed::drawn(&SystemDraw).key()).unwrap();
+        makes();
+        records.adopts().unwrap();
+        makes();
+        let keyring = Keyring::new(Watch::new(records.clone()), records.clone());
+        let known = || [Which::Own, Which::Pending].map(|it| records.read(it).is_some());
+        for _ in 0..2 {
+            assert_eq!(keyring.destroy_device(), Err(HolderError::Unavailable));
+            assert_eq!(keyring.destroy_pending(), Err(HolderError::Unavailable));
+            assert_eq!(known(), [true, true]);
+        }
+        keyring.disown_device();
+        assert_eq!(known(), [false, true]);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

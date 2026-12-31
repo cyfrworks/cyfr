@@ -605,6 +605,31 @@ impl Surface {
         (number, self.advance(now))
     }
 
+    /// Opens a page that is only read, and at once where the list of the homes
+    /// or a sign-in stands, which is there again after it: whoever leaves from
+    /// there would never have read it. It waits for anything else.
+    pub fn tell_page(&mut self, page: Page, now: Steady) -> (u64, Vec<Act>) {
+        let gives_way = |shown: &mut Shown| {
+            let page = match &shown.item.subject {
+                Subject::Page { page, .. } => Some(page),
+                _ => None,
+            };
+            let is_its = matches!(page, Some(Page::Homes { .. } | Page::SignIn(_)));
+            is_its && !matches!(shown.stage, Stage::Working)
+        };
+        let Some(shown) = self.shown.take_if(gives_way) else {
+            return self.queue_page(None, page, now);
+        };
+        self.waiting.push_front(shown.item);
+        let number = self.number();
+        let subject = Subject::Page { number, page };
+        let item = Item {
+            place: None,
+            subject,
+        };
+        (number, self.again(&shown.token, item, now))
+    }
+
     /// Asks a question the application's request raises.
     pub fn ask(
         &mut self,
