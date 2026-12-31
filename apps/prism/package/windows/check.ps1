@@ -67,8 +67,9 @@ function Until($what, $seconds, [scriptblock]$so) {
   }
 }
 
-function Run($file, $arguments) {
+function Run($file, $arguments, [scriptblock]$meanwhile) {
   $run = Start-Process $file -ArgumentList $arguments -PassThru
+  if ($meanwhile) { & $meanwhile $run }
   if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
   $run.ExitCode
 }
@@ -85,7 +86,12 @@ function Installed($version) {
   if (($there -join " ") -ne "prism.exe uninstall.exe") { throw "installed was: $there" }
   $says = (Get-ItemProperty $entry).DisplayVersion
   if ($says -ne $version) { throw "installed is $says, not $version" }
-  foreach ($one in $shortcuts) { if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" } }
+  foreach ($one in $shortcuts) {
+    if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" }
+    $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
+    $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
+    if ($leads -ne "$app as run.cyfr.app") { throw "$one leads to $leads" }
+  }
   foreach ($one in $entry, $scheme) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
     if (Test-Path $everybody) { throw "$everybody is everybody's" }
@@ -126,9 +132,14 @@ function Left {
 $always = "\\AppData\\Local\\Temp\\~nsu\d*\.tmp(\\Un\.exe)?$|\\Windows\\Shell\\MuiCache( : |$)|\\CurrentVersion\\ApplicationAssociationToasts( : |$)"
 if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils)\.dll)?$" }
 
+# Something else has the shortcuts open, as Windows has files it takes note of.
+function Held($shared) { foreach ($one in $shortcuts) { [IO.File]::Open($one, "OpenOrCreate", "Read", $shared) } }
+
 function Removed($arguments, $kept) {
+  $held = Held "ReadWrite"
   Run $uninstaller $arguments | Out-Null
   Until "the app was not removed" 60 { -not (Test-Path $entry) -and -not (Test-Path -LiteralPath $folder) }
+  $held | ForEach-Object Dispose
   # It goes on as a copy of itself by this name.
   Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
   $left = Left
@@ -143,8 +154,15 @@ Signed $Installer
 $before = Left
 if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
 
-"installs on a computer without it"
-$code = Run $Installer "/S"
+"installs on a computer without it, while its shortcuts cannot be written yet"
+$held = Held "Read"
+$code = Run $Installer "/S" {
+  param($run)
+  Until "nothing was installed" 60 { Test-Path $entry }
+  # It waits for them, or has ended without them.
+  $run.WaitForExit(5000) | Out-Null
+  $held | ForEach-Object Dispose
+}
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
 foreach ($file in $app, $uninstaller) { Signed $file }
