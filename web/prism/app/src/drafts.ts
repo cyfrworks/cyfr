@@ -39,9 +39,9 @@ export interface Asked {
  * What became of one that was sent: the message it is, and what was asked with it where it went to the person's own Aqua and
  * not to this thread, or why it did not go. One that goes `later` never left: its host took it no more in a session that was
  * over. Of one that is `lost` nobody knows whether it went: its answer did not come. One that is asked `again` the home said
- * nothing of: it had trouble of its own, or is still at the first saying.
+ * nothing of: it had trouble of its own, or is still at a saying that was `begun`.
  */
-export type Outcome = { message: string; asked?: Asked } | { why: string; later?: true; lost?: true; again?: true };
+export type Outcome = { message: string; asked?: Asked } | { why: string; later?: true; lost?: true; again?: true; begun?: true };
 /** One that is not sent and is not what is being written: it went and came back, or was written before that. Of one that is `lost` nobody knows whether it was said. */
 export interface Unsent {
   draft: Draft;
@@ -122,6 +122,8 @@ export class Desk {
   readonly #says = new Map<Going, { to: Says; key: string; said?: Wording; mayBeSaid: boolean; ends(outcome: Outcome | undefined): void }>();
   /** One of them is being said, or waits for the home. */
   #saying = false;
+  /** Ends the wait there is, where the one that is waited with goes no more. */
+  #wakes: (() => void) | undefined;
 
   constructor(changed: () => void, reach: Reach = { live: true, turns: 0, waiting: [] }) {
     [this.#changed, this.#reach] = [changed, reach];
@@ -190,6 +192,8 @@ export class Desk {
     this.#ends(one, undefined);
     this.gives({ draft: one.draft, why: TAKEN_BACK });
     this.#tells();
+    // The next waits for nothing that this one waited for.
+    this.#wakes?.();
   }
 
   /** Says those that are going, the first of them first, each once the home is in reach and the one before it is answered, for as long as they wait for none that was given back. */
@@ -197,7 +201,10 @@ export class Desk {
     if (this.#saying) return;
     this.#saying = true;
     let wait = AGAIN_MS;
+    let asked: Going | undefined;
     for (let one = this.going[0]; one && !this.isOver && !this.holds; one = this.going[0]) {
+      // How long the home is left alone is of the one it said nothing of.
+      if (one !== asked) [asked, wait] = [one, AGAIN_MS];
       while (!this.#reach.live && !this.isOver) await this.#told();
       const held = this.#says.get(one);
       // Taken back while it waited, or its person sits here no more.
@@ -211,6 +218,8 @@ export class Desk {
       const outcome = await held.to.send((held.said ??= held.to.says(one.draft)), held.key);
       if (this.isOver) return void held.ends(outcome);
       if ("why" in outcome && (outcome.later || outcome.again)) {
+        // The home is at it, or its host said it once more by itself over a new line: one before this answer may have been said.
+        if (outcome.again && (outcome.begun || turned())) held.mayBeSaid = true;
         // This saying came to nothing. Where none before it may have, it never left: it waits as one that was not said.
         one.left = held.mayBeSaid;
         if (outcome.again) one.why = outcome.why;
@@ -231,6 +240,8 @@ export class Desk {
         if (turned()) continue;
         if (held.said) SAID.set(one.draft, { key: held.key, said: held.said });
       }
+      // What the home refused under a key it refuses under it for as long as it keeps the key: sent again, it is another call.
+      if ("why" in outcome && !outcome.lost) SAID.delete(one.draft);
       this.#ends(one, outcome);
       if (!("why" in outcome)) this.asked = outcome.asked;
       else {
@@ -248,6 +259,7 @@ export class Desk {
   #told(most?: number): Promise<void> {
     return new Promise((told) => {
       this.#reach.waiting.push(told);
+      this.#wakes = told;
       if (most === undefined) return;
       const late = setTimeout(told, most);
       (late as { unref?(): void }).unref?.();

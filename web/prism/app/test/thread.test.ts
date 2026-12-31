@@ -187,7 +187,8 @@ test("a message is said under the key its sender gives, and a refusal says with 
   // Trouble of the home's own that met it before its owner had it, as that the first saying is still being answered, says nothing of it: it is asked again.
   const met = (cls: string, reason: string, stage: string) => refused(new Refused({ class: cls, reason, message: "No.", stage }));
   for (const [cls, reason, stage] of [["unavailable", "closing", "room"], ["unavailable", "call_in_progress", "once"], ["rate_limited", "rate_limited", "may"], ["internal", "internal", "recorded"], ["unauthenticated", "session_changed", "surface"]] as const) {
-    assert.deepEqual(await met(cls, reason, stage), { why: "No.", again: true }, reason);
+    // One that is still being answered was begun: it may have been said by now.
+    assert.deepEqual(await met(cls, reason, stage), { why: "No.", again: true, ...(reason === "call_in_progress" && { begun: true }) }, reason);
   }
   // What its owner refused is refused, whatever the class, and so is all that is no trouble.
   for (const [cls, reason, stage] of [["unavailable", "aqua_away", "handler"], ["conflict", "idempotency_key_reused", "once"], ["forbidden", "not_seated", "may"], ["invalid_argument", "malformed_arguments", "shaped"]] as const) {

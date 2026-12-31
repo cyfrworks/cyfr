@@ -95,11 +95,11 @@ export const isShared = (thread: string | undefined): boolean => thread?.startsW
  * and nobody here knows. Or the home had trouble of its own, or is still at it: that says nothing of the message, and it is
  * asked `again`. All else is the home's word that it was not said.
  */
-const became = (error: unknown): { later?: true; lost?: true; again?: true } => {
+const became = (error: unknown): { later?: true; lost?: true; again?: true; begun?: true } => {
   if (!(error instanceof Refused)) return {};
   if (error.refusal.reason === "epoch_over") return { later: true };
   if (error.refusal.class === "uncertain") return { lost: true };
-  return saysNothing(error.refusal) ? { again: true } : {};
+  return saysNothing(error.refusal) ? { again: true, ...(error.refusal.reason === "call_in_progress" && { begun: true }) } : {};
 };
 
 /** What a page of a thread had read as it was left, with how its turns stood. */

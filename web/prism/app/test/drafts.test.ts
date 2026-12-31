@@ -559,6 +559,83 @@ test("one the home said nothing of, for trouble of its own or because it is stil
   assert.deepEqual([asked.length, asked[5]?.text, desk.going[0]?.why], [6, "the next", undefined]);
 });
 
+test("one that may have been said is taken back no more: where the home is still at it, and where it met trouble after the connection turned, since its host says a call again by itself over a new line", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const how of ["still at it", "trouble after the line fell", "trouble alone"]) {
+    const { drafts } = host();
+    const desk = drafts.at("one");
+    const { asked, say } = home();
+    desk.write(words("may stand there already"));
+    void desk.send(say);
+    await settled();
+    if (how === "trouble after the line fell") {
+      drafts.reach(false, false);
+      drafts.reach(true, false);
+    }
+    asked[0]!.answer(how === "still at it" ? { why: "This is still being done. Ask again in a moment.", again: true, begun: true } : { why: "Your CYFR is closing.", again: true });
+    await settled();
+    const left = how !== "trouble alone";
+    assert.deepEqual(desk.going.map(({ draft, left }) => [draft.text, left]), [["may stand there already", left]], how);
+    desk.back(desk.going[0]!);
+    assert.deepEqual([desk.going.length, desk.draft], left ? [1, words("")] : [0, words("may stand there already")], how);
+  }
+});
+
+test("the next goes at once after one that the home is asked again for is taken back, and is asked again after a while of its own", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const BUSY = { why: "Your CYFR is closing.", again: true } as const;
+  const { drafts } = host();
+  const desk = drafts.at("one");
+  const { asked, say, said } = home();
+  for (const text of ["first", "second"]) {
+    desk.write(words(text));
+    void desk.send(say);
+  }
+  await settled();
+  // Asked three times, the home is left alone for four seconds.
+  for (const [nth, wait] of [[0, 1_000], [1, 2_000]] as const) {
+    asked[nth]!.answer(BUSY);
+    await settled();
+    t.mock.timers.tick(wait);
+    await settled();
+  }
+  asked[2]!.answer(BUSY);
+  await settled();
+  assert.deepEqual(said(), ["first", "first", "first"]);
+  desk.back(desk.going[0]!);
+  await settled();
+  assert.deepEqual([said().at(-1), desk.going.map(({ draft }) => draft.text), desk.draft], ["second", ["second"], words("first")]);
+  asked[3]!.answer(BUSY);
+  await settled();
+  t.mock.timers.tick(1_000);
+  await settled();
+  assert.equal(said().length, 5);
+});
+
+test("a first key that the home has refused is dropped: sent again, what nobody knew of is another call", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { drafts } = host();
+  const desk = drafts.at("one");
+  const { asked, say } = home();
+  desk.write(words("into a full storage"));
+  void desk.send(say);
+  await settled();
+  asked[0]!.answer(LOST);
+  await settled();
+  t.mock.timers.tick(300);
+  await settled();
+  // Sent again as it is, under its first key: the home has it, and refuses it.
+  void desk.send(say);
+  await settled();
+  asked[1]!.answer({ why: "There is no room left." });
+  await settled();
+  assert.deepEqual([asked[1]!.key === asked[0]!.key, desk.draft, desk.last], [true, words("into a full storage"), { why: "There is no room left." }]);
+  // Room is made, and it is sent once more: under that key the home would refuse it for as long as it keeps the key.
+  void desk.send(say);
+  await settled();
+  assert.deepEqual([asked.length, asked[2]!.key === asked[0]!.key, asked[2]!.said === asked[0]!.said], [3, false, false]);
+});
+
 test("what waits for a thread its person sits in no more is not said, and what had left is answered to nobody there", async () => {
   const { drafts, held } = host(Infinity, false);
   const desk = drafts.at("one");
