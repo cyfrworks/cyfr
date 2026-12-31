@@ -164,9 +164,8 @@ impl Open {
     }
 
     /// Closes it, once what was said is on its way, and waits a moment for the
-    /// home to close in turn. Whoever goes with something of the other end's
-    /// unread has the connection broken off, and Windows throws away what
-    /// whoever listens there had yet to read of it: the lock of a session too.
+    /// home to close in turn, as RFC 6455 has it: a home that answers somebody
+    /// who is gone finds the connection broken off, and not closed.
     pub(crate) async fn leaves(mut self) {
         let done = DONE.to_be_bytes();
         let closes = async {
