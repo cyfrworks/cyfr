@@ -52,7 +52,7 @@ impl Chip for Tpm {
     const SEALS: NCRYPT_FLAGS = NCRYPT_FLAGS(NCRYPT_SEALING_FLAG);
 
     /// Whether Windows has one of version 2.0. One of an earlier kind is none.
-#[expect(unsafe_code, reason = "Windows alone knows of the chip")]
+    #[expect(unsafe_code, reason = "Windows alone knows of the chip")]
     fn is_there(&self) -> Result<bool> {
         let mut tpm = TPM_DEVICE_INFO::default();
         let (size, to) = (size_of_val(&tpm), (&raw mut tpm).cast());
