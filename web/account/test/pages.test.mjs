@@ -3054,7 +3054,7 @@ test("the sign page names who asks and gets the answer, beside what is asked, wh
     const by = (who) => `Asked by ${who}, where your answer goes. Close this page if you did not expect that.`
     assert.deepEqual(await draw(request), [asked, by(audience)], name)
     const own = "http://h-abcdefghijklmn23.localhost:4000"
-    assert.equal((await draw({...request, audience: own, return: `${own}/login`}))[1], by("your CYFR"), name)
+    assert.equal((await draw({...request, audience: own, return: `${own}/login`}))[1], by("your CYFR on this computer"), name)
   }
 })
 
