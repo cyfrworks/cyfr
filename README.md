@@ -35,7 +35,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 | **Reagent** | A small program CYFR runs for you in a sealed sandbox. It reaches only what its manifest declares, and CYFR asks you at each guarded call |
 | **Program** | A command of your own, such as a coding program, that runs in the same sandbox |
 | **Card** | The question CYFR asks you before something happens that you have not allowed yet |
-| **Prism** | The screen, in your browser |
+| **Prism** | The screen, in your browser or in the [CYFR app](#the-cyfr-app) |
 | **Locus** | The part that runs reagents, builds and programs, apart from everything else |
 
 ## Quick start
@@ -86,7 +86,7 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing
 http://localhost:4000/setup#<64 letters and digits>
 ```
 
-Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
+Open it in a browser on that computer and press **Set up this CYFR**. (With the [CYFR app](#the-cyfr-app), paste it there instead.) Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
 The link is told once and kept nowhere. If you lost it, make a new one:
 
@@ -125,6 +125,50 @@ To ask a service that answers as OpenAI's does, open `r:local.openai` under **En
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
 For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
+
+## The CYFR app
+
+The CYFR app is Prism in a window of its own, for all the CYFRs you are in. It runs none itself: `cyfr up` does that, on this computer or another.
+
+### Install it
+
+Its files are on the [release's page](https://github.com/cyfrworks/cyfr/releases). The release's note says which systems it has the app for.
+
+| System | File | Install it |
+|---|---|---|
+| macOS 14 or later, on Apple silicon | `CYFR-<version>-macos-arm64.dmg` | Open it and drag CYFR to **Applications** |
+| Windows | `CYFR-<version>-windows-x64.exe`, or `-windows-arm64.exe` on Arm | Open it. It needs no administrator, and installs for you alone |
+| Ubuntu 24.04, Debian 13, or later | `CYFR-<version>-linux-amd64.deb`, or `-linux-arm64.deb` on Arm | `sudo apt install ./CYFR-<version>-linux-amd64.deb` |
+| Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm`, or `-linux-arm64.rpm` on Arm | `sudo dnf install ./CYFR-<version>-linux-amd64.rpm` |
+
+The Linux packages are not signed. [Check the download](#verifying-releases) before you install one.
+
+**Windows warns you.** The installer is not signed yet, so Windows says "Windows protected your PC". [Check the download](#verifying-releases), then press **More info** and **Run anyway**. Where Windows offers no **Run anyway**, leave its protection on and use CYFR in your browser.
+
+### Sign in
+
+1. Press **Sign in**. Your browser opens on your account's page.
+2. Press **They match** there only if the app shows the same name and code. Then use your passkey.
+3. Back in the app, press **This is me**.
+4. Under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an address](#reaching-it-from-other-devices) that begins with `https://`.
+
+**On Linux** the app keeps its key in your desktop's keyring, and asks through polkit whether it is you before you sign for a change. Without a keyring it cannot sign you in, and without polkit it signs for nothing. It says so, and your browser can do both.
+
+### Update it
+
+On macOS and Windows the app asks when a newer release is there. Press **Update**: it installs it and starts again. On Linux it fetches the package and shows the command that installs it.
+
+Keep the app and your CYFR at the same release. An app of another release may not open your CYFR. It then says which of the two to update.
+
+### Remove it
+
+| System | How | What stays |
+|---|---|---|
+| macOS | Drag CYFR from **Applications** to the Bin | `~/Library/Application Support/run.cyfr.app` |
+| Windows | **Settings → Apps → Installed apps** | `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data** |
+| Linux | `sudo apt remove cyfr`, or `sudo dnf remove cyfr` | `~/.local/share/run.cyfr.app`, and "CYFR: this device's key" in your keyring |
+
+What stays is the app's key and its list of your CYFRs, so that it opens them again if you install it again. If you will not, delete that too, and remove the computer from [your devices](https://cyfr.run/account/devices).
 
 ## In Prism
 
@@ -276,7 +320,7 @@ server {
 }
 ```
 
-**The link.** CYFR has a tunnel for an app of its own, which no release ships yet, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
+**The link.** CYFR has a tunnel that nothing uses yet, the CYFR app included, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
 
 ## Letting people in
 
@@ -477,7 +521,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 | `crates/` | CYFR itself, in Rust: `cyfrd` puts it together, `sanctum` decides who may do what, `teller` keeps the keys, `opus` runs things, `aqua` is the assistant, `compendium` the reagents, `canvas` the canvas, `emissary` the outside protocols, `arca` the storage and `prima` what they share |
 | `apps/codex/` | The `cyfr` command and the link service, in Go |
 | `apps/locus/` | Locus: its keeper in Go, and the runner of reagents in Rust |
-| `apps/prism/` | Prism's native client, in Rust. No release ships it |
+| `apps/prism/` | Prism's native client, in Rust: the CYFR app for macOS, Windows and Linux |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
 | `seed/` | What ships with CYFR: reagents, a scroll, and what Aqua is told. The tinctures in it are for tests |
@@ -496,7 +540,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch.
 
-To verify a download by hand:
+To verify a download by hand, the CYFR app's too:
 
 ```bash
 VERSION=<version>                          # the release you downloaded
