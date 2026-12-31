@@ -166,7 +166,7 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
       await until("the app's end", async () => !(await isRunning()));
     },
     /** Has a browser of theirs go to `address`. */
-    browses: (address) => until("the browser", () => fetch(`http://127.0.0.1:9222/json/new?${address}`, { method: "PUT" }).then(({ ok }) => ok, () => false)),
+    browses: (address) => until("the browser", () => fetch(`http://127.0.0.1:9222/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false)),
     /** Says to the system's own question that it is them. */
     async isThere() {
       await until("the system's question", desk.isAsked);
