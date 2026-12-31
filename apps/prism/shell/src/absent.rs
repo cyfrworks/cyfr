@@ -141,6 +141,7 @@ impl Rest for Absent {
             | Act::EndPrompt(_)
             | Act::GiveUp { .. }
             | Act::Unmade { .. }
+            | Act::Unread(_)
             | Act::SignIn(_)
             | Act::Provider(_)
             | Act::Redeem(_)
