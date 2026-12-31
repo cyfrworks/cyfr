@@ -206,6 +206,59 @@ test("where its person is signed in follows each sign-in and sign-out while the 
   assert.ok(home.sent.some(({ t, id }) => t === "unsub" && id === sub.id));
 });
 
+test("where its person is signed in is said to be old while the home does not say how it is, and is read again by itself or as they ask", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  let sessions = [mine, other];
+  const { rows, home, answer, button, page, pass, showing } = await shown({}, () => true, ({ op }) => (op === "session.list" ? (sessions ? { listed: { more: false, devices: [], sessions } } : {}) : undefined));
+  const there = () => rows().filter((row) => row.textContent.startsWith("Signed in ")).length;
+  const isOld = () => page.textContent.includes("This list may be out of date.");
+  const subs = () => home.sent.filter(({ t, stream }) => t === "sub" && stream === "session.changes") as Json[];
+  const last = () => subs().at(-1)?.id;
+  const says = () => (home.say({ t: "ev", id: last(), seq: 1, data: { item: { refresh: true, data: {} } } }), answer());
+  const ends = (reason: string) => home.say({ t: "end", id: last(), reason });
+  assert.equal(isOld(), false);
+
+  // It could not be read again. Its person asks once more.
+  sessions = undefined as never;
+  await says();
+  assert.deepEqual([there(), isOld()], [2, true]);
+  sessions = [mine];
+  pass();
+  button("Try again").click();
+  await answer();
+  assert.deepEqual([there(), isOld(), button("Try again")], [1, false, undefined]);
+
+  // The stream ended for something that passes: it is opened again by itself, each time a while later.
+  for (const [nth, ms] of [1_000, 5_000, 30_000, 30_000].entries()) {
+    ends("ended");
+    assert.equal(isOld(), true);
+    t.mock.timers.tick(ms - 1);
+    assert.equal(subs().length, nth + 1);
+    t.mock.timers.tick(1);
+    assert.equal(subs().length, nth + 2);
+    await says();
+    assert.equal(isOld(), false);
+  }
+  // Whoever asks does not wait for it, and it is not opened twice.
+  ends("too_many");
+  pass();
+  button("Try again").click();
+  t.mock.timers.tick(60_000);
+  assert.equal(subs().length, 6);
+  // What was missed, or a home that began again, is read at once.
+  ends("gap");
+  assert.equal(subs().length, 7);
+  // Closed, the page opens nothing any more.
+  ends("ended");
+  pass();
+  button("Close").click();
+  await showing;
+  await settle();
+  t.mock.timers.tick(60_000);
+  assert.equal(subs().length, 7);
+});
+
 test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {
   const stays = "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.";
   const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);

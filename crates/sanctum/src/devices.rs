@@ -44,6 +44,7 @@ use crate::people::{
 };
 use crate::rates::{Client, Counted, Kind, Tried};
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
+use crate::shared_threads::rises_for;
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
 
@@ -1334,7 +1335,7 @@ impl Devices {
                 ended: false,
             };
             rows.add_session(&row)?;
-            rows.signal(SESSIONS);
+            rises_for(&rows, person, SESSIONS)?;
             crate::names::arrives(&core, tx, person)?;
             let (sessions, expires_at) = (core.sessions.clone(), WallTime(row.expires_at));
             tx.after_commit(move || sessions.begin(row.id, expires_at));

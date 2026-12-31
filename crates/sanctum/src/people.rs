@@ -55,10 +55,12 @@ use crate::rows::{
     SetupRow, StandingRow, StandingState,
 };
 use crate::settings::Settings;
+use crate::shared_threads::rises_for;
 use crate::shares;
 use crate::tables::{Rows, RowsMut};
 
-/// Rises as somebody signs in anywhere, and as a session ends before its time.
+/// Rises within the athanor of a person as they sign in anywhere, and as a
+/// session of theirs ends before its time.
 pub(crate) const SESSIONS: Head = Head::new("sanctum.session.changed");
 
 /// How long a session lasts.
@@ -875,7 +877,7 @@ pub(crate) fn end_session(
     let rows = core.rows_mut(tx);
     session.ended = true;
     rows.set_session(&session)?;
-    rows.signal(SESSIONS);
+    rises_for(&rows, session.person, SESSIONS)?;
     core.sessions
         .end(tx, session.id, WallTime(session.expires_at));
     Ok(())
@@ -1412,7 +1414,7 @@ impl Admission {
         };
         let rows = core.rows_mut(tx);
         rows.add_session(&row)?;
-        rows.signal(SESSIONS);
+        rises_for(&rows, person, SESSIONS)?;
         Ok(row)
     }
 }

@@ -9,7 +9,7 @@ use prima::device::unlock::{Unlock, challenged, read_lock};
 use prima::json::{self, Document, Value, object};
 use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Class, PersonId, Reason, Refusal, Seq};
+use prima::{Class, PersonId, Reason, Refusal, ScopeId, Seq};
 
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
@@ -189,7 +189,15 @@ impl SessionHandlers for Sanctum {
         };
         let telling = Telling::Whole(Box::new(|_| Ok(Others {})));
         Box::pin(async move {
-            projects(&self.core.store, grant, [SESSIONS], after, telling, look).await
+            let store = &self.core.store;
+            let core = self.core.clone();
+            // They hear of what is theirs, and are woken by nobody else's.
+            let theirs = store
+                .read(move |tx| core.rows(tx).athanor_of(person))
+                .await?;
+            let theirs = theirs.ok_or(NO_SESSION)?.id;
+            let heads = [SESSIONS.within(ScopeId::Athanor(theirs))];
+            projects(store, grant, heads, after, telling, look).await
         })
     }
 }

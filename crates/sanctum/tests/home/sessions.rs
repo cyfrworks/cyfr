@@ -1406,10 +1406,20 @@ async fn a_reader_hears_where_they_are_signed_in_as_it_changes() {
     let other = home.alice().await;
     assert_eq!(hears().await, other_ones);
 
-    // One that a device opens is one more, and all of it goes with the device.
+    // One that a device opens is one more.
     let device = device_of(&home.lets_device_in(&me, &alice()).await);
     drop(home.unlocks(&device, &alice()).await);
     assert_eq!(hears().await, other_ones);
+    // Somebody else's is no change of theirs, also once a session of their own
+    // ran out, which nothing says.
+    let soon = std::time::Duration::from_millis(500);
+    home.clock.advance_ms(SESSION_LIFETIME_MS);
+    let (bobs, _) = home.signs_in(&bob_and_device()).await.unwrap();
+    assert!(tokio::time::timeout(soon, hears()).await.is_err());
+    let args = raw(json!({ "session": id(&bobs) }));
+    answer(call!(home, &bobs, SessionEnd, SessionHandlers::end, args));
+    assert!(tokio::time::timeout(soon, hears()).await.is_err());
+
     home.removes_device(&me, &alice()).await;
     assert_eq!(hears().await, other_ones);
 
@@ -1419,10 +1429,6 @@ async fn a_reader_hears_where_they_are_signed_in_as_it_changes() {
     };
     ends(id(&other)).await;
     assert_eq!(hears().await, other_ones);
-    // Somebody else's is no change of theirs.
-    drop(home.signs_in(&bob_and_device()).await.unwrap());
-    let soon = std::time::Duration::from_millis(500);
-    assert!(tokio::time::timeout(soon, hears()).await.is_err());
     // The end of the session it is read in ends it, and is not told as a change.
     ends(id(&me)).await;
     assert_eq!(hears().await, None);

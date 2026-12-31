@@ -313,7 +313,7 @@ pub mod session {
             planes: &[::prima::Plane::External],
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
-            kernel_only: false,
+            kernel_only: true,
         };
         type Subject = SessionChangesSubject;
         type Item = ::prima::op::Projected<Others>;

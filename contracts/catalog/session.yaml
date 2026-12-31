@@ -140,7 +140,7 @@ streams:
     planes: [external]
     caller: person
     scope: athanor
-    kernel_only: false
+    kernel_only: true
 
 $defs:
   Others: { type: object, additionalProperties: false, properties: {} }

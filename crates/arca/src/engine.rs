@@ -53,8 +53,9 @@ pub(crate) struct Heads(Mutex<Watched>);
 #[derive(Default)]
 struct Watched {
     everywhere: HashMap<Head, watch::Sender<u64>>,
-    /// Who watches a head within one scope, for as long as anybody does.
-    within: HashMap<Head, BTreeSet<u64>>,
+    /// Who watches a head, within one scope or without, for as long as anybody
+    /// does.
+    watched: HashMap<Head, BTreeSet<u64>>,
     /// The counter of each of those, which rises with any head they watch.
     watchers: HashMap<u64, watch::Sender<u64>>,
     /// The last of them.
@@ -78,17 +79,18 @@ impl Heads {
         if !head.is_scoped() {
             let sender = held.everywhere.entry(head);
             let sender = sender.or_insert_with(|| watch::Sender::new(0));
-            return sender.send_modify(|count| *count += 1);
+            sender.send_modify(|count| *count += 1);
         }
-        let watching = held.within.get(&head).into_iter().flatten();
+        let watching = held.watched.get(&head).into_iter().flatten();
         for sender in watching.filter_map(|watcher| held.watchers.get(watcher)) {
             sender.send_modify(|count| *count += 1);
         }
     }
 }
 
-/// Watches any number of heads, each within one scope, by one counter: what
-/// it costs to wait does not grow with them. It lets go of them as it goes.
+/// Watches any number of heads, each within one scope or everywhere, by one
+/// counter: what it costs to wait does not grow with them. It lets go of them
+/// as it goes.
 pub struct Watch {
     watcher: u64,
     of: BTreeSet<Head>,
@@ -119,7 +121,7 @@ impl Watch {
         if let Some(all) = self.heads.upgrade() {
             let mut held = all.held();
             for head in now.difference(&self.of) {
-                held.within.entry(*head).or_default().insert(self.watcher);
+                held.watched.entry(*head).or_default().insert(self.watcher);
             }
             for head in self.of.difference(&now) {
                 held.lets_go(*head, self.watcher);
@@ -156,10 +158,10 @@ impl Drop for Watch {
 
 impl Watched {
     fn lets_go(&mut self, head: Head, watcher: u64) {
-        if let Some(watching) = self.within.get_mut(&head) {
+        if let Some(watching) = self.watched.get_mut(&head) {
             watching.remove(&watcher);
             if watching.is_empty() {
-                self.within.remove(&head);
+                self.watched.remove(&head);
             }
         }
     }
@@ -1157,16 +1159,23 @@ mod tests {
         heads.rises(HEAD);
         heads.rises(HEAD.within(scope(200)));
         assert_eq!([one.has_risen(), other.has_risen()], [false, false]);
+        // One that is of no scope rises by itself, and with nothing that is.
+        other.of([HEAD]);
+        heads.rises(HEAD.within(scope(7)));
+        assert!(one.has_risen() && !other.has_risen());
+        heads.rises(HEAD);
+        assert_eq!([one.has_risen(), other.has_risen()], [false, true]);
+        other.of([HEAD.within(scope(7))]);
         // It watches others from here on, and hears still what rose before.
         heads.rises(HEAD.within(scope(3)));
         one.of([HEAD.within(scope(200))]);
         assert!(one.has_risen());
         heads.rises(HEAD.within(scope(3)));
         assert!(!one.has_risen());
-        assert_eq!(heads.held().within.len(), 2);
+        assert_eq!(heads.held().watched.len(), 2);
         drop((one, other));
         let held = heads.held();
-        assert_eq!((held.within.len(), held.watchers.len()), (0, 0));
+        assert_eq!((held.watched.len(), held.watchers.len()), (0, 0));
     }
 
     /// Whoever comes as others go and as it rises hears of the next change,

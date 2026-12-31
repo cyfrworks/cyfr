@@ -7,15 +7,13 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::task::Poll;
 
-use arca::{EitherRead, Head, ReadTx, Store};
+use arca::{EitherRead, Head, ReadTx, Store, Watch};
 use prima::digest::Digest;
 use prima::op::{Projected, Stream};
 use prima::task::BoxFuture;
 use prima::{Refusal, Seq};
 use serde::Serialize;
-use tokio::sync::watch::Receiver;
 
 use crate::gate::Grant;
 use crate::source::{Event, Items, Source, as_json};
@@ -53,7 +51,7 @@ type Look<S, T> = dyn for<'t, 'x> Fn(
 struct Projection<S: Stream, T> {
     store: Store,
     grant: Arc<Grant<S>>,
-    changed: Vec<Receiver<u64>>,
+    changed: Watch,
     look: Arc<Look<S, T>>,
     telling: Telling<T>,
     /// What its reader has, each item by the digest of what it was.
@@ -71,7 +69,7 @@ where
     /// Looks again. Whatever its reader does not have yet waits to be sent.
     async fn looks(&mut self, anew: bool) -> Result<(), Refusal> {
         // What changes from here on is heard at the next look.
-        self.changed.iter_mut().for_each(Receiver::mark_unchanged);
+        self.changed.has_risen();
         let (grant, look) = (self.grant.clone(), self.look.clone());
         let read = self.store.read(move |tx| {
             let rows = grant.read(tx)?;
@@ -146,22 +144,14 @@ where
                         data,
                     });
                 }
-                rises(&mut self.changed).await?;
+                if !self.changed.rises().await {
+                    return None;
+                }
                 // Whoever reads comes back, and is drawn it anew.
                 self.looks(false).await.ok()?;
             }
         })
     }
-}
-
-/// Waits until one of `heads` rises. None once their store is gone.
-async fn rises(heads: &mut [Receiver<u64>]) -> Option<()> {
-    let mut heads: Vec<_> = heads.iter_mut().map(|it| Box::pin(it.changed())).collect();
-    let rises = std::future::poll_fn(|cx| {
-        let mut polled = heads.iter_mut().map(|it| it.as_mut().poll(cx));
-        polled.find(Poll::is_ready).unwrap_or(Poll::Pending)
-    });
-    rises.await.ok()
 }
 
 /// What `look` finds in the rows `grant` reads, drawn whole now and told as
@@ -188,10 +178,12 @@ where
     S::Subject: Send + Sync + 'static,
     T: Serialize + Send + 'static,
 {
+    let mut changed = store.watch();
+    changed.of(heads);
     let mut projection = Projection {
         store: store.clone(),
         grant: Arc::new(grant),
-        changed: heads.into_iter().map(|head| store.signal(head)).collect(),
+        changed,
         look: Arc::new(look),
         telling,
         shown: BTreeMap::new(),

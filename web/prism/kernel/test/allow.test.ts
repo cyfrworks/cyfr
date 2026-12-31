@@ -41,6 +41,7 @@ test("the application may name exactly what the catalog does not keep to the ker
       "invitation.create",
       "pairing.readmit",
       "pairing.settle",
+      "session.changes",
       "session.end",
       "session.lock",
       "session.unlock",

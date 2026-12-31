@@ -133,19 +133,37 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   let stand = idsOf(listed);
   /** Which reading of them is the last. */
   let reads = 0;
-  /** They may be others than stand there: they are read again, and drawn again where they are. Where they cannot be read they stay as they were. */
-  const follows = async () => {
-    const mine = ++reads;
-    const now = listedIn(await calls.call("session.list", {}));
-    if (mine !== reads || !now || idsOf(now) === stand) return;
-    stand = idsOf(now);
-    const isThere = signIns.contains(document.activeElement);
-    signIns.replaceChildren(...places(now));
-    // The keyboard was at a row that is gone.
+  /** Said beneath them while it is not known whether they are so now. */
+  const old = el("div", { role: "status" });
+  /** Has `change` move what stands beneath the list, under the pointer or the keyboard that is in it. */
+  const moves = (change: () => void) => {
+    const isIn = (one: HTMLElement) => one.contains(document.activeElement);
+    const isThere = isIn(signIns) || isIn(old);
+    change();
+    // The keyboard was at something that is gone.
     if (isThere) forms.dialog.focus({ preventScroll: true });
-    // What stands beneath them moved under the pointer.
     forms.guard.arm();
   };
+  const isOld = (is: boolean) => {
+    if (is === old.children.length > 0) return;
+    moves(() => old.replaceChildren(...(is ? [el("p", {}, "This list may be out of date."), gives("Try again", () => following.again())] : [])));
+  };
+  const following = calls.follows("session.changes", {
+    /** They may be others than stand there: they are read again, and drawn again where they are. */
+    async heard() {
+      const mine = ++reads;
+      const now = listedIn(await calls.call("session.list", {}));
+      if (mine !== reads) return;
+      isOld(!now);
+      if (!now || idsOf(now) === stand) return;
+      stand = idsOf(now);
+      moves(() => signIns.replaceChildren(...places(now)));
+    },
+    lost() {
+      reads++;
+      isOld(true);
+    },
+  });
   const answered = (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
@@ -163,6 +181,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     signIns,
+    old,
     el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.")]),
     // The home spells out what an answer is about, as on the card: every space of it counts.
@@ -174,9 +193,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   ], undefined, called);
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
-  const stop = calls.follows("session.changes", () => void follows());
   return filled.finally(() => {
     reads++;
-    stop();
+    following.end();
   });
 }
