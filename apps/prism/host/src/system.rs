@@ -1430,7 +1430,7 @@ fn guarded() -> GateRejection {
     refused(
         Class::Conflict,
         "guarded",
-        "This page had only just come, or changed. Nothing was sent. Try again.",
+        "This page had only just come, or changed. Nothing was done. Press it again.",
     )
 }
 

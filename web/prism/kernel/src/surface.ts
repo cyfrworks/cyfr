@@ -252,9 +252,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // The application is in a window of its own, which takes no key while this one is there.
       alone() {},
       shown() {},
-      copy: async (text) => {
-        if ("refusal" in (await asks(mine, { t: "copy", text }))) throw new Error("not copied");
-      },
+      copy: (text) => asks(mine, { t: "copy", text }),
       // The host made the call, and tells the application itself.
       changed() {},
       signOut: () => asks(mine, { t: "sign_out" }),

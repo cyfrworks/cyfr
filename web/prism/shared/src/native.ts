@@ -17,7 +17,7 @@ interface Internals {
 }
 
 export interface Native {
-  /** Runs one of the host's commands, and rejects with what the host says where it does not. */
+  /** Runs one of the host's commands once it has answered the one before, and rejects with what the host says where it does not. */
   invoke(command: string, args: Record<string, unknown>): Promise<unknown>;
   /** A channel, as a command takes it: `heard` is told each message of it once, in the order the host said them. */
   channel(heard: (message: unknown) => void): string;
@@ -27,8 +27,14 @@ export interface Native {
 export function native(): Native | undefined {
   const internals = (globalThis as { __TAURI_INTERNALS__?: Internals }).__TAURI_INTERNALS__;
   if (!internals) return undefined;
+  /** The host takes each command in a task of its own, so two that are run at once may reach it either way round. Each waits for the one before, whatever that came to: a page numbers what it asks, and the host takes no number after a higher one. */
+  let before: Promise<unknown> = Promise.resolve();
   return {
-    invoke: (command, args) => internals.invoke(command, args),
+    invoke(command, args) {
+      const ran = before.then(() => internals.invoke(command, args));
+      before = ran.catch(() => {});
+      return ran;
+    },
     channel(heard) {
       /** What came before its turn: a large message is fetched, and a small one that was said after it is here first. */
       const early = new Map<number, { message?: unknown; end?: true }>();

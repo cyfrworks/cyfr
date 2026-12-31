@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { native } from "../../shared/src/native.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { GUARD_MS } from "../src/guard.ts";
 import { type FakeElement, type Json, until } from "./fakes.ts";
@@ -129,6 +130,30 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
   },
 };
 
+test("a form that asks many things at once reads them all of a host that takes each in a task of its own", async () => {
+  const page = globalThis as { __TAURI_INTERNALS__?: unknown };
+  const taken: number[] = [];
+  let runs = 0;
+  let form: Awaited<ReturnType<typeof surfaced>>;
+  // What is run later is there first, and a number that comes after a higher one is refused.
+  const invoke = async (_command: string, { message }: { message: string }) => {
+    await new Promise((resolve) => setTimeout(resolve, runs++ % 2 === 0 ? 3 : 0));
+    const { t, token, id, op, args } = JSON.parse(message);
+    if (t !== "call") return;
+    const came = id > Math.max(0, ...taken) ? { ok: ANSWER[op]?.(args) ?? HELD[op] ?? { done: {} } } : refused("number_reused");
+    taken.push(id);
+    form.says({ t: "ret", token, id, ...came });
+  };
+  page.__TAURI_INTERNALS__ = { invoke };
+  const host = native()!;
+  delete page.__TAURI_INTERNALS__;
+  form = surfaced((said) => void host.invoke("system_call", { message: JSON.stringify(said) }));
+  form.shows({ t: "page", page: { page: "form", form: "security", accounts: ACCOUNTS } });
+  await until(() => /Sign out of this app/.test(form.form().textContent));
+  assert.deepEqual([taken.length > 9, taken], [true, [...taken].sort((one, other) => one - other)]);
+  assert.doesNotMatch(form.form().textContent, /could not be read/);
+});
+
 for (const { form, operations } of vectors.forms as { form: string; operations: string[] }[]) {
   test(`the form ${form} makes every call of its row, and none beside`, async () => {
     const calls = await WAYS[form]!();
@@ -195,9 +220,14 @@ test("what a signed call came to is said in the browser's words, at the home's o
   await settle();
   assert.match(form().textContent, /Copied\./);
   await press("Copy");
-  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied") });
+  // The host says why not, as that it held the press back: another may do it.
+  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("guarded", "Press it again.") });
   await settle();
-  assert.match(form().textContent, /This app did not let that be copied\./);
+  assert.match(form().textContent, /Press it again\./);
+  await press("Copy");
+  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied", "This computer did not.") });
+  await settle();
+  assert.match(form().textContent, /This computer did not\. Select it and copy it\./);
   const no = await opened("share", { more: { done: { op: "share.create", args: {}, title: "Share OpenAI", ...refused("stale", "It changed.") } } });
   assert.match(no.form().textContent, /That was not done.*It changed\./);
 });

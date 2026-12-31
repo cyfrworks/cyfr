@@ -40,7 +40,16 @@ const FRAMEWORK = `(() => {
   const refused = [];
   addEventListener("securitypolicyviolation", ({ violatedDirective }) => refused.push(violatedDirective));
   window.host = { asked, refused, says: (message) => heard({ index: index++, message }) };
-  window.__TAURI_INTERNALS__ = { transformCallback: (run) => ((heard = run), 7), unregisterCallback() {}, async invoke(command, args) { asked.push([command, args]); } };
+  let runs = 0;
+  window.__TAURI_INTERNALS__ = {
+    transformCallback: (run) => ((heard = run), 7),
+    unregisterCallback() {},
+    async invoke(command, args) {
+      // The host takes each in a task of its own: one that is run later may be there first.
+      if (runs++ % 2 === 0) for (let turns = 0; turns < 9; turns++) await null;
+      asked.push([command, args]);
+    },
+  };
 })()`;
 
 async function run(keep, pictures) {
@@ -210,6 +219,8 @@ async function run(keep, pictures) {
   await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
+  const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);
+  assert.deepEqual([numbers.length > 9, numbers], [true, [...numbers].sort((one, other) => one - other)], "each call is there before the next");
   await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
   await picture("works");
   await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
