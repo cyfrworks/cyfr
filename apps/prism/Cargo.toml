@@ -60,7 +60,7 @@ tokio = { version = "1.55.0", default-features = false, features = ["sync", "tim
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 # Of the version Tauri has it in.
-windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_Shutdown", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_UI_WindowsAndMessaging"] }
 zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
