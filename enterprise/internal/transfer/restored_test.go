@@ -1538,15 +1538,21 @@ func TestAHomeThatIsNotUnbarredByKeysMadeNewIsHadBackWhereItWas(t *testing.T) {
 	}
 }
 
-// cutOff has a home be on its way to a node whose teller has been cut off in the middle of its import, with all
-// of it there but for the word that it is: the keyring is in its place, and no teller serves by it.
-func cutOff(t *testing.T, bucket *replicatest.Bucket, a, b *side, home string) (id, teller string) {
+// The two moments at which an import is cut off and has left something: before the keyring is in its place, which
+// comes last, and once it is and nobody was told so. No teller serves by either.
+const (
+	beforeTheKeyring = "floor"
+	afterTheKeyring  = "half"
+)
+
+// cutOff has a home be on its way to a node whose teller has been cut off in the middle of its import, then.
+func cutOff(t *testing.T, bucket *replicatest.Bucket, a, b *side, home, then string) (id, teller string) {
 	t.Helper()
 	free := holds(bucket, puts(importKey))
 	id = begins(t, a, b, home, false)
 	eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
 	teller = filepath.Join(b.root, "homes", home, "teller")
-	if err := os.WriteFile(filepath.Join(teller, "custody-fault"), []byte("half"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(teller, "custody-fault"), []byte(then), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	free()
@@ -1570,16 +1576,16 @@ func (s *side) mends(teller string) {
 	}
 }
 
-// lastIsCutOff is a node that is put back to when the import of what opens a home was cut off: as the home was
+// lastIsCutOff is a node that is put back to when the import of what opens a home was cut off, then: as the home was
 // on its way, or as it was being taken away by its operator's word. The home came since and is this node's by
 // its claim, and the node that sent it has nothing of it any more: so the keyring that is here is the last.
 // bundled is whether the backup has what that import was of, which is kept beside the test in any case, and
 // fails whether the import is cut off there each time that it is done again, until mends.
-func lastIsCutOff(t *testing.T, left, bundled, fails bool) (b *side, id, home, teller, keyring string, bundle []byte) {
+func lastIsCutOff(t *testing.T, then string, left, bundled, fails bool) (b *side, id, home, teller, keyring string, bundle []byte) {
 	t.Helper()
 	bucket, a, b, home := two(t)
 	is, was := b.sticks(), a.is(host)
-	id, teller = cutOff(t, bucket, a, b, home)
+	id, teller = cutOff(t, bucket, a, b, home, then)
 	if left {
 		is.Store(true)
 		b.waitsLong()
@@ -1599,8 +1605,8 @@ func lastIsCutOff(t *testing.T, left, bundled, fails bool) (b *side, id, home, t
 	if !fails {
 		b.mends(teller)
 	}
-	if is, there := waits(teller); !is || there != bundled || b.keyring(home) != was.Teller.Keyring {
-		t.Fatalf("the backup is not of an import that was cut off: it waits: %t, for what is here: %t", is, there)
+	if is, there := waits(teller); !is || there != bundled || (b.keyring(home) == "") != (then == beforeTheKeyring) {
+		t.Fatalf("the backup is not of an import that was cut off: it waits: %t, for what is here: %t, and has %q", is, there, b.keyring(home))
 	}
 	back := b.backup()
 	if fails {
@@ -1627,10 +1633,19 @@ func lastIsCutOff(t *testing.T, left, bundled, fails bool) (b *side, id, home, t
 // being taken away is barred, as with whole keys, and opens as its operator declares its restore.
 func TestAnImportThatWasCutOffAsTheBackupWasMadeIsDoneAgain(t *testing.T) {
 	t.Parallel()
-	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
+	for name, one := range map[string]struct {
+		then string
+		left bool
+	}{
+		"it was on its way":                               {afterTheKeyring, false},
+		"it was being taken away":                         {afterTheKeyring, true},
+		"it was on its way, and had no keyring yet":       {beforeTheKeyring, false},
+		"it was being taken away, and had no keyring yet": {beforeTheKeyring, true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, id, home, teller, keyring, _ := lastIsCutOff(t, left, true, false)
+			left := one.left
+			b, id, home, teller, keyring, _ := lastIsCutOff(t, one.then, left, true, false)
 			b.comes(id, store.TransferDone)
 			if is, bundled := waits(teller); is || bundled || b.keyring(home) != keyring {
 				t.Errorf("it waits: %t, for what is here: %t, and has %q", is, bundled, b.keyring(home))
@@ -1660,7 +1675,7 @@ func TestAKeyringThatMayBeTheLastIsToldAsThat(t *testing.T) {
 	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, id, home, teller, keyring, bundle := lastIsCutOff(t, left, false, false)
+			b, id, home, teller, keyring, bundle := lastIsCutOff(t, afterTheKeyring, left, false, false)
 			b.comes(id, store.TransferDone)
 			says := func(where, said string) {
 				t.Helper()
@@ -1709,11 +1724,21 @@ func TestAKeyringThatMayBeTheLastIsToldAsThat(t *testing.T) {
 // the last, and it is done again until it is over.
 func TestAnImportThatIsCutOffAgainIsNoWordThatNothingIsHere(t *testing.T) {
 	t.Parallel()
-	for name, one := range map[string]struct{ left, word bool }{"it was on its way": {}, "it was being taken away": {left: true}, "it is not to come": {word: true}} {
+	for name, one := range map[string]struct {
+		then       string
+		left, word bool
+	}{
+		"it was on its way":                         {then: afterTheKeyring},
+		"it was being taken away":                   {then: afterTheKeyring, left: true},
+		"it is not to come":                         {then: afterTheKeyring, word: true},
+		"it was on its way, with no keyring yet":    {then: beforeTheKeyring},
+		"it was taken away, with no keyring yet":    {then: beforeTheKeyring, left: true},
+		"it is not to come, and has no keyring yet": {then: beforeTheKeyring, word: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			left := one.left
-			b, id, home, teller, keyring, _ := lastIsCutOff(t, left, true, true)
+			b, id, home, teller, keyring, _ := lastIsCutOff(t, one.then, left, true, true)
 			const here = "the keyring of the home is here, and may be the last that opens it"
 			b.says(id, here, "has not come to its end yet")
 			if left {
@@ -1721,7 +1746,7 @@ func TestAnImportThatIsCutOffAgainIsNoWordThatNothingIsHere(t *testing.T) {
 					t.Errorf("who makes another at its name is told %v", err)
 				}
 			}
-			if is, bundled := waits(teller); !is || !bundled || b.keyring(home) != keyring || b.transfer(id).State.Finished() {
+			if is, bundled := waits(teller); !is || !bundled || (b.keyring(home) == "") != (one.then == beforeTheKeyring) || b.transfer(id).State.Finished() {
 				t.Errorf("it waits: %t, for what is here: %t, and has %q, by %+v", is, bundled, b.keyring(home), b.transfer(id))
 			}
 			if one.word { // It is barred by that, and its operator is sent to `node unbar`.
@@ -1756,7 +1781,7 @@ func TestWhatAnImportIsOfIsBesideItUntilItIsOver(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := two(t)
 	was := a.is(host)
-	id, teller := cutOff(t, bucket, a, b, home)
+	id, teller := cutOff(t, bucket, a, b, home, afterTheKeyring)
 	if is, bundled := waits(teller); !is || !bundled {
 		t.Errorf("it waits: %t, for what is here: %t", is, bundled)
 	}

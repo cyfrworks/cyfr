@@ -428,9 +428,19 @@ func TestAHomeOfTheRealProgramsGoesToAnotherNode(t *testing.T) {
 // and `import.json` is there yet. The home came since, and that keyring is the last. The import is done again
 // by the real teller, of the real bundle, and the home opens by what the bucket has of it: the real cyfrd
 // declares no restore of a home of which it has no file. That holds as well where the files of a home are lost
-// that its operator had barred.
+// that its operator had barred. The import may have been cut off before the keyring was there, too.
 func TestAHomeOfTheRealProgramsOpensByAnImportThatWasCutOff(t *testing.T) {
 	t.Parallel()
+	for name, there := range map[string][]string{"once its keyring was there": {"floor", "keyring.json"}, "before its keyring was": {"floor"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			opensByWhatWasCutOff(t, there)
+		})
+	}
+}
+
+// opensByWhatWasCutOff is that of an import that had put these in their place.
+func opensByWhatWasCutOff(t *testing.T, there []string) {
 	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
 	args, _ := keeps(t, first, bucket)
 	others, _ := keeps(t, second, bucket)
@@ -502,9 +512,9 @@ func TestAHomeOfTheRealProgramsOpensByAnImportThatWasCutOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	by := about.Sys().(*syscall.Stat_t)
-	for name, mode := range map[string]os.FileMode{"floor": 0o600, "keyring.json": 0o400} {
+	for _, name := range there {
 		path := filepath.Join(teller, name)
-		if err := errors.Join(os.WriteFile(path, left[name], mode), os.Lchown(path, int(by.Uid), int(by.Gid))); err != nil {
+		if err := errors.Join(os.WriteFile(path, left[name], map[string]os.FileMode{"floor": 0o600, "keyring.json": 0o400}[name]), os.Lchown(path, int(by.Uid), int(by.Gid))); err != nil {
 			t.Fatal(err)
 		}
 	}

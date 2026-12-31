@@ -41,9 +41,9 @@ const (
 	// SecretBegins is how every fake keyring's secret begins.
 	SecretBegins = "teller-secret-"
 	// custodyFault is what has a command misbehave: `end CODE WORDS` as a teller
-	// has it, `half`, which has an import end once the keyring is there and the
-	// folder waits still, and `cut`, which has it end once all is there and
-	// before it says so. follow has none.
+	// has it, `floor`, which has an import end before the keyring is there, `half`,
+	// which has it end once that is and the folder waits still, and `cut`, which has
+	// it end once all is there and before it says so. follow has none.
 	custodyFault = "custody-fault"
 )
 
@@ -368,8 +368,14 @@ func imports(folder, home, transfer, fault string) error {
 		return refusal("bundle_older")
 	}
 	// One that was cut off has a keyring there by now, which nobody writes to.
+	if err := raises(folder, b.Generation); err != nil {
+		return err
+	}
+	if fault == "floor" {
+		leave(tellerFailed)
+	}
 	path := filepath.Join(folder, keyringFile)
-	if err := errors.Join(raises(folder, b.Generation), os.WriteFile(path+".new", secret, 0o400), os.Rename(path+".new", path)); err != nil {
+	if err := errors.Join(os.WriteFile(path+".new", secret, 0o400), os.Rename(path+".new", path)); err != nil {
 		return err
 	}
 	if fault == "half" {

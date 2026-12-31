@@ -86,8 +86,9 @@ var ErrKeyless = errors.New("nothing that opens the home is here: what its telle
 var errNothing = fmt.Errorf("%w", ErrKeyless)
 
 // CutOff is ErrKeyless of a home whose keyring is here all the same, and may be the last that opens it: its
-// import was cut off, and no teller serves by it before that is done to its end. It says so to an operator,
-// wherever a home is told as one that nothing here opens.
+// import was cut off, and no teller serves by it before that is done to its end. The keyring is in its place by
+// then, or is sealed yet in what came, which opens by the key that the teller's folder waits with. It says so to
+// an operator, wherever a home is told as one that nothing here opens.
 type CutOff struct {
 	// Why is why it is not done again by itself (Host.Finishes).
 	Why string
@@ -234,13 +235,25 @@ func custodyOf(value []byte) (is store.Custody, err error) {
 
 // Custody is which files the home's teller keeps, of a home whose teller serves
 // too. It is ErrKeyless where that has nothing to serve by, or no folder yet, and
-// *CutOff where it has what it does not serve by.
+// *CutOff where it has what it does not serve by. The teller knows its own folder
+// alone, and writes the keyring last: one that has none yet, and beside which lies
+// what came for it, has all that opens the home.
 func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, error) {
-	at := place(row.Folder).teller()
-	if _, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
+	at := place(row.Folder)
+	if _, err := os.Lstat(at.teller()); errors.Is(err, fs.ErrNotExist) {
 		return store.Custody{}, errNothing
 	}
-	return h.keeps(ctx, row, at)
+	is, err := h.keeps(ctx, row, at.teller())
+	if !errors.Is(err, ErrKeyless) || isCutOff(err) {
+		return is, err
+	}
+	switch _, none := os.Lstat(at.bundle()); {
+	case none == nil:
+		return is, &CutOff{err.Error()}
+	case !errors.Is(none, fs.ErrNotExist):
+		return is, fmt.Errorf("whether something came for the home's teller is not known: %w", none)
+	}
+	return is, err
 }
 
 // Finishes does the import again that was cut off, by what it was of, and is Custody then. It is *CutOff
