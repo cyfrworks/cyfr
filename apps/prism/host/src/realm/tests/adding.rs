@@ -920,7 +920,7 @@ fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
     }
     // What is asked of a person is not taken from before them.
     let mut app = App::live();
-    app.card("alice", &confirmation("alice", 1));
+    app.card("alice", &line(1));
     fails(&mut app);
     assert_ne!(app.shown["page"], notice);
 }
