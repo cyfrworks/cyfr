@@ -77,6 +77,10 @@ while IFS= read -r path; do
 done < <(files)
 
 ! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
+# A container runs no polkit to ask.
+if [ -d /run/systemd/system ]; then
+  quietly pkaction --action-id run.cyfr.app.sign || refuse "polkit does not know what it is to ask the person"
+fi
 
 # Opened by its link, on a display and a session bus of the person's own.
 link='run.cyfr.app:/account/none?attempt=package-check'
