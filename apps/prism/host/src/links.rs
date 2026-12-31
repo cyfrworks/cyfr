@@ -11,7 +11,6 @@
 use prima::Secret;
 use prima::digest::Digest;
 use prima::identity::Identifier;
-use prima::identity::grammar::Home;
 use prima::task::BoxFuture;
 
 use crate::outside::Draw;
@@ -87,7 +86,7 @@ impl Page {
         };
         let allowed = match scheme {
             "https" => true,
-            "http" => matches!(host, "localhost" | "127.0.0.1" | "[::1]"),
+            "http" => is_this_computer(host),
             _ => false,
         };
         (port_reads && allowed).then(|| Self {
@@ -122,6 +121,12 @@ impl Page {
     }
 }
 
+/// Whether `host` is this computer, by a name that is never anybody else's
+/// (RFC 6761): only there does anything go without TLS.
+pub fn is_this_computer(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
+}
+
 /// A host by its name or its IPv4 address.
 fn is_name(host: &str) -> bool {
     let label = |label: &str| {
@@ -148,13 +153,6 @@ fn unescaped(text: &str) -> Option<String> {
         });
     }
     String::from_utf8(bytes).ok()
-}
-
-/// Whether a home is on this computer, by a name that is never anybody
-/// else's (RFC 6761). It alone may be gone to in the clear.
-pub fn is_here(home: &Home) -> bool {
-    let host = home.host();
-    matches!(host, "localhost" | "127.0.0.1") || host.ends_with(".localhost")
 }
 
 /// One opening of the account pages: 32 random bytes, by which its return

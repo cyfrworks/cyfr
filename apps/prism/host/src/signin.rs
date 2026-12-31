@@ -120,7 +120,8 @@ pub struct Account {
 pub enum Directory {
     Answered {
         log: Vec<Value>,
-        /// What the account is called, to be shown to its person.
+        /// What the account is called, to be shown to its person. It is empty
+        /// for one that holds no name.
         handle: String,
     },
     /// The account is closed.
@@ -273,9 +274,9 @@ fn grouped(code: &str) -> String {
     groups.join(" ")
 }
 
-/// What a computer called `written` calls itself to the account pages: on one
-/// line, with nothing in it that nobody sees, and no longer than a device's
-/// name is.
+/// What a computer that its system says is called `written` calls itself: on
+/// one line, with nothing in it that nobody sees, and no longer than a
+/// device's name is.
 pub fn device_name(written: &str) -> String {
     let mut name = titled(written).unwrap_or_else(|| UNNAMED.to_owned());
     while !is_name(&name) {
@@ -363,8 +364,8 @@ impl SignIn {
         self.ends(Step::Start, now)
     }
 
-    /// The person begins, on a computer called `written`.
-    pub fn start(&mut self, written: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+    /// The person begins, on a device that calls itself `name`.
+    pub fn start(&mut self, name: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         match &mut self.phase {
             Phase::Idle if self.account.as_ref().is_some_and(|it| it.signed_in) => {
                 return Vec::new();
@@ -396,7 +397,6 @@ impl SignIn {
             kid: key.kid(),
             account: self.account.as_ref().map(|it| it.identifier),
         };
-        let name = device_name(written);
         let code = code_of(&pending.kid);
         let mut request = Members::from([
             ("v".to_owned(), VERSION.into()),
@@ -407,7 +407,7 @@ impl SignIn {
             ),
             ("kid".to_owned(), pending.kid.to_string().as_str().into()),
             ("code".to_owned(), code.as_str().into()),
-            ("name".to_owned(), name.as_str().into()),
+            ("name".to_owned(), name.into()),
             ("holder_kind".to_owned(), self.holder.kind().name().into()),
             ("expires_at".to_owned(), attempt.expires_at.into()),
         ]);
@@ -424,7 +424,7 @@ impl SignIn {
         vec![
             Act::Keep(pending),
             Act::Show(Step::Waiting {
-                name,
+                name: name.to_owned(),
                 code: grouped(&code),
             }),
             Act::Open(Text(url)),

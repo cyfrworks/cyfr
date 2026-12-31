@@ -194,6 +194,143 @@ fn a_home_that_lets_nobody_in_is_asked_once() {
     assert_eq!(rig.closes(Close::Unproven.code(), ""), ["leave", &refused]);
 }
 
+/// Somebody waits at the device to be let in there: they are told each time it
+/// comes to nothing, by the home's own words where it said any.
+#[test]
+fn a_home_that_did_not_let_the_device_in_this_time_is_told_of_and_tried_again() {
+    let failed = |why: Option<&str>| {
+        let why = why.map(|it| (Class::Unavailable, it.to_owned()));
+        format!("{:?}", Door::Failed(why))
+    };
+    let says = failed(Some("Your account could not be read just now."));
+    let mut rig = Rig::new(false);
+    rig.home.lets = Lets::Later;
+    assert_eq!(rig.starts(None), ["look", "dial"]);
+    assert_eq!(rig.closes(Close::TryAgain.code(), ""), [says.as_str()]);
+    assert_eq!(rig.waits().1, ["look", "dial"]);
+    assert_eq!(rig.closes(Close::Renew.code(), ""), [says.as_str()]);
+
+    // It says nothing: its socket never opens, or closes, or stays silent.
+    let (client, silent) = (rig.home.client(), failed(None));
+    rig.told(|channel, device, now| {
+        let mut now = now;
+        for _ in 0..3 {
+            now = channel.due().unwrap_or(now);
+            assert_eq!(channel.tick(device, now), [Out::Look]);
+            let page = Some(Ok(directory()));
+            assert_eq!(channel.looked(page, device, now), [Out::Dial]);
+            assert_eq!(channel.closed(None, now), [Out::Door(Door::Failed(None))]);
+        }
+        now = channel.due().unwrap();
+        channel.tick(device, now);
+        channel.looked(Some(Ok(directory())), device, now);
+        channel.opened(device, now);
+        // A device it gave no name to is not let in.
+        let standing = prima::device::wire::Standing {
+            client_id: client,
+            athanor: Id::parse("ath_1").unwrap(),
+            expires_at: 1,
+        };
+        let standing = json::write(&FromHome::Standing(standing).to_json());
+        assert!(channel.text(&standing, device, now).is_empty());
+        channel.tick(device, now + STEP_MS)
+    });
+    assert_eq!(rig.did(), ["close", silent.as_str()]);
+
+    // One that waits hears why it does no longer.
+    let mut rig = Rig::new(false);
+    rig.home.lets = Lets::Wait;
+    rig.starts(None);
+    let refused = FromHome::Refused {
+        class: Class::Unavailable,
+        message: "Your account could not be read just now.".to_owned(),
+    };
+    let refused = json::write(&refused.to_json());
+    rig.told(|channel, device, now| channel.text(&refused, device, now));
+    assert_eq!(rig.closes(Close::TryAgain.code(), ""), [says.as_str()]);
+
+    // One that was let in before has nobody waiting for that.
+    let mut rig = Rig::new(true);
+    rig.told(|channel, device, now| {
+        channel.start(None, device, now);
+        channel.closed(None, now)
+    });
+    assert!(rig.did().is_empty());
+}
+
+/// What lets a new person in is good once. Where it was not heard what came of
+/// it, the home is asked first whether it knows the device by now.
+#[test]
+fn what_lets_a_person_in_is_not_brought_again_before_the_home_was_asked() {
+    let setup = || Some(Admission::Setup(Secret::new("5".repeat(64))));
+    let brought = "the setup token".to_owned();
+    let failed = format!("{:?}", Door::Failed(None));
+    let unheard = || {
+        let mut rig = Rig::new(false);
+        rig.home.lets = Lets::Unheard;
+        assert_eq!(rig.starts(setup()), ["look", "dial"]);
+        assert_eq!(rig.home.heard, ["hello", &brought, "sign_in_answer"]);
+        rig.home.heard.clear();
+        assert_eq!(rig.closes(1006, ""), [failed.as_str()]);
+        rig
+    };
+    // It let the device in, and lets it in again.
+    let mut rig = unheard();
+    rig.home.lets = Lets::In;
+    let admitted = rig.admitted();
+    assert_eq!(rig.waits().1, ["look", "dial", &admitted, "unlocked"]);
+    assert!(!rig.home.heard.contains(&brought));
+
+    // It had not: it says so, which is told to nobody, and is brought it.
+    let mut rig = unheard();
+    rig.home.lets = Lets::Nobody;
+    assert_eq!(rig.waits().1, ["look", "dial"]);
+    assert_eq!(rig.home.heard, ["hello", "sign_in_answer"]);
+    assert!(rig.closes(Close::Unproven.code(), "").is_empty());
+    rig.home.heard.clear();
+    assert_eq!(rig.waits().1, ["look", "dial"]);
+    assert_eq!(rig.home.heard, ["hello", &brought, "sign_in_answer"]);
+    // What it says of that is its last word.
+    let did = rig.closes(Close::Unproven.code(), "");
+    assert!(did.len() == 2 && did[1].starts_with("Refused"), "{did:?}");
+
+    // A home that could not say now has let nobody in by it.
+    let mut rig = Rig::new(false);
+    rig.home.lets = Lets::Later;
+    rig.starts(setup());
+    rig.closes(Close::TryAgain.code(), "");
+    rig.home.heard.clear();
+    rig.home.lets = Lets::In;
+    assert_eq!(rig.waits().1, ["look", "dial", &admitted, "unlocked"]);
+    assert_eq!(rig.home.heard[..2], ["hello", &brought]);
+
+    // One that has the device wait knows its person.
+    let mut rig = Rig::new(false);
+    rig.home.lets = Lets::Wait;
+    rig.starts(setup());
+    rig.closes(Close::TryAgain.code(), "");
+    rig.home.heard.clear();
+    rig.waits();
+    assert_eq!(rig.home.heard, ["hello", "sign_in_answer"]);
+}
+
+/// A word of a channel that is no more is nothing of the next one's.
+#[test]
+fn a_refusal_counts_for_its_own_channel_alone() {
+    let mut rig = Rig::unlocked();
+    rig.closes(1006, "");
+    let refused = FromHome::Refused {
+        class: Class::Forbidden,
+        message: "This CYFR lets nobody in.".to_owned(),
+    };
+    let refused = json::write(&refused.to_json());
+    rig.told(|channel, device, now| channel.text(&refused, device, now));
+    assert_eq!(rig.waits().1, ["dial"]);
+    // The next closes without a word: the device says hello.
+    assert!(rig.closes(Close::Unproven.code(), "").is_empty());
+    assert_eq!(rig.waits().1[..2], ["look", "dial"]);
+}
+
 #[test]
 fn a_device_goes_to_homes_of_its_accounts_directory_alone() {
     let other = Address::parse("https://other.example").unwrap();
@@ -260,7 +397,7 @@ fn a_session_that_is_over_is_followed_by_another() {
     let mut rig = Rig::unlocked();
     let mut waited = Vec::new();
     for _ in 0..3 {
-        rig.told(|channel, _, now| channel.session_over(now));
+        rig.channel.session_over(rig.now);
         let (wait, did) = rig.waits();
         assert_eq!(did, ["unlocked"]);
         waited.push(wait);
@@ -268,11 +405,11 @@ fn a_session_that_is_over_is_followed_by_another() {
     // One that never holds is not asked for without end.
     assert!(waited[0] <= 250 && waited[2] >= 500, "{waited:?}");
     rig.now += SILENCE_MS;
-    rig.told(|channel, _, now| channel.session_over(now));
+    rig.channel.session_over(rig.now);
     assert!(rig.waits().0 <= 250);
     // Nor is one before the channel is there again.
     rig.closes(1006, "");
-    rig.told(|channel, _, now| channel.session_over(now));
+    rig.channel.session_over(rig.now);
     assert!(rig.did().is_empty());
     rig.now += 250;
     rig.told(Channel::tick);
@@ -313,28 +450,48 @@ fn a_locked_device_locks_what_it_unlocked_and_signs_nothing() {
     assert!(rig.did().is_empty() && rig.channel.is_off());
 }
 
-/// The key does not sign, since the device is locked by then, and only after
-/// that the host is told of it: what the network has of the home goes all the
-/// same, once.
+/// The device is locked, and its channel finds that before the host is told:
+/// what the network has of the home goes all the same, once.
 #[test]
 fn a_home_is_left_whatever_stopped_its_channel() {
+    // As it asks for another certificate, and as it dials again.
+    for (is_cut, finds) in [(false, &["close"][..]), (true, &[])] {
+        let mut rig = Rig::unlocked();
+        if is_cut {
+            rig.closes(1006, "");
+        }
+        rig.watch.set(DeviceState::Locked);
+        assert_eq!(rig.waits().1, finds);
+        assert_eq!(rig.channel.due(), None);
+        rig.told(|channel, _, _| channel.rest());
+        assert_eq!(rig.did(), ["leave"]);
+        rig.told(|channel, _, _| channel.stop());
+        assert!(rig.did().is_empty());
+    }
+}
+
+/// Whoever carries it says that a line died (`Transport`), and nobody says why.
+/// It is dialed again, by a device that waits as by one that is let in, whose
+/// session goes on.
+#[test]
+fn a_line_that_died_is_dialed_again() {
     let mut rig = Rig::unlocked();
-    rig.closes(1006, "");
-    rig.now += 250;
-    let watch = rig.watch.clone();
-    rig.told(|channel, device, now| {
-        let mut out = channel.tick(device, now);
-        watch.set(DeviceState::Locked);
-        out.clear();
-        out
-    });
-    rig.told(Channel::opened);
-    assert_eq!(rig.did(), ["close"]);
-    assert_eq!(rig.channel.due(), None);
-    rig.told(|channel, _, _| channel.rest());
-    assert_eq!(rig.did(), ["leave"]);
-    rig.told(|channel, _, _| channel.stop());
+    rig.told(|channel, _, now| channel.closed(None, now));
     assert!(rig.did().is_empty());
+    let (waited, did) = rig.waits();
+    assert!(waited <= 250);
+    assert_eq!(did, ["dial"]);
+    assert_eq!(rig.home.open.len(), 1);
+
+    let mut rig = Rig::new(false);
+    rig.home.lets = Lets::Wait;
+    rig.starts(None);
+    rig.told(|channel, _, now| channel.closed(None, now));
+    assert!(rig.did().is_empty());
+    rig.home.lets = Lets::In;
+    let (waited, did) = rig.waits();
+    assert!(waited <= 250);
+    assert_eq!(did, ["look", "dial", &rig.admitted(), "unlocked"]);
 }
 
 #[test]
@@ -396,6 +553,91 @@ fn a_home_has_signed_what_it_may_ask_and_nothing_else() {
         // Out of turn it is passed over.
         let mut rig = Rig::unlocked();
         rig.told(|channel, device, now| channel.text(&challenge, device, now));
+        assert!(rig.did().is_empty());
+    }
+}
+
+/// However often a home asks, the key is opened once for each hello, and once
+/// for each certificate that is asked for.
+#[test]
+fn what_the_device_asked_for_is_signed_once() {
+    use prima::device::proof::{Binding, Purpose};
+    let hellos = |nth: u8| {
+        FromHome::SignInRequest(Box::new(Request {
+            audience: home(),
+            challenge: [nth; 32],
+            expires_at: 1,
+            return_to: Address::parse("https://alice.example/login").unwrap(),
+            purpose: sign_in::Purpose::SignIn,
+        }))
+    };
+    let known = Rig::new(true);
+    let (client_id, device_key) = (known.home.client(), known.keys.key().unwrap().0);
+    let renewals = |nth: u8| {
+        let binding = Binding {
+            home: home(),
+            athanor: Id::parse("ath_1").unwrap(),
+            client_id: client_id.clone(),
+            device_key,
+        };
+        let challenge = Challenge::issue(binding, Purpose::Renew, [nth; 32], 0);
+        FromHome::Challenge(Box::new(challenge))
+    };
+    let asks: [(bool, &dyn Fn(u8) -> FromHome); 2] = [(false, &hellos), (true, &renewals)];
+    for (is_known, asks) in asks {
+        let mut rig = Rig::new(is_known);
+        rig.told(|channel, device, now| {
+            channel.start(None, device, now);
+            channel.looked(Some(Ok(directory())), device, now);
+            // Nothing is asked for yet.
+            let early = json::write(&asks(0).to_json());
+            assert!(channel.text(&early, device, now).is_empty());
+            channel.opened(device, now);
+            let signed = (1..=5).filter(|nth| {
+                let asked = json::write(&asks(*nth).to_json());
+                match channel.text(&asked, device, now)[..] {
+                    [Out::Send(_)] => true,
+                    [] => false,
+                    ref other => panic!("{other:?}"),
+                }
+            });
+            assert_eq!(signed.collect::<Vec<_>>(), [1]);
+            Vec::new()
+        });
+    }
+}
+
+/// Who asks to unlock proves nothing but that, whatever the home answers.
+#[test]
+fn an_unlock_is_proved_by_a_challenge_to_unlock() {
+    use prima::device::proof::{Binding, Purpose};
+    let session = Id::parse("ses_1").unwrap();
+    for (is_unlock, sent) in [(true, 1), (false, 0)] {
+        let mut rig = Rig::unlocked();
+        let binding = Binding {
+            home: home(),
+            athanor: Id::parse("ath_1").unwrap(),
+            client_id: rig.home.client(),
+            device_key: rig.keys.key().unwrap().0,
+        };
+        let challenge = if is_unlock {
+            let session = session.clone();
+            Challenge::issue(binding, Purpose::Unlock { session }, [1; 32], 0)
+        } else {
+            Challenge::lock(binding, session.clone())
+        };
+        rig.told(|channel, device, now| {
+            channel.session_over(now);
+            let now = channel.due().unwrap();
+            assert!(matches!(channel.tick(device, now)[..], [Out::Send(_)]));
+            let answer = FromHome::Answer {
+                id: call_id(channel.calls),
+                outcome: Ok(prima::json::object([("challenge", challenge.to_json())])),
+            };
+            let out = channel.text(&json::write(&answer.to_json()), device, now);
+            assert_eq!(out.len(), sent, "{out:?}");
+            Vec::new()
+        });
         assert!(rig.did().is_empty());
     }
 }

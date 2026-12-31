@@ -72,8 +72,8 @@ impl Service {
         Err(Unread::Unreachable)
     }
 
-    /// What `account` is called: the name it holds, or its own ID where it
-    /// holds none.
+    /// What `account` is called: the name it holds, or nothing where it holds
+    /// none.
     async fn handle(&self, account: &str) -> Result<String, Unread> {
         let answer = self.asks(&name_path(account), MAX_NAME_BYTES).await?;
         let name = match answer.status {
@@ -81,7 +81,7 @@ impl Service {
                 let name = Name::read(&answer.body, account, &self.way.place.host);
                 name.map(Name::into_text)
             }
-            StatusCode::NOT_FOUND if is_nameless(&answer.body) => Some(account.to_owned()),
+            StatusCode::NOT_FOUND if is_nameless(&answer.body) => Some(String::new()),
             _ => None,
         };
         name.ok_or(Unread::Unreachable)
