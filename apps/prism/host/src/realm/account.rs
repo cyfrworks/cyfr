@@ -14,7 +14,7 @@ use prima::identity::grammar::Home;
 use super::{Act, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
-use crate::links::{Page as Address, Return};
+use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::signin::{self, Account, Directory, Failure, Step};
@@ -43,6 +43,8 @@ fn page_of(step: Step, account: Option<&Account>) -> SignInPage {
                 Failure::OtherAccount => "other_account",
                 Failure::KeyUnopened => "key_unopened",
                 Failure::Unread => "unread",
+                Failure::KeyLocked => "key_locked",
+                Failure::LockUnwatched => "lock_unwatched",
             }
             .to_owned(),
             account,
@@ -133,17 +135,24 @@ impl Homes {
     }
 
     /// Presents the page of the sign-in, where there is none and nobody is
-    /// signed in.
+    /// signed in, or whoever is would wait for what never comes.
     pub(super) fn ask_to_sign_in(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self.is_signed_in() || self.sign_in_page.is_some() {
+        let is_well = self.is_signed_in() && self.keys.fault().is_none();
+        if is_well || self.sign_in_page.is_some() {
             return;
         }
         self.sign_in_page = Some(self.present(self.sign_in_step(), now, acts));
     }
 
-    /// The page of the step that the sign-in is at.
+    /// The page of the step that the sign-in is at. Where the device's lock
+    /// cannot be watched nothing is ever signed, and the page says that and no
+    /// more.
     fn sign_in_step(&self) -> Page {
-        Page::SignIn(page_of(self.step.clone(), self.sign_in.account()))
+        let step = match self.keys.fault() {
+            Some(_) => Step::Failed(Failure::LockUnwatched),
+            None => self.step.clone(),
+        };
+        Page::SignIn(page_of(step, self.sign_in.account()))
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -200,6 +209,8 @@ impl Homes {
             }
         }
         let done = match act {
+            // An account would list a key that signs nothing.
+            SignInAct::Start if self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Another => self
                 .sign_in
@@ -239,6 +250,7 @@ impl Homes {
                         }
                         acts.push(Act::Redeem(it));
                     }
+                    Some(Returned::Again) => {}
                     Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
                         acts.extend(self.says(Notice::NotFinished, now));
                     }
@@ -253,8 +265,29 @@ impl Homes {
         acts
     }
 
-    /// The window that the system had open for a page of the host's own was
-    /// closed by its person: a sign-in that waits for it is cancelled.
+    /// `home` took the code of the grant with `state`, or it did not. The
+    /// application reads again what it shows of its person's accounts, or they
+    /// are told, and the link may bring the code again.
+    pub fn handed_in(
+        &mut self,
+        home: &Home,
+        state: &GrantState,
+        is_taken: bool,
+        now: Now,
+    ) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if is_taken {
+            self.tell_signed(home, &mut acts);
+        } else {
+            self.grants.untaken(state);
+            acts.extend(self.says(Notice::NotFinished, now));
+        }
+        acts
+    }
+
+    /// The account pages could not be opened, or their person closed the
+    /// window that the system had open for them: a sign-in that waits is
+    /// cancelled.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {

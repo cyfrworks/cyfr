@@ -52,7 +52,7 @@ fn string(json: &Json) -> String {
 fn account(json: &Json) -> AccountFace {
     AccountFace {
         id: string(&json["id"]),
-        name: string(&json["name"]),
+        name: json.get("name").map(string),
     }
 }
 
@@ -74,6 +74,7 @@ fn state(json: &Json) -> State {
         State::Live,
         State::Lost,
         State::Locked,
+        State::KeyLocked,
         State::Mismatch,
         State::SignedOut,
     ];

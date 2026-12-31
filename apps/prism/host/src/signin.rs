@@ -26,11 +26,11 @@ use prima::digest::Digest;
 use prima::identity::grammar::Address;
 use prima::identity::sign_in::fragment;
 use prima::identity::{Entry, Identifier, Key, State};
-use prima::json::{Members, Value, object};
+use prima::json::{Members, Value};
 use prima::words::titled;
 
 use crate::curves::Curves;
-use crate::keys::{Holder, PublicKey, leaving_no_seed};
+use crate::keys::{Holder, HolderError, PublicKey, leaving_no_seed};
 use crate::links::{AttemptId, Page, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::wire::{Fields, Text, Unfit};
@@ -108,8 +108,8 @@ impl Pending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub identifier: Identifier,
-    /// What it is called, as the last reading of its log had it.
-    pub handle: String,
+    /// The name it holds, as far as that was read.
+    pub handle: Option<String>,
     pub seq: u64,
     pub head: Digest,
     /// Whether the person signed in and has not signed out since. Nothing is
@@ -117,14 +117,34 @@ pub struct Account {
     pub signed_in: bool,
 }
 
+/// What an account is called, which is shown to its person and decides
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Called {
+    Held(String),
+    /// It holds no name.
+    Nothing,
+    /// The registry did not say.
+    Unread,
+}
+
+impl Called {
+    /// The name there is once this was read after `known`.
+    fn after(&self, known: Option<&String>) -> Option<String> {
+        match self {
+            Self::Held(name) => Some(name.clone()),
+            Self::Nothing => None,
+            Self::Unread => known.cloned(),
+        }
+    }
+}
+
 /// What reading an account's log came to.
 #[derive(Debug, Clone)]
 pub enum Directory {
     Answered {
         log: Vec<Value>,
-        /// What the account is called, to be shown to its person. It is empty
-        /// for one that holds no name.
-        handle: String,
+        handle: Called,
     },
     /// The account is closed. Nobody signs that, and it may be open again.
     Closed,
@@ -203,6 +223,26 @@ pub enum Failure {
     KeyUnopened,
     /// What was kept here does not read, so nobody knows who was signed in.
     Unread,
+    /// What keeps the device's key is locked. Its own window may be asking
+    /// the person to open it.
+    KeyLocked,
+    /// The device does not say when it is locked, so its key would sign
+    /// nothing.
+    LockUnwatched,
+}
+
+impl From<HolderError> for Failure {
+    fn from(error: HolderError) -> Self {
+        match error {
+            HolderError::Locked => Self::KeyLocked,
+            HolderError::Absent
+            | HolderError::SignedOut
+            | HolderError::OtherRecord
+            | HolderError::PresenceExpired
+            | HolderError::Cancelled
+            | HolderError::Unavailable => Self::NoKey,
+        }
+    }
 }
 
 /// What the person is shown of it.
@@ -458,8 +498,9 @@ impl SignIn {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
         };
-        let Ok(key) = leaving_no_seed(|| self.holder.create_pending(&attempt)) else {
-            return vec![Act::Show(Step::Failed(Failure::NoKey))];
+        let key = match leaving_no_seed(|| self.holder.create_pending(&attempt)) {
+            Ok(key) => key,
+            Err(error) => return vec![Act::Show(Step::Failed(error.into()))],
         };
         let pending = Pending {
             attempt,
@@ -642,7 +683,7 @@ impl SignIn {
                 let before = account.clone();
                 (account.seq, account.head) = (state.seq, state.head);
                 if let Directory::Answered { handle, .. } = directory {
-                    account.handle.clone_from(handle);
+                    account.handle = handle.after(before.handle.as_ref());
                 }
                 let is_new = *account != before;
                 is_new
@@ -734,14 +775,20 @@ impl SignIn {
                 // A process that ended between adopting the key and forgetting
                 // its record finds it the device's already.
                 let has_it = |it: &Self| it.known_kid() == Some(pending.kid);
-                if !has_it(self) && self.holder.adopt().is_ok() {
-                    // It was made here, and opened as it was.
-                    self.is_shut = false;
-                }
-                if !has_it(self) {
+                let adopted = if has_it(self) {
+                    Ok(())
+                } else {
+                    let adopted = self.holder.adopt();
+                    if adopted.is_ok() {
+                        // It was made here, and opened as it was.
+                        self.is_shut = false;
+                    }
+                    adopted.and_then(|()| has_it(self).then_some(()).ok_or(HolderError::Absent))
+                };
+                if let Err(error) = adopted {
                     self.phase = Phase::Idle;
                     let mut acts = self.destroys();
-                    acts.push(Act::Show(Step::Failed(Failure::NoKey)));
+                    acts.push(Act::Show(Step::Failed(error.into())));
                     return acts;
                 }
                 state
@@ -758,7 +805,7 @@ impl SignIn {
         // nobody in.
         let account = Account {
             identifier: *account,
-            handle: handle.clone(),
+            handle: handle.after(held.and_then(|it| it.handle.as_ref())),
             seq: state.seq,
             head: state.head,
             signed_in: self.is_signed_in(),
@@ -877,22 +924,28 @@ impl SignIn {
 /// The record an account is kept in on the device.
 impl Account {
     pub fn to_json(&self) -> Value {
-        object([
-            ("identifier", self.identifier.to_string().as_str().into()),
-            ("handle", self.handle.as_str().into()),
-            ("seq", self.seq.into()),
-            ("head", self.head.to_string().as_str().into()),
-            ("signed_in", Value::Bool(self.signed_in)),
-        ])
+        let mut members = Members::from([
+            (
+                "identifier".to_owned(),
+                self.identifier.to_string().as_str().into(),
+            ),
+            ("seq".to_owned(), self.seq.into()),
+            ("head".to_owned(), self.head.to_string().as_str().into()),
+            ("signed_in".to_owned(), Value::Bool(self.signed_in)),
+        ]);
+        if let Some(handle) = &self.handle {
+            members.insert("handle".to_owned(), handle.as_str().into());
+        }
+        Value::Object(members)
     }
 
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "account")?;
-        let all = ["identifier", "handle", "seq", "head", "signed_in"];
-        fields.only("account", &all, &[])?;
+        let all = ["identifier", "seq", "head", "signed_in"];
+        fields.only("account", &all, &["handle"])?;
         Ok(Self {
             identifier: fields.need("identifier", |it| Identifier::parse(it.as_text()?))?,
-            handle: fields.need("handle", Value::as_text)?.to_owned(),
+            handle: fields.may("handle", |it| Some(it.as_text()?.to_owned()))?,
             seq: fields.need("seq", Value::as_integer)?,
             head: fields.need("head", |it| Digest::parse(it.as_text()?).ok())?,
             signed_in: fields.need("signed_in", Value::as_bool)?,
