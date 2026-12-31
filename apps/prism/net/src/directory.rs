@@ -41,7 +41,7 @@ impl Service {
         let request = request.ok_or(Unread::Unreachable)?;
         let within = WITHIN;
         let answer = self.way.asks(request, Bounds { bytes, within }).await;
-        answer.ok_or(Unread::Unreachable)
+        answer.map_err(|_| Unread::Unreachable)
     }
 
     /// Every entry of `account`'s log. An account the directory has none of

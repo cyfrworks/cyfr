@@ -38,7 +38,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
-use dial::{Place, Trust};
+use dial::{Place, Trust, Unmet};
 use directory::Service;
 use http::{As, Bounds, Way, held};
 use socket::{Came, Open};
@@ -167,8 +167,13 @@ async fn carries(
         // Nothing is said before it is open: it was given up.
         _ = orders.recv() => return,
     };
-    let Some(mut open) = opened else {
-        return tells_over(None).await;
+    let mut open = match opened {
+        Ok(open) => open,
+        Err(Unmet::Silent) => return tells_over(None).await,
+        Err(Unmet::Untrusted) => {
+            let tells = move |homes: &mut Homes, now| homes.untrusted(&home, Some(socket), now);
+            return shared.tell(tells).await;
+        }
     };
     let is = home.clone();
     let tells = move |homes: &mut Homes, now| homes.opened(&is, socket, now);
@@ -199,19 +204,21 @@ async fn carries(
     }
 }
 
-/// What the page a home signs in at says of its people's directory. None
-/// where nothing that is there answered.
-async fn directory_of(way: &Way) -> Option<Result<Address, Unnamed>> {
-    let request = way.request(Method::GET, login::PATH, As::Nobody)?;
+/// What the page a home signs in at says of its people's directory.
+async fn directory_of(way: &Way) -> Result<Result<Address, Unnamed>, Unmet> {
+    let request = way.request(Method::GET, login::PATH, As::Nobody);
+    let request = request.ok_or(Unmet::Silent)?;
     let answer = way.asks(request, PAGE).await?;
     match answer.status {
         StatusCode::OK => {
             let page = std::str::from_utf8(&answer.body).map_err(|_| Unnamed::Missing);
-            Some(page.and_then(login::read))
+            Ok(page.and_then(login::read))
         }
-        status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => None,
+        status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
+            Err(Unmet::Silent)
+        }
         // Somebody is there, and it is no home.
-        _ => Some(Err(Unnamed::Missing)),
+        _ => Ok(Err(Unnamed::Missing)),
     }
 }
 
@@ -244,7 +251,11 @@ impl Network {
     /// `directory` is the one the app's account is of. What it carries runs on
     /// `runtime`.
     pub fn new(program: Arc<dyn Program>, directory: Address, runtime: Handle) -> Self {
-        let trust = Arc::new(Trust::of_the_system());
+        Self::by(Trust::of_the_system(), program, directory, runtime)
+    }
+
+    fn by(trust: Trust, program: Arc<dyn Program>, directory: Address, runtime: Handle) -> Self {
+        let trust = Arc::new(trust);
         let account = Place::of(&directory.home()).map(|place| {
             let way = Way::to(place, trust.clone(), runtime.clone());
             Arc::new(Service { way, directory })
@@ -301,7 +312,11 @@ impl Transport for Network {
             let way = reached.way.clone();
             let looks = self.0.runtime.spawn(async move {
                 let page = directory_of(&way).await;
-                let tells = move |homes: &mut Homes, now| homes.looked(&at, page, now);
+                let tells = move |homes: &mut Homes, now| match page {
+                    Ok(page) => homes.looked(&at, Some(page), now),
+                    Err(Unmet::Silent) => homes.looked(&at, None, now),
+                    Err(Unmet::Untrusted) => homes.untrusted(&at, None, now),
+                };
                 shared.tell(tells).await;
             });
             if let Some(before) = reached.asks.replace(looks.abort_handle()) {

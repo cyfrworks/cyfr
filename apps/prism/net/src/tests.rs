@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hyper::header::{HeaderMap, SET_COOKIE};
 use prism_host::Raw;
 use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
@@ -372,6 +373,10 @@ fn key() -> PublicKey {
 
 impl App {
     fn opens() -> Arc<Self> {
+        Self::opens_by(Trust::of_the_system())
+    }
+
+    fn opens_by(trust: Trust) -> Arc<Self> {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let homes = Homes::new(
@@ -390,7 +395,7 @@ impl App {
             watch,
             did: Mutex::default(),
         });
-        let network = Network::new(app.clone(), directory(), Handle::current());
+        let network = Network::by(trust, app.clone(), directory(), Handle::current());
         assert!(app.network.set(network).is_ok());
         let ticks = Arc::downgrade(&app);
         tokio::spawn(async move {
@@ -587,12 +592,28 @@ async fn a_call_says_who_asks_and_is_answered_or_not() {
     }
 }
 
+/// How much runs here beside the test itself.
+fn alive() -> usize {
+    Handle::current().metrics().num_alive_tasks()
+}
+
+/// Waits until no more runs here than `before`: what was begun since is over.
+async fn until_alive(before: usize) {
+    let waits = async {
+        while alive() > before {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    assert!(timeout(WITHIN, waits).await.is_ok(), "something goes on");
+}
+
 /// Connections are kept for what is asked next. One the home closed while
 /// nothing was asked by it costs nothing, and a request that was read is
 /// never sent again.
 #[tokio::test]
 async fn a_request_goes_once_and_by_a_connection_there_is() {
     let house = House::opens(key(), None).await;
+    let before = alive();
     let way = unlocked(&house).await;
     for _ in 0..3 {
         assert!(calls(&way, call("a.b")).await.unwrap().is_ok());
@@ -601,7 +622,8 @@ async fn a_request_goes_once_and_by_a_connection_there_is() {
     assert_eq!(by, [0, 0, 0, 0]);
     house.says_next(Says::Last(answer("200 OK", "", "{}")));
     assert!(calls(&way, call("a.b")).await.unwrap().is_ok());
-    sleep(Duration::from_millis(50)).await;
+    // Both ends of the connection are closed by then.
+    until_alive(before).await;
     assert!(calls(&way, call("a.b")).await.unwrap().is_ok());
     let before = house.asked().len();
     assert_eq!(house.asked()[before - 1].connection, 1);
@@ -636,8 +658,14 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
     };
     asks(1);
     house.until("it is called", |it| by(it).len() == 1).await;
-    // The answer is on its way back, and the connection is kept.
-    sleep(Duration::from_millis(50)).await;
+    // The connection is kept once the answer has come.
+    let network = app.network.get().unwrap();
+    let is_answered = async {
+        while !held(&network.0.homes)[house.home.as_str()].posts.is_empty() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(WITHIN, is_answered).await.unwrap();
     asks(2);
     house
         .until("it is called again", |it| by(it).len() == 2)
@@ -650,6 +678,37 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
         .until("it is called anew", |it| by(it).len() == 3)
         .await;
     assert_ne!(by(&house)[1], by(&house)[2]);
+}
+
+/// A home that takes no more of a large message holds nothing of the app's once
+/// that is given up: no connection stays for what would never be taken.
+#[tokio::test]
+async fn a_post_that_is_given_up_ends_its_connection() {
+    let (tls, vouches) = shows("localhost");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let home = Home::parse(&format!("https://localhost:{port}")).unwrap();
+    let way = Arc::new(way_to(&home, trusts(vouches)));
+    let session = [(SET_COOKIE, "a=1".parse().unwrap())];
+    assert!(way.keeps(&HeaderMap::from_iter(session)));
+    let before = alive();
+    let args = format!(r#"{{"pad":"{}"}}"#, "x".repeat(32 * 1024 * 1024));
+    let post = Post {
+        args: Raw::parse(&args).unwrap(),
+        ..call("a.b")
+    };
+    let by = way.clone();
+    let posts = tokio::spawn(async move { calls(&by, post).await });
+    let mut stream = tls
+        .accept(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    // It reads how the message begins, and then nothing more.
+    assert_eq!(stream.read_u8().await.unwrap(), b'P');
+    sleep(Duration::from_millis(100)).await;
+    assert!(alive() > before + 1 && !posts.is_finished());
+    posts.abort();
+    until_alive(before).await;
 }
 
 #[tokio::test]
@@ -671,16 +730,20 @@ async fn a_ticket_that_gives_no_one_cookie_is_none() {
 async fn a_page_names_a_directory_or_is_no_homes() {
     let house = House::opens(key(), None).await;
     let way = house.way();
-    assert_eq!(directory_of(&way).await, Some(Ok(directory())));
+    assert_eq!(directory_of(&way).await, Ok(Ok(directory())));
     let elsewhere = "location: https://evil.example/login\r\n";
-    let none = Some(Err(Unnamed::Missing));
+    let none = Ok(Err(Unnamed::Missing));
+    let silent = Err(Unmet::Silent);
     for (said, came) in [
         (answer("200 OK", "", "<html>"), none.clone()),
         (answer("404 Not Found", "", "<html>"), none.clone()),
         (answer("302 Found", elsewhere, ""), none),
-        (answer("503 Service Unavailable", "", ""), None),
-        (answer("429 Too Many Requests", "", ""), None),
-        (answer("200 OK", "", &"x".repeat(PAGE.bytes + 1)), None),
+        (answer("503 Service Unavailable", "", ""), silent.clone()),
+        (answer("429 Too Many Requests", "", ""), silent.clone()),
+        (
+            answer("200 OK", "", &"x".repeat(PAGE.bytes + 1)),
+            silent.clone(),
+        ),
     ] {
         house.says_next(Says::Bytes(said.clone()));
         assert_eq!(directory_of(&way).await, came, "{said:.30}");
@@ -688,7 +751,7 @@ async fn a_page_names_a_directory_or_is_no_homes() {
     // One that does not say how long it is ends with its connection, and is
     // read no further than one that does.
     let page = r#"<html data-account-directory="https://account.example">"#;
-    for (more, came) in [(0, Some(Ok(directory()))), (PAGE.bytes, None)] {
+    for (more, came) in [(0, Ok(Ok(directory()))), (PAGE.bytes, silent)] {
         let long = format!("HTTP/1.1 200 OK\r\n\r\n{page}{}", " ".repeat(more));
         house.says_next(Says::Last(long));
         assert_eq!(directory_of(&way).await, came, "{more}");
@@ -701,7 +764,7 @@ async fn a_page_names_a_directory_or_is_no_homes() {
 async fn what_opens_no_socket_is_none() {
     let house = House::opens(key(), None).await;
     let way = house.way();
-    assert!(Open::over(&way, Line::Device).await.is_some());
+    assert!(Open::over(&way, Line::Device).await.is_ok());
     let switches = "HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\n";
     let accept = "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n";
     for said in [
@@ -714,11 +777,12 @@ async fn what_opens_no_socket_is_none() {
         answer("429 Too Many Requests", "", "{}"),
     ] {
         house.says_next(Says::Last(said.clone()));
-        assert!(Open::over(&way, Line::Device).await.is_none(), "{said}");
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(Unmet::Silent), "{said}");
     }
     // Nor is anything asked for a session there is none of.
     let before = house.asked().len();
-    assert!(Open::over(&way, Line::Sync).await.is_none());
+    assert!(Open::over(&way, Line::Sync).await.is_err());
     assert_eq!(house.asked().len(), before);
 }
 
@@ -818,8 +882,8 @@ fn whatever_connects_offers_the_post_quantum_exchange_first() {
     assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
 }
 
-/// A home that shows a certificate of `name`'s, and whoever trusts that one.
-fn shows(name: &str) -> (TlsAcceptor, Trust) {
+/// A home that shows a certificate of `name`'s, and who vouches for that one.
+fn shows(name: &str) -> (TlsAcceptor, Arc<WebPkiServerVerifier>) {
     let made = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
     let certificate: CertificateDer<'static> = made.cert.der().clone();
     let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
@@ -833,26 +897,70 @@ fn shows(name: &str) -> (TlsAcceptor, Trust) {
     let mut roots = RootCertStore::empty();
     roots.add(certificate).unwrap();
     let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider);
-    let trust = Trust::of(verifier.build().unwrap());
-    (TlsAcceptor::from(Arc::new(tls)), trust)
+    (TlsAcceptor::from(Arc::new(tls)), verifier.build().unwrap())
+}
+
+/// A system that trusts whom `vouches` says.
+fn trusts(vouches: Arc<WebPkiServerVerifier>) -> Trust {
+    Trust::by(move |_| Some(vouches.clone()))
 }
 
 #[tokio::test]
 async fn a_home_over_tls_is_who_it_says_or_is_told_nothing() {
-    let (tls, trust) = shows("localhost");
+    let (tls, vouches) = shows("localhost");
     let house = House::opens(key(), Some(tls)).await;
-    let way = way_to(&house.home, trust);
-    assert_eq!(directory_of(&way).await, Some(Ok(directory())));
-    assert!(Open::over(&way, Line::Device).await.is_some());
+    let way = way_to(&house.home, trusts(vouches));
+    assert_eq!(directory_of(&way).await, Ok(Ok(directory())));
+    assert!(Open::over(&way, Line::Device).await.is_ok());
     let before = house.asked().len();
-    // Whom the system trusts did not vouch for it, and this one is another's.
-    let way = way_to(&house.home, Trust::of_the_system());
-    assert_eq!(directory_of(&way).await, None);
-    let (tls, trust) = shows("elsewhere.example");
+    // Whom the system trusts did not vouch for it, or the system trusts nobody,
+    // and the last one is another's.
+    let (tls, vouches) = shows("elsewhere.example");
     let other = House::opens(key(), Some(tls)).await;
-    let way = way_to(&other.home, trust);
-    assert_eq!(directory_of(&way).await, None);
+    for (home, trust) in [
+        (&house.home, Trust::of_the_system()),
+        (&house.home, Trust::by(|_| None)),
+        (&other.home, trusts(vouches)),
+    ] {
+        let way = way_to(home, trust);
+        assert_eq!(directory_of(&way).await, Err(Unmet::Untrusted));
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(Unmet::Untrusted));
+    }
     assert_eq!((house.asked().len(), other.asked().len()), (before, 0));
+    // Where nobody speaks TLS, or nobody is, there is no certificate to trust.
+    let plain = House::opens(key(), None).await;
+    let port = plain.home.as_str().rsplit(':').next().unwrap();
+    for at in [port, "1"] {
+        let home = Home::parse(&format!("https://localhost:{at}")).unwrap();
+        let way = way_to(&home, Trust::of_the_system());
+        assert_eq!(directory_of(&way).await, Err(Unmet::Silent));
+    }
+}
+
+/// A person whose home has a certificate of its own is told so, and goes on
+/// there once their system trusts it: nothing is started again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_is_trusted_as_soon_as_the_system_does() {
+    for is_known in [false, true] {
+        let (tls, vouches) = shows("localhost");
+        let house = House::opens(key(), Some(tls)).await;
+        let trusted = Arc::new(Mutex::new(shows("elsewhere.example").1));
+        let reads = trusted.clone();
+        let app = App::opens_by(Trust::by(move |_| Some(held(&reads).clone())));
+        let client = is_known.then(|| held(&house.device).client());
+        app.goes_to(&house.home, client);
+        let is_told = async {
+            while held(&app.did).is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(WITHIN, is_told).await.unwrap();
+        assert!(held(&app.did).iter().all(|it| it == "Untrusted"));
+        assert!(house.asked().is_empty());
+        *held(&trusted) = vouches;
+        house.until("the two agree", |it| it.agreed(1)).await;
+    }
 }
 
 /// An address that leads nowhere holds up nothing, whichever is first.

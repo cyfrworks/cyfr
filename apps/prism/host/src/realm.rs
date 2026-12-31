@@ -668,6 +668,10 @@ impl Homes {
                 idem: Some(call.idem),
                 confirmation: call.confirmation,
             })),
+            sync::Out::GiveUp { number } => net(Net::Abort(Errand::Call {
+                enrolled: enrolled.nth,
+                number,
+            })),
             sync::Out::State(state) => {
                 if let Some(realm) = self.realm_of(home)
                     && state != State::Live
