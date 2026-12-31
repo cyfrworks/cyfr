@@ -48,7 +48,8 @@ use crate::sync::SILENCE_MS;
 use crate::wire::Text;
 
 /// How long the home may take over its next word, which may be to read the
-/// account's log first.
+/// account's log first. It answers nothing meanwhile, whoever asks whether it
+/// is there.
 pub const STEP_MS: Millis = 30_000;
 
 /// How long until a home is dialed again that the key could not be proved to,
@@ -69,11 +70,15 @@ pub struct Device<'a> {
     pub name: &'a str,
 }
 
-/// What came of coming to a home that has not let this device in.
+/// What came of coming to a home that has not let this device in. That nobody
+/// vouches for who answers is told of every home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Door {
     /// Nobody answers there. It is tried again.
     Unreached,
+    /// Somebody answers there whom nobody the system trusts vouches for, and
+    /// was told nothing. It is tried again.
+    Untrusted,
     /// Somebody does, and this time the device did not come in, for what the
     /// home says of it where it says anything. It is tried again.
     Failed(Option<(Class, String)>),
@@ -449,6 +454,16 @@ impl Channel {
             Some(Ok(_)) => self.shut(Out::Door(Door::OtherDirectory)),
             Some(Err(_)) => self.shut(Out::Door(Door::NoHome)),
         }
+    }
+
+    /// Nobody the system trusts vouches for who answers, so no page is read
+    /// and no socket opens.
+    pub fn untrusted(&mut self, now: Steady) -> Vec<Out> {
+        if !matches!(self.link, Link::Looking { .. } | Link::Proving { .. }) {
+            return Vec::new();
+        }
+        self.dial_later(0, now);
+        vec![Out::Door(Door::Untrusted)]
     }
 
     /// The socket is open.

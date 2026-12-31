@@ -8,7 +8,7 @@
 use std::future::poll_fn;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -26,6 +26,8 @@ use tokio::net::{TcpStream, lookup_host};
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsConnector;
 
+use crate::http::held;
+
 /// How long a connection may take to be made.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 
@@ -38,6 +40,27 @@ pub(crate) trait Carries: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Carries for T {}
 
 pub(crate) type Stream = Box<dyn Carries>;
+
+/// Why there is nobody to speak with at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unmet {
+    /// Nobody answers, or not with what was asked for.
+    Silent,
+    /// Somebody does whom nobody the system trusts vouches for.
+    Untrusted,
+}
+
+impl From<io::Error> for Unmet {
+    fn from(why: io::Error) -> Self {
+        let tls = why.get_ref().and_then(|it| it.downcast_ref());
+        match tls {
+            Some(rustls::Error::InvalidCertificate(_) | rustls::Error::NoCertificatesPresented) => {
+                Self::Untrusted
+            }
+            _ => Self::Silent,
+        }
+    }
+}
 
 /// Where somebody is reached.
 pub(crate) struct Place {
@@ -84,18 +107,20 @@ impl Place {
         Ok(found.collect())
     }
 
-    /// A connection to it, by `trust` where it is over TLS.
-    pub(crate) async fn dials(&self, tls: Option<TlsConnector>) -> Option<Stream> {
+    /// A connection to it, by `tls` where it is over that. There is none where
+    /// the system trusts nobody.
+    pub(crate) async fn dials(&self, tls: Option<TlsConnector>) -> Result<Stream, Unmet> {
         let dials = async {
             let stream = first(self.addresses().await?).await?;
             stream.set_nodelay(true)?;
-            Ok::<Stream, io::Error>(match (&self.name, tls) {
+            Ok::<Stream, Unmet>(match (&self.name, tls) {
                 (None, _) => Box::new(stream),
                 (Some(name), Some(tls)) => Box::new(tls.connect(name.clone(), stream).await?),
-                (Some(_), None) => return Err(io::ErrorKind::PermissionDenied.into()),
+                (Some(_), None) => return Err(Unmet::Untrusted),
             })
         };
-        timeout(CONNECTED_WITHIN, dials).await.ok()?.ok()
+        let dialed = timeout(CONNECTED_WITHIN, dials).await;
+        dialed.unwrap_or(Err(Unmet::Silent))
     }
 
     pub(crate) fn is_secure(&self) -> bool {
@@ -165,36 +190,46 @@ pub(crate) async fn first(addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
     }
 }
 
+/// What says who somebody is, for whoever trusts it.
+type Vouches = Arc<dyn ServerCertVerifier>;
+
 /// Whom the system trusts to say who somebody is, as its browser does.
 pub(crate) struct Trust {
     provider: Arc<CryptoProvider>,
-    verifier: Mutex<Option<Arc<dyn ServerCertVerifier>>>,
+    /// Reads whom the system trusts now.
+    reads: Box<dyn Fn(Arc<CryptoProvider>) -> Option<Vouches> + Send + Sync>,
+    /// Whom it trusted as it was read last.
+    held: Mutex<Option<Vouches>>,
 }
 
 impl Trust {
     pub(crate) fn of_the_system() -> Self {
+        Self::by(|provider| match Verifier::new(provider) {
+            Ok(verifier) => Some(Arc::new(verifier)),
+            Err(_) => None,
+        })
+    }
+
+    pub(crate) fn by(
+        reads: impl Fn(Arc<CryptoProvider>) -> Option<Vouches> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             provider: Arc::new(aws_lc_rs::default_provider()),
-            verifier: Mutex::new(None),
+            reads: Box::new(reads),
+            held: Mutex::default(),
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn of(verifier: Arc<dyn ServerCertVerifier>) -> Self {
-        Self {
-            verifier: Mutex::new(Some(verifier)),
-            ..Self::of_the_system()
-        }
+    /// Has it read again: a person who was told that nobody vouches for their
+    /// home may have the system trust whoever does.
+    pub(crate) fn begins_anew(&self) {
+        *held(&self.held) = None;
     }
 
-    /// A system that has nobody it trusts is asked again the next time.
-    fn verifier(&self) -> Option<Arc<dyn ServerCertVerifier>> {
-        let mut held = self.verifier.lock().unwrap_or_else(PoisonError::into_inner);
+    fn verifier(&self) -> Option<Vouches> {
+        let mut held = held(&self.held);
         if held.is_none() {
-            *held = match Verifier::new(self.provider.clone()) {
-                Ok(verifier) => Some(Arc::new(verifier)),
-                Err(_) => None,
-            };
+            *held = (self.reads)(self.provider.clone());
         }
         held.clone()
     }

@@ -26,7 +26,9 @@ use crate::keys::{
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::realm::Homes;
 use crate::signin::{Account, Attempt, SignIn};
+use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
 
@@ -354,6 +356,14 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         signed_in,
     };
     SignIn::new(holder.clone(), directory(), Some(account))
+}
+
+/// What there is to say of a home, as its person's list has it.
+pub fn note_of(homes: &Homes, home: &Home) -> Option<Note> {
+    let Page::Homes { homes } = homes.switcher() else {
+        return None;
+    };
+    homes.into_iter().find(|it| it.home == home.as_str())?.note
 }
 
 /// `holder`'s key behind `watch`, for a person who is signed in.

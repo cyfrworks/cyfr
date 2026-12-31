@@ -211,7 +211,8 @@ impl Homes {
         self.homes.retain(|it| it.home != *home);
     }
 
-    /// What came of coming to a home that had not let this device in.
+    /// What came of coming to a home that had not let this device in, or to
+    /// any that nobody vouches for.
     pub(super) fn came(&mut self, home: &Home, door: Door, now: Now, acts: &mut Vec<Act>) {
         let (Some(account), Some(at)) = (
             self.sign_in.account().map(|it| it.identifier),
@@ -222,7 +223,7 @@ impl Homes {
         let name = self.homes[at].name.clone();
         let is_added = |it: &mut Adding| it.home == *home;
         let host = home.host();
-        let goes_on = matches!(door, Door::Unreached | Door::Failed(_));
+        let goes_on = matches!(door, Door::Unreached | Door::Untrusted | Door::Failed(_));
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
@@ -252,6 +253,13 @@ impl Homes {
                 not_added(
                     "unreached",
                     "Nothing answers at that address. Look whether it is right, and whether that CYFR runs. This app goes on trying.",
+                ),
+            ),
+            Door::Untrusted => (
+                Some(Note::Untrusted {}),
+                not_added(
+                    "untrusted",
+                    "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address. This app goes on trying.",
                 ),
             ),
             Door::Failed(None) => (
@@ -286,7 +294,8 @@ impl Homes {
             }
         };
         self.homes[at].note = note;
-        if self.kept.has(&account, home) {
+        // What it calls the device goes only where it says so.
+        if !goes_on && self.kept.has(&account, home) {
             self.keeps(|kept| kept.put(account, home, &name, None), acts);
         }
         let mut page = None;
@@ -357,7 +366,7 @@ impl Homes {
         }
     }
 
-    pub(super) fn switcher(&self) -> Page {
+    pub(crate) fn switcher(&self) -> Page {
         let row = |(at, it): (usize, &super::Enrolled)| HomeRow {
             home: it.home.as_str().to_owned(),
             name: it.name.clone(),

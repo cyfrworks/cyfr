@@ -78,6 +78,7 @@ fn note(json: &Json) -> Note {
     match name.as_str() {
         "waits" => Note::Waits { says: says() },
         "later" => Note::Later { says: says() },
+        "untrusted" => Note::Untrusted {},
         "refused" => Note::Refused { says: says() },
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},

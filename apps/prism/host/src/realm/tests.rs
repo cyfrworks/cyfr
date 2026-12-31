@@ -1514,6 +1514,75 @@ fn what_became_of_a_ticket_is_told_of_that_ticket_alone() {
     assert!(acts.iter().any(is_dialed), "{acts:?}");
 }
 
+/// What is too large for a frame is on its way as its home is lost: it is given
+/// up there and then, and made again once the home is back.
+#[test]
+fn a_large_message_goes_on_once_its_home_is_back() {
+    let mut app = App::live();
+    let args = json!({"thread": THREAD, "pad": "x".repeat(300_000)});
+    app.app(&json!({"t": "op", "id": 7, "op": "canvas.read", "args": args, "idem": "k7"}));
+    let (_, first) = app.posts.back().cloned().unwrap();
+    app.loses("alice");
+    assert!(app.posts.is_empty());
+    app.reconnects("alice", ACT, 1);
+    let (home, again) = app.posts.pop_front().unwrap();
+    assert_eq!((&again, app.posts.len()), (&first, 0));
+    app.told();
+    let (now, answer) = (app.now(), Raw::parse(r#"{"nodes":[]}"#).unwrap());
+    let acts = app.homes.posted(&home, again.errand, Some(Ok(answer)), now);
+    app.done(acts);
+    let told = app.told();
+    assert!(told.iter().any(|it| it["msg"]["id"] == 7), "{told:?}");
+}
+
+/// That nobody vouches for who answers is told of a home whichever of its
+/// sockets finds it, and the last one there is alone.
+#[test]
+fn who_is_not_vouched_for_is_told_by_either_socket() {
+    let mut app = App::live();
+    app.loses("alice");
+    app.pass(250);
+    let (home, now, socket) = (origin("alice"), app.now(), app.socket("alice"));
+    let before = Socket {
+        nth: socket.nth - 1,
+        ..socket
+    };
+    assert!(app.homes.untrusted(&home, Some(before), now).is_empty());
+    let acts = app.homes.untrusted(&home, Some(socket), now);
+    app.done(acts);
+    assert_eq!(
+        app.row_of(origin("alice").as_str())["note"],
+        json!({"untrusted": {}})
+    );
+    let told = app.told();
+    let last = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(last["home"]["state"], "lost");
+    // It is tried again.
+    app.pass(500);
+    assert!(app.socket("alice").nth > socket.nth);
+}
+
+/// The account service says that the account is closed: its person is signed
+/// out, and the device is still theirs.
+#[test]
+fn an_account_that_is_closed_takes_no_key() {
+    let mut app = App::live();
+    let now = app.now();
+    let mut acts = Vec::new();
+    app.homes.check_account(now, &mut acts);
+    app.done(acts);
+    app.did();
+    let holds = app.holder.holds();
+    let acts = app
+        .homes
+        .account_read(&FakeLog::new(1).account(), &Directory::Closed, now);
+    app.done(acts);
+    assert!(app.did().contains(&"remember false".to_owned()));
+    assert!(!app.homes.is_signed_in());
+    assert_eq!(app.left, ["alice", "bob"]);
+    assert_eq!(app.holder.holds(), holds);
+}
+
 /// The home ends the device: nothing goes on, and the account's log is read,
 /// which says whether it is this home's alone to say.
 #[test]

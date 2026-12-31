@@ -55,6 +55,7 @@ const STANDS: Record<HomeRow["state"], string> = {
 const NOTES: Record<string, [said: string, does?: "again" | "browser"]> = {
   waits: ["It waits for you to let this computer in."],
   later: ["It cannot let this computer in now, and is asked again."],
+  untrusted: ["Its certificate is none that this computer trusts, so nothing is sent there."],
   refused: ["It did not let this computer in.", "again"],
   ended: ["It lets this computer in no more.", "again"],
   no_home: ["What answers there is no CYFR.", "again"],
