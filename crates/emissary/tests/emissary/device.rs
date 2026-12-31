@@ -9,6 +9,7 @@ use prima::device::Id;
 use prima::device::cert::Certificate;
 use prima::device::proof::Challenge;
 use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, retry_after_s};
+use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
@@ -492,6 +493,47 @@ async fn a_first_device_connects_on_the_channel_that_let_it_in() {
     // The installation is his from then on.
     let reach = house.sanctum.link().reach(&by).await.unwrap();
     assert!(matches!(reach, sanctum::Reach::Standing(_)));
+}
+
+/// What the home calls a device is of that device's key. Whoever comes by
+/// that name with another key is asked for the first one and gets no further;
+/// by a hello the home knows them as another device of the same person.
+#[tokio::test]
+async fn a_device_with_a_new_key_is_a_new_device_whatever_it_was_called() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let lets_in = async |account: &Account, device: &mut Device| {
+        assert!(matches!(device.hears().await, FromHome::Waits(_)));
+        let admit = json!({ "device": account.device_kid(), "verdict": "admit" });
+        let settled = house.calls(&cookie, "pairing.settle", &admit).await;
+        assert_eq!(settled.status, 200, "{settled:?}");
+        device.admitted().await.0
+    };
+    let mut device = Device::opens(&house, alice()).await;
+    device.signs_in(None).await;
+    let before = lets_in(&alice(), &mut device).await;
+
+    // Its account lists both, as after its person signed in there anew.
+    let anew = alice().at_device(2).with_its_device("alice-recovery");
+    house.directory.serve(&anew.identifier, anew.log.clone());
+    let mut device = Device::opens(&house, anew.clone()).await;
+    let renew = FromDevice::Renew {
+        client_id: before.clone(),
+        certificate: None,
+    };
+    device.says(renew).await;
+    let FromHome::Challenge(challenge) = device.hears().await else {
+        panic!("it is asked to prove a key")
+    };
+    let asked = Digest::of(&challenge.binding().device_key);
+    assert_eq!(asked, alice().device_kid(), "the one it has no more");
+    device.socket.hears_nothing().await;
+
+    let mut device = Device::opens(&house, anew.clone()).await;
+    device.signs_in(None).await;
+    let now = lets_in(&anew, &mut device).await;
+    assert_ne!(now, before);
+    assert_eq!(now, client_of(&anew));
 }
 
 #[tokio::test]

@@ -18,6 +18,7 @@
 //! No home is told of another one.
 
 use prima::Class;
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::object;
 use prima::words::titled;
@@ -25,8 +26,8 @@ use prima::words::titled;
 use super::{Act, Homes, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::channel::Door;
-use crate::kept::Kept;
-use crate::links::is_here;
+use crate::kept::{Client, Kept};
+use crate::links::is_this_computer;
 use crate::outside::Now;
 use crate::refusals::refused;
 use crate::sync::{Older, frame};
@@ -41,7 +42,7 @@ pub(super) struct Adding {
 
 /// What a home is called before its person names it.
 fn called(home: &Home) -> String {
-    if is_here(home) {
+    if is_this_computer(home.host()) {
         "This computer".to_owned()
     } else {
         home.host().to_owned()
@@ -62,6 +63,22 @@ fn said(words: &str) -> String {
     }
 }
 
+/// Why nothing was added, by the host's own words and then by the home's,
+/// where it gave any that can be shown.
+fn turned_away(class: Class, reason: &str, mut told: String, says: &str) -> prima::GateRejection {
+    if !says.is_empty() {
+        told += &format!(" It says: “{says}”");
+    }
+    let class = serde_json::to_value(class).unwrap_or_default();
+    let refusal = object([
+        ("class", class.as_str().unwrap_or_default().into()),
+        ("reason", reason.into()),
+        ("message", told.as_str().into()),
+        ("stage", "surface".into()),
+    ]);
+    frame::rejection(&refusal).unwrap_or_else(frame::unreadable)
+}
+
 /// Why nothing was added, where the host says it itself.
 fn not_added(reason: &'static str, message: &'static str) -> prima::GateRejection {
     refused(Class::InvalidArgument, reason, message)
@@ -70,8 +87,16 @@ fn not_added(reason: &'static str, message: &'static str) -> prima::GateRejectio
 impl Homes {
     /// Changes what the next start finds.
     pub(super) fn keeps(&mut self, change: impl FnOnce(&mut Kept), acts: &mut Vec<Act>) {
+        let before = self.kept.clone();
         change(&mut self.kept);
-        acts.push(Act::Keep(Box::new(self.kept.clone())));
+        if self.kept != before {
+            acts.push(Act::Keep(Box::new(self.kept.clone())));
+        }
+    }
+
+    /// The ID of the device's key, for a person who is signed in.
+    fn key(&self) -> Option<Digest> {
+        self.keys.key().map(|key| key.kid())
     }
 
     /// The person is signed in: the homes that were kept for their account
@@ -80,10 +105,13 @@ impl Homes {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
+        let key = self.key();
         let kept: Vec<_> = self.kept.homes_of(&account).cloned().collect();
         for it in kept {
-            // Each is kept once, and no more of them than there may be.
-            if self.enroll(it.home.clone(), &it.name, it.client).is_ok() {
+            // Each is kept once, and no more of them than there may be. One
+            // that knows the device by another key is said hello to.
+            let client = it.client_by(key).cloned();
+            if self.enroll(it.home.clone(), &it.name, client).is_ok() {
                 acts.extend(self.connect(&it.home, None, now).unwrap_or_default());
             }
         }
@@ -107,7 +135,7 @@ impl Homes {
                 "locked",
                 "This computer counts as locked, so nothing can be added. Unlock it and try again.",
             ),
-            Ok(way) if self.kept.client(&account, &way.home).is_some() => {
+            Ok(way) if self.kept.is_in(&account, &way.home, self.key()) => {
                 self.close_page(page, FormEnd::Done, now, acts);
                 return self.switch(&way.home, now, acts);
             }
@@ -173,7 +201,8 @@ impl Homes {
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
-                self.keeps(|kept| kept.put(account, home, &name, Some(client)), acts);
+                let client = self.key().map(|key| Client { id: client, key });
+                self.keeps(|kept| kept.put(account, home, &name, client), acts);
                 let is_first = self.shown().is_none();
                 if let Some(adding) = adding {
                     self.close_page(adding.page, FormEnd::Done, now, acts);
@@ -193,12 +222,25 @@ impl Homes {
                 return self.show_rows(now, acts);
             }
             Door::Unreached => (
-                self.homes[at].note.clone(),
+                self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
                     "unreached",
                     "Nothing answers at that address. Look whether it is right, and whether that CYFR runs.",
                 ),
             ),
+            Door::Failed(None) => (
+                self.homes[at].note.take_if(|it| !it.is_for_now()),
+                not_added(
+                    "broken_off",
+                    "That CYFR answers, and the connection to it breaks off. If a proxy stands before it, it has to let WebSockets through.",
+                ),
+            ),
+            Door::Failed(Some((class, message))) => {
+                let says = said(&message);
+                let told = format!("{host} cannot let this computer in now.");
+                let why = turned_away(class, "not_now", told, &says);
+                (Some(Note::Later { says }), why)
+            }
             Door::NoHome => (
                 Some(Note::NoHome {}),
                 not_added("no_home", "What answers at that address is no CYFR."),
@@ -212,18 +254,8 @@ impl Homes {
             ),
             Door::Refused { class, message } => {
                 let says = said(&message);
-                let mut told = format!("{host} did not let this computer in.");
-                if !says.is_empty() {
-                    told += &format!(" It says: “{says}”");
-                }
-                let class = serde_json::to_value(class).unwrap_or_default();
-                let refusal = object([
-                    ("class", class.as_str().unwrap_or_default().into()),
-                    ("reason", "not_let_in".into()),
-                    ("message", told.as_str().into()),
-                    ("stage", "surface".into()),
-                ]);
-                let why = frame::rejection(&refusal).unwrap_or_else(frame::unreadable);
+                let told = format!("{host} did not let this computer in.");
+                let why = turned_away(class, "not_let_in", told, &says);
                 (Some(Note::Refused { says }), why)
             }
         };
