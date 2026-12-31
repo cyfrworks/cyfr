@@ -24,7 +24,9 @@ runs:
         SHA256: ${{ inputs.sha256 }}
       run: |
         set -euo pipefail
-        shasum -a 256 -c <<<"$SHA256  web.tar"
+        # Every system's machine has this one.
+        read -r sha256 _ < <(openssl dgst -sha256 -r web.tar)
+        [ "$sha256" = "$SHA256" ] || { echo "web.tar is of $sha256, and not of $SHA256" >&2; exit 1; }
         rm -rf web/prism/dist
         tar -xf web.tar -C web/prism
         rm web.tar
