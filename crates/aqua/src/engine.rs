@@ -1518,8 +1518,9 @@ fn named(why: &mut Refusal, moved: Option<&str>) {
     let name: String = moved.escape_debug().take(CHARS).collect();
     why.reason = Reason::new("model_key_elsewhere");
     why.message = format!(
-        "No key fits where this model is asked. You changed {name}: add a key for that address, or \
-         undo the change on the reagent's page under Entries."
+        "No key fits where this model is asked, at the address you set as its {name}. If somebody \
+         shared a key with you, they may have ended that. Add one for that address, or undo the \
+         change on the reagent's page under Entries."
     )
     .into();
 }
@@ -1817,8 +1818,9 @@ mod tests {
         assert_eq!(reason, "model_key_elsewhere");
         assert_eq!(
             message,
-            "No key fits where this model is asked. You changed base_url: add a key for that \
-             address, or undo the change on the reagent's page under Entries."
+            "No key fits where this model is asked, at the address you set as its base_url. If \
+             somebody shared a key with you, they may have ended that. Add one for that address, \
+             or undo the change on the reagent's page under Entries."
         );
         assert_eq!(said("secret-denied", None).0, NO_KEY);
         assert_eq!(said("overloaded", changed).0, "model_unavailable");
