@@ -1,0 +1,7 @@
+{
+  "macos-arm64": "Its tests on that system are not done yet.",
+  "windows-x64": "Its tests on that system are not done yet.",
+  "windows-arm64": "Its tests on that system are not done yet.",
+  "linux-amd64": "Its tests on that system are not done yet.",
+  "linux-arm64": "Its tests on that system are not done yet."
+}
