@@ -158,6 +158,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   })();
   /** What had the focus last in each of the kernel's dialogs. */
   const held = new Map<HTMLElement, EventTarget | null>();
+  /** Whether something of the dialog that is open had the focus when the kernel last looked. */
+  let within = false;
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
@@ -609,7 +611,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // A card closes after the application was told how the cards stand: what waits to be handed over is, once the last of the kernel's dialogs is closed, whichever it was.
   layer.dialog.addEventListener("close", () => hand());
   for (const dialog of [layer.dialog, forms.dialog]) {
-    dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
+    dialog.addEventListener("focusin", ({ target }) => void (held.set(dialog, target), (within = true)));
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
     dialog.addEventListener("close", () => {
       if (!dialog.open) held.delete(dialog);
@@ -623,11 +625,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (event.target !== globalThis || !dialog) return;
     // A frame that takes the focus takes it from what had it in the dialog: the page then says the frame has it, or nothing. Where the dialog's own control still has it, another window took the focus, and may give it back before the next look: that is no doing of the application's.
     if (dialog.contains(document.activeElement)) return;
-    // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later.
     const seen = taking(true);
-    browser.clock.after(0, () => void ((seen || taking(true)) && back()));
+    // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later. That is asked only where something of the dialog had the focus and has it no more. Where nothing of it had it, the page reads the same after another window as after a frame, so the event's own word decides, and the look that follows.
+    const had = within;
+    browser.clock.after(0, () => void ((seen || (had && taking(true))) && back()));
   });
   const looks = () => {
+    within = asked()?.contains(document.activeElement) === true;
     if (taking(false)) back();
     browser.clock.after(KEYS_MS, looks);
   };

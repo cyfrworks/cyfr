@@ -667,12 +667,30 @@ test("while what was signed for is at work its word stands over the page and in 
   done.form.close();
   await settle();
   assert.deepEqual(done.stands(), ENDED);
-  // Once it has stood for the guard's time, Escape closes it as ever.
-  done.clock.advance(GUARD_MS);
+  // Escape in the last instant of the guard's time, which the browser tells of as a dialog that closed only after it: the word it came to is kept, whatever the time is by then.
+  done.clock.advance(GUARD_MS - 1);
+  done.form.dispatch("cancel");
+  done.clock.advance(1);
+  done.form.close();
+  await settle();
+  assert.deepEqual(done.stands(), ENDED);
+  // That is so once. Now that it has stood, Escape closes it as ever, held back or not.
   assert.equal(done.form.dispatch("cancel").defaultPrevented, false);
   await settle();
   assert.deepEqual([done.form.open, done.form.textContent.includes("It was removed.")], [false, false]);
   done.end();
+  // A word that Escape came to and that went with its session is not what a late closing brings back.
+  const next = await begins();
+  await next.ends({ ok: { removed: {} } });
+  next.form.dispatch("cancel");
+  next.home.last.heard.close();
+  next.clock.advance(250);
+  next.home.greet("app1", "act_1", OTHER);
+  await settle();
+  next.form.dispatch("close");
+  await settle();
+  assert.deepEqual([next.form.open, next.form.textContent.includes("It was removed.")], [false, false]);
+  next.end();
   // A lost connection has its own word in the bar. The call goes on once it is back, and so does its word.
   const lost = await begins();
   lost.home.last.heard.close();
@@ -1557,6 +1575,17 @@ test("an application that takes the focus under a card and gives it back at once
   kernel.clock.advance(0);
   kernel.clock.advance(50);
   assert.deepEqual([kernel.frames().length, kernel.system.all.find((made) => made.getAttribute("class") === "notice")?.hidden, page.activeElement === deny], [1, true, true]);
+  // Nothing of the card has the focus, as where its person pressed beside its answers. Another window for a moment reads the same then as a frame that took the focus and gave it back, so only what the page hears with the event counts: the application stays.
+  page.activeElement = page.body;
+  kernel.clock.advance(50);
+  page.focused = false;
+  page.tell("blur");
+  page.focused = true;
+  kernel.clock.advance(0);
+  kernel.clock.advance(50);
+  assert.deepEqual([kernel.frames().length, kernel.system.all.find((made) => made.getAttribute("class") === "notice")?.hidden], [1, true]);
+  page.activeElement = deny;
+  kernel.system.dispatch("focusin", { target: deny });
   // A script of the application takes the focus and hands it to the page's body before anything could look.
   page.activeElement = page.body;
   page.tell("blur");

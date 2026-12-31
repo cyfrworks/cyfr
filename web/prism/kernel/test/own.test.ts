@@ -245,6 +245,8 @@ test("an invitation's link is said once, and only an administrator invites", asy
   const { button, page, answer, pass } = await shown({ "invitation.create": { ok: { invited: { invitation: "i", code, expires_at: 1 } } } });
   pass();
   button("Invite someone").click();
+  // The page it was opened from went with its key, which had the focus: the form's field has it now, and not nothing.
+  assert.equal((globalThis.document as unknown as { activeElement: unknown }).activeElement, page.querySelectorAll("input")[0]);
   (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
   // The form has stood for its guard.
   const stood = performance.now() + GUARD_MS;

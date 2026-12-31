@@ -150,6 +150,26 @@ async function slice() {
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
   step("nor after another window had the focus for a moment only, between two looks of the guard");
 
+  // A form of the kernel's that is opened from another one, whose key had the focus and went with it: the form has the focus, and another window for a moment takes the application down no more than under a card.
+  await page.call(KERNEL, click, "header button", "Security");
+  await page.waitFor(KERNEL, "the page for what may act", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
+  await sleep(GUARD_MS + 100);
+  await press(await spot("dialog.form button", "Invite someone"));
+  await page.waitFor(KERNEL, "the form for an invitation", () => document.querySelector("dialog.form[open] h2")?.textContent === "Invite someone");
+  assert.equal(await page.call(KERNEL, () => document.activeElement === document.querySelector("dialog.form input")), true, "the form's field has the focus");
+  await page.call(KERNEL, () => void Object.assign(heard, { left: 0, changed: 0, down: 0 }));
+  const { targetId: other } = await page.devtools("Target.createTarget", { url: "about:blank", newWindow: true, width: 300, height: 200 });
+  await Promise.all([page.devtools("Target.activateTarget", { targetId: other }), page.devtools("Page.bringToFront")]);
+  await page.waitFor(KERNEL, "the page told that its window lost the focus", () => heard.left > 0);
+  await page.waitFor(KERNEL, "the window back", () => document.hasFocus());
+  await sleep(200);
+  assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.form .notice").hidden]), [1, true], "the application stays under the form");
+  await page.devtools("Target.closeTarget", { targetId: other });
+  await sleep(GUARD_MS + 100);
+  await press(await spot("dialog.form button", "Cancel"));
+  await page.waitFor(KERNEL, "the form closed", () => !document.querySelector("dialog.form").open);
+  step("nor is the application taken down under a form that was opened from another, for a window that had the focus for a moment");
+
   // ── the bar, from the application ──────────────────────────
   home.say({ message: { id: "b1", at: Date.now(), author: { aqua: "usr_01a09fee-045b-770b-b745-a62792bb8701" }, body: `[the docs](${home.accounts}/probe/docs)` } });
   await page.waitFor(APP, "the link", () => document.querySelector("button.link") !== null);
