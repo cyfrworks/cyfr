@@ -74,20 +74,23 @@ export async function wayland({ root, ada, text }) {
   const unasked = ["--setenv=WAYLAND_DEBUG=client", `--property=StandardError=append:${said}`];
   await ada("--unit=screen-watch", "sh", "-c", `exec swaymsg --type subscribe --monitor '["window"]' >/tmp/screen`);
   const told = async (what) => JSON.parse(await text(ada("--pipe", "--wait", "swaymsg", "--raw", "--type", what)));
-  /** The app's windows, the last that was used first. */
-  async function its() {
+  /** The windows of the program `its`, the last that was used first. */
+  async function windowsOf(its) {
     const all = [await told("get_tree")];
     for (const { nodes, floating_nodes: over } of all) all.push(...nodes, ...over);
-    return all.filter(({ app_id: whose }) => whose === "prism").reverse();
+    return all.filter(({ app_id: whose }) => whose === its).reverse();
+  }
+  /** They go to a window of the program `its`, as by a desktop's list of windows, once it is there to go to. */
+  async function goesTo(its) {
+    const [window] = await until(`a window of ${its}`, async () => ((all) => all.length > 0 && all)(await windowsOf(its)));
+    await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
   }
   return {
     unasked,
     pictures: ["grim", "-"],
-    /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
-    async activates() {
-      const [window] = await until("the app's window", async () => ((all) => all.length > 0 && all)(await its()));
-      await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
-    },
+    activates: () => goesTo("prism"),
+    /** No program comes in front there for being asked something, unless whoever asks hands it the right to. */
+    toBrowser: () => goesTo("google-chrome"),
     has: {
       /** They open it by a key of the desktop's, which hands it the right to the front. */
       opens: () => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect --unit=prism --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),

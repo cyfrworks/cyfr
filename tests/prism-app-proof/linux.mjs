@@ -218,6 +218,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind }) 
     signsIn: (where, credentials) => desk.tab(where, credentials),
     /** The browser asks whether to open the app, and they say yes. They go to the app where that alone does not bring it in front. */
     async comesBack() {
+      await screen.toBrowser?.();
       await desk.presses("button", "Open CYFR", "Google Chrome");
       await screen.activates();
     },
