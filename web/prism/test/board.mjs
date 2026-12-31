@@ -252,6 +252,29 @@ await proof(async (keep) => {
   assert.deepEqual((await page.call(APP, overlaps)).filter((pair) => pair.some((id) => id.startsWith("note-"))), []);
   step("three notes that are added one after the other lie on nothing and on none of each other");
 
+  // One of them was a mistake: it is removed by the line above it, comes back by Undo, and goes by Delete.
+  const last = await page.call(APP, () => [...document.querySelectorAll(".cv-note")].find((made) => made.textContent.includes("Sweep")).dataset.node);
+  const presence = (id) => document.querySelector(`[data-node="${id}"]`) !== null;
+  const isGone = (id) => document.querySelector(`[data-node="${id}"]`) === null;
+  const hits = async (...at) => {
+    await goes(await place(...at));
+    await presses();
+    await lets();
+  };
+  await goes(await place(of(last)));
+  await hits(of(last, " .cv-remove"));
+  await page.waitFor(APP, "the note gone", isGone, last);
+  assert.equal(await page.call(APP, () => document.activeElement.className), "cv-stage", "the keyboard is the board's");
+  const undo = ".cv-undo";
+  await hits(undo);
+  await page.waitFor(APP, "the note back", presence, last);
+  await hits(of(last, " .cv-text"));
+  for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 });
+  await page.waitFor(APP, "the note gone again", isGone, last);
+  await hits(undo);
+  await page.waitFor(APP, "the note back again", presence, last);
+  step("a note is removed by the line above it and by Delete, and comes back by Undo each time");
+
   // All of it, and nothing under the bar, on a desk and in a hand, beside the messages and with them over the board.
   const under = () => {
     const bar = document.querySelector(".cv-bar").getBoundingClientRect();

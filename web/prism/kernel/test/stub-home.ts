@@ -241,6 +241,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** The shared threads begun here, as `shared_thread.list` has them. */
   const sharedThreads: Json[] = [];
   let canvas: Json | undefined;
+  /** The nodes there were before each revision that a hand made here. */
+  const drawnBefore = new Map<number, Json[]>();
   const assets = new Map<string, Buffer>();
   let screen = 0;
   /** What each message carries, by its id. */
@@ -579,16 +581,21 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
       case "canvas.apply": {
         if (args.thread !== thread || !canvas) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
-        // A hand adds a node, or says where one stands. Whoever follows the canvas is told.
+        // A hand adds a node, says where one stands, takes one away, or takes back what it did last. Whoever follows the canvas is told.
         const revision = canvas.revision + 1;
-        const nodes = args.ops.map(({ add, set }: Json) => {
-          if (add) return { ...add, order: 0, made: revision, changed: revision, by: { person: ME, through: "hand" } };
-          const was = canvas?.nodes.find(({ node }: Json) => node === set.node);
-          return { ...was, rect: { ...was.rect, ...set.rect }, changed: revision };
-        });
-        canvas = { ...canvas, revision, nodes: [...canvas.nodes.filter(({ node }: Json) => !nodes.some((one: Json) => one.node === node)), ...nodes] };
-        const batch = { revision, by: { person: ME, through: "hand" }, at: Date.now(), nodes, gone: [], assets: [] };
-        publish("canvas.changes", revision, { batch }, args.thread);
+        const was: Json[] = canvas.nodes;
+        const now = args.ops.reduce((nodes: Json[], { add, set, remove, undo }: Json) => {
+          if (undo) return drawnBefore.get(undo) ?? nodes;
+          if (remove) return nodes.filter(({ node }) => node !== remove);
+          if (add) return [...nodes, { ...add, order: 0, made: revision, by: { person: ME, through: "hand" } }];
+          return nodes.map((one) => (one.node === set.node ? { ...one, rect: { ...one.rect, ...set.rect } } : one));
+        }, was);
+        drawnBefore.set(revision, was);
+        // What is another by it, or there again, is of this revision.
+        const nodes = now.filter((one: Json) => !was.includes(one)).map((one: Json) => ({ ...one, changed: revision }));
+        canvas = { ...canvas, revision, nodes: now.map((one: Json) => nodes.find(({ node }: Json) => node === one.node) ?? one) };
+        const gone = was.filter(({ node }) => !now.some((one: Json) => one.node === node)).map(({ node }) => ({ node, at: revision }));
+        publish("canvas.changes", revision, { batch: { revision, by: { person: ME, through: "hand" }, at: Date.now(), nodes, gone, assets: [] } }, args.thread);
         return { ok: { applied: { revision, replaced: [], more: 0 } } };
       }
       case "canvas.act":
