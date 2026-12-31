@@ -338,10 +338,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (said === says) return;
     said = says;
     for (const { dialog, whose: said } of [layer, forms]) {
-      const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
+      const row = el("div", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
       // The button that asked again goes with what it stood in: the focus it had stays in its dialog.
       const focused = said.contains(document.activeElement);
-      said.replaceChildren(el("span", {}, location.origin), " ", row);
+      said.replaceChildren(el("div", {}, location.origin), " ", row);
       if (focused) dialog.focus({ preventScroll: true });
     }
     fits();
