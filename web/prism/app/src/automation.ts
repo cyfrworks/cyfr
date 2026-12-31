@@ -22,11 +22,11 @@ const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nu
 
 /** Why the last run of a feed brought nothing new, by what it came to. */
 const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
-  waits: "it waits for your answer on a card",
+  waits: "it waits for your answer",
   unfit: "what it returned is not what “Holds to” takes",
   failed: "its last run failed",
   stopped: "its last run was stopped",
-  lapsed: "its last run asked you on a card, and nobody answered in time",
+  lapsed: "its last run asked you something, and nobody answered in time",
   uncertain: "how its last run ended is not known",
   unstarted: "its last run could not begin",
 };

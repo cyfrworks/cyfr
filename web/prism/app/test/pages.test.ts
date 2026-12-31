@@ -1358,10 +1358,10 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   for (const came_to of ["kept", "running"]) assert.deepEqual([(await says({ last: last(came_to) })).pill, (await says({ last: last(came_to) })).why], ["Active", undefined]);
   const since = `Nothing new since ${when(1_000)}: `;
   for (const [came_to, pill, why] of [
-    ["lapsed", "Not working", "its last run asked you on a card, and nobody answered in time."],
+    ["lapsed", "Not working", "its last run asked you something, and nobody answered in time."],
     ["failed", "Not working", "its last run failed."],
     ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
-    ["waits", "Waits for you", "it waits for your answer on a card."],
+    ["waits", "Waits for you", "it waits for your answer."],
   ] as const) {
     const said = await says({ last: last(came_to) });
     assert.deepEqual([said.pill, said.why], [pill, since + why]);
