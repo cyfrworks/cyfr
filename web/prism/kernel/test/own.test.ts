@@ -57,7 +57,7 @@ const ANSWERS = [
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise, or `says` of one call. */
 async function shown(answers: Record<string, Json> = {}, may = () => true, says: (asked: Json) => Json | undefined = () => undefined) {
   fakeDocument();
-  const { sync, home } = wired();
+  const { sync, home, clock } = wired();
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
@@ -97,7 +97,14 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
+  /** Cuts the line, and answers from the next one on once that is greeted. */
+  const cuts = () => home.last.heard.close();
+  const returns = () => {
+    clock.advance(8_000);
+    home.greet();
+    answered = 1;
+  };
+  return { home, cuts, returns, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -257,6 +264,26 @@ test("where its person is signed in is said to be old while the home does not sa
   await settle();
   t.mock.timers.tick(60_000);
   assert.equal(subs().length, 7);
+});
+
+test("where its person is signed in is said to be old from when the line is cut until the home has said how it is again", async () => {
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  let sessions = [mine, other];
+  const { rows, home, answer, page, cuts, returns } = await shown({}, () => true, ({ op }) => (op === "session.list" ? { listed: { more: false, devices: [], sessions } } : undefined));
+  const there = () => rows().filter((row) => row.textContent.startsWith("Signed in ")).length;
+  const isOld = () => page.textContent.includes("This list may be out of date.");
+  assert.deepEqual([there(), isOld()], [2, false]);
+  cuts();
+  assert.deepEqual([there(), isOld()], [2, true]);
+  // A line alone says nothing of the list yet.
+  sessions = [mine];
+  returns();
+  assert.equal(isOld(), true);
+  const { id } = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await answer();
+  assert.deepEqual([there(), isOld()], [1, false]);
 });
 
 test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {

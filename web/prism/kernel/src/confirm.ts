@@ -188,8 +188,9 @@ export class Confirmations {
 
   /**
    * Reads the projection `stream` of its person's own until `end` is called: `heard` is told that it said something, and
-   * `lost` that it said its last. It is read again from its start: at once where the home began again or something was
-   * missed, and otherwise in a while, or as `again` is called.
+   * `lost` that it says nothing for now. Where it was the socket that went, it goes on with the next one. Where it ended it is
+   * read again from its start: at once where the home began again or something was missed, and otherwise in a while, or as
+   * `again` is called.
    */
   follows(stream: string, { heard, lost }: { heard(): void; lost(): void }): { again(): void; end(): void } {
     const sync = this.#sync;
@@ -203,6 +204,7 @@ export class Confirmations {
           sync.credit(held as number, 1);
           if (isObject(said) && "item" in said) heard();
         },
+        cut: lost,
         end: (reason) => {
           held = undefined;
           if (reason === "gap" || reason === "activation_changed") return read();
