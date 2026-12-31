@@ -2,62 +2,8 @@ name: The desktop app's proof on a Mac, tried
 on: { push: { branches: ["try/na-proof-mac"] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
-env: { CARGO_INCREMENTAL: 0, CARGO_TERM_COLOR: never }
 jobs:
-  documents:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - run: |
-          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund && npm run build --prefix web/prism
-          tar -cf ours.tar -C web/prism native
-          node tests/prism-app-proof/taken/build.mjs web/prism/native && tar -cf taken.tar -C web/prism native
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: documents, path: "*.tar" }
-  homes:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/rust
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with: { go-version-file: apps/locus/keeper/go.mod, cache: false }
-      - run: |
-          docker build -q -t cyfr:ci . & a=$!
-          scripts/locus-bins.sh build & b=$!
-          wait $a; wait $b
-          RELEASE_BOOT_IMAGE=cyfr:ci tests/prism-app-proof/machine/build.sh machine
-          ls -la machine
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: machine, path: machine, compression-level: 0 }
-  packages:
-    needs: documents
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/rust
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: documents }
-      - run: |
-          npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
-          mkdir packages
-          for which in ours taken; do
-            rm -rf web/prism/native volume; tar -xf $which.tar -C web/prism
-            apps/prism/package/tauri.sh build --bundles app --no-sign -- --locked
-            mkdir volume; ditto apps/prism/target/release/bundle/macos/CYFR.app volume/CYFR.app
-            hdiutil create -quiet -volname CYFR -srcfolder volume -format UDZO packages/$which.dmg
-          done
-          ls -la packages
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: packages, path: packages, compression-level: 0 }
   proof:
-    needs: [homes, packages]
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -65,11 +11,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: { node-version: 26 }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: machine, path: machine }
+        with: { name: machine, path: machine, run-id: 53010154516, github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: packages, path: packages }
-      - run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -1
-      - run: PROOF_MACHINE=$PWD/machine perl -e 'alarm 600; exec @ARGV' node tests/prism-app-proof/proof.mjs packages/ours.dmg packages/taken.dmg pictures
+        with: { name: packages, path: packages, run-id: 53010154516, github-token: "${{ github.token }}" }
+      - run: |
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund & a=$!
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -1 & b=$!
+          wait $a; wait $b
+      - run: PROOF_MACHINE=$PWD/machine perl -e 'alarm 600; exec @ARGV' node tests/prism-app-proof/proof.mjs packages/ours.dmg packages/taken.dmg pictures --keep
+      - if: always()
+        run: cp -R "${TMPDIR:-/tmp}"/cyfr-machine-* pictures/ 2>/dev/null; rm -f pictures/cyfr-machine-*/root; rm -rf pictures/cyfr-machine-*/tls; ls -R pictures | head -40
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with: { name: pictures, path: pictures }
