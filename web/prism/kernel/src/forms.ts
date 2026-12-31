@@ -224,8 +224,9 @@ export class Forms {
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
-   * guard's time of its coming. Escape that was on its way to what stood there before closes it no more than a press
-   * would answer it: it may be all that is ever said of how something ended, or a token that is shown this once.
+   * guard's time of its coming. Nothing that was begun before it could be read closes it, by whatever key: not Escape
+   * that was on its way to what stood there before, and not Enter or Space on its `Close`, which waits for the guard
+   * too. It may be all that is ever said of how something ended, or a token that is shown this once.
    */
   #unread(): boolean {
     const is = this.#open?.says === true && this.guard.holds;
@@ -678,7 +679,8 @@ export class Forms {
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, "nothing");
+    // A page with nothing to send is only read, and its one key has the focus as it comes: a key that was pressed at what stood there before closes it no more than Escape does.
+    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
     const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));

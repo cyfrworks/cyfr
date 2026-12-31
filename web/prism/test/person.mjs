@@ -61,6 +61,12 @@ export async function send(ms) {
   document.querySelector("dialog.form button[type=submit]").click();
 }
 
+/** In the kernel: presses `Close` on the open page that has nothing to send, once it has stood for `ms`, as its person does who has read it. */
+export async function shut(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  [...document.querySelectorAll("dialog.form[open] button")].find((made) => made.textContent === "Close").click();
+}
+
 /** In the kernel: fills the secret form. */
 export function fill(kind, name, secret, hosts) {
   const of = document.querySelector("dialog.form select");
@@ -120,7 +126,7 @@ export function person(page, kernel) {
     await answer("Store this credential", "Sign");
     await sign();
     await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");
-    await page.call(kernel, click, "dialog.form button", "Close");
+    await page.call(kernel, shut, GUARD_MS);
   }
 
   return { sign, answer, store };

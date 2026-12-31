@@ -47,8 +47,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // Changes what is typed in a form, and sends nothing.
     ["forms.ts", '"Take away"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
-    // Closes a form.
-    ["forms.ts", 'submit ? "Cancel" : "Close"', '"nothing"'],
+    // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
+    ["forms.ts", 'submit ? "Cancel" : "Close"', 'submit ? "nothing" : "guard"'],
     // What there is to do after a form is over: it opens another form or leaves for a provider's page, and sends nothing itself.
     ["forms.ts", "...next", '"nothing"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.

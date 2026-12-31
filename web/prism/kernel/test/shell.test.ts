@@ -623,6 +623,7 @@ test("the application is told once that what its person signed for is done, and 
     for (let turn = 0; turn < 6; turn++) await settle();
     const what = JSON.stringify([from, outcome]);
     assert.deepEqual([told("signed"), back.said().filter(Boolean), back.status.textContent], [isDone ? 1 : 0, says, ""], what);
+    back.clock.advance(GUARD_MS);
     back.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await settle();
     assert.equal(told("refused"), isHanded ? 1 : 0, what);
@@ -667,8 +668,14 @@ test("while what was signed for is at work its word stands over the page and in 
   done.form.close();
   await settle();
   assert.deepEqual(done.stands(), ENDED);
+  // Nor does Enter or Space, which presses the `Close` that has the focus: that waits for the guard's time as well.
+  const close = () => done.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
+  close();
+  assert.deepEqual(done.stands(), ENDED);
   // Escape in the last instant of the guard's time, which the browser tells of as a dialog that closed only after it: the word it came to is kept, whatever the time is by then.
   done.clock.advance(GUARD_MS - 1);
+  close();
+  assert.deepEqual(done.stands(), ENDED);
   done.form.dispatch("cancel");
   done.clock.advance(1);
   done.form.close();
@@ -814,6 +821,7 @@ test("a call of the application's that is refused once it was signed for is hand
     const told = () => heard.messages.filter(({ t }) => t === "home").map(({ refused }) => refused);
     // Nothing is handed over while the kernel's own word stands over the application.
     assert.deepEqual(told().filter(Boolean), []);
+    kernel.clock.advance(GUARD_MS);
     kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await settle();
     return { kernel, heard, told, said };
@@ -838,6 +846,7 @@ test("a call of the application's that is refused once it was signed for is hand
     page.activeElement = page.body;
     page.tell("blur");
     assert.deepEqual([kernel.frames(), first.messages.some(({ refused }) => refused)], [[], false]);
+    kernel.clock.advance(GUARD_MS);
     kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await until(() => kernel.frames().length === 1);
     const anew = application(kernel);
@@ -2069,6 +2078,7 @@ test("only what the home itself refused is handed back, also where it was too bu
       await settle();
       // It is handed over once the kernel's own word of it is closed, and not before.
       assert.deepEqual(seen.messages.flatMap(({ refused }) => refused ? [refused] : []), [], kind);
+      kernel.clock.advance(GUARD_MS);
       kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
       await settle();
       const returned = seen.messages.flatMap(({ refused }) => refused ? [refused] : []);
@@ -2097,6 +2107,7 @@ test("a refusal that comes after another application or another session took the
       kernel.home.say(result);
       await settle();
       await settle();
+      kernel.clock.advance(GUARD_MS);
       kernel.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
       await settle();
       // A newer application is loaded once the kernel's word is closed, as over any.

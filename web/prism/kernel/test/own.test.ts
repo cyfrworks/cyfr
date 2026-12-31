@@ -94,7 +94,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
-  const { page, rows, button, showing } = await shown();
+  const { page, rows, button, pass, showing } = await shown();
   assert.equal(page.open, true);
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
@@ -117,6 +117,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["OpenAI suspended", ["Use again"]],
     ],
   );
+  pass();
   button("Close").click();
   assert.deepEqual(await showing, { state: "closed" });
 });

@@ -17,7 +17,7 @@ import { stubHome } from "../kernel/test/stub-home.ts";
 import { GlbFile, SQUARE, facts, painted } from "../app/test/canvas.ts";
 import { FILES, ME, OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
-import { APP, GUARD_MS, person, say } from "./person.mjs";
+import { APP, GUARD_MS, person, say, shut } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
@@ -675,7 +675,7 @@ await proof(async (keep) => {
     await answer("Connect this server", "Sign");
     await sign();
     await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
-    await page.call(KERNEL, click, "dialog.form button", "Close");
+    await page.call(KERNEL, shut, GUARD_MS);
     await page.waitFor(APP, `what the page says of it, in sight at ${width} wide over a list of six`, said);
     assert.equal(await page.call(APP, said), "Your change to taken was not made: You have a server called that already.");
     // Nothing was opened or filled in for it.
@@ -773,7 +773,7 @@ await proof(async (keep) => {
   });
   assert.deepEqual(behind, [], "no control that has the focus is behind the kernel's line");
   await page.resize(1280, 860);
-  await page.call(KERNEL, click, "dialog.form button", "Close");
+  await page.call(KERNEL, shut, GUARD_MS);
   await page.call(KERNEL, click, "button", "Sign out");
   await page.waitFor(KERNEL, "sign-in", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   assert.equal(await page.call(KERNEL, () => document.querySelectorAll("iframe").length), 0);

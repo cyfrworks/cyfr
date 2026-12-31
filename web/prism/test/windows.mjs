@@ -128,6 +128,9 @@ async function slice() {
     await sleep(150);
     const { left, after } = await page.call(KERNEL, () => ({ left: heard.left, after: heard.down - heard.changed }));
     const taken = !(await asked(title));
+    // Whenever the press came: the other window was no doing of the application's. It is not taken down for it, and a card that is still asked stands where it stood.
+    assert.equal(await page.call(KERNEL, () => document.querySelectorAll("iframe").length), 1, `the application stays, with the press ${Math.round(after)} ms after the other window`);
+    if (!taken) assert.deepEqual(await spot("dialog.system button", "Allow once"), on, "the card does not move");
     if (left === 1 && after >= 0 && after < GUARD_MS - 100) {
       assert.equal(taken, false, `a press ${Math.round(after)} ms after a window that had the focus for a moment is not taken`);
       break;
