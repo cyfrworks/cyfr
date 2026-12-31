@@ -341,7 +341,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
       // The button that asked again goes with what it stood in: the focus it had stays in its dialog.
       const focused = said.contains(document.activeElement);
-      said.replaceChildren(el("span", {}, location.origin), " ", row);
+      said.replaceChildren(el("span", {}, location.origin), " ", el("br"), row);
       if (focused) dialog.focus({ preventScroll: true });
     }
     fits();
