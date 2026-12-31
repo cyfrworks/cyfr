@@ -1528,8 +1528,9 @@ jobs:
           RELEASE_BOOT_IMAGE: cyfr:ci
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
-  # tests/handle-proof is another of them. It runs cyfr.run itself, whose source
-  # nothing here may read, so the host's nightly has it.
+  # tests/handle-proof and tests/publish-proof are two more of them. They run
+  # cyfr.run itself, whose source nothing here may read, so the host's nightly
+  # has them.
   consent:
     name: The consent proofs (${{ matrix.of }})
     needs: [home-image, locus-bins]

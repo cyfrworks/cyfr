@@ -74,9 +74,9 @@ begin 'the account pages and the seed are each checked by a row of their own'
 [ "$(planned web/account/build.mjs web/account/src/main.js)" = "$every account" ] || fail "the pages: $(cat "$S/out")"
 [ "$(planned scripts/test-reagents.sh)" = "$every seed scripts-test" ] || fail "the seed: $(cat "$S/out")"
 
-begin "a night is the janitor and the host's three proofs, and asks of no change"
+begin "a night is the janitor and the host's four proofs, and asks of no change"
 env -u STAGE_BASE "$root/scripts/stage.sh" -l "$S/plan" -n nightly >"$S/out" 2>"$S/err" || fail "$(cat "$S/out" "$S/err")"
-[ "$(sed -n 's/^would run \([a-z0-9-]*\) .*/\1/p' "$S/out" | paste -sd ' ')" = 'janitor install-server-proof handle-proof update-proof' ] || fail "$(cat "$S/out")"
+[ "$(sed -n 's/^would run \([a-z0-9-]*\) .*/\1/p' "$S/out" | paste -sd ' ')" = 'janitor install-server-proof handle-proof publish-proof update-proof' ] || fail "$(cat "$S/out")"
 if grep -v '^would run ' "$S/out" | grep -v '^_'; then fail 'it says more than its rows'; fi
 
 begin 'a handoff of the paths it is given judges those and no other'
