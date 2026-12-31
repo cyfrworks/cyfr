@@ -579,6 +579,7 @@ pub trait Presence: Send + Sync {
 
 - It is done, once, whoever signed for it and on whichever of their devices.
 - It waits for the same card, or for another where the time of that one is over by the home's clock. The card is this app's own, and says that it is in the place of one that was signed only where that was signed here.
+- Its card was refused, here or on another of their devices (`card_refused`). A no stands: the call ends, nobody is asked for it again, and nobody is told what they know.
 - Of an application's calls those are kept that its person signs for. Of any other the application is told that it is uncertain, and goes by that: made again here, it could be done beside a second one of its person's.
 - The home is in trouble of its own, or still at it. That says nothing of the call (`GateRejection::says_nothing`, one rule for the home and its hosts): the class is one of trouble, and the call was refused before its owner had it. It stays kept, and is made again after a while that grows, up to half a minute, and as each session begins. Whoever signed for it sees one line meanwhile (`works`), which they may close, or let go of the call with where the home cannot do it just now. What the call's owner refused is the last word whatever its class, and is said by what it means: a version may be public without its signature.
 - What is made once at the most and signed for by nobody, as an invitation, is not made again, and is said to be uncertain.

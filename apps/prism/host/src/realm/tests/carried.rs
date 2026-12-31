@@ -64,6 +64,7 @@ struct Waits {
     until: Millis,
     signed: Option<Millis>,
     is_spent: bool,
+    is_refused: bool,
     /// It was signed in this app.
     is_here: bool,
     /// The reading that was told that it waits.
@@ -72,7 +73,7 @@ struct Waits {
 
 impl Waits {
     fn waits(&self, now: Millis) -> bool {
-        self.signed.is_none() && now < self.until
+        self.signed.is_none() && !self.is_refused && now < self.until
     }
 }
 
@@ -177,9 +178,9 @@ impl Signing {
             } else {
                 it.told_in = None;
                 card["state"] = "expired".into();
-                if it.signed.is_some() {
+                if it.signed.is_some() || it.is_refused {
                     card["state"] = "settled".into();
-                    card["verdict"] = "sign".into();
+                    card["verdict"] = if it.is_refused { "cancel" } else { "sign" }.into();
                 }
             }
             app.card("alice", &card);
@@ -196,7 +197,10 @@ impl Signing {
             if !card.waits(now) {
                 return Some(refuses("card_settled"));
             }
-            assert_eq!(call["args"]["verdict"], "sign");
+            if call["args"]["verdict"] == "cancel" {
+                card.is_refused = true;
+                return Some(json!({"ok": {"settled": {}}}));
+            }
             assert!(call["args"]["signed"].is_string());
             (card.signed, card.is_here) = (Some(now), true);
             return Some(json!({"ok": {"settled": {}}}));
@@ -214,6 +218,10 @@ impl Signing {
         }
         let of = [call["op"].clone(), call["args"].clone()];
         let named = call.get("confirmation").map(Self::nth_of);
+        if named.is_some_and(|nth| self.cards[nth].is_refused) {
+            let no = Refusal::new(Class::Forbidden, CARD_REFUSED, "It was refused.");
+            return Some(refusal(no.at(Stage::Fresh)));
+        }
         let is_signed = named.is_some_and(|nth| {
             let card = &mut self.cards[nth];
             assert_eq!(card.of, of, "a call names the card of another");
@@ -235,6 +243,7 @@ impl Signing {
                 until: now + WAITS_MS,
                 signed: None,
                 is_spent: false,
+                is_refused: false,
                 is_here: false,
                 told_in: None,
             });
@@ -537,6 +546,49 @@ fn what_was_signed_elsewhere_behind_a_lock_is_made_here() {
         assert_eq!(home.done.len(), 1);
         assert!(is_told_signed(&mut app));
         assert!(!app.homes.surface.is_open());
+    }
+}
+
+/// A no stands wherever it was given, and whether or not this app heard that the
+/// home has it: nobody is asked for the same again, nor told what they know.
+#[test]
+fn what_was_refused_is_not_asked_for_again_after_a_lock() {
+    let refuses: [fn(&mut App, &mut Signing); 3] = [
+        // On another device, behind the lock.
+        |app, home| {
+            app.enters(DeviceState::Locked);
+            home.cards[0].is_refused = true;
+        },
+        // Here, and the home's word of it was not heard.
+        |app, home| {
+            app.verdict("cancel");
+            home.way = Way::Mute;
+            home.serves(app);
+            home.way = Way::Whole;
+            app.enters(DeviceState::Locked);
+        },
+        // On another device, while the home is in trouble here.
+        |app, home| {
+            home.trouble = Some(Class::Unavailable);
+            app.locks_for(1_000, 2);
+            home.serves(app);
+            home.cards[0].is_refused = true;
+            home.trouble = None;
+            app.enters(DeviceState::Locked);
+        },
+    ];
+    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    for (nth, refuses) in refuses.into_iter().enumerate() {
+        for begins in begins {
+            let mut home = Signing::new();
+            let mut app = begins(&mut home);
+            refuses(&mut app, &mut home);
+            app.is_back_after(5_000, 3);
+            home.serves(&mut app);
+            assert!(!app.homes.surface.is_open(), "{nth}: {}", app.shown);
+            assert_eq!((home.done.len(), home.cards.len()), (0, 1), "{nth}");
+            assert_eq!(app.owes(), 0, "{nth}");
+        }
     }
 }
 
@@ -846,6 +898,7 @@ fn a_card_that_is_over_before_its_call_is_answered_is_not_lost() {
         } else {
             app.verdict("cancel");
             app.answers("alice", SETTLE, &json!({"ok": {}}));
+            home.cards[0].is_refused = true;
         }
         home.way = Way::Whole;
         app.told();
@@ -980,7 +1033,7 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
         let (mut session, mut asked, mut heard) = (1, 0, Vec::new());
         let (mut is_in, mut is_alice) = (true, true);
         for _ in 0..50 {
-            match dice.of(17) {
+            match dice.of(18) {
                 0 | 1 if is_in && is_alice && asked < 12 => {
                     let epoch = app.homes.realm().unwrap().bridge.epoch();
                     let generation = app.homes.generation;
@@ -1031,6 +1084,13 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                         card.signed = Some(now);
                     }
                 }
+                // On another device as well.
+                17 => {
+                    let now = app.now().wall;
+                    if let Some(card) = home.cards.iter_mut().find(|it| it.waits(now)) {
+                        card.is_refused = true;
+                    }
+                }
                 // As often as not it is well.
                 14 => home.trouble = troubles.get(dice.nth(16)).copied(),
                 15 => home.is_slow = !home.is_slow,
@@ -1078,11 +1138,14 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                 || cards
                     .iter()
                     .any(|(nth, _)| heard.contains(&title(*nth).into()));
+            // Signed for too long ago, it was asked for again, and that refused.
+            let mut its = home.cards.iter().filter(|it| it.of[1]["n"] == id);
+            let is_refused = its.any(|it| it.is_refused);
             // What came to nothing is said where it was signed for here.
             let is_here = cards.iter().any(|(_, it)| it.is_here);
             let is_done = times == 1 && !(is_here && is_for_nothing(&id.into()));
             assert!(
-                cards.is_empty() || is_done || is_told,
+                cards.is_empty() || is_done || is_told || is_refused,
                 "{seed}: {id} was signed for, and nothing is said of it"
             );
             signed += cards.len();

@@ -1693,8 +1693,15 @@ async fn a_confirmation_waits_only_so_long_and_a_cancelled_one_confirms_nothing(
 
     let cancelled = asked(home.put(&me, raw(args.clone())).await);
     answer(home.says(&me, cancelled, "cancel").await);
-    let second = asked(home.put(&me, with(cancelled, args.clone())).await);
+    // A no stands for the call that names it, as often as that comes, and for
+    // no other: whoever asks anew is asked, and that card is left alone.
+    let refused = || home.put(&me, with(cancelled, args.clone()));
+    let no = at(Class::Forbidden, "card_refused", Stage::Fresh);
+    assert_eq!(why(refused().await), no);
+    let second = asked(home.put(&me, raw(args.clone())).await);
     assert_ne!(second, cancelled);
+    assert_eq!(why(refused().await), no);
+    assert_eq!(asked(home.put(&me, raw(args.clone())).await), second);
 
     // A card nobody signed in time has expired.
     // An answer that comes too late is refused, whichever it is, and is

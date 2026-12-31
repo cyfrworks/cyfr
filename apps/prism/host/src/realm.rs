@@ -24,7 +24,7 @@ use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
 use prima::op::{IdempotencyKey, Lane};
-use prima::refusal::STILL_AT_WORK;
+use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
 use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
@@ -1140,6 +1140,12 @@ impl Homes {
             Ok(_) | Err(_) => {}
         }
         self.homes[at].wait.reset();
+        // Its person refused it, here or on another device, and knows.
+        if let Err(why) = &answer
+            && why.refusal().reason == CARD_REFUSED
+        {
+            return self.is_not_done(home, &of, Turn::Card(why.clone()), acts);
+        }
         let Of { by, page, title } = of;
         if answer.is_ok() && !matches!(by, By::App(_)) {
             self.tell_signed(home, acts);

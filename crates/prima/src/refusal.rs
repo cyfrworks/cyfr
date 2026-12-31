@@ -385,6 +385,9 @@ impl From<&Refusal> for GuestError {
 /// Why a call is not answered whose first, under the same key, is being
 /// answered still.
 pub const STILL_AT_WORK: Reason = Reason::new("call_in_progress");
+/// Why a call is not made whose card its person refused, on whichever of
+/// their devices.
+pub const CARD_REFUSED: Reason = Reason::new("card_refused");
 
 /// The refusal's name for a program: lowercase words joined by `_`. Its
 /// owner declares it as a constant.
