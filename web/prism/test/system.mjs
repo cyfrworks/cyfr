@@ -173,16 +173,22 @@ async function run(keep, pictures) {
   assert.deepEqual(await stands(), []);
   step("a question that is closed before the host takes an answer stands until the host has it go");
 
-  const steps = pages.filter(({ page }) => page.page === "sign_in");
-  for (const [nth, { page: signIn }] of steps.entries()) {
+  const signIns = pages.filter(({ page }) => page.page === "sign_in");
+  for (const [nth, { page: signIn }] of signIns.entries()) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    // Return begins a sign-in, and neither calls one off that is under way nor says whose account it is.
+    const before = (await asked()).length;
+    await page.type("\n");
+    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
+    if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
   }
+  await sleep(450);
   await press("Use another account");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${steps.length - 1}` }]);
-  step("each step of a sign-in is shown in the app's window");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
+  step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
 
   const answers = {
     ...HELD,

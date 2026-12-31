@@ -19,8 +19,8 @@ const NEXT: &str = "kept.json.next";
 
 pub(crate) struct Store {
     folder: PathBuf,
-    /// What was kept last.
-    last: Mutex<Kept>,
+    /// What is in the file.
+    written: Mutex<Kept>,
 }
 
 impl Store {
@@ -36,28 +36,31 @@ impl Store {
                 Err(Unread)
             }
         };
-        let last = Mutex::new(read.clone().unwrap_or_default());
-        (Self { folder, last }, read)
+        let written = Mutex::new(read.clone().unwrap_or_default());
+        (Self { folder, written }, read)
     }
 
-    /// Keeps `kept` in the place of all before. Where it cannot be written,
-    /// the next start goes by what was there before, but never by one that
-    /// would sign somebody in who has signed out: it is taken away then,
-    /// which needs no room.
-    pub(crate) fn keep(&self, kept: Kept) {
+    /// Keeps `kept` in the place of all before, and answers whether it could
+    /// be written. Where it could not, the next start goes by what was there
+    /// before, but never by one that would sign somebody in who has signed
+    /// out: it is taken away then, which needs no room.
+    pub(crate) fn keep(&self, kept: Kept) -> bool {
         // It is held while the file is written: what is written last is what
         // was kept last.
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = std::mem::replace(&mut *last, kept);
-        let Err(why) = put(&self.folder, last.write().as_bytes()) else {
-            return;
+        let written = &self.written;
+        let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
+        let Err(why) = put(&self.folder, kept.write().as_bytes()) else {
+            *written = kept;
+            return true;
         };
         eprintln!("what this app keeps could not be written: {why}");
-        if last.signs_out(&before)
-            && let Err(why) = gone(&self.folder.join(FILE))
-        {
-            eprintln!("nor could what was there be taken away: {why}");
+        if kept.signs_out(&written) {
+            match gone(&self.folder.join(FILE)) {
+                Ok(()) => *written = Kept::default(),
+                Err(why) => eprintln!("nor could what was there be taken away: {why}"),
+            }
         }
+        false
     }
 }
 
@@ -202,9 +205,13 @@ mod tests {
         let (store, _) = folder.open();
         store.keep(account(true, 1));
         folder.stuck();
-        store.keep(account(true, 2));
+        assert!(!store.keep(account(true, 2)));
         assert_eq!(folder.open().1, Ok(account(true, 1)), "as it was");
-        store.keep(account(false, 2));
+        assert!(!store.keep(account(false, 2)));
         assert_eq!(folder.open().1, Ok(Kept::default()));
+        // It is tried again, and is there once it can be.
+        fs::remove_dir(folder.0.join(NEXT)).unwrap();
+        assert!(store.keep(account(false, 2)));
+        assert_eq!(folder.open().1, Ok(account(false, 2)));
     }
 }

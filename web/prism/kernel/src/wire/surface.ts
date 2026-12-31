@@ -17,7 +17,7 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 export type Showing = { token: string; seq: number; home: HomeFace | null };
 
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
-export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike"]?: object };
+export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. */
 export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
@@ -38,7 +38,8 @@ export type Notice =
   | { notice: "late"; title: string; says: string }
   /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
   | { notice: "undone"; title: string; refusal: Rejection }
-  | { notice: "not_finished" };
+  | { notice: "not_finished" }
+  | { notice: "not_kept" };
 
 /** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =
@@ -47,11 +48,11 @@ export type HostPage =
   | { page: "works" }
   | ({ page: "notice" } & Notice)
   | { page: "homes"; homes: HomeRow[] }
-  /** `account` is the one this app has, where it has one. */
-  | { page: "sign_in"; step: "start"; account?: AccountFace }
+  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
+  | { page: "sign_in"; step: "start"; account?: AccountFace; others?: true }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
   | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
-  | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace };
+  | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";
@@ -75,7 +76,7 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } }
-  | { page: "sign_in"; act: { start: object } | { another: object } | { cancel: object } | { confirm: object } };
+  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };

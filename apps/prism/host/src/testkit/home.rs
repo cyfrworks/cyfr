@@ -134,7 +134,7 @@ impl FakeHome {
 
     fn draws(&mut self) -> [u8; 32] {
         self.drawn += 1;
-        [self.drawn; 32]
+        drawn()
     }
 
     fn binding(&self) -> Binding {
@@ -371,4 +371,11 @@ pub fn at_the_doors(
         });
     }
     left
+}
+
+/// What a home draws, as it does: nobody knows it before, and none comes twice.
+pub(crate) fn drawn() -> [u8; 32] {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).expect("the system draws random bytes");
+    bytes
 }

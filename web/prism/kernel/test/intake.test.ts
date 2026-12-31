@@ -752,6 +752,8 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   const link = `https://home.example/invite#${code}`;
   assert.deepEqual(says(), ["Send them this link", "It is shown once.", link, `${one} It works until 6 January 2027.`]);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Copy"]);
+  // It is shown this once: Return copies it, and does not close it.
+  assert.equal((globalThis.document as unknown as { activeElement: unknown }).activeElement, button("Copy"));
   // The key copies the link and nothing else, and says that it did, or that this browser would not.
   button("Copy").click();
   await settle();

@@ -430,30 +430,16 @@ run_case "off PATH with no link, it names the path to run" ok \
     "cyfr is not on your PATH.
 Run it as /opt/cyfr-test/cyfr."
 
-# A destination that is, or links into, a cyfr inside an installed app is
-# refused before anything is downloaded, on each system and by each way an
-# app is installed there, and so is a file the package records name. A file
-# of the person's own, or none, is installed over.
+# A destination that the package records name is refused before anything is
+# downloaded. A file of the person's own, or none, is installed over.
 dests="$fixture/dests"
-mkdir -p "$dests/CYFR.app/Contents/Resources" "$dests/Caskroom/cyfr/1.0.0" "$dests/bin" "$dests/records"
-printf 'app' > "$dests/CYFR.app/Contents/Resources/cyfr"
-printf 'cask' > "$dests/Caskroom/cyfr/1.0.0/cyfr"
+mkdir -p "$dests/bin" "$dests/records"
 printf 'mine' > "$dests/bin/mine"
-ln -s "$dests/CYFR.app/Contents/Resources/cyfr" "$dests/bin/to-app"
-ln -s "../Caskroom/cyfr/1.0.0/cyfr" "$dests/bin/to-cask"
-ln -s "to-app" "$dests/bin/to-link-to-app"
 ln -s "$dests/bin/mine" "$dests/bin/to-mine"
 printf '#!/bin/sh\n[ "$1 $2 $3" = "--search -- %s" ]\n' "$dests/bin/owned" > "$dests/records/dpkg-query"
 chmod +x "$dests/records/dpkg-query"
 printf 'owned' > "$dests/bin/owned"
 
-ln -s "$dests/CYFR.app/Contents/Resources" "$dests/to-resources"
-ln -s "../CYFR.app/Contents" "$dests/bin/to-contents"
-for dest in to-app to-cask to-link-to-app ../to-resources/cyfr to-contents/Resources/cyfr to-contents/Resources/absent; do
-    run_case "a link into an app's cyfr ($dest) is refused" fail \
-        "resolve_install_target '$dests/bin/$dest'" \
-        "inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder."
-done
 run_case "a package's cyfr is refused" fail \
     "PATH='$dests/records:'\"\$PATH\"
      resolve_install_target '$dests/bin/owned'" \
@@ -473,7 +459,7 @@ ln -s loop "$dests/bin/loop"
 run_case "an installation destination with a symlink loop is refused" fail \
     "resolve_install_target '$dests/bin/loop'" \
     "could not resolve the installation path"
-gone="$dests/Removed.app/Contents/Resources/cyfr"
+gone="$dests/taken-away/cyfr"
 ln -s "$gone" "$dests/bin/removed"
 run_case "a dangling link names its target and what to do" fail \
     "resolve_install_target '$dests/bin/removed'" \

@@ -547,17 +547,11 @@ resolve_path() {
     return 1
 }
 
-# The binary goes where the destination leads. Refuse a path inside an
-# installed app or owned by a system package before any downloads.
+# The binary goes where the destination leads. Refuse a path owned by a system
+# package before any downloads.
 resolve_install_target() {
     dest="$1"
     real="$(resolve_path "$dest")" || exit 1
-    case "$real" in
-        *.app/Contents/*|*/Caskroom/*|/opt/cyfr/*|*/cyfr-desktop/resources/*)
-            printf "Error: %s is %s, inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
-            exit 1
-            ;;
-    esac
     if command -v dpkg-query >/dev/null 2>&1 && dpkg-query --search -- "$real" >/dev/null 2>&1; then
         printf "Error: %s is %s, which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
         exit 1

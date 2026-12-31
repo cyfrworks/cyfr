@@ -127,7 +127,7 @@ impl Keys {
         if !self.is_unlocked() {
             return None;
         }
-        match self.holder.sign_unattended(Unattended::Trial) {
+        match leaving_no_seed(|| self.holder.sign_unattended(Unattended::Trial)) {
             Ok(_) => Some(true),
             Err(HolderError::Absent | HolderError::Unavailable) => Some(false),
             Err(
@@ -376,6 +376,9 @@ mod tests {
             keys.sign_unattended(Unattended::SignIn(&request)).unwrap();
         };
         assert_eq!(left_by(&store, signs_in), 0, "to sign in at a home");
+
+        let tries = || assert_eq!(keys.opens(), Some(true));
+        assert_eq!(left_by(&store, tries), 0, "to see whether it opens");
 
         let record = ConfirmRecord::read(&confirm_signing(&home(), "Store", 1), &home()).unwrap();
         let standing = Standing::new();

@@ -335,6 +335,15 @@ impl App {
         self.listens();
     }
 
+    /// The application's page ends by itself, and whatever may be tried again
+    /// in the next moments is.
+    fn falls(&mut self) {
+        let (generation, now) = (self.homes.generation, self.now());
+        let acts = self.homes.main_gone(generation, now);
+        self.done(acts);
+        self.pass(2_000);
+    }
+
     fn listens(&mut self) {
         let acts = self
             .homes
@@ -620,9 +629,7 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
     let old = app.homes.generation;
     app.app(&json!({"t": "draft", "draft": "half a"}));
     app.app(&json!({"t": "page", "page": "settings.shares"}));
-    let now = app.now();
-    let acts = app.homes.main_gone(old, now);
-    app.done(acts);
+    app.falls();
     assert_eq!(app.did(), [format!("create {} alice.example", old + 1)]);
     app.listens();
     let told = app.told();
@@ -636,10 +643,8 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
 fn a_document_listens_before_it_posts() {
     let mut app = App::live();
     let generation = app.homes.generation;
-    let now = app.now();
-    let acts = app.homes.main_gone(generation, now);
-    app.done(acts);
-    let next = app.homes.generation;
+    app.falls();
+    let (next, now) = (app.homes.generation, app.now());
     assert_eq!(
         app.posts_as(next, 1, &op(1, "message.send")),
         Err(Fault::EpochOver)
@@ -2084,6 +2089,86 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     assert_eq!(app.told().len(), 1);
 }
 
+/// A page that ends as soon as it has begun is not made again for ever, and
+/// nothing its own end brings about has it tried sooner or more often. Its
+/// person is told, and goes to another home from there or to it again.
+#[test]
+fn an_application_that_ends_each_time_is_given_up_and_its_person_told() {
+    let mut app = App::live();
+    let ends_each_time = |app: &mut App| {
+        let mut made = 0;
+        loop {
+            let before = app.homes.generation;
+            app.falls();
+            if app.homes.generation == before {
+                return made;
+            }
+            made += 1;
+            assert!(made < 50, "it is made again for ever");
+            app.listens();
+            let now = app.now();
+            let acts = app.homes.wake(now);
+            app.done(acts);
+        }
+    };
+    assert_eq!(ends_each_time(&mut app), 4);
+    assert_eq!(app.did().last().unwrap(), "unmade main");
+    let notes = |app: &App| -> Vec<Json> {
+        let homes = app.shown["page"]["homes"].as_array().unwrap();
+        homes.iter().map(|it| it["note"].clone()).collect()
+    };
+    assert_eq!(notes(&app), [json!({"stopped": {}}), Json::Null]);
+    let now = app.now();
+    let acts = app.homes.wake(now);
+    assert!(!acts.iter().any(|it| matches!(it, Act::CreateMain { .. })));
+
+    app.submits(&json!({"page": "homes", "act": {"show": {"home": "https://bob.example"}}}));
+    app.listens();
+    assert_eq!(app.homes.shown(), Some(&origin("bob")));
+    app.shows("alice");
+    assert_eq!(ends_each_time(&mut app), 4, "it was asked for again");
+}
+
+#[test]
+fn a_page_that_stood_for_a_while_is_made_again_whenever_it_ends() {
+    let mut app = App::live();
+    for _ in 0..20 {
+        app.pass(60_000);
+        let before = app.homes.generation;
+        app.falls();
+        assert_eq!(app.homes.generation, before + 1);
+        app.listens();
+    }
+}
+
+/// The same of the host's own window. A card waits then for its person to take
+/// it up, as one that was set aside does.
+#[test]
+fn a_card_whose_window_ends_each_time_waits() {
+    let mut app = App::live();
+    app.card("alice", &line(1));
+    let mut shown = 0;
+    while let Some(instance) = app.homes.surface.instance() {
+        shown += 1;
+        assert!(shown < 50, "it is shown again for ever");
+        let now = app.now();
+        let acts = app.homes.system_gone(instance, now);
+        app.done(acts);
+        // The focus goes to the window beneath.
+        let acts = app.homes.wake(now);
+        app.done(acts);
+        assert_eq!(app.homes.surface.instance(), None, "never in answer");
+        if let Some(due) = app.homes.surface.due() {
+            app.pass(due - now.steady);
+        }
+    }
+    assert_eq!(shown, 5);
+    let waits = |app: &App| app.homes.surface.waiting(&origin("alice"));
+    assert_eq!(waits(&app), 1);
+    app.app(&host(90, "cards"));
+    assert!(app.homes.surface.is_open(), "its person asked for it");
+}
+
 /// A main window that is refused, or taken away before its document spoke, is
 /// asked for a few times, each after a wait, and never in answer.
 #[test]
@@ -2746,8 +2831,10 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}});
         assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
-        app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        for begins in ["start", "another"] {
+            app.submits(&json!({"page": "sign_in", "act": {(begins): {}}}));
+            assert_eq!(app.shown["page"], said, "{begins}, signed in: {signed_in}");
+        }
         // The account's log is read as at every start. No key is made, and no
         // page opened to add one.
         let read = ["read"];
@@ -2780,8 +2867,7 @@ fn a_piece_of_a_file_is_the_page_s_that_asked_for_it() {
         let (home, before) = asks(&mut app, "one");
         let now = app.now();
         if dies {
-            let acts = app.homes.main_gone(app.homes.generation, now);
-            app.done(acts);
+            app.falls();
         }
         app.listens();
         let (_, after) = asks(&mut app, "two");
