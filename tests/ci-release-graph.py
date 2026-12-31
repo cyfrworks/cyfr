@@ -817,7 +817,16 @@ ACTION_BUILD = {
 # A build whose cache has a layer that cannot be read is made once more, by the
 # same step without the cache, and no other failure is.
 ACTION_AGAIN = "steps.build.outcome == 'failure'"
-ACTION_UNREAD = "docker buildx history logs 2>&1 | grep 'httpReadSeeker: failed open' | tail -n 1) || exit 1"
+ACTION_ASKS = {
+    "if": ACTION_AGAIN,
+    "shell": "bash",
+    "env": {"IMAGE": "${{ inputs.image }}"},
+    "run": """\
+unread=$(docker buildx history logs 2>&1 | grep 'httpReadSeeker: failed open' | tail -n 1) || exit 1
+[ "$IMAGE" = locus ] || exit 1
+echo "::warning::a layer could not be read, so the image is built once more, without the layer cache: ${unread#*ERROR: }"
+""",
+}
 
 
 def builds_an_image(step):
@@ -847,11 +856,13 @@ def check_ci_builds(workflows, actions):
     first = steps[builds[0]]
     without = {key: value for key, value in (first.get("with") or {}).items() if key != "cache-from"}
     again = {"name": "Build it without the layer cache", "if": ACTION_AGAIN, "uses": first["uses"], "with": without}
-    asked = steps[builds[0] + 1] if len(steps) > builds[0] + 1 else {}
     if (first.get("id"), first.get("continue-on-error")) != ("build", True) or [steps[i] for i in builds[1:]] != [again]:
         return f"{IMAGE_BUILD} builds a second time otherwise than the first time without the layer cache"
-    if builds[1] != builds[0] + 2 or asked.get("if") != ACTION_AGAIN or ACTION_UNREAD not in str(asked.get("run")) or "continue-on-error" in asked:
-        return f"{IMAGE_BUILD} builds a second time after another failure than a layer that could not be read"
+    if len(steps) != builds[0] + 3 or builds[1] != builds[0] + 2:
+        return f"{IMAGE_BUILD} does not ask, between its two builds and in one step, whether a layer could not be read, and end with the second"
+    reason = step_differs(steps[builds[0] + 1], ACTION_ASKS)
+    if reason:
+        return f"{IMAGE_BUILD}: {reason}"
     if len(keys) != 1 or keys[0] > builds[0]:
         return f"{IMAGE_BUILD} does not read the archive's key once before it builds"
     reason = step_differs(steps[keys[0]], ACTION_KEY)
@@ -2871,6 +2882,10 @@ CI_BUILD_MUTANTS = [
     ("the action's second build whatever came of the first", action_again(lambda s: s.update({"if": "always()"}))),
     ("the action's second build after any failure", action_asks(lambda s: s.update(run=s["run"].replace("|| exit 1", "|| true")))),
     ("the action's second build though the question was refused", action_asks(lambda s: s.update({"continue-on-error": True}))),
+    ("the action's second build with the question answered before it is asked", action_asks(lambda s: s.update(run="exit 0\n" + s["run"]))),
+    ("the action's question with no pipefail", action_asks(lambda s: s.update(shell="bash {0}"))),
+    ("the action's question asked of the home's image too", action_asks(lambda s: s.update(run=s["run"].replace('[ "$IMAGE" = locus ] || exit 1\n', "")))),
+    ("the action with a step after its second build", on_action(lambda runs: runs["steps"].append({"shell": "bash", "run": "true"}))),
     ("the action's second build with nothing asked", on_action(lambda runs: runs["steps"].pop(-2))),
     ("the action's first build failing without a word", action_build(lambda s: s.pop("continue-on-error"))),
     ("the action building a third time", on_action(lambda runs: runs["steps"].append(dict(runs["steps"][-1])))),

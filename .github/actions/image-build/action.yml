@@ -80,7 +80,9 @@ runs:
         cache-to: ${{ inputs.write == 'true' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
     # A registry answers "not found" now and then for a layer it has. BuildKit
     # takes such an answer for one of its cache's layers as the end of the
-    # build. Any other failure is the build's own, and is not tried again.
+    # build. Its words do not tell the cache's layer from a base image's, so
+    # that one has the image built again too. After any other failure it is
+    # not.
     - name: Whether a layer that could not be read failed it
       if: steps.build.outcome == 'failure'
       shell: bash
