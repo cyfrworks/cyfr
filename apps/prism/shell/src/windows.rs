@@ -64,6 +64,8 @@ pub(crate) fn make<R: Resource>(
         .on_navigation(move |url| is_embedded(label, url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
+        // Else WebView2 asks the person itself, beside the system surface, and
+        // WebKit on a Mac asks nobody and grants.
         .on_permission_request(|_, _| PermissionResponse::Deny);
     // The framework gives the program's scheme to one context for each folder
     // it is told, and on Linux a private WebView has a context of its own. So

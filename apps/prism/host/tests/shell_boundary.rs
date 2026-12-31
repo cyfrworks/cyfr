@@ -338,6 +338,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "dependencies",
             "cfg(windows)",
             &[
+                "webview2-com",
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
                  +Win32_System_DataExchange +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
@@ -592,7 +593,9 @@ fn the_shell_carries_out_what_the_host_decides() {
         ("globalThis", "prompt", "() => null"),
         ("globalThis", "print", "() => undefined"),
         ("Document.prototype", "execCommand", "() => false"),
+        ("Navigator.prototype", "credentials", "undefined"),
         ("Navigator.prototype", "mediaDevices", "undefined"),
+        ("Navigator.prototype", "share", "undefined"),
         ("globalThis", "showDirectoryPicker", "undefined"),
         ("globalThis", "showOpenFilePicker", "undefined"),
         ("globalThis", "showSaveFilePicker", "undefined"),
@@ -603,6 +606,8 @@ fn the_shell_carries_out_what_the_host_decides() {
         );
     }
     assert!(DOCUMENT_START.contains("writable: false, configurable: false"));
+    // What an engine asks leave for is refused in both, and nobody is asked.
+    assert!(windows.contains(".on_permission_request(|_, _| PermissionResponse::Deny)"));
     // Every WebView is private, and has a folder of its own where one counts.
     assert!(windows.contains(".incognito(true)"));
     let folders = windows

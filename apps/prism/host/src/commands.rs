@@ -151,8 +151,9 @@ pub fn admitted(
 /// script has the system draw a dialog, which stands outside the document's
 /// own surface and could ask a person for what only the host may: each
 /// answers at once as one that was dismissed. An engine prints by a command
-/// of the editor's too. A chooser of a screen, and what picks files without a
-/// field for them, are not there.
+/// of the editor's too. And what has the system choose files without a field
+/// for them, a screen, a program to share with, or a passkey asks no leave of
+/// anybody first: a page has no name for it.
 pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "RTCPeerConnection", undefined],
   [globalThis, "webkitRTCPeerConnection", undefined],
@@ -161,7 +162,9 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "prompt", () => null],
   [globalThis, "print", () => undefined],
   [Document.prototype, "execCommand", () => false],
+  [Navigator.prototype, "credentials", undefined],
   [Navigator.prototype, "mediaDevices", undefined],
+  [Navigator.prototype, "share", undefined],
   [globalThis, "showDirectoryPicker", undefined],
   [globalThis, "showOpenFilePicker", undefined],
   [globalThis, "showSaveFilePicker", undefined],
