@@ -89,38 +89,38 @@ pub enum Saved {
     },
 }
 
-/// The application's pages, each by its name. A host holds the one its
-/// person is on, and never anything of what the page shows.
+/// The application's pages, each by its name, and each section of its settings
+/// as one.
+const PAGES: [&str; 15] = [
+    "thread",
+    "entries",
+    "automation",
+    "files",
+    "settings.appearance",
+    "settings.credentials",
+    "settings.shares",
+    "settings.chats",
+    "settings.devices",
+    "settings.aqua",
+    "settings.servers",
+    "settings.registries",
+    "settings.usage",
+    "settings.people",
+    "settings.home",
+];
+
+/// A page of the application's. A host holds the one its person is on, and
+/// never anything of what the page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PageName {
-    Thread,
-    Entries,
-    Automation,
-    Files,
-    Settings,
-}
+pub struct PageName(&'static str);
 
 impl PageName {
     pub const fn name(self) -> &'static str {
-        match self {
-            Self::Thread => "thread",
-            Self::Entries => "entries",
-            Self::Automation => "automation",
-            Self::Files => "files",
-            Self::Settings => "settings",
-        }
+        self.0
     }
 
     fn parse(name: &str) -> Option<Self> {
-        [
-            Self::Thread,
-            Self::Entries,
-            Self::Automation,
-            Self::Files,
-            Self::Settings,
-        ]
-        .into_iter()
-        .find(|it| it.name() == name)
+        PAGES.into_iter().find(|it| *it == name).map(Self)
     }
 }
 

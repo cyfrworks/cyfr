@@ -30,6 +30,7 @@ const sample = (theme: Theme): HTMLElement =>
   );
 
 export function appearance({ appearance }: Ground, page: Page): () => void {
+  page.shows = true;
   const kept = el("p", { class: "look-kept quiet", role: "status" });
   const themes = THEMES.map((theme) => {
     const card = button("", () => appearance.setTheme(theme.id), { class: "look" });
