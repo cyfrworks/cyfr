@@ -40,7 +40,7 @@ await mkdir(pictures, { recursive: true });
 const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
 
-const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs" }[process.platform]);
+const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs", win32: "./windows.mjs" }[process.platform]);
 const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken], pictures, keeps: process.argv.includes("--keep") });
 said("the desktop is there, with its homes and the account pages");
 
@@ -110,6 +110,8 @@ async function slice() {
   await desk.sees("Today is your thread with your Aqua");
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
+
+  if (!desk.isThere) return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
 
   // ── what its Aqua thinks with ───────────────────────────────
   await desk.presses("button", "Add a credential");
@@ -194,7 +196,7 @@ try {
   await desk.closes();
   await desk.installs(taken);
   await desk.opens();
-  await wall(desk, home, "home.test", said);
+  await wall(desk, home, "home.test", said, work && desk.isThere ? "work.test" : undefined);
   said("done");
 } catch (why) {
   process.exitCode = 1;

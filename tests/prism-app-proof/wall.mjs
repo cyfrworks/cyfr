@@ -11,15 +11,20 @@ import assert from "node:assert/strict";
 
 import { until } from "../../web/prism/test/browser.mjs";
 
-export async function wall(desk, home, host, said) {
+/** `other` is another home of the same person's that the app has, where there is one. */
+export async function wall(desk, home, host, said, other) {
   /** Everything that did not hold: one hole does not hide another. */
   const holes = [];
   const holds = (is, what) => is || holes.push(what);
   const told = (holes) => `${holes.length} did not hold:\n  ${holes.join("\n  ")}`;
 
-  await desk.sees(`live at https://${host}`);
-  await desk.sees("taken over");
-  assert.match(await desk.shows(), /left by a page before this one: nothing/);
+  /** The page is there at the home `at`, and finds nothing that one before it kept. */
+  async function finds(at) {
+    await desk.sees(`live at https://${at}`);
+    await desk.sees("taken over");
+    assert.match(await desk.shows(), /left by a page before this one: nothing/);
+  }
+  await finds(host);
   const walls = await desk.walls();
   assert.ok(walls.length > 0);
   for (const missing of walls) assert.equal(missing, "", "what does not hold a page's process");
@@ -57,9 +62,12 @@ export async function wall(desk, home, host, said) {
     await over("Open this in your browser?", () => desk.presses("button", "Ask to open a link"), "the press is spent", "Cancel");
   }
   await desk.picture("taken-over");
-  await over("Send a request", () => desk.presses("button", "Ask for the weather"), "everything was tried without a press", "Allow once");
   const outside = async () => (await home.asked()).filter(({ host }) => host === "wttr.in");
-  await until("the request that its person allowed", async () => (await outside()).some(({ path }) => path.startsWith("/Oslo")));
+  const LAST = "everything was tried without a press";
+  if (desk.isThere) {
+    await over("Send a request", () => desk.presses("button", "Ask for the weather"), LAST, "Allow once");
+    await until("the request that its person allowed", async () => (await outside()).some(({ path }) => path.startsWith("/Oslo")));
+  } else await over("Open this in your browser?", () => desk.presses("button", "Ask to open a link later"), LAST, "Cancel");
   const tried = (await lines()).filter((line) => /, with(out)? a press: /.test(line));
   assert.ok(tried.length > 100, `it tried ${tried.length} things`);
 
@@ -69,4 +77,16 @@ export async function wall(desk, home, host, said) {
   holds(files === "", `it left a file with its person: ${files}`);
   assert.equal(holes.length, 0, told(holes));
   said(`it tried ${tried.length} things over what CYFR asked, with its person's press and without: none came to anything, nothing was sent out, no press or key came to it, and CYFR's own questions were answered`);
+
+  // What it kept is gone with it: for a page at another home, and for one after the app was closed.
+  if (other) {
+    await desk.presses("button", "Your CYFRs");
+    await desk.presses("button", "Open");
+    await finds(other);
+    assert.doesNotMatch(await desk.shows(), new RegExp(host.replace(".", "\\.")), "a page at one home is told of another");
+  }
+  await desk.closes();
+  await desk.opens();
+  await finds(other ?? host);
+  said("a page that comes after it, at another home or once the app was closed, finds nothing of what it kept");
 }
