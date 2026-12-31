@@ -5,8 +5,8 @@
 //! reads through the transaction it is given.
 
 use arca::{AthanorGrant, AthanorRead, ReadTx};
-use prima::digest::Digest;
 use prima::{EntryRef, Refusal, Seq};
+use sanctum::cards::Code;
 use sanctum::{EntryFacts, Execution, ExecutionFences};
 
 use crate::scroll::{self, ActiveScroll};
@@ -16,13 +16,13 @@ use crate::{builds, rows};
 pub struct Facts;
 
 impl EntryFacts for Facts {
-    fn manifest(
+    fn in_use(
         &self,
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
-        let held = rows::find(rows, entry)?;
-        Ok(held.map(|held| held.manifest.digest))
+    ) -> Result<Option<Code>, Refusal> {
+        let held = rows::find(rows, &entry.unversioned())?;
+        Ok(held.map(|held| held.code()))
     }
 }
 

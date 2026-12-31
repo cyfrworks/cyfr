@@ -9,8 +9,8 @@ use prima::digest::{Digest, encode_hex};
 use prima::{Actor, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet};
 use serde::{Deserialize, Serialize};
 
-/// Owed when another version of an entry becomes the one that runs. What was
-/// answered under another manifest is not an answer to this one.
+/// Owed when another version of an entry becomes the one that runs. What the one
+/// before waits to be answered is asked by nobody any more.
 pub const ENTRY_ACTIVATED: RecordKind = RecordKind::new("compendium.entry.activated");
 /// Owed when no version of an entry runs any more, and all are kept.
 pub const ENTRY_DEACTIVATED: RecordKind = RecordKind::new("compendium.entry.deactivated");
@@ -37,16 +37,12 @@ pub struct EntryActivated {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryDeactivated {
     pub entry: EntryRef,
-    /// Of the version that ran until now.
-    pub manifest: Digest,
 }
 
 /// What an `ENTRY_REMOVED` record says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryRemoved {
     pub entry: EntryRef,
-    /// Of every version that went.
-    pub manifests: Vec<Digest>,
 }
 
 /// What a `BUILD_ENDED` record says.

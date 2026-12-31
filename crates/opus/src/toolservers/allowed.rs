@@ -146,7 +146,7 @@ impl Using {
         execution: Execution,
     ) -> Result<Leave, Refusal> {
         let rows = &tx.athanor(owner);
-        let (fence, manifest, run, until) = match execution {
+        let (fence, code, run, until) = match execution {
             // A turn is its person's Aqua, and waits for them.
             Execution::Turn { fence, .. } => (fence, asking::aqua(rows.scope()), None, None),
             Execution::Run { run, attempt } => {
@@ -154,7 +154,7 @@ impl Using {
                 let run = crate::rows::run(rows, run)?.ok_or(RUN_GONE)?;
                 let runnable = run.runnable(&opus.compendium.entries(), rows)?;
                 let until = live.and_then(|live| live.deadline);
-                (attempt, runnable.manifest, Some(run), until)
+                (attempt, runnable.code, Some(run), until)
             }
         };
         let (args, by, cards) = (self.op.args(), self.op.actor(), opus.sanctum.cards());
@@ -171,7 +171,7 @@ impl Using {
             by,
             fence,
             number,
-            manifest,
+            code,
             entry: run.as_ref().map(|run| run.entry.clone()),
             digest,
             kind: LineKind::Tool {

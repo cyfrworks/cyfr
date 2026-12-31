@@ -18,7 +18,7 @@ use prima::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{Defining, Definition};
+use crate::cards::{Code, Defining, Definition};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -162,13 +162,10 @@ impl Place {
 
 /// What Compendium knows of an entry that the Gate asks.
 pub trait EntryFacts: Send + Sync {
-    /// The digest of the active version's manifest, or none when the
-    /// athanor has no such entry.
-    fn manifest(
-        &self,
-        rows: &AthanorRead<'_, '_>,
-        entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal>;
+    /// The version of `entry` that its person uses, whichever version that
+    /// names, or none where they use none.
+    fn in_use(&self, rows: &AthanorRead<'_, '_>, entry: &EntryRef)
+    -> Result<Option<Code>, Refusal>;
 }
 
 /// What Opus knows of a tool an outside server offers.

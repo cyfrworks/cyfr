@@ -24,6 +24,7 @@ use prima::{
     CardId, Class, EntryRef, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
+use sanctum::cards::Code;
 use sanctum::testing::{self, NoQuota, Parts, alice, athanor_of, bob, people, person};
 use sanctum::{Admitted, Caller, EntryFacts, RawCall, StandingChange, StandingChanged};
 use serde_json::{Value, json};
@@ -227,13 +228,9 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
 struct Uses(Mutex<Option<Digest>>);
 
 impl EntryFacts for Uses {
-    fn manifest(
-        &self,
-        _: &AthanorRead<'_, '_>,
-        entry: &EntryRef,
-    ) -> Result<Option<Digest>, Refusal> {
+    fn in_use(&self, _: &AthanorRead<'_, '_>, entry: &EntryRef) -> Result<Option<Code>, Refusal> {
         assert_eq!(entry.to_string(), "r:local.openai");
-        Ok(*self.0.lock().unwrap())
+        Ok(self.0.lock().unwrap().map(Code::whole))
     }
 }
 

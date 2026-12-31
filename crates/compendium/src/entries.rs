@@ -15,7 +15,7 @@ use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
 use sanctum::asking::{About, Doing, Leave};
-use sanctum::cards::Fact;
+use sanctum::cards::{Code, Fact};
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
@@ -29,7 +29,7 @@ use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Changes, Held, Listed, NOT_FOUND, number};
 use crate::scroll::{self, ActiveScroll, Runs, SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, TREE_BOUNDS, Tree};
-use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_ENTRY, DROP_VERSIONS, FORKS};
+use crate::tables::{DROP_ACTIVATION, DROP_CHANGES, DROP_CHOSEN, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
     Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
 };
@@ -95,7 +95,8 @@ pub struct EntryView {
 pub struct Runnable {
     /// At its version.
     pub entry: EntryRef,
-    pub manifest: Digest,
+    /// To whoever is asked for leave by it.
+    pub code: Code,
     pub artifact: BlobRef,
     pub limits: Limits,
     pub egress: Egress,
@@ -215,12 +216,12 @@ impl Entries {
         changes: Option<String>,
         sources: ScopeSet,
     ) -> Result<Runnable, Refusal> {
-        let artifact = held.blob(rows);
+        let (code, artifact) = (held.code(), held.blob(rows));
         let manifest = held.manifest;
         let given = manifest.given(changes.as_deref())?;
         Ok(Runnable {
             entry: manifest.entry,
-            manifest: manifest.digest,
+            code,
             artifact,
             limits: manifest.limits,
             egress: given.egress,
@@ -387,9 +388,10 @@ impl Entries {
     }
 
     /// Has no version of an entry run from now on, and keeps all of them. What
-    /// was admitted before goes on. Whatever was allowed that would have one
-    /// run again is allowed no more, also of an entry that ran none already:
-    /// that alone changes nothing its person is asked about.
+    /// was admitted before goes on. Whatever was always allowed it is asked
+    /// about again, and what was allowed that would have one run again is
+    /// allowed no more, also of an entry that ran none already: that alone
+    /// changes nothing its person is asked about.
     pub async fn deactivate(
         &self,
         op: Admitted<EntryDeactivate>,
@@ -403,7 +405,9 @@ impl Entries {
             }
             has_read(&op, &drew_on(&rows, &entry)?);
             let cards = core.sanctum.cards();
-            if let Some(before) = Whole::of(&rows, &entry)?.active {
+            let whole = Whole::of(&rows, &entry)?;
+            let codes = whole.codes();
+            if let Some(before) = whole.active {
                 let asks = deactivating(&entry, &before)?;
                 if let Leave::Asked(card) = cards.turn(tx, &op, asks)? {
                     return Ok(Acted::Asked(card));
@@ -411,6 +415,7 @@ impl Entries {
                 rows::deactivate(&rows, &entry, &before)?;
             }
             cards.forgets(tx, &grant, &entry, Some(&EntryActivate::NAME))?;
+            cards.ends(tx, &grant, &codes)?;
             Ok(Acted::Done(entry))
         });
         deactivated.await
@@ -436,9 +441,12 @@ impl Entries {
                 // It ran by this name until here, as one that is deactivated did.
                 op.takes_away(tx)?;
             }
+            let codes = whole.codes();
             whole.remove(&rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
-            core.sanctum.cards().forgets(tx, &grant, &entry, None)?;
+            let cards = core.sanctum.cards();
+            cards.forgets(tx, &grant, &entry, None)?;
+            cards.ends(tx, &grant, &codes)?;
             Ok(Acted::Done(entry))
         });
         removed.await
@@ -738,6 +746,11 @@ impl Whole {
         there.then_some(whole).ok_or(NOT_FOUND)
     }
 
+    /// The code of each of its versions.
+    fn codes(&self) -> Vec<Code> {
+        self.versions.iter().map(|it| it.code).collect()
+    }
+
     /// What a turn's person is asked before all of it goes.
     fn about(&self, entry: &EntryRef) -> Result<About, Refusal> {
         let version = |it: &Listed| (it.version.clone(), it.manifest, it.stored_at);
@@ -773,6 +786,7 @@ impl Whole {
             rows.release_blob(holder)?;
         }
         rows.run(DROP_ACTIVATION, at)?;
+        rows.run(DROP_CHOSEN, at)?;
         rows.run(DROP_VERSIONS, at)?;
         rows.run(DROP_CHANGES, at)?;
         rows.run(DROP_ENTRY, at)?;
@@ -780,7 +794,6 @@ impl Whole {
         if !self.versions.is_empty() {
             let removed = EntryRemoved {
                 entry: entry.clone(),
-                manifests: self.versions.iter().map(|it| it.manifest).collect(),
             };
             let revision = self.active.map_or(Revision(0), |it| it.active.revision);
             owe(rows, ENTRY_REMOVED, &name, revision, &removed)?;

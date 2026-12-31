@@ -603,7 +603,7 @@
       "description": "contracts/authority.json: who may do what, as tables. What a table does not list is refused.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["$comment", "callers", "scopes", "administered", "ceilings", "refusals", "lines", "cards", "surfaces", "verdicts", "settlements", "fresh", "kernel_only", "machines"],
+      "required": ["$comment", "callers", "scopes", "administered", "ceilings", "refusals", "lines", "unchosen", "cards", "surfaces", "verdicts", "settlements", "fresh", "kernel_only", "machines"],
       "properties": {
         "$comment": { "type": "string" },
         "callers": {
@@ -731,6 +731,7 @@
             }
           }
         },
+        "unchosen": { "const": "line_once" },
         "cards": {
           "type": "array",
           "minItems": 1,

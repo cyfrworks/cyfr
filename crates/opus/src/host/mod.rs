@@ -420,7 +420,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         by: asker,
         fence: by.fence,
         number,
-        manifest: by.runnable.manifest,
+        code: by.runnable.code,
         entry: Some(by.runnable.entry.clone()),
         digest: question,
         kind,

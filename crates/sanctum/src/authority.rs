@@ -310,6 +310,7 @@ pub struct Tables {
     callers: Vec<CallerRow>,
     ceilings: Vec<CeilingRow>,
     lines: Vec<LineRow>,
+    unchosen: Card,
     settlements: Vec<Settlement>,
     machines: Machines,
     // What these say of an operation, a scope or a card its declaration in
@@ -475,6 +476,12 @@ impl Tables {
             }
         };
         Some(if each_time { Card::LineOnce } else { row.card })
+    }
+
+    /// The card that whatever a version asks is asked on that nobody chose,
+    /// whichever line it is.
+    pub fn unchosen(&self) -> Card {
+        self.unchosen
     }
 
     /// The row a standing answer to `line` that covers any caller is signed

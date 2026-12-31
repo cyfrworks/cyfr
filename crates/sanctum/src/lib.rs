@@ -82,9 +82,8 @@ use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
 pub use consumers::{
-    ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_REMOVED, EntryActivated, EntryDeactivated,
-    EntryRemoved, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion, RUN_ENDED, RunEnded,
-    TURN_ENDED, TurnEnded,
+    ENTRY_ACTIVATED, EntryActivated, PROGRAM_SESSION_ENDED, ProgramSessionEnded, ProgramVersion,
+    RUN_ENDED, RunEnded, TURN_ENDED, TurnEnded,
 };
 pub use custody::{
     ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
@@ -395,7 +394,8 @@ impl Sanctum {
         rows: &AthanorRead<'_, '_>,
         entry: &EntryRef,
     ) -> Result<Option<Digest>, Refusal> {
-        self.core.entries.manifest(rows, &entry.unversioned())
+        let code = self.core.entries.in_use(rows, entry)?;
+        Ok(code.map(|code| code.manifest))
     }
 
     pub fn standings(&self) -> Standings {

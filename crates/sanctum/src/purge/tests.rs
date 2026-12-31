@@ -136,8 +136,8 @@ fn has(folder: &Path, person: PersonId, many: u32) {
         ),
         (
             "sanctum_answers",
-            "answer_id, athanor_id, caller, line, kind, verdict, named, about",
-            format!("'a{athanor}' || i, '{athanor}', '', i, '', 'deny', '', ''"),
+            "answer_id, athanor_id, caller, line, kind, named, about",
+            format!("'a{athanor}' || i, '{athanor}', '', i, '', '', ''"),
         ),
         (
             "sanctum_disclosures",

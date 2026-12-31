@@ -162,7 +162,7 @@ impl Opus {
                 principal: person,
             },
             fence,
-            manifest: runnable.manifest,
+            code: runnable.code,
             read_scopes: run.read_scopes.clone(),
             digest: aloud.digest,
         };

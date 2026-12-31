@@ -605,7 +605,14 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
         assert_eq!((&of["card"], &of["once_only"]), (&json!(card), once_only));
         // Only an ask is ever answered for any caller.
         assert_eq!(of["any_caller"].is_null(), line != "ask", "{line}");
+        // An answer that names a caller names the tool, and no version of it.
+        assert!(
+            !words(&of["standing_answer"]).contains(&"manifest"),
+            "{line}"
+        );
     }
+    // A version that nobody chose asks each time, whatever it asks.
+    assert_eq!(tables["unchosen"], "line_once");
 }
 
 /// What is allowed once at a time is answered as a line is, on the same terms,

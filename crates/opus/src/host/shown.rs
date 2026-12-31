@@ -75,7 +75,7 @@ impl Looked {
 /// wrote where the card has it in another spelling.
 pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> String {
     let texts = match kind {
-        LineKind::Http { host } => vec![host.clone()],
+        LineKind::Http { host, .. } => vec![host.clone()],
         LineKind::Credential {
             need,
             destination,

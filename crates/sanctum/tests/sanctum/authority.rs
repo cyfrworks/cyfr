@@ -91,6 +91,7 @@ fn every_table_of_the_file_has_a_rule_that_is_held_to_it() {
         "scopes",
         "settlements",
         "surfaces",
+        "unchosen",
         "verdicts",
     ]
     .into();
@@ -463,6 +464,26 @@ fn shown_as(card: Card) -> CardKind {
     serde_json::from_value(row["kind"].clone()).unwrap()
 }
 
+/// SECURITY.md §6.1: whatever a version asks that nobody chose is allowed once
+/// where its person is, and nowhere for good.
+#[test]
+fn what_a_version_asks_that_nobody_chose_is_never_allowed_for_good() {
+    let card = tables().unchosen();
+    assert_eq!(word_of(card), written()["unchosen"]);
+    for surface in Surface::ALL {
+        let so = Circumstances {
+            channel_allows_once: true,
+            ..Circumstances::default()
+        };
+        let may = tables().verdicts(card, surface, so);
+        let expected: &[Verdict] = match surface {
+            Surface::Kernel => &[Verdict::Deny, Verdict::AllowOnce],
+            Surface::Channel => &[Verdict::Deny],
+        };
+        assert_eq!(may, expected, "{surface:?}");
+    }
+}
+
 /// SECURITY.md §6.1: each kind of guarded call, the card it is asked on
 /// and what a standing answer to it names.
 #[test]
@@ -471,7 +492,7 @@ fn a_line_is_asked_on_its_card() {
     for line in LineName::ALL {
         let (card, names): (Card, &[&str]) = match line {
             LineName::Operation => (Card::Line, &["operation", "resource", "registry", "caller"]),
-            LineName::Http => (Card::Line, &["host", "caller", "manifest"]),
+            LineName::Http => (Card::Line, &["host", "schemes", "methods", "caller"]),
             LineName::Credential => (Card::Line, &["entry_or_share", "destination", "caller"]),
             LineName::Storage => (Card::Line, &["path_prefix", "action", "caller"]),
             LineName::Secret => (Card::LineSecret, &["entry", "field", "addresses", "caller"]),

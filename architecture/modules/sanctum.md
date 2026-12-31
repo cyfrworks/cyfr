@@ -172,7 +172,7 @@ Each port in `Ports` is supplied by a higher layer or by `cyfrd` during startup 
 | Port | Implemented by | Answers |
 |---|---|---|
 | `catalog` | Generated catalog table (`cyfrd`) | Closed set of generated operations and streams the Gate will admit |
-| `EntryFacts` | `compendium::ports::Facts` | Whether a release exists here, and its manifest digest. Reads only through the `AthanorRead` it receives and holds no state |
+| `EntryFacts` | `compendium::ports::Facts` | Which version of an entry its person uses, as code that asks: its manifest digest, and which tool it is. Reads only through the `AthanorRead` it receives and holds no state |
 | `ToolProxy` | `opus::ports::ToolTable` | The declaration of a tool offered by an external server, looked up by name. Reads only through the supplied transaction and holds no state |
 | `Definitions` | `opus::ports::DefinitionTable` | What a change to something a person defined adds, and how each part of it stood, for its confirmation; or why that change cannot be made (§4.10). It is asked for the `program_definition` and `credential_issuance` rows of the confirmation table alone, and for what a schedule, a webhook, or a feed is called. Reads only through the supplied transaction and holds no state |
 | `ExecutionFences` | `cyfrd` over stateless `opus::ports::Fences` and `aqua::ports::Fences` | `holds(&AthanorRead, Execution) -> Result<bool, Refusal>`: verifies that a claimed run attempt or turn step fence is still live inside the caller's transaction. From the same row, `read_scopes(rows, execution)` answers what the execution has drawn on so far, and `place(rows, execution)` answers a turn's own thread and its `beside` (§4.12) |
@@ -202,8 +202,8 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
 | `sanctum_shares` | *athanor* (the owner's). Entry (a credential of the owner's vault), audience (a person, a shared thread's seated members, or everyone in the home), caps, state, revision |
 | `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
-| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, how what it is of stood as it was asked, audience revision for an `aloud` line, revision, state, verdict, deadline |
-| `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
+| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, the version that asks and the tool it is, digest, preview, how what it is of stood as it was asked, audience revision for an `aloud` line, revision, state, verdict, deadline |
+| `sanctum_answers` | *athanor*. What is always allowed: caller, line, credential or share, expiry (`until`). The caller is a tool, whichever version of it asks, the definition a signature was given for, or any |
 | `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
 | `sanctum_decisions` | Actor, operation, scope, refusal, what an answered call came to, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps, and how many more calls of the same caller and name that ended alike the row counts (§4.1). What a call came to is the word its operation's contract has for the answer (`comes_to`, [Contracts](contracts.md)), and `decision.list` says it: `done`, `begun`, `asked`, `nothing` or `failed`. A call that only takes authority away has it in the commit that takes something, before its owner answered: `asked` where that only asks its person first, and else what every answer says that tells of a change. One the Gate refused is `refused`, one its owner refused `failed`, which does not say that nothing came of it, and one that may have had its effect, or has no word, `unknown`. Kept 30 days, by the one retention constant of §4.12 Each has two numbers: the home's, which holds it together inside and is told to nobody, and one of its person's own (`place`), by which `decision.list` tells and pages. What others do gives none of those, so nobody learns from their own decisions that somebody else did something, or when. |
 | `sanctum_decision_places` | The last number that was given: the home's under no name, and each person's under theirs. None is given again, also once its decision is gone |
@@ -226,7 +226,7 @@ For the complete list of outbox records and subscribers across the home, see [Ar
 
 | Consumer | Subscribes to | Reaction |
 |---|---|---|
-| `sanctum.entry` | `compendium.entry.activated`, `compendium.entry.deactivated`, `compendium.entry.removed` | Withdraws open cards and drops standing answers bound to a digest that is no longer active |
+| `sanctum.entry` | `compendium.entry.activated` | Withdraws what the version before waits for, and has what the one in use asked before it was chosen be its tool's, so that it can always be allowed |
 | `sanctum.run` | `opus.run.ended`, `opus.session.ended`, `aqua.turn.ended` | Withdraws open cards owned by the ended run, session, or turn; drops envelope revisions no active attempt references |
 | `sanctum.purge` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Runs last. It waits until every other purge consumer of the record has passed it: `compendium.purge`, `opus.purge`, `canvas.purge`, `aqua.purge`, and `aqua.memory.purge` for an athanor, and the last four for a shared thread, where Compendium keeps nothing. Only then does it delete Sanctum's own rows and remove the athanor or shared thread. A consumer that parked the record has not passed it, and holds the barrier ([Arca](arca.md) §4.4) |
 | `sanctum.witness` | `sanctum.authority.reduced` | Tells the home's witness how far the home has come and passes the record once the witness has it (§4.15) |
@@ -472,6 +472,8 @@ Every card follows one lifecycle state machine:
 | `FreshConfirmation` | cancel; sign | cancel | cancel |
 | `RestoreChecklist` | dismiss (each suspended item is re-enabled by its own operation) | none (every channel is suspended) | none (every key is suspended) |
 
+**A version that nobody chose asks on `line_once`, whatever it asks.** `cards::Code` says who asks: the manifest of the very version, and the tool it is, by which every standing answer to it is kept and found. A version that was never chosen names no tool. `contracts/authority.json` (`unchosen`) has the card its lines and asks are answered on in place of their own, a chat may only deny it, and *allow always* is refused as `version_not_chosen`. Once the version is chosen its waiting cards name the tool, at another revision, and take *allow always* as any does. The rule and its reasons are [Security](../SECURITY.md) §6.1's.
+
 **`once_only` is a restriction on a `Line`, not a kind.** A turn's call to an operation whose `turn_approval` is `once_only` raises a `Line` that carries it ([Contracts](contracts.md) §3.2). Such a line is never answered *allow always* on any surface and leaves no standing answer; only Prism may allow it, once; and a chat channel may only deny it, whether or not its person enabled *allow once* there. `entry.activate` is restricted the same way where the entry is a scroll, and is a line like any other for a reagent or a tincture: `contracts/authority.json` names the operation and the entry kind (`once_only.entries`), and a line that names no entry is held to the stricter rule ([Security](../SECURITY.md) §6.1).
 
 The browser host (the kernel document) and the native host (`prism-host`) are one surface with one row of verdicts: a session and a device certificate answer alike. Whenever a chat channel or API key cannot settle a card, Sanctum provides a link to a surface where the person can. Surfaces render cards and relay verdicts; a surface displaying a disallowed button gains nothing but a refusal. Sanctum holds this ceiling whatever a client sends.
@@ -485,8 +487,7 @@ The browser host (the kernel document) and the native host (`prism-host`) are on
 **Lines and asks.** Evaluating a guarded host call or turn step follows a deterministic check before raising a card:
 
 ```
- check(line) ── standing deny ──► Refused
-      ├── standing allow, still fits ──► Allowed
+ check(line) ── always allowed, still fits ──► Allowed
       ├── same number asked before ──► what was decided
       └── otherwise ──► a card: Open if someone watches, else Left, and the caller is told `asked`
 ```
@@ -558,7 +559,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 
 - terminates every session, device admission, open card, unused settled confirmation/approval, pairing code, and invitation;
 - suspends every standing with reason `restore`—keys, schedules, webhooks, feeds, and paired channels alike;
-- revokes every share and deletes every standing allow answer (standing denials stay);
+- revokes every share and deletes every standing answer;
 - marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation;
 - **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**
 - raises every `security_rev` and advances the home's `authority_rev` past both its stored value and the witness's value (the lease generation was already raised past everything known when the lease was taken);

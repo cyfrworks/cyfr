@@ -12,6 +12,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
+use sanctum::cards::Code;
 
 use crate::Put;
 use crate::activation::{Active, Follows};
@@ -22,10 +23,10 @@ use crate::keep::Keep;
 use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
-    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_ENTRY, ADD_SEEDED, ADD_SHIPPED,
-    ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES, ENTRIES, ENTRY,
-    MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED, TOUCH_ENTRY,
-    VERSION, VERSIONS,
+    ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_CHOSEN, ADD_ENTRY, ADD_SEEDED,
+    ADD_SHIPPED, ADD_VERSION, CHOSEN, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES,
+    ENTRIES, ENTRY, MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED,
+    TOUCH_ENTRY, VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version};
 
@@ -120,9 +121,20 @@ pub(crate) struct Held {
     /// What it was made from beside what its athanor has: every scope that a
     /// turn which wrote it had read.
     pub(crate) drew_on: ScopeSet,
+    /// Whether it is or ever was the version that runs.
+    pub(crate) chosen: bool,
 }
 
 impl Held {
+    /// The code it is, to whoever is asked for leave by it.
+    pub(crate) fn code(&self) -> Code {
+        code_of(
+            &self.manifest.entry,
+            self.manifest.digest,
+            (&self.provenance, self.chosen),
+        )
+    }
+
     /// Its artifact, in the scope of the rows it was read from.
     pub(crate) fn blob(&self, rows: &impl ScopedRead) -> BlobRef {
         BlobRef {
@@ -130,6 +142,16 @@ impl Held {
             digest: self.artifact,
             size: self.bytes,
         }
+    }
+}
+
+/// The code of a version of `entry` whose manifest is `manifest`: which tool it
+/// is goes by where it is `from`, and it is that tool to nobody before it was
+/// `chosen`.
+fn code_of(entry: &EntryRef, manifest: Digest, (from, chosen): (&Provenance, bool)) -> Code {
+    Code {
+        manifest,
+        tool: chosen.then(|| from.tool(entry)),
     }
 }
 
@@ -149,6 +171,10 @@ fn provenance(row: &Row<'_>) -> Result<Provenance, StoreError> {
     serde_json::from_str(row.text("provenance")?).map_err(|_| CORRUPT)
 }
 
+fn chosen(row: &Row<'_>) -> Result<bool, StoreError> {
+    Ok(row.integer("chosen")? != 0)
+}
+
 impl Record for Held {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
@@ -163,6 +189,7 @@ impl Record for Held {
             },
             provenance: provenance(row)?,
             drew_on: row.drew_on()?,
+            chosen: chosen(row)?,
         })
     }
 }
@@ -208,6 +235,8 @@ pub(crate) fn held(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Ref
 pub(crate) struct Listed {
     pub(crate) version: String,
     pub(crate) manifest: Digest,
+    /// To whoever is asked for leave by it.
+    pub(crate) code: Code,
     pub(crate) origin: Origin,
     /// As its provenance has it (`Provenance::pulled`).
     pub(crate) pulled: Option<(Digest, bool)>,
@@ -219,9 +248,11 @@ pub(crate) struct Listed {
 impl Record for Listed {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let from = provenance(row)?;
+        let (entry, manifest) = (row.entry("entry")?, row.digest("manifest_digest")?);
         Ok(Self {
             version: row.text("version")?.to_owned(),
-            manifest: row.digest("manifest_digest")?,
+            manifest,
+            code: code_of(&entry, manifest, (&from, chosen(row)?)),
             origin: from.origin(),
             pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
@@ -637,11 +668,8 @@ pub(crate) fn deactivate(
 ) -> Result<(), Refusal> {
     let name = entry.unversioned().to_string();
     let at = ("entry", Value::Text(&name));
-    let mut versions = versions(rows, entry)?.into_iter();
-    let ran = versions.find(|it| it.version == before.active.version);
     let deactivated = EntryDeactivated {
         entry: entry.unversioned(),
-        manifest: ran.ok_or(CORRUPT)?.manifest,
     };
     let revision = before.active.revision;
     let stood = ("activation_revision", Value::Integer(number(revision.0)?));
@@ -691,8 +719,9 @@ pub(crate) fn change(
 }
 
 /// Has `version`, which `rows` hold, run as `next` says, in place of
-/// `before`. Whoever answered for another version is owed word of it. What was
-/// changed of the defaults stays as it is (`change`).
+/// `before`, and be a version that was chosen from then on. Whoever is asked by
+/// another version is owed word of it. What was changed of the defaults stays as
+/// it is (`change`).
 pub(crate) fn activate(
     rows: &impl ScopedTx,
     version: &Manifest,
@@ -713,6 +742,11 @@ pub(crate) fn activate(
     };
     rows.run(change, row)?;
     if before.is_none_or(|before| before.active.version != next.active.version) {
+        let at = [row[0], row[1]];
+        let chosen: Option<Count> = rows.one(CHOSEN, at)?;
+        if chosen.is_none_or(|it| it.0 == 0) {
+            rows.run(ADD_CHOSEN, at)?;
+        }
         let ran = |listed: &Listed| before.is_some_and(|it| it.active.version == listed.version);
         let replaced = versions(rows, &version.entry)?.into_iter().find(ran);
         let activated = EntryActivated {

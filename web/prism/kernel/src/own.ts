@@ -87,12 +87,11 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
-  const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
+  const answered = (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
-    // Forgetting a yes only takes it away. Forgetting a no has it asked again, and waits as whatever gives does.
-    const forget: Act = verdict === "allow" ? ["Forget", "system.forget", { answer }, "takes"] : ["Forget", "system.forget", { answer }];
+    const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
     // An answer has no name: whom it is for and what about tells it from any other.
-    return row(answer, `${caller} ${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, "", [forget, ...broaden], String(caller).length);
+    return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], String(caller).length);
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];

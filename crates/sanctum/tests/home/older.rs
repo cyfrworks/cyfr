@@ -69,9 +69,9 @@ const HELD: &str = "
     INSERT INTO sanctum_share_uses SELECT share_id, 'usr', 1, 'ath', 1 FROM sanctum_shares;
     INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, share,
             named, about)
-        SELECT share_id, 'ath', '', share_id, 'credential', 'allow', share_id, '', ''
+        SELECT share_id, 'ath', '', share_id, 'credential', 'allow', share_id, 'Your Aqua', ''
         FROM sanctum_shares
-        UNION ALL SELECT 'none', 'ath', '', 'none', 'http', 'allow', NULL, '', '';
+        UNION ALL SELECT 'none', 'ath', '', 'none', 'http', 'allow', NULL, 'Your Aqua', '';
     INSERT INTO sanctum_rates VALUES ('usr', 'call_write', 1, 1);
     INSERT INTO sanctum_decisions (decision_id, person_id, named, stream, digest, bytes, keyed,
             admitted, at, answer_bytes)
@@ -129,9 +129,9 @@ const LEFT: &str = "
                ('ended', 'ath', 'entry', 'ent', 'everyone', NULL, NULL, NULL, 'revoked', 1);
     INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, share,
             named, about)
-        SELECT share_id, 'his', '', share_id, 'credential', 'allow', share_id, '', ''
+        SELECT share_id, 'his', '', share_id, 'credential', 'allow', share_id, 'Your Aqua', ''
         FROM sanctum_shares
-        UNION ALL SELECT 'none', 'his', '', 'none', 'http', 'allow', NULL, '', '';";
+        UNION ALL SELECT 'none', 'his', '', 'none', 'http', 'allow', NULL, 'Your Aqua', '';";
 
 /// A share that lost its owner's seat before that ended it ends as the home is
 /// opened, with what was allowed by it: it is not back once they sit there
@@ -164,7 +164,7 @@ const CLOSED: &str = "
         NULL, 'live', 1 FROM sanctum_people;
     INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, share,
             named, about)
-        SELECT share_id, 'here', '', share_id, 'credential', 'allow', share_id, '', ''
+        SELECT share_id, 'here', '', share_id, 'credential', 'allow', share_id, 'Your Aqua', ''
         FROM sanctum_shares;";
 
 /// What somebody shared whose account was closed before that ended it ends as
@@ -206,9 +206,9 @@ const NAMED: &str = "
                ('before', 'own', 'ent', 'person', 'gone', 'revoked', 1);
     INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, share,
             named, about)
-        SELECT share_id, 'here', '', share_id, 'credential', 'allow', share_id, '', ''
+        SELECT share_id, 'here', '', share_id, 'credential', 'allow', share_id, 'Your Aqua', ''
         FROM sanctum_shares WHERE state = 'live'
-        UNION ALL SELECT 'none', 'here', '', 'none', 'http', 'allow', NULL, '', '';";
+        UNION ALL SELECT 'none', 'here', '', 'none', 'http', 'allow', NULL, 'Your Aqua', '';";
 
 /// What was shared by name with somebody who went before that ended it ends as
 /// the home is opened, whoever shared it, with what was allowed by it: it is not
@@ -287,4 +287,58 @@ async fn a_credential_from_before_it_had_a_place_in_a_request_has_none() {
         .collect();
     let live = |entry: &str| [entry, "live", "none", "none"].map(str::to_owned).to_vec();
     assert_eq!(kept, ["account", "again", "key"].map(live));
+}
+
+/// What a run asked and was always allowed, by the version that asked; what an
+/// Aqua was, any reagent, and a program by its person's signature; and a card of
+/// each, two of them a run's that is over and one's that goes on.
+const OF_A_VERSION: &str = "
+    INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+            account_log, read_at, paused)
+        VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+    INSERT INTO sanctum_athanors VALUES ('ath', 'usr', 'Mine', 'live', 1, NULL);
+    INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, named,
+            about, definition)
+        VALUES ('of-version', 'ath', 'sha256:1', 'http:a', 'http', 'allow', 'r:local.a:1.0.0', '', NULL),
+               ('denied', 'ath', 'sha256:2', 'http:a', 'http', 'deny', 'Your Aqua', '', NULL),
+               ('of-aqua', 'ath', 'sha256:2', 'tool:a', 'tool', 'allow', 'Your Aqua', '', NULL),
+               ('of-any', 'ath', 'any', 'ask:a', 'ask', 'allow', 'Any reagent', '', NULL),
+               ('signed', 'ath', 'sha256:3', 'secret:a', 'secret', 'allow', 'Program a', '', 'program:a');
+    INSERT INTO sanctum_cards (card_id, athanor_id, kind, asker, digest, manifest, shown,
+            revision, state, seq)
+        VALUES ('left-a', 'ath', 'line', 'run:1:1', '', 'sha256:1', '{}', 1, 'left', 5),
+               ('of-turn', 'ath', 'line', 'turn:1', '', 'sha256:2', '{}', 1, 'left', 6),
+               ('goes-on', 'ath', 'line', 'run:2:1', '', 'sha256:1', '{}', 0, 'open', 7),
+               ('left-b', 'ath', 'ask', 'run:3:1', '', 'sha256:1', '{}', 1, 'left', 8);
+    INSERT INTO sanctum_card_events (seq, athanor_id, card_id, revision, state)
+        SELECT seq, athanor_id, card_id, revision, state FROM sanctum_cards;
+    INSERT INTO sanctum_card_places VALUES (1, 9);";
+
+/// What one version was always allowed is allowed to no tool, and is asked about
+/// again. What a run that is over waits for could not be allowed by its card any
+/// more: it is withdrawn, as a change of its own that whoever shows cards is
+/// told. All else is as it was.
+#[tokio::test]
+async fn a_home_from_when_each_version_was_allowed_for_itself_asks_again() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(18, &[])).await;
+    by_hand(&folder.0, OF_A_VERSION);
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let answers = named(&folder, "answer_id", "sanctum_answers");
+    assert_eq!(answers, ["of-any", "of-aqua", "signed"]);
+    let cards =
+        "card_id || ' ' || state || ' ' || revision || ' ' || seq || ' ' || coalesce(tool, '')";
+    assert_eq!(
+        named(&folder, cards, "sanctum_cards"),
+        [
+            "goes-on open 0 7 ",
+            "left-a withdrawn 2 10 ",
+            "left-b withdrawn 2 11 ",
+            "of-turn left 1 6 sha256:2",
+        ]
+    );
+    let told = "card_id || ' ' || state || ' ' || revision || ' ' || seq";
+    let told = named(&folder, told, "sanctum_card_events WHERE seq > 9");
+    assert_eq!(told, ["left-a withdrawn 2 10", "left-b withdrawn 2 11"]);
+    assert_eq!(named(&folder, "last", "sanctum_card_places"), ["11"]);
 }

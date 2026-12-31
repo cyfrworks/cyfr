@@ -412,6 +412,7 @@ operations:
     comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
+      sentence: What you always allowed it goes on with another version from the same maker. What that version asks for beyond it, it asks you.
       labels: { entry: Entry, changes: Changed defaults }
 
   # None of its versions is active from then on, and no release makes one so
@@ -455,7 +456,7 @@ operations:
     comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
-      sentence: It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.
+      sentence: It is not used until you choose a version again, unless something names one of its versions exactly, and what you always allowed it is forgotten. Every version stays.
       labels: { entry: Entry }
 
   entry.remove:

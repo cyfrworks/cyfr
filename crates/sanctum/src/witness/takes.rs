@@ -440,6 +440,7 @@ mod tests {
             number: None,
             digest: Digest::of(b"card"),
             manifest: None,
+            tool: None,
             line: None,
             entry: None,
             stood: None,

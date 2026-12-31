@@ -43,9 +43,9 @@ const HELD: Record<string, Json> = {
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
-  { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
-  { answer: "a2", line: "http", verdict: "allow", caller: "r:local.http", about: "Requests to wttr.in", may_be_for_any: false },
-  { answer: "a3", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
+  { answer: "a1", line: "ask", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
+  { answer: "a2", line: "http", caller: "r:local.http", about: "Reach wttr.in over https, for GET requests", may_be_for_any: false },
+  { answer: "a3", line: "credential", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
 ];
 
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise. */
@@ -104,8 +104,8 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Old laptop removed", ["Let back in"]],
       ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
       // An answer that is the asker's alone is never offered to any other.
-      ["r:local.http always allowed: Requests to wttr.in", ["Forget"]],
-      ["Your Aqua always denied: OpenAI", ["Forget"]],
+      ["r:local.http always allowed: Reach wttr.in over https, for GET requests", ["Forget"]],
+      ["Your Aqua always allowed: OpenAI", ["Forget"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
       ["Matrix suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
       ["Slack C024, paused, may allow something once", ["Stop it allowing once", "Go on"]],
@@ -231,12 +231,11 @@ test("every button of the page is pressed while the line does not say who is sig
     return { sent: sent.sort(), page };
   };
   const before = await all(false);
-  // What refuses, removes, pauses, stops or forgets a yes is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets a no, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  // What refuses, removes, pauses, stops or forgets is done whoever is signed in. Nothing that lets in, gives back, broadens, goes on or invites is.
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
-  // Once the line says who is signed in, the rest is done too: the no that was answered for good is forgotten as well.
+  // Once the line says who is signed in, the rest is done too.
   const after = await all(true);
-  assert.equal(after.sent.filter((did) => did === "Forget").length, 3);
   for (const label of ["Let back in", "Allow for any reagent", "Go on", "Use again"]) assert.ok(after.sent.includes(label), label);
 });
 
@@ -272,7 +271,7 @@ test("no two things of the page are called the same, and each button is of what 
       "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
       // One that asks to come in and one that is here are told apart as well.
       "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
-      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", verdict: "allow", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
+      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
       "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
       "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
       "pairing.settle": refusal, "pairing.readmit": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
@@ -298,7 +297,7 @@ test("no two things of the page are called the same, and each button is of what 
 
 test("what is allowed for good is said to the last space, as the card said it", async () => {
   const about = ["Write data/a b.md", "Write data/a  b.md", "Write data/a b.md"];
-  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", verdict: "allow", caller: "Your Aqua", about, may_be_for_any: false }));
+  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", caller: "Your Aqua", about, may_be_for_any: false }));
   const { rows } = await shown({ "system.answers": { ok: { answers: { more: false, answers } } } });
   const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => words?.includes("data/a"));
   assert.deepEqual(said, ["Write data/a b.md (1 of 2)", "Write data/a  b.md", "Write data/a b.md (2 of 2)"].map((it) => `Your Aqua always allowed: ${it}`));

@@ -541,20 +541,6 @@ pub async fn revokes(sanctum: &Sanctum, entry: EntryId) {
     revoked.await;
 }
 
-/// Has the standing answer `id` say no, until `until` where that is given.
-pub async fn denies(sanctum: &Sanctum, id: &str, until: Option<u64>) {
-    let id = id.to_owned();
-    let denied = kept(sanctum, move |rows, _| {
-        let answer = rows.answer_named(&id)?.expect("the answer stands");
-        rows.put_answer(&crate::rows::AnswerRow {
-            allow: false,
-            until,
-            ..answer
-        })
-    });
-    denied.await;
-}
-
 /// Has the standing answer `id` end at `until`.
 pub async fn ends_at(sanctum: &Sanctum, id: &str, until: u64) {
     let id = id.to_owned();
@@ -600,7 +586,6 @@ pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize, about: &st
                 caller: Some(Digest::of(format!("s{nth}").as_bytes())),
                 line: format!("{kind}:{entry}:{nth}"),
                 kind: kind.to_owned(),
-                allow: true,
                 entry: Some(entry),
                 share: None,
                 thread: None,

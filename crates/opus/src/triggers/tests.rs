@@ -1613,7 +1613,6 @@ async fn whatever_starts_an_entry_is_paused_as_that_is_removed() {
     // The record of one that was removed and is there again changes nothing.
     let removed = json!(compendium::EntryRemoved {
         entry: EntryRef::parse(HTTP).unwrap(),
-        manifests: Vec::new(),
     });
     let heard = home.hears(removals(), compendium::ENTRY_REMOVED, removed);
     assert_eq!(heard.await, Reaction::Done);
@@ -1839,7 +1838,6 @@ async fn a_person_who_waits_for_their_account_holds_up_nobody() {
     // They have no such entry any more.
     let removed = json!(compendium::EntryRemoved {
         entry: EntryRef::parse(HTTP).unwrap(),
-        manifests: Vec::new(),
     });
     let consumer = crate::entry::Removals(home.opus.clone());
     let heard = other.hears(consumer, compendium::ENTRY_REMOVED, removed);

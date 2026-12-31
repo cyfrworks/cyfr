@@ -1738,7 +1738,7 @@ impl Turns<'_, '_, '_> {
             by,
             fence,
             number,
-            manifest: asking::aqua(self.rows.scope()),
+            code: asking::aqua(self.rows.scope()),
             entry: None,
             digest,
             kind: LineKind::Aloud { widening },

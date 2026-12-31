@@ -12,8 +12,8 @@ use sanctum::cards::{MAX_PATH_BYTES, StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
-    allows_once, answers_kept, by_device, chat_of, denies, disclosed, ends_at, enters_anew,
-    gives_more, lets, lets_in, makes, may_do, neighbour, renews, revokes,
+    allows_once, answers_kept, by_device, chat_of, disclosed, ends_at, enters_anew, gives_more,
+    lets, lets_in, makes, may_do, neighbour, renews, revokes,
 };
 
 use super::*;
@@ -236,15 +236,13 @@ fn kinds() -> Vec<Kind> {
     let line = |line, title| (CardKind::Line, Some(line), title);
     vec![
         Kind {
-            made: LineKind::Http {
-                host: "example.com".to_owned(),
-            },
+            made: gets("example.com"),
             of_turn: false,
             card: line(CardLine::Http, "Send a request"),
             shown: vec![("Asked by", REAGENT, false)],
             line: "http",
-            caller: REAGENT,
-            about: "Requests to example.com",
+            caller: TOOL,
+            about: "Reach example.com over https, for GET requests",
         },
         Kind {
             made: credential("openai"),
@@ -255,7 +253,7 @@ fn kinds() -> Vec<Kind> {
                 ("Credential", "OpenAI", false),
             ],
             line: "credential",
-            caller: REAGENT,
+            caller: TOOL,
             about: "Use “OpenAI” at api.example.com, for POST requests",
         },
         Kind {
@@ -267,7 +265,7 @@ fn kinds() -> Vec<Kind> {
                 ("Path", "data/notes/a.txt", true),
             ],
             line: "storage",
-            caller: REAGENT,
+            caller: TOOL,
             about: "Write anything under data/",
         },
         Kind {
@@ -280,7 +278,7 @@ fn kinds() -> Vec<Kind> {
                 ("Credential", "OpenAI", false),
             ],
             line: "secret",
-            caller: REAGENT,
+            caller: TOOL,
             about: "Show api_key of “OpenAI”",
         },
         Kind {
@@ -293,7 +291,7 @@ fn kinds() -> Vec<Kind> {
                 ("It will", "drop the table users", true),
             ],
             line: "ask",
-            caller: REAGENT,
+            caller: TOOL,
             about: "drop_table",
         },
         Kind {
@@ -331,7 +329,7 @@ fn kinds() -> Vec<Kind> {
                 ("Server", "Mail", false),
             ],
             line: "tool",
-            caller: REAGENT,
+            caller: TOOL,
             about: "Use send of Mail",
         },
     ]
@@ -380,7 +378,7 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!(refused(home.checks(line(2, "code")).await), "line_denied");
         assert_eq!(home.stands(&me).await, Vec::<Value>::new());
 
-        // Allowed for good: this code is asked no more, and other code is.
+        // Allowed for good: this tool is asked no more, and another is.
         home.asked_and(&me, line(3, "code"), "allow_always").await;
         for number in [3, 4, 4] {
             let checked = home.checks(line(number, "code")).await;
@@ -391,17 +389,12 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
             panic!("{on}: {stands:?}");
         };
         let listed = json!({
-            "answer": id_of(answered), "line": kind.line, "verdict": "allow",
+            "answer": id_of(answered), "line": kind.line,
             "caller": kind.caller, "about": kind.about,
             "may_be_for_any": kind.line == "ask",
         });
         assert_eq!(*answered, listed);
         asked_card(home.checks(line(5, "other code")).await);
-
-        // One that says no is not asked about either.
-        denies(&home.sanctum, id_of(answered), None).await;
-        assert_eq!(refused(home.checks(line(6, "code")).await), "line_denied");
-        assert_eq!(home.stands(&me).await[0]["verdict"], "deny");
         answer(home.forget(&me, id_of(answered)).await);
         // The call its own card allowed was made, by the answer it left.
         assert_eq!(refused(home.checks(line(3, "code")).await), "line_denied");
@@ -446,6 +439,127 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         for stands in home.stands(&me).await {
             answer(home.forget(&me, id_of(&stands)).await);
         }
+    }
+}
+
+/// What a person always allows is allowed to the tool, whichever version of it
+/// asks. A version that nobody chose has none of that, whatever it asks: it is
+/// allowed once, and its card says when it may always be.
+#[tokio::test]
+async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
+    let (home, me) = home_that_asks().await;
+    // An Aqua has no versions.
+    let of_runs = kinds().into_iter().filter(|kind| !kind.of_turn);
+    for (nth, kind) in (0_u64..).zip(of_runs) {
+        let on = kind.line;
+        let by = |number: u64, version: &str, tool: Option<&str>| Line {
+            code: Code {
+                manifest: Digest::of(version.as_bytes()),
+                tool: tool.map(|tool| Digest::of(tool.as_bytes())),
+            },
+            ..asks(&me, 100 * nth + number, "", kind.made.clone())
+        };
+        home.asked_and(&me, by(1, "1.0.0", Some("tool")), "allow_always")
+            .await;
+        for (number, version) in [(2, "1.0.0"), (3, "2.0.0")] {
+            let checked = home.checks(by(number, version, Some("tool"))).await;
+            assert!(is_allowed(&checked), "{on} {version}");
+        }
+        asked_card(home.checks(by(4, "2.0.0", Some("another"))).await);
+
+        // One that waits, and one that was left by a run that is over.
+        let unchosen = |number| by(number, "3.0.0", None);
+        let open = asked_card(home.checks(unchosen(5)).await);
+        let left = asked_card(home.checks(unchosen(6)).await);
+        let cards = home.sanctum.cards();
+        let leaves = home
+            .sanctum
+            .store()
+            .write(Lane::Normal, move |tx| cards.leave(tx, left));
+        leaves.await.unwrap();
+        for (card, may) in [
+            (open, vec![Verdict::Deny, Verdict::AllowOnce]),
+            (left, vec![Verdict::Deny]),
+        ] {
+            let shown = home.card(&me, card).await;
+            assert_eq!(shown.verdicts, may, "{on}");
+            assert!(
+                facts(&shown)
+                    .iter()
+                    .all(|(label, ..)| *label != "Always allows")
+            );
+            let sentence = shown.sentence.unwrap();
+            let when = "You can always allow it once you use this version.";
+            assert!(sentence.ends_with(when), "{on}: {sentence}");
+            let refused = at(Class::Forbidden, "version_not_chosen", Stage::Handler);
+            assert_eq!(
+                why(home.says(&me, card, "allow_always").await),
+                refused,
+                "{on}"
+            );
+        }
+        answer(home.says(&me, open, "allow_once").await);
+        assert!(is_allowed(&home.checks(unchosen(5)).await), "{on}");
+        asked_card(home.checks(unchosen(7)).await);
+
+        // The tool's is all there is to take back, and it is taken from each.
+        let [stands] = &home.stands(&me).await[..] else {
+            panic!("{on}: one answer")
+        };
+        answer(home.forget(&me, id_of(stands)).await);
+        asked_card(home.checks(by(8, "2.0.0", Some("tool"))).await);
+    }
+}
+
+/// What a tool is always allowed at a host is what its manifest named as it
+/// asked. A version of it that may send there by more asks again, and so does
+/// one that would send so that anybody on the way reads it.
+#[tokio::test]
+async fn an_answer_to_a_request_is_for_the_methods_and_schemes_it_was_asked_with() {
+    let home = home();
+    let me = home.alice().await;
+    let to = |number: u64, schemes: &[Scheme], methods: &[Method]| {
+        let kind = LineKind::Http {
+            host: "example.com".to_owned(),
+            schemes: schemes.to_vec(),
+            methods: methods.to_vec(),
+        };
+        asks(&me, number, "tool", kind)
+    };
+    const HTTPS: &[Scheme] = &[Scheme::Https];
+    home.asked_and(
+        &me,
+        to(1, HTTPS, &[Method::Get, Method::Head]),
+        "allow_always",
+    )
+    .await;
+    // In whichever order its manifest has them.
+    let again = to(2, HTTPS, &[Method::Head, Method::Get, Method::Get]);
+    assert!(is_allowed(&home.checks(again).await));
+    let all = [Method::Get, Method::Head, Method::Post];
+    for (number, schemes, methods, about) in [
+        (
+            3,
+            HTTPS,
+            &all[..],
+            "Reach example.com over https, for GET, HEAD and POST requests",
+        ),
+        (
+            4,
+            HTTPS,
+            &all[2..],
+            "Reach example.com over https, for POST requests",
+        ),
+        (
+            5,
+            &[Scheme::Http, Scheme::Https][..],
+            &all[..2],
+            "Reach example.com over https and http, for GET and HEAD requests",
+        ),
+    ] {
+        let card = asked_card(home.checks(to(number, schemes, methods)).await);
+        let shown = home.card(&me, card).await;
+        assert_eq!(facts(&shown).last(), Some(&("Always allows", about, false)));
     }
 }
 
@@ -509,7 +623,7 @@ async fn what_a_card_keeps_while_it_waits_goes_as_it_is_answered() {
     }
     // Left for its person it waits still.
     let mut other = ask(4);
-    other.manifest = prima::digest::Digest::of(b"other code");
+    other.code = Code::whole(Digest::of(b"other code"));
     let left = home.leaves(other).await;
     let shown = home.card(&me, left).await;
     assert_eq!(said(&shown, "Page"), Some("/hooks/token-in-a-path"));
@@ -635,6 +749,23 @@ async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
     assert_eq!(home.stands(&me).await.len(), 1);
     let args = json!({ "card": cards[1], "revision": 1, "verdict": "allow_always" });
     assert_eq!(why(home.settle(&me, raw(args)).await).1, "card_settled");
+
+    // Whichever version of the tool asked it, but one that nobody chose.
+    let version = |number, manifest: &str, is_chosen: bool| {
+        let line = asks(&me, number, "code", ask("sweep", "sweep it", "DELETE;"));
+        let code = Code {
+            manifest: Digest::of(manifest.as_bytes()),
+            tool: line.code.tool.filter(|_| is_chosen),
+        };
+        Line { code, ..line }
+    };
+    let versions = [
+        home.leaves(version(8, "2.0.0", true)).await,
+        home.leaves(version(9, "1.0.0", true)).await,
+        home.leaves(version(10, "3.0.0", false)).await,
+    ];
+    answer(home.says(&me, versions[0], "allow_always").await);
+    assert_eq!(home.still(&me, &versions).await, [2]);
 
     // A turn goes on by what is said of its own card, though it was left.
     let step = |number| step(asks(&me, number, "aqua", fetches("r:local.http")));
@@ -849,14 +980,6 @@ async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
         let others = home.checks(line(2, "other code")).await;
         assert!(is_allowed(&others), "{on}");
         asked_card(home.checks(line(4, "code")).await);
-
-        // Taking back one that says no takes nothing that was allowed.
-        home.asked_and(&me, line(5, "code"), "allow_once").await;
-        home.asked_and(&me, line(6, "code"), "allow_always").await;
-        let stands = home.stands(&me).await;
-        denies(&home.sanctum, id_of(&stands[0]), None).await;
-        answer(home.forget(&me, id_of(&stands[0])).await);
-        assert!(is_allowed(&home.checks(line(5, "code")).await), "{on}");
 
         // Its time was up as that was taken back, by a clock that was fast.
         home.asked_and(&me, line(7, "code"), "allow_once").await;
@@ -1244,22 +1367,11 @@ async fn an_answer_for_a_folder_covers_what_is_below_it() {
         asked_card(home.checks(asks(&me, number, "code", kind)).await);
     }
 
-    // The answer of a file is of that file, and a no above it wins.
+    // The answer of a file is of that file.
     home.asked_and(&me, write(12, "log/x", "log/x"), "allow_always")
         .await;
     assert!(is_allowed(&home.checks(write(13, "log/x", "log/")).await));
     asked_card(home.checks(write(14, "log/xy", "log/")).await);
-    home.asked_and(&me, write(15, "log/y", "log/"), "allow_always")
-        .await;
-    let stands = home.stands(&me).await;
-    let above = stands
-        .iter()
-        .find(|it| it["about"] == "Write anything under log/");
-    denies(&home.sanctum, id_of(above.unwrap()), None).await;
-    assert_eq!(
-        refused(home.checks(write(16, "log/x", "log/x")).await),
-        "line_denied"
-    );
 }
 
 #[tokio::test]
@@ -1526,15 +1638,6 @@ async fn one_that_is_used_first_is_asked_about_before_one_that_is_always_allowed
     let permission = allowed(home.checks(line()).await);
     assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
     assert_eq!(answers_kept(&home.sanctum, person).await, 2);
-
-    // A no for good to the first is a no to the call, whatever else is allowed.
-    let stands = home.stands(&me).await;
-    let of_first = stands.iter().find(|it| {
-        let about = it["about"].as_str().unwrap();
-        about.contains("First")
-    });
-    denies(&home.sanctum, id_of(of_first.unwrap()), None).await;
-    assert_eq!(refused(home.checks(line()).await), "line_denied");
 }
 
 /// Somebody else's word for what they share is not its reader's: what they
@@ -2109,7 +2212,7 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
         [
             ("Answer", &*answered, false),
             ("Always allows", "drop_table", false),
-            ("Until now for", REAGENT, false),
+            ("Until now for", TOOL, false),
             ("From now on for", "Any reagent", false),
         ]
     );
@@ -2137,7 +2240,7 @@ async fn an_ask_is_allowed_for_any_caller_under_a_signature_alone() {
     assert_eq!(
         home.stands(&me).await,
         [json!({
-            "answer": answered, "line": "ask", "verdict": "allow",
+            "answer": answered, "line": "ask",
             "caller": "Any reagent", "about": "drop_table", "may_be_for_any": false,
         })]
     );
@@ -2179,10 +2282,6 @@ async fn no_other_answer_is_for_any_caller() {
             .await;
         if answered["line"] == "ask" {
             asked(outcome);
-            // One that says no is not made to say it to everyone.
-            denies(&home.sanctum, id_of(answered), None).await;
-            let outcome = home.broaden(&me, raw(json!({ "answer": id_of(answered) })));
-            assert_eq!(why(outcome.await), refused);
         } else {
             assert_eq!(why(outcome), refused, "{answered}");
         }

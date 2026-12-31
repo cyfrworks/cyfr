@@ -12,6 +12,7 @@ use compendium::{Moved, Runnable};
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::json::Value;
+use prima::locus::authority::Egress;
 use prima::locus::host_api::{
     AttachedRequest, Callback, Pin, PinPurpose, PinRequest, read_attached_fetch, read_egress_pin,
     read_take_rate,
@@ -122,6 +123,19 @@ fn method_of(name: &str) -> Option<Method> {
         "OPTIONS" => Method::Options,
         _ => return None,
     })
+}
+
+/// By which methods a run may send at all, as its manifest says it.
+fn methods_of(egress: &Egress) -> Vec<Method> {
+    let methods = egress.methods.iter();
+    methods.filter_map(|name| method_of(name)).collect()
+}
+
+/// The same of schemes.
+fn schemes_of(egress: &Egress) -> Vec<Scheme> {
+    let known = [Scheme::Https, Scheme::Http].into_iter();
+    let names = |it: &Scheme| egress.schemes.iter().any(|name| name == it.word());
+    known.filter(names).collect()
 }
 
 fn method_name(method: Method) -> &'static str {
@@ -344,6 +358,8 @@ impl Opus {
                     digest,
                     kind: LineKind::Http {
                         host: asked.name().to_owned(),
+                        schemes: schemes_of(&runnable.egress),
+                        methods: methods_of(&runnable.egress),
                     },
                     facts,
                     written,
@@ -500,14 +516,13 @@ impl Opus {
             // Where the key may go is what its manifest names and nothing
             // more.
             let hosts = need.hosts.iter();
-            let methods = runnable.egress.methods.iter();
             let destination = Destination {
                 hosts: hosts
                     .filter_map(|host| HostPattern::parse(host).ok())
                     .collect(),
                 scheme: Scheme::Https,
                 port: 443,
-                methods: methods.filter_map(|name| method_of(name)).collect(),
+                methods: methods_of(&runnable.egress),
                 paths: Vec::new(),
             };
             let target = Target {
