@@ -832,3 +832,31 @@ fn a_log_that_nobody_waits_for_any_more_says_nothing() {
     assert_eq!(device.sign_in.read(&late.0, &late.1, 15), []);
     assert!(is_confirming(&device.read(16)));
 }
+
+#[test]
+fn a_key_that_does_not_open_is_named_to_nobody() {
+    let mut device = Device::signed_out();
+    let known = device.sign_in.known_kid().unwrap();
+    assert!(device.sign_in.is_untried());
+    assert_eq!(device.sign_in.tried(false), [], "nobody is signed in");
+    let acts = device.sign_in.start("Laptop", &device.draw, 10);
+    let account = device.log.account();
+    assert_eq!(asked(&acts, "account"), Some(account.to_string()));
+    assert_eq!(asked(&acts, "known"), None);
+    // The account lists it for the computer that has it: it is none of here.
+    let [Act::Keep(pending), ..] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    let back = device.done(pending, known);
+    assert_eq!(device.sign_in.returned(&back, 11), []);
+    device.log.add(device.offered(pending));
+    device
+        .sign_in
+        .returned(&device.done(pending, pending.kid), 12);
+    assert!(is_confirming(&device.read(12)));
+    device.sign_in.confirm(12);
+    assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
+    // The next one that is tried opens, and is tried no more.
+    assert_eq!(device.sign_in.tried(true), []);
+    assert!(!device.sign_in.is_untried());
+}

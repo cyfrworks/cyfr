@@ -41,6 +41,7 @@ fn page_of(step: Step, account: Option<&Account>) -> SignInPage {
                 Failure::Unreachable => "unreachable",
                 Failure::NoKey => "no_key",
                 Failure::OtherAccount => "other_account",
+                Failure::KeyUnopened => "key_unopened",
                 Failure::Unread => "unread",
             }
             .to_owned(),
@@ -66,6 +67,7 @@ impl Homes {
         let mut acts = Vec::new();
         let done = self.sign_in.started(pending, link, now.wall);
         self.signed(done, now, &mut acts);
+        self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
         if self.is_signed_in() {
             self.come_back(now, &mut acts);
@@ -77,6 +79,21 @@ impl Homes {
             acts.push(Act::NotFinished);
         }
         acts
+    }
+
+    /// Tries the device's key until it has opened once. One that does not came
+    /// here with everything its person had on another computer, and stays that
+    /// one's: they are asked to sign in, which gives this one a key of its own.
+    /// What a key store refuses after that is tried again (`channel`).
+    pub(super) fn tries_key(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.sign_in.is_untried()
+            && let Some(opens) = self.keys.opens()
+        {
+            let done = self.sign_in.tried(opens);
+            if !done.is_empty() {
+                acts.extend(self.signed_out(done, now));
+            }
+        }
     }
 
     /// Presents the page of the sign-in, where there is none and nobody is
@@ -133,6 +150,8 @@ impl Homes {
 
     /// What the person sent from the sign-in's page.
     pub(super) fn signs_in(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
+        // What is begun names the key this device holds only where it opens.
+        self.tries_key(now, acts);
         let done = match act {
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Another => self

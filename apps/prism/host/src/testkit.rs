@@ -209,6 +209,8 @@ impl LockWatch for FakeLockWatch {
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
+    /// Whether the device's own is sealed by something that is not here.
+    is_shut: bool,
 }
 
 /// What a holder in memory holds.
@@ -242,7 +244,7 @@ impl FakeHolder {
         let holder = Self::empty(watch);
         *held(&holder.seeds) = Seeds {
             own: Some(seed),
-            pending: None,
+            ..Seeds::default()
         };
         holder
     }
@@ -259,6 +261,12 @@ impl FakeHolder {
     pub fn of_seed(seed: [u8; 32]) -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
         Self::new(seed, watch)
+    }
+
+    /// The device's own key is not to be opened, as on another computer than
+    /// the one it was made on, or is again.
+    pub fn shuts(&self, is_shut: bool) {
+        held(&self.seeds).is_shut = is_shut;
     }
 
     /// The public half of the device's own key.
@@ -279,7 +287,11 @@ impl FakeHolder {
         if self.watch.state() != DeviceState::Unlocked {
             return Err(HolderError::Locked);
         }
-        let seed = held(&self.seeds).own.ok_or(HolderError::Absent)?;
+        let seeds = held(&self.seeds);
+        let seed = seeds.own.ok_or(HolderError::Absent)?;
+        if seeds.is_shut {
+            return Err(HolderError::Unavailable);
+        }
         Ok(opened(&seed).sign(message))
     }
 }
@@ -302,6 +314,7 @@ impl Holder for FakeHolder {
     fn adopt(&self) -> Result<(), HolderError> {
         let mut seeds = held(&self.seeds);
         seeds.own = Some(seeds.pending.take().ok_or(HolderError::Absent)?);
+        seeds.is_shut = false;
         Ok(())
     }
 

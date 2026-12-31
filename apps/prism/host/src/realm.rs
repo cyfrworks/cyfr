@@ -1418,10 +1418,12 @@ impl Homes {
 
     /// The device was locked, unlocked, suspended or resumed.
     pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
-        if state == DeviceState::Unlocked && self.keys.is_unlocked() {
-            return self.wake(now);
-        }
         let mut acts = Vec::new();
+        if state == DeviceState::Unlocked && self.keys.is_unlocked() {
+            self.tries_key(now, &mut acts);
+            acts.extend(self.wake(now));
+            return acts;
+        }
         self.rest(now, &mut acts);
         acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
         acts

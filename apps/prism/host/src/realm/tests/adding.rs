@@ -440,6 +440,59 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
 }
 
+/// The app of a person who moved to another computer with all they had.
+fn moved() -> (App, FakeLog) {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.holder.shuts(true);
+    (app, FakeLog::new(1))
+}
+
+#[test]
+fn a_key_of_another_computer_has_its_person_sign_in_again() {
+    let (mut app, mut log) = moved();
+    let (before, texts) = (app.holder.key(), app.carol().texts.len());
+    app.starts_again();
+    let says = json!({"page": "sign_in", "step": "failed", "why": "key_unopened",
+        "account": {"id": log.account().to_string(), "name": "alice"}});
+    assert_eq!(app.shown["page"], says);
+    assert!(!app.homes.is_signed_in() && app.homes.homes.is_empty());
+    assert_eq!(app.carol().texts.len(), texts, "nobody went there");
+    // It says so again at each start, and names that key to nobody.
+    app.starts_again();
+    assert_eq!(app.homes.sign_in.known(), None);
+    app.signs_in("start", &mut log, "alice");
+    assert_ne!(app.holder.key(), before);
+    assert_eq!(app.homes.keys().key(), Some(app.holder.key()));
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+}
+
+#[test]
+fn a_key_is_tried_once_the_device_is_unlocked_and_until_it_opened() {
+    let (mut app, _) = moved();
+    app.watch.set(DeviceState::Locked);
+    app.starts_again();
+    assert!(app.homes.is_signed_in(), "nothing can tell yet");
+    let unlocks = |app: &mut App| {
+        app.watch.set(DeviceState::Unlocked);
+        let now = app.now();
+        let acts = app.homes.device(DeviceState::Unlocked, now);
+        app.done(acts);
+    };
+    unlocks(&mut app);
+    assert_eq!(app.shown["page"]["why"], "key_unopened");
+    // A key store that fails while the app runs signs nobody out.
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.starts_again();
+    app.holder.shuts(true);
+    unlocks(&mut app);
+    assert!(app.homes.is_signed_in());
+}
+
 #[test]
 fn a_device_that_its_account_lists_no_more_keeps_nothing() {
     let mut app = App::asks_to_add(Lets::In);

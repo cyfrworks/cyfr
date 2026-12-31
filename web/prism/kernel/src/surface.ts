@@ -38,6 +38,7 @@ const FAILED: Record<Failure, string> = {
   unreachable: "Your account’s record could not be read. This app goes on trying.",
   no_key: "This computer could not make or keep a key for you.",
   other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
+  key_unopened: "This app’s key does not open on this computer, as after you moved to a new one. Sign in again, and it gets a new key.",
   unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
 };
 

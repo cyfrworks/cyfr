@@ -145,6 +145,7 @@ fn step_json(step: &Step) -> Json {
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
             Failure::OtherAccount => "other_account",
+            Failure::KeyUnopened => "key_unopened",
             Failure::Unread => "unread",
         }}),
     }

@@ -196,6 +196,8 @@ pub enum Failure {
     /// The person signed in to another account than the one that was asked
     /// for.
     OtherAccount,
+    /// The key this app signed in with does not open here.
+    KeyUnopened,
     /// What was kept here does not read, so nobody knows who was signed in.
     Unread,
 }
@@ -262,6 +264,8 @@ pub struct SignIn {
     directory: Address,
     account: Option<Account>,
     phase: Phase,
+    /// The device's key that was tried last, and whether it opened.
+    tried: Option<(Digest, bool)>,
 }
 
 /// The first 16 digits of a key's name, by which people compare it.
@@ -304,6 +308,7 @@ impl SignIn {
             directory,
             account,
             phase: Phase::Idle,
+            tried: None,
         }
     }
 
@@ -347,9 +352,28 @@ impl SignIn {
         }
     }
 
-    /// The device's own key.
+    /// The device's own key. One that did not open is none.
     pub fn known(&self) -> Option<PublicKey> {
-        self.holder.key()
+        let is_shut = |key: &PublicKey| self.tried == Some((key.kid(), false));
+        self.holder.key().filter(|key| !is_shut(key))
+    }
+
+    /// Whether there is a key that has not opened since the app started.
+    pub fn is_untried(&self) -> bool {
+        let key = self.holder.key();
+        key.is_some_and(|key| self.tried != Some((key.kid(), true)))
+    }
+
+    /// The device's key was tried. Whoever is signed in by one that does not
+    /// open is signed out: nothing here can prove who they are.
+    pub fn tried(&mut self, opens: bool) -> Vec<Act> {
+        self.tried = self.holder.key().map(|key| (key.kid(), opens));
+        if opens || !self.is_signed_in() {
+            return Vec::new();
+        }
+        let mut acts = self.sign_out();
+        acts.push(Act::Show(Step::Failed(Failure::KeyUnopened)));
+        acts
     }
 
     fn known_kid(&self) -> Option<Digest> {
