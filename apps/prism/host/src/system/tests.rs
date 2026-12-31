@@ -4,6 +4,7 @@
 use serde_json::{Value as Json, json};
 
 use super::page::{HomeRow, SignInPage};
+use super::port::AccountFace;
 use super::*;
 use crate::keys::{HolderError, Presence as _};
 use crate::lock::DeviceState;
@@ -25,7 +26,10 @@ fn place(name: &str) -> Place {
         face: HomeFace {
             name: name.to_owned(),
             origin: format!("https://{name}.example"),
-            account: "alice".to_owned(),
+            account: AccountFace {
+                id: "per_1".to_owned(),
+                name: "alice".to_owned(),
+            },
         },
     }
 }
@@ -976,7 +980,7 @@ fn the_document_is_told_what_the_port_says() {
     let told: Json = serde_json::from_str(&told.write()).unwrap();
     let token = told["showing"]["token"].as_str().unwrap();
     assert_eq!(prima::b64::decode_url(token).unwrap().len(), 32);
-    let face = json!({"name": "alice", "origin": "https://alice.example", "account": "alice"});
+    let face = json!({"name": "alice", "origin": "https://alice.example", "account": {"id": "per_1", "name": "alice"}});
     let showing = json!({"token": token, "seq": told["showing"]["seq"], "home": face});
     assert_eq!(
         told,

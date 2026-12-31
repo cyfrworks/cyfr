@@ -8,8 +8,10 @@
 import type { Card, Fact, Verdict } from "../card.ts";
 import type { Rejection } from "./rejection.ts";
 
+/** Whose account it is. How that is said is `account()`'s, of what both rings share. */
+export type AccountFace = { id: string; name: string };
 /** Which home asks, by the host's own record of it. */
-export type HomeFace = { name: string; origin: string; account: string };
+export type HomeFace = { name: string; origin: string; account: AccountFace };
 /** One presentation, answered by its token once. It is of no home where it is the app's own. */
 export type Showing = { token: string; seq: number; home: HomeFace | null };
 
@@ -24,7 +26,7 @@ export type HostPage =
   | { page: "homes"; homes: HomeRow[] }
   | { page: "sign_in"; step: "start" }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
-  | { page: "sign_in"; step: "confirm_account"; account: string }
+  | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
   | { page: "sign_in"; step: "failed"; why: Failure };
 
 /** What the host asks before it does what the application asked for. */

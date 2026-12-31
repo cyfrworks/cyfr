@@ -229,8 +229,6 @@ struct Enrolled {
     home: Home,
     /// As the person named it.
     name: String,
-    /// What their account is called.
-    account: String,
     sync: Sync,
     session: Option<SessionId>,
     /// Counts the home's sessions here.
@@ -240,20 +238,6 @@ struct Enrolled {
     page: Option<PageName>,
     errands: BTreeMap<u64, (Errands, Call)>,
     held: BTreeMap<CardId, Held>,
-}
-
-impl Enrolled {
-    fn place(&self) -> Place {
-        Place {
-            home: self.home.clone(),
-            epoch: self.epoch,
-            face: HomeFace {
-                name: self.name.clone(),
-                origin: self.home.as_str().to_owned(),
-                account: self.account.clone(),
-            },
-        }
-    }
 }
 
 /// The host's side of one generation.
@@ -441,6 +425,24 @@ impl Homes {
         self.homes.iter().position(|it| it.home == *home)
     }
 
+    /// Where something the home at `at` asks is of, for the one account of
+    /// this app. Nothing is asked for nobody.
+    fn place(&self, at: usize) -> Option<Place> {
+        let account = self.sign_in.account()?.into();
+        let Enrolled {
+            home, name, epoch, ..
+        } = &self.homes[at];
+        Some(Place {
+            home: home.clone(),
+            epoch: *epoch,
+            face: HomeFace {
+                name: name.clone(),
+                origin: home.as_str().to_owned(),
+                account,
+            },
+        })
+    }
+
     /// How a home stands, as its person is told it.
     fn state_of(&self, at: usize) -> State {
         let state = self.homes[at].sync.state();
@@ -454,7 +456,7 @@ impl Homes {
     // ----- The homes.
 
     /// Adds a home. Nothing is dialed before it has a session.
-    pub fn enroll(&mut self, home: Home, name: &str, account: &str) -> Result<(), Unenrolled> {
+    pub fn enroll(&mut self, home: Home, name: &str) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
@@ -468,7 +470,6 @@ impl Homes {
         self.homes.push(Enrolled {
             home,
             name: name.to_owned(),
-            account: account.to_owned(),
             sync,
             session: None,
             epoch: 0,
@@ -714,8 +715,10 @@ impl Homes {
                 let (Some(at), Ok(card)) = (self.at(home), Card::read(&data.value())) else {
                     return;
                 };
+                let Some(place) = self.place(at) else {
+                    return;
+                };
                 let (id, state, verdict) = (card.id, card.state, card.verdict);
-                let place = self.homes[at].place();
                 let shown = self.surface.card(place, card, now.steady);
                 self.surfaced(shown, now, acts);
                 match state {
@@ -1662,10 +1665,9 @@ impl Homes {
     }
 
     fn open(&mut self, home: &Home, asker: Asker, page: Page, now: Now, acts: &mut Vec<Act>) {
-        let Some(at) = self.at(home) else {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
             return;
         };
-        let place = self.homes[at].place();
         match self.surface.open_page(place, page, now.steady) {
             Ok((number, shown)) => {
                 self.opened.insert(number, Opened::Form(asker));
@@ -1725,10 +1727,9 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
             return;
         };
-        let place = self.homes[at].place();
         match self.surface.ask(place, asks, facts, now.steady) {
             Ok((number, shown)) => {
                 let opened = Opened::Question { asker, link };

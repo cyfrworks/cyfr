@@ -21,7 +21,7 @@ use prism_host::system::page::{
     Page, PairCredential, SecretForm, SecurityAct, SecurityItem, SharePerson, ShareSubject,
     ShareThread, SignInAct, SignInPage, Submit,
 };
-use prism_host::system::port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
+use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
 use prism_host::teller::Typed;
 use prism_host::testkit::{
@@ -38,6 +38,13 @@ fn vectors() -> Vectors {
 
 fn string(json: &Json) -> String {
     text(json).to_owned()
+}
+
+fn account(json: &Json) -> AccountFace {
+    AccountFace {
+        id: string(&json["id"]),
+        name: string(&json["name"]),
+    }
 }
 
 /// Each of a list that may be empty.
@@ -126,7 +133,7 @@ fn page_of(json: &Json) -> Page {
                 code: string(&json["code"]),
             },
             "confirm_account" => SignInPage::ConfirmAccount {
-                account: string(&json["account"]),
+                account: account(&json["account"]),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
@@ -420,7 +427,7 @@ impl Desk {
         let homes = vectors.cases("homes").iter().map(|it| HomeFace {
             name: string(&it["name"]),
             origin: string(&it["origin"]),
-            account: string(&it["account"]),
+            account: account(&it["account"]),
         });
         Self {
             homes: homes.collect(),

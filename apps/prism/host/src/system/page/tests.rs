@@ -357,7 +357,10 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         code: "96aa".into(),
     };
     let confirm = SignInPage::ConfirmAccount {
-        account: "alice".into(),
+        account: AccountFace {
+            id: "per_1".into(),
+            name: "alice".into(),
+        },
     };
     let acts = [
         json!({"start": {}}),

@@ -18,6 +18,7 @@ use prima::{EntryId, PersonId, Secret, SharedThreadId};
 use serde::Serialize;
 
 use crate::sync::State;
+use crate::system::port::AccountFace;
 use crate::teller::{Client, Typed};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
 
@@ -103,7 +104,7 @@ pub struct HomeRow {
 pub enum SignInPage {
     Start,
     Waiting { name: String, code: String },
-    ConfirmAccount { account: String },
+    ConfirmAccount { account: AccountFace },
     Failed { why: String },
 }
 
