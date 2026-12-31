@@ -350,7 +350,7 @@ def found(where, text):
                 print(f"::error::{where} says {name}: {line.strip()}")
                 bad = True
     return bad
-files = ["README.md", "seed/entries/local/s/cyfr/1.2.1/skills/builder/references/reagent-guide.md"]
+files = ["README.md", "seed/entries/local/s/cyfr/1.2.2/skills/builder/references/reagent-guide.md"]
 bad = False
 for path in files:
     data = open(path, "rb").read()

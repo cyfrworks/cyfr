@@ -901,7 +901,7 @@ pub(crate) mod tests {
     /// can be built from, beside `cyfr:host`: whoever reads it copies it.
     #[test]
     fn the_worlds_the_shipped_scroll_shows_are_read() {
-        let builder = root().join("seed/entries/local/s/cyfr/1.2.1/skills/builder");
+        let builder = root().join("seed/entries/local/s/cyfr/1.2.2/skills/builder");
         // One that has another shown before it built in is read beside that.
         let read = |shown: &str, before: &[&str]| {
             let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());

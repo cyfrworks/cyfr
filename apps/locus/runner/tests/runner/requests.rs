@@ -2612,13 +2612,13 @@ fn a_run_goes_on_with_what_it_had_left_once_nobody_answered_and_says_so() {
         let ended = last(&service);
         assert_eq!(ended["type"], "complete", "{op}: {ended}");
         assert_eq!(service.calls_of("question_wait").len(), 2, "{op}");
-        let close = whole_close(&service);
-        assert_eq!(
-            close["outcome"]["output"]["results"],
-            json!([told, told]),
-            "{op}"
-        );
-        assert_eq!(close["uncertain"], Value::Null, "{op}: {close}");
+        let closes = service.calls_of("complete");
+        let own = closes.iter().filter(|call| call.attempt == job.attempt);
+        let outcomes: Vec<&Value> = own.map(|call| &call.args["outcome"]).collect();
+        assert_eq!(outcomes.len(), 1, "{op}: {:?}", service.ops());
+        let results = &outcomes[0]["output"]["results"];
+        assert_eq!(*results, json!([told, told]), "{op}");
+        assert_eq!(outcomes[0]["uncertain"], json!([]), "{op}");
     }
 }
 
