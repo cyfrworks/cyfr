@@ -3570,7 +3570,7 @@ test("what is shared is said by the names of the credential, the people and the 
     "shared_thread.everyone": () => ({ everyone }),
     "vault.list": { entries: { more: false, entries: [{ entry: KEY, name: "OpenAI" }] } },
     "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: "pair", others: [OTHER_PERSON], seated: 2, archived: true }] } },
-    "share.list": { shares: { more: false, offered: [{ share: fixtureId("shr", 5), subject: fixtureId("ent", 5), name: "Team\u202e  key", owner: OTHER_PERSON }], yours: [share(1, KEY, { person: OTHER_PERSON }), share(2, KEY, { thread: SHARED }), share(3, GONE, { thread: fixtureId("sth", 9) }), share(4, KEY, { everyone: {} })] } },
+    "share.list": { shares: { more: false, offered: [{ share: fixtureId("shr", 5), name: "Team\u202e  key", kind: "api_key", hosts: ["api.example.com", "*.example.org"], owner: OTHER_PERSON }], yours: [share(1, KEY, { person: OTHER_PERSON }), share(2, KEY, { thread: SHARED }), share(3, GONE, { thread: fixtureId("sth", 9) }), share(4, KEY, { everyone: {} })] } },
   });
   const [made, own] = [await shown(settings(on, "shares")), await shown(settings(on, "home"))];
   assert.match(own.textContent, /This CYFR has no name for you yet\./);
@@ -3582,10 +3582,9 @@ test("what is shared is said by the names of the credential, the people and the 
     ["OpenAI", "LiveWith @bob alone · No daily limit (2 of 4) 0 uses today"],
     ["A credential you do not have any more", "Livea thread you are not in · No daily limit (3 of 4) 0 uses today"],
     ["OpenAI", "Liveeveryone here · No daily limit (4 of 4) 0 uses today"],
-    // What somebody else shares is called as they call it.
-    ["Team key", undefined],
+    // What somebody else shares is called as they call it, and said with its kind and where it goes.
+    ["Team key", "of @bob · API key · sent to api.example.com, *.example.org"],
   ]);
-  assert.match(made.classed("row").at(-1)?.textContent ?? "", /of @bob/);
   assert.match(own.textContent, /Others here see you as @me\./);
   assert.equal(made.button("Read again").parentElement?.hidden, true);
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
