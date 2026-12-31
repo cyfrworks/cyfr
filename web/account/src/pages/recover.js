@@ -14,6 +14,9 @@
 // - by itself, the account's own page: add a passkey, remove a key, add
 //   another recovery code, or replace everything.
 //
+// An account that a device's key changed takes nothing but the last: the page
+// then offers that alone, whatever it was opened for, and the rest after it.
+//
 // Each change is made on the log as it is when the person asks for it, read
 // again then: another tab or device may have changed the account meanwhile.
 // A new code is shown and saved before the entry naming it is submitted.
@@ -39,17 +42,17 @@ export class Recovery {
   static async open(env, place, text) {
     const {identifier, key} = await readCode(text)
     const recovery = new Recovery(env, place, identifier, key)
-    await recovery.reread()
+    await recovery.reread({mending: true})
     return recovery
   }
 
   constructor(env, place, identifier, key) {
-    Object.assign(this, {env, place, identifier, key, state: null, entries: null, pending: null, landed: null, called: null})
+    Object.assign(this, {env, place, identifier, key, state: null, entries: null, spoiled: false, pending: null, landed: null, called: null})
   }
 
-  /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
-  async reread() {
-    const read = await this.place.directory.read(this.identifier)
+  /** The log as it is now, which must still list this code's key: throws `code_replaced`, and `spoiled` unless it is read to be mended. */
+  async reread(mending) {
+    const read = await this.place.directory.read(this.identifier, mending)
     if (!read.state.recovery.includes(this.key.pubText)) refuse("code_replaced")
     Object.assign(this, read)
   }
@@ -100,7 +103,7 @@ export class Recovery {
 
   /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
   async replace(key) {
-    await this.reread()
+    await this.reread({mending: true})
     return this.submit(await this.sign("recover", {keys: [], recovery: [key.pubText]}), key)
   }
 
@@ -153,8 +156,13 @@ export async function run(doc, env) {
     $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
     say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added." : "")
+    for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
+    say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")
     only(doc, "account")
   }
+
+  // What the page was opened for, once the account can be used.
+  const goAhead = () => (request && !recovery.spoiled ? welcome() : draw())
 
   // Whether a change is still to be tried again, which no other one overtakes:
   // then the page says what to press.
@@ -174,7 +182,7 @@ export async function run(doc, env) {
         try {
           await action()
         } catch (error) {
-          if (error.reason === "stale_head") await recovery.reread().then(draw, () => {})
+          if (error.reason === "stale_head") await recovery.reread({mending: true}).then(draw, () => {})
           // A code's change not sent yet is asked again whole.
           const unsent = unfinished && (error instanceof Unreachable || error.reason === "rate_limited")
           retry.hidden = !recovery.pending && !unsent
@@ -186,7 +194,7 @@ export async function run(doc, env) {
         }
         unfinished = null
         say(doc, "code-note", "")
-        draw()
+        await goAhead()
       },
       () => (retry.hidden ? [button] : [retry, button])
     )
@@ -196,8 +204,7 @@ export async function run(doc, env) {
   enter.addEventListener("click", () =>
     attempt(doc, enter, "enter-error", async () => {
       recovery = await Recovery.open(env, place, $(doc, "code-input").value)
-      if (request) await welcome()
-      else draw()
+      await goAhead()
       $(doc, "code-input").value = ""
     })
   )

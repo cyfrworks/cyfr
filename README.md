@@ -219,11 +219,11 @@ On the program's row under **Automation → Programs**, end a terminal session b
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.0/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **What it wrote as it ended** shows the end of its errors there, unless it keeps a folder. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **What it wrote as it ended** shows the end of its errors there, unless it keeps a folder or its errors could not be checked for credentials from your vault. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 
@@ -279,12 +279,12 @@ server {
 
 An administrator invites someone from **Security**, in the bar at the top: **Invite someone**, with a word for who it is for. It makes one link, shown once.
 
-- Whoever opens the link first joins. The word you typed is a note for you and holds nobody to it, so send the link to that person alone.
+- One person can join with this link; someone already admitted or separately allowed signs in without using it up. The word you typed is a note for you and holds nobody to it, so send the link privately to that person alone.
 - It works once, and for 7 days.
 - It opens at the address you were at when you made it. Make it at an address the other person can reach, not at `localhost`.
 - **Settings → People** lists the invitations nobody has used, and takes one back. When whoever gave it stops being an administrator, or CYFR is restored from a snapshot, it opens nothing.
 
-The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, and stops their schedules and shares. What they kept stays sealed until they are let back in, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, stops their schedules and shares, and ends for good what others shared with them by name. What they kept stays sealed until they are let back in, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
 
 ## Running it
 
@@ -483,7 +483,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.2.0/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

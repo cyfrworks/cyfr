@@ -12,7 +12,7 @@ publishes it with a manifest that declares two actions
 (`tests/teller-proof/registry.mjs`), beside the document of its functions
 (`tests/teller-proof/question_probe.json`), and answers what it asks. The
 keeper's tests run it too (`apps/locus/keeper/internal/runtime/`), and
-[the reagent guide](../../../seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) (`cyfr:host/ask` — asking
+[the reagent guide](../../../seed/entries/local/s/cyfr/1.2.0/skills/builder/references/reagent-guide.md) (`cyfr:host/ask` — asking
 before an action) shows its source as the worked example.
 
 ```jsonc

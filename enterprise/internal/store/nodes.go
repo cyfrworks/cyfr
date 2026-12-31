@@ -174,7 +174,7 @@ func (s *Store) Emptied(id string) (homes []string, err error) {
 // Untrust takes the row of a node away that is of the group no more. It is
 // ErrMoves while a home is on its way to the node or from it, and ErrStands while
 // one of the two stands by for a home of the other's: each has yet to hear from the
-// other then.
+// other then. It is ErrUntrusted for one that has no row.
 //
 // Each credential that a home of this node's had there, or that a home had here by
 // that node's word, is live no more: whoever calls this takes away what is here. Where
@@ -186,8 +186,12 @@ func (s *Store) Emptied(id string) (homes []string, err error) {
 // one's word (internal/transfer, internal/standby).
 func (s *Store) Untrust(id string) error {
 	return s.write(func(tx *sql.Tx) error {
+		// What is under way with one that is trusted no more is no reason not to say so: the
+		// first time that it was asked for it was held.
 		if err := isNode(tx, id); errors.Is(err, ErrHeld) {
 			return untrusts(tx, id)
+		} else if err != nil {
+			return fmt.Errorf("the node %s: %w", id, err)
 		}
 		if err := isNone(tx, ErrMoves, "SELECT 1 FROM transfers WHERE ? IN (from_node, to_node) AND state NOT IN ('done', 'abandoned')", id); err != nil {
 			return err

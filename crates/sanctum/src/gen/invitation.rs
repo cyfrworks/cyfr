@@ -58,7 +58,7 @@ pub mod invitation {
             summary: "Invite someone to this CYFR.",
             args_schema: None,
             title: "Invite someone",
-            sentence: Some("Whoever opens the link first joins this CYFR."),
+            sentence: Some("One person can join with this link. Send it privately."),
         };
         type Args = InvitationCreateArgs;
         type Answer = InvitationCreateAnswer;

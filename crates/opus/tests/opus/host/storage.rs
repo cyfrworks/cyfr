@@ -349,7 +349,7 @@ async fn what_reads_bytes_that_do_not_come_has_failed_and_was_not_refused() {
     };
     for (spoils, told) in [
         (GONE, "What was stored could not be read."),
-        (UNREADABLE, "The home could not save that just now."),
+        (UNREADABLE, "The home could not read that just now."),
     ] {
         let folder = Folder::new();
         let path = "data/one.txt";

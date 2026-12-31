@@ -85,6 +85,7 @@ pub struct Account {
     pub log: Vec<String>,
     passkey: p256::ecdsa::SigningKey,
     credential_id: Vec<u8>,
+    recovery: ed25519_dalek::SigningKey,
     pub(super) device: ed25519_dalek::SigningKey,
 }
 
@@ -124,6 +125,7 @@ fn make_alice() -> Account {
         log,
         passkey,
         credential_id,
+        recovery: ed25519_dalek::SigningKey::from_bytes(&seed("alice-recovery")),
         device: ed25519_dalek::SigningKey::from_bytes(&seed("alice-device")),
     }
 }
@@ -186,20 +188,21 @@ fn with_a_passkey(genesis: String, recovery: &str) -> Account {
         log: vec![genesis, json::write(&added.to_json())],
         passkey,
         credential_id,
+        recovery,
         device: ed25519_dalek::SigningKey::from_bytes(&seed("stranger")),
     }
 }
 
 impl Account {
-    /// The account's log with one more entry, in which its device removes
-    /// its passkey.
+    /// The account's log with one more entry, in which its recovery
+    /// key removes its passkey.
     pub fn without_its_passkey(&self) -> Vec<String> {
         let (_, _, point) = passkey();
         let kid = Digest::of(&point);
-        self.log_with([(&self.device, Change::RemoveKey { kid })])
+        self.log_with([Change::RemoveKey { kid }])
     }
 
-    /// The same with one more, in which the device lists the passkey again.
+    /// The same with one more, in which it lists the passkey again.
     pub fn with_its_passkey_again(&self) -> Vec<String> {
         let (_, credential_id, point) = passkey();
         let kid = Digest::of(&point);
@@ -208,37 +211,60 @@ impl Account {
             credential_id,
         };
         self.log_with([
-            (&self.device, Change::RemoveKey { kid }),
-            (&self.device, Change::AddKey { key, aaguid: None }),
+            Change::RemoveKey { kid },
+            Change::AddKey { key, aaguid: None },
         ])
     }
 
     /// The account's log with two more entries, in which its recovery key
     /// removes its device and lists it again.
     pub fn with_its_device_again(&self) -> Vec<String> {
-        let recovery = recovery();
         let kid = Digest::of(self.device.verifying_key().as_bytes());
         let key = self.device_key();
         self.log_with([
-            (&recovery, Change::RemoveKey { kid }),
-            (&recovery, Change::AddKey { key, aaguid: None }),
+            Change::RemoveKey { kid },
+            Change::AddKey { key, aaguid: None },
         ])
     }
 
     /// The account's log with one more entry, in which its recovery key
     /// recovers it and lists the very keys it had.
     pub fn recovered(&self) -> Vec<String> {
+        self.log_with([self.recovery_of_all()])
+    }
+
+    /// The account's log with one more entry, in which its device's key alone
+    /// adds another device, as a directory once took it.
+    pub fn changed_by_its_device(&self) -> Vec<String> {
+        let kid = Digest::of(self.device.verifying_key().as_bytes());
+        let other = ed25519_dalek::SigningKey::from_bytes(&seed("stranger"));
+        let key = Key::Device {
+            public: other.verifying_key().to_bytes(),
+        };
+        let mut log = self.log.clone();
+        let change = Change::AddKey { key, aaguid: None };
+        log.push(signed(&log, Signer::Key(kid), &self.device, change));
+        log
+    }
+
+    /// The same with one more, in which its recovery key recovers it and lists
+    /// the very keys it had before.
+    pub fn mended(&self) -> Vec<String> {
+        let mut changed = self.clone();
+        changed.log = self.changed_by_its_device();
+        changed.recovered()
+    }
+
+    fn recovery_of_all(&self) -> Change {
         let (_, credential_id, point) = passkey();
-        let recovery = recovery();
         let passkey = Key::Passkey {
             point,
             credential_id,
         };
-        let change = Change::Recover {
+        Change::Recover {
             keys: vec![passkey, self.device_key()],
-            recovery: vec![recovery.verifying_key().to_bytes()],
-        };
-        self.log_with([(&recovery, change)])
+            recovery: vec![self.recovery.verifying_key().to_bytes()],
+        }
     }
 
     fn device_key(&self) -> Key {
@@ -247,39 +273,35 @@ impl Account {
         }
     }
 
-    /// The account's log with `changes` after it, each signed by the key
-    /// beside it.
-    fn log_with<const N: usize>(
-        &self,
-        changes: [(&ed25519_dalek::SigningKey, Change); N],
-    ) -> Vec<String> {
+    /// The account's log with `changes` after it, signed by its recovery key.
+    fn log_with<const N: usize>(&self, changes: [Change; N]) -> Vec<String> {
+        let signer = Signer::Recovery(Digest::of(self.recovery.verifying_key().as_bytes()));
         let mut log = self.log.clone();
-        for (key, change) in changes {
-            let kid = Digest::of(key.verifying_key().as_bytes());
-            let signer = if kid == Digest::of(self.device.verifying_key().as_bytes()) {
-                Signer::Key(kid)
-            } else {
-                Signer::Recovery(kid)
-            };
-            let mut entry = Entry {
-                prev: log.last().map(|last| hash_of(last)),
-                seq: log.len() as u64,
-                at: 1_790_000_003_000,
-                signer,
-                change,
-                signature: None,
-            };
-            let signed = key.sign(entry.signing_bytes().as_bytes());
-            entry.signature = Some(Signature::Ed25519(signed.to_bytes()));
-            log.push(json::write(&entry.to_json()));
+        for change in changes {
+            log.push(signed(&log, signer, &self.recovery, change));
         }
         log
     }
 }
 
-/// The recovery key of the vectors' Alice.
-fn recovery() -> ed25519_dalek::SigningKey {
-    ed25519_dalek::SigningKey::from_bytes(&seed("alice-recovery"))
+/// The entry after `log` that makes `change`, signed by `key` as `signer`.
+fn signed(
+    log: &[String],
+    signer: Signer,
+    key: &ed25519_dalek::SigningKey,
+    change: Change,
+) -> String {
+    let mut entry = Entry {
+        prev: log.last().map(|last| hash_of(last)),
+        seq: log.len() as u64,
+        at: 1_790_000_003_000,
+        signer,
+        change,
+        signature: None,
+    };
+    let signature = key.sign(entry.signing_bytes().as_bytes());
+    entry.signature = Some(Signature::Ed25519(signature.to_bytes()));
+    json::write(&entry.to_json())
 }
 
 /// The request a fragment carries.

@@ -186,7 +186,20 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]by
 // heeds writes down what the node says of the home's credential, and is done where it may
 // be done. By the time that it is something else may count: that is asked again as it is done
 // (store.While).
+//
+// Where the word was another node's before, what the home is known by here still is taken
+// away before the new one is written down: for as long as it is there it is by that one's
+// word, and goes with that one (Untrust). What is not to be heeded takes nothing away.
 func (r *runs) heeds(c store.Credential, public ed25519.PublicKey, kept bool, shown [][]byte, wrong func(error) reply) reply {
+	was, is, err := r.Rows.Known(c.Home, r.self)
+	if err == nil && is && was.By != c.By {
+		if err = r.Rows.Heedable(c, public, kept, shown); err == nil {
+			err = r.forgets(was)
+		}
+	}
+	if err != nil {
+		return r.counts(c, err, wrong)
+	}
 	return r.counts(c, r.Rows.Heed(c, public, kept, shown), wrong)
 }
 
@@ -240,8 +253,7 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 	case was.By == to:
 		return rows.Rebind(home, self, to) // It may have no later epoch left.
 	}
-	was.Live = false
-	err = rows.While(was, func() error { return locus.Take(home) })
+	err = withdraws(rows, locus, was)
 	if errors.Is(err, store.ErrOwn) {
 		return owns // It came meanwhile.
 	}

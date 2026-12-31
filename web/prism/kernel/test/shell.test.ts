@@ -95,7 +95,9 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
   ends.add(end);
   /** The page of every frame the kernel ever made, mounted or not: what it would have fetched. */
   const fetched = () => document.made.filter(({ tagName }) => tagName === "iframe").map((frame) => frame.getAttribute("src"));
-  return { home, clock, store, left, copied, header, doors, posts, shown, address: () => address, arrivals: () => arrivals, stage, form, system, status, signIn, own, frames, fetched, reading, end };
+  /** Where the links lead that the page has. */
+  const ways = () => document.body.querySelectorAll("a").map((link) => link.getAttribute("href"));
+  return { ways, home, clock, store, left, copied, header, doors, posts, shown, address: () => address, arrivals: () => arrivals, stage, form, system, status, signIn, own, frames, fetched, reading, end };
 }
 
 /** What the kernel called at `home`, beside asking who is signed in, which it does as every session begins. */
@@ -1100,6 +1102,26 @@ test("whoever is not let in reads why, and whoever was removed is told that whic
     for (const [refuses, says] of [[removed, removed.message], [ENDED[page] as Json, DEAD[page]]] as const) {
       const kernel = await comes({ kind: page.slice(1), [name]: word }, refuses);
       assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.home.sockets.length], [says, false, 0]);
+    }
+  }
+});
+
+test("whoever's account a device changed reads what mends it, with the way to the account's pages, whichever door they came by", async () => {
+  const says = "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.";
+  const refused = (reason: string) => ({ class: "forbidden", reason, message: says, stage: "handler" });
+  const doors = [{ kind: "sign_in" }, ...links.map(({ page, word, name }) => ({ kind: page.slice(1), [name]: word }))];
+  for (const left of doors) {
+    for (const [reason, way] of [["account_spoiled", ["https://accounts.example/account/recover"]], ["account_unfollowed", []]] as const) {
+      const store = new FakeStore();
+      store.setItem("cyfr.handoff", JSON.stringify(left));
+      const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", refuses: refused(reason) });
+      if (left.kind === "sign_in") {
+        kernel.home.last.heard.open();
+        kernel.home.say({ t: "revoke", reason: "no_session" });
+      }
+      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden], [says, false], `${left.kind}, ${reason}`);
+      assert.deepEqual(kernel.ways(), way, `${left.kind}, ${reason}`);
+      kernel.end();
     }
   }
 });

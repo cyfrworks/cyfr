@@ -64,6 +64,8 @@ const WORKS = "Working…";
 const WORKS_MS = 300;
 /** What the bar says while how it ended waits for a form to be over. */
 const ENDED = "What you signed for has ended.";
+/** Why the home lets in nobody of an account whose recovery code mends it, which its pages are for. */
+const MENDED = "account_spoiled";
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
 const AGAIN = "That did not sign you in. Try again.";
 /** Whether `outcome` is the home's own no to a call that was signed for: from where it reads a call on, or before that for being too busy or closing. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
@@ -199,6 +201,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let notice = "";
   /** What is said of it to somebody who is not signed in, and to nobody else. */
   let unsigned = "";
+  /** Whether the account that did not sign in is one its recovery code mends. */
+  let mends = false;
 
   const sync = new Sync(
     browser.dial,
@@ -298,7 +302,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
     const opens = signIn.hidden ? undefined : OPENS[door.kind];
-    outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []));
+    outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []), ...(mends ? [el("a", { href: `${new URL(browser.pages).origin}/account/recover` }, "Use your recovery code")] : []));
     on.textContent = signIn.textContent;
     return layer;
   }
@@ -682,6 +686,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const answer = await post(DOORS[kind], { signed, ...word });
       const { reason, message } = answer?.ok !== true && isObject(answer?.said) ? answer.said : {};
       const why = typeof message === "string" ? message : "";
+      mends = reason === MENDED && browser.pages !== "";
       if (isLink(left) && !answer?.ok) {
         // Whoever was removed from this CYFR is told that and not of the link, which was good. A link that is refused opens no older session.
         if (reason === "removed" && why) return stand(why);

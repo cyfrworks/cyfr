@@ -25,7 +25,7 @@ use prima::identity::sign_in::{
     CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
     parse_fragment,
 };
-use prima::identity::{Change, Entry, State, Verifier};
+use prima::identity::{Broken, Change, Entry, State, Unfollowed, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::link::PeerKey;
@@ -160,6 +160,19 @@ const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
+);
+/// An account whose log an entry breaks for good, or that says other than the
+/// home read of it before. A log is public, so this tells nobody anything.
+const UNFOLLOWED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("account_unfollowed"),
+    "This account cannot be used here: its list of keys does not check out.",
+);
+/// An account that a device's key changed, which its recovery code mends.
+const SPOILED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("account_spoiled"),
+    "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
 );
 const PASSKEY_ALONE: Refusal = Refusal::new(
     Class::Forbidden,
@@ -541,24 +554,29 @@ async fn read(
 ) -> Result<(State, Vec<(u64, Taken)>), Unread> {
     let Some(held) = held else {
         let log = entries(directory, account, 0).await?;
-        let state = State::walk(&log, &Curves).map_err(|_| REFUSED)?;
+        let state = State::walk(&log, &Curves).map_err(unfollowed)?;
         return if state.identifier.to_string() == account {
             Ok((state, taken(&log)?))
         } else {
-            Err(REFUSED.into())
+            Err(UNFOLLOWED.into())
         };
     };
     let log = entries(directory, account, held.seq).await?;
-    let (last, more) = log.split_first().ok_or(REFUSED)?;
-    let last = Entry::read(last).map_err(|_| REFUSED)?;
+    let (last, more) = log.split_first().ok_or(UNFOLLOWED)?;
+    let last = Entry::read(last).map_err(|_| UNFOLLOWED)?;
     if !eq_ct(last.hash().as_bytes(), held.head.as_bytes()) {
-        return Err(REFUSED.into());
+        return Err(UNFOLLOWED.into());
     }
-    let mut state = held.clone();
-    for entry in more {
-        state = state.extend(entry, &Curves).map_err(|_| REFUSED)?;
-    }
+    let state = held.follow(more, &Curves).map_err(unfollowed)?;
     Ok((state, taken(more)?))
+}
+
+/// What whoever is of an account reads whose log does not follow.
+fn unfollowed(broken: Broken) -> Refusal {
+    match broken.why {
+        Unfollowed::DeviceSigned => SPOILED,
+        _ => UNFOLLOWED,
+    }
 }
 
 /// Keeps what a whole `log` of `person`'s account comes to, as a reading
@@ -573,7 +591,7 @@ pub(crate) async fn arrives(
 ) -> Result<u64, Refusal> {
     let entries: Result<Vec<_>, _> = log.iter().map(|it| json::read(it.as_bytes())).collect();
     let entries = entries.map_err(|_| REFUSED)?;
-    let state = State::walk(&entries, &Curves).map_err(|_| REFUSED)?;
+    let state = State::walk(&entries, &Curves).map_err(unfollowed)?;
     let reading = Reading {
         began: core.readings.begin(&state.identifier.to_string()),
         state,
@@ -792,10 +810,11 @@ pub(crate) fn keep(
     Ok(state.clone())
 }
 
-/// Ends, in `tx`, what goes on for `person` here and what they gave: every
-/// session and every device of theirs, and whatever they started. What others
-/// have of them ends with it: every share they made, and the invitations they
-/// gave that nobody has used. So does what they said yes to that was not done
+/// Ends, in `tx`, what goes on for `person` here, and what they gave and were
+/// given: every session and every device of theirs, and whatever they started.
+/// What others have of them ends with it: every share they made, and the
+/// invitations they gave that nobody has used. So does what others shared with
+/// them by name, for good. So does what they said yes to that was not done
 /// yet: each call they signed for or allowed once, and each account they are at
 /// a provider's page for.
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
@@ -803,6 +822,7 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     end_sessions(core, tx, person)?;
     devices::end_where(core, tx, person, |_| true)?;
     rows.drop_invitations_of(person)?;
+    shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
         shares::revoke_all(core, tx, athanor.id)?;
         deck::lapse_all(&rows, athanor.id)?;

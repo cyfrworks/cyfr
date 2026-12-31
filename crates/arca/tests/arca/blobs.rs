@@ -1170,6 +1170,38 @@ async fn bytes_the_disk_changed_are_not_given_out() {
     assert_eq!(reason(blobs.read(&kept).await), corrupt);
 }
 
+#[tokio::test]
+async fn bytes_the_disk_cannot_read_say_read_and_not_save() {
+    let placed = Placed::new().await;
+    let store = placed.store();
+    let blobs = unlimited(store);
+    let bytes = b"as it was";
+    let kept = keep(&blobs, store, 1, bytes).await.unwrap();
+    let on_disk = placed.folder.join("blobs").join(&placed.files()[0]);
+    std::fs::remove_file(&on_disk).unwrap();
+    std::fs::create_dir(&on_disk).unwrap();
+    let unreadable = Refusal::new(
+        Class::Unavailable,
+        Reason::new("store_unavailable"),
+        "The home could not read that just now.",
+    );
+    assert_eq!(blobs.read(&kept).await.unwrap_err(), unreadable);
+    assert_eq!(blobs.piece(&kept, 0).await.unwrap_err(), unreadable);
+    let charge = blobs.charge(ids().0, bytes.len() as u64).await.unwrap();
+    let unsaved = Refusal::new(
+        Class::Unavailable,
+        Reason::new("store_unavailable"),
+        "The home could not save that just now.",
+    );
+    assert_eq!(
+        blobs
+            .stage(athanor_scope(), &charge, bytes.to_vec())
+            .await
+            .err(),
+        Some(unsaved)
+    );
+}
+
 const CORRUPT: (Class, Reason) = (Class::Corrupt, Reason::new("store_corrupt"));
 const PAST_THE_END: (Class, Reason) = (Class::InvalidArgument, Reason::new("blob_piece_unknown"));
 
