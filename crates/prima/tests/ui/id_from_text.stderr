@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `PersonId: From<std::string::String>` is not satisfied
+ --> tests/ui/id_from_text.rs:7:93
+  |
+7 |     let _person: prima::PersonId = String::from("usr_01a09fee-045b-770b-b745-a62792bb8798").into();
+  |                                                                                             ^^^^ the trait `From<std::string::String>` is not implemented for `PersonId`
+  |
+  = note: required for `std::string::String` to implement `Into<PersonId>`

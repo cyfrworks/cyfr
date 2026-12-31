@@ -1,0 +1,22 @@
+error[E0521]: borrowed data escapes outside of closure
+  --> tests/ui/witness_is_kept_for_the_next_transaction.rs:11:9
+   |
+ 9 |     let mut kept = None;
+   |         -------- `kept` declared here, outside of the closure body
+10 |     let write = store.write(Lane::Normal, move |tx| {
+   |                                                 -- `tx` is only valid in the closure body
+11 |         kept = Some(seated(tx));
+   |         ^^^^^^^^^^^^^^^^^^^^^^^ `tx` escapes the closure body here
+   |
+   = note: requirement occurs because of the type `SeatCheck<'_>`, which makes the generic argument `'_` invariant
+   = note: the struct `SeatCheck<'x>` is invariant over the parameter `'x`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+warning: value captured by `kept` is never read
+  --> tests/ui/witness_is_kept_for_the_next_transaction.rs:11:9
+   |
+11 |         kept = Some(seated(tx));
+   |         ^^^^
+   |
+   = help: did you mean to capture by reference instead?
+   = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default

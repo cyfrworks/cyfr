@@ -1,0 +1,76 @@
+{
+  "about": "A person who uses a username sends the code: from and wa_id are left out, so they are known only by from_user_id, and the answer is addressed with recipient in place of to.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/text",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#send-to-a-bsuid"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "signed_with": "not-a-real-app-secret",
+  "exchange": [
+    {
+      "by": "platform",
+      "push": {
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "501",
+          "x-hub-signature-256": "sha256=1a2ac8ad043937642c047b43d0556ed8c96fa6e900ed8a5b68dc7e171e7c076e"
+        },
+        "body_text": "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"100000000000001\",\"changes\":[{\"value\":{\"messaging_product\":\"whatsapp\",\"metadata\":{\"display_phone_number\":\"12025550100\",\"phone_number_id\":\"100000000000002\"},\"contacts\":[{\"profile\":{\"name\":\"Kim\",\"username\":\"made.up.kim\"},\"user_id\":\"US.10000000000000000002\"}],\"messages\":[{\"from_user_id\":\"US.10000000000000000002\",\"id\":\"wamid.MADEUP00000000000000000000002\",\"timestamp\":\"1798365610\",\"type\":\"text\",\"text\":{\"body\":\"K7QM2XWP9R\"}}]},\"field\":\"messages\"}]}]}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 200
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "recipient": "US.10000000000000000002",
+          "type": "text",
+          "text": {
+            "preview_url": false,
+            "body": "Paired. You can write to me here."
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "contacts": [
+            {
+              "input": "US.10000000000000000002",
+              "user_id": "US.10000000000000000002"
+            }
+          ],
+          "messages": [
+            {
+              "id": "wamid.MADEUP00000000000000000000102"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

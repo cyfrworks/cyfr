@@ -1,0 +1,47 @@
+{
+  "about": "The bot token is not valid, so no Gateway address is given: status 401. It must not be retried until the token is changed, because an address that makes 10,000 invalid requests in 10 minutes is shut out for a time.",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#http",
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#json",
+    "https://docs.discord.com/developers/events/gateway#get-gateway-bot",
+    "https://docs.discord.com/developers/topics/rate-limits#invalid-request-limit-aka-cloudflare-bans"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data. The request that is refused is a message.",
+  "unverified": [
+    "The body: the pages document the status 401 and that code 0 is a general error, not this message."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Are you there?",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "message": "401: Unauthorized",
+          "code": 0
+        }
+      }
+    }
+  ]
+}

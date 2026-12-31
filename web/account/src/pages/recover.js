@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// /account/recover#: an account changed with its recovery code (plan §7).
+// The code is read into the account's identifier and recovery key, and the
+// log, which must list that key, is read. What follows is what the page was
+// opened for:
+//
+// - with `request=`, a CYFR's request the sign page sent along, which the
+//   page names: a passkey is made in this browser, and that one alone, for
+//   that account, answers the request, a sign-in at once, and a change
+//   once the person presses for it, under what it signs. A request that
+//   runs out meanwhile leaves the passkey added;
+// - with `device=`, the CYFR app's request that the device page sent along: a
+//   passkey is made in this browser, which then goes back there with it;
+// - by itself, the account's own page: add a passkey, remove a key, add
+//   another recovery code, or replace everything.
+//
+// An account that a device's key changed takes nothing but the last: the page
+// then offers that alone, whatever it was opened for, and the rest after it.
+//
+// Each change is made on the log as it is when the person asks for it, read
+// again then: another tab or device may have changed the account meanwhile.
+// A new code is shown and saved before the entry naming it is submitted.
+// Every entry is signed by the recovery key and kept until it lands: a lost
+// response sends the same bytes again, and `exists` is success. The keys
+// stay in page memory and are dropped when the page closes.
+//
+// A new code the person has saved works only once its change is on the
+// account. Until then the page says so and offers Try again; and while it
+// offers that, for whatever change, it makes no other.
+
+import {refuse} from "../encoding.js"
+import {Unreachable} from "../network.js"
+import {next, signWith} from "../identity.js"
+import {codeFor, drawRecovery, readCode} from "../recovery.js"
+import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
+import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
+import {goBack, readSigned, showAsked, sign} from "./sign.js"
+import {named} from "../sign_in.js"
+import {$, attempt, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
+
+export class Recovery {
+  /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
+  static async open(env, place, text) {
+    const {identifier, key} = await readCode(text)
+    const recovery = new Recovery(env, place, identifier, key)
+    await recovery.reread({mending: true})
+    return recovery
+  }
+
+  constructor(env, place, identifier, key) {
+    Object.assign(this, {env, place, identifier, key, state: null, entries: null, spoiled: false, pending: null, landed: null, called: null})
+  }
+
+  /** The log as it is now, which must still list this code's key: throws `code_replaced`, and `spoiled` unless it is read to be mended. */
+  async reread(mending) {
+    const read = await this.place.directory.read(this.identifier, mending)
+    if (!read.state.recovery.includes(this.key.pubText)) refuse("code_replaced")
+    Object.assign(this, read)
+  }
+
+  /** What a person calls the account (`shownName`), asked once. */
+  async name() {
+    return (this.called ??= await shownName(this.place, this.identifier))
+  }
+
+  /**
+   * A new passkey for the account, shown as its name. A person here holds
+   * no passkey to keep, so none is excluded from being replaced. The log is
+   * read before the passkey is made and again after its prompt, which a
+   * person may leave waiting. One made and then refused is on no account:
+   * `made_not_added` says so; one whose entry's outcome is unknown stays
+   * pending.
+   */
+  async addPasskey() {
+    await this.reread()
+    const own = await newPasskey(this.env, this.identifier, await this.name())
+    try {
+      await this.reread()
+      await this.submit(await this.sign("add_key", own))
+    } catch (error) {
+      if (this.pending) throw error
+      refuse("made_not_added")
+    }
+  }
+
+  /** A key removed, unless something else removed it meanwhile. */
+  async removeKey(kid) {
+    await this.reread()
+    if (this.state.keys.some((key) => key.kid === kid)) await this.submit(await this.sign("remove_key", {kid}))
+  }
+
+  /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. */
+  async drawCode() {
+    const {secret, key} = await drawRecovery(this.env.random)
+    const code = await codeFor(this.identifier, secret)
+    secret.fill(0)
+    return {code, key}
+  }
+
+  async addCode(key) {
+    await this.reread()
+    return this.submit(await this.sign("add_recovery", {recovery: [...this.state.recovery, key.pubText]}))
+  }
+
+  /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
+  async replace(key) {
+    await this.reread({mending: true})
+    return this.submit(await this.sign("recover", {keys: [], recovery: [key.pubText]}), key)
+  }
+
+  sign(kind, own) {
+    return signWith(next(this.state, kind, own, {at: this.env.now(), signer: this.key.signer}), this.key)
+  }
+
+  /**
+   * Append `entry`, then read the log again; with no entry, retry the one
+   * still pending. Once it lands, `key` signs what follows. An entry stays
+   * pending until a read shows it: after a lost response, a read that
+   * failed, or an append the directory did not look at (`appendOnce`).
+   */
+  async submit(entry, key = this.key) {
+    const retry = entry === undefined
+    if (!retry) this.pending = {entry, key}
+    const landing = this.pending
+    const read = await appendOnce(this.place.directory, this.identifier, landing.entry, retry, () => (this.pending = null))
+    this.pending = null
+    Object.assign(this, read, {landed: landing.entry, key: landing.key})
+  }
+}
+
+export async function run(doc, env) {
+  let place
+  let request = null
+  let change = null
+  const params = new URLSearchParams(env.location.hash.slice(1))
+  const device = params.get("device")
+  try {
+    if (device !== null) {
+      const app = await readDevice(device)
+      if (isOver(app, env.now())) {
+        showWayToApp(doc, app)
+        refuse("sign_in_over")
+      }
+    }
+    if (params.has("request")) {
+      request = readSigned(params.get("request"), env.now())
+      change = await named(request)
+    }
+    place = await here(env)
+  } catch (error) {
+    tell(doc, "refused-text", error)
+    only(doc, "refused")
+    return
+  }
+  only(doc, "enter")
+  let recovery = null
+  // What "I saved it" submits once a new code is shown.
+  let afterSaved = null
+  // The change of a code the person saved, until it is on the account or refused.
+  let unfinished = null
+  const retry = $(doc, "retry")
+
+  const draw = () => {
+    const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
+    $(doc, "keys").replaceChildren(...rows)
+    $(doc, "no-keys").hidden = rows.length > 0
+    say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "")
+    for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
+    say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")
+    only(doc, "account")
+  }
+
+  // What the page was opened for, once the account can be used.
+  const goAhead = () => ((request || device !== null) && !recovery.spoiled ? welcome() : draw())
+
+  // Whether a change is still to be tried again, which no other one overtakes:
+  // then the page says what to press.
+  const retryFirst = () => {
+    if (retry.hidden) return false
+    if (!stillWaits(doc, retry, "account-error")) say(doc, "account-error", "Press Try again first.")
+    return true
+  }
+
+  const submits = (button, action) =>
+    attempt(
+      doc,
+      button,
+      "account-error",
+      async () => {
+        retry.hidden = true
+        try {
+          await action()
+        } catch (error) {
+          if (error.reason === "stale_head") await recovery.reread({mending: true}).then(draw, () => {})
+          // A code's change not sent yet is asked again whole.
+          const unsent = unfinished && (error instanceof Unreachable || error.reason === "rate_limited")
+          retry.hidden = !recovery.pending && !unsent
+          if (unfinished) {
+            if (retry.hidden) unfinished = null
+            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.")
+          }
+          throw error
+        }
+        unfinished = null
+        say(doc, "code-note", "")
+        await goAhead()
+      },
+      () => (retry.hidden ? [button] : [retry, button])
+    )
+  const act = (button, action) => (retryFirst() ? undefined : submits(button, action))
+
+  const enter = $(doc, "enter-code")
+  enter.addEventListener("click", () =>
+    attempt(doc, enter, "enter-error", async () => {
+      recovery = await Recovery.open(env, place, $(doc, "code-input").value)
+      await goAhead()
+      $(doc, "code-input").value = ""
+    })
+  )
+
+  const welcome = async () => {
+    $(doc, "make-name").textContent = await recovery.name()
+    if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app"
+    else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
+    only(doc, "make")
+  }
+
+  const go = $(doc, "continue")
+  const goOn = () =>
+    attempt(doc, go, "return-error", () =>
+      goBack(request, env, () => sign(request, env, {identifier: recovery.identifier, key: recovery.landed.key}))
+    )
+  go.addEventListener("click", goOn)
+
+  const make = $(doc, "make-passkey")
+  make.addEventListener("click", async () => {
+    await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
+    if (recovery.landed?.kind !== "add_key") return
+    if (device !== null) return goToDevice(env, device)
+    only(doc, "added")
+    if (request.purpose === "sign_in") await goOn()
+  })
+
+  const addPasskey = $(doc, "add-passkey")
+  addPasskey.addEventListener("click", () => act(addPasskey, () => recovery.addPasskey()))
+
+  // `change` is given the key of the code shown here, whatever is drawn after.
+  const showCode = async (change) => {
+    const {code, key} = await recovery.drawCode()
+    drawCode(doc, $(doc, "code"), code)
+    $(doc, "copy").textContent = "Copy"
+    $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
+    afterSaved = () => change(key)
+    only(doc, "show-code")
+  }
+  const addCode = $(doc, "add-code")
+  addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery.addCode(key))))
+  const replace = $(doc, "replace")
+  replace.addEventListener("click", () => retryFirst() || attempt(doc, replace, "account-error", () => showCode((key) => recovery.replace(key))))
+  $(doc, "print").addEventListener("click", () => env.print())
+  const saved = $(doc, "saved")
+  saved.addEventListener("click", () => {
+    $(doc, "code").replaceChildren()
+    draw()
+    unfinished = afterSaved
+    submits(saved, unfinished)
+  })
+
+  retry.addEventListener("click", () => submits(retry, () => (recovery.pending ? recovery.submit() : unfinished())))
+}

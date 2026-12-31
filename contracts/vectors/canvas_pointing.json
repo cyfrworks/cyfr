@@ -1,0 +1,480 @@
+{
+  "comment": "What of something a person picked out still holds (canvas.md §4.10, §4.11). `files` are models beside tests/fixtures/canvas_assets/index.json with their parts: each by its place among the nodes of its glTF file, which alone says which it is, with its name there, whatever that says; `surfaces` is whether the faces of its shape are known. `tags` are meshes of a glTF file with Sculta's two extensions as `extras` and how many triangles each primitive draws, and `whole` is whether the tags are taken: one that is broken anywhere is taken nowhere. `outcomes` are canvases drawn by the batches `draws`, what somebody points at as `pointing` has it, and what `Look.pointed` answers of it, or the reason it is refused. What comes of each is written by crates/canvas/src/scene/tests/vectors.rs (CANVAS_VECTORS=write).",
+  "files": [
+    {
+      "file": "tests/fixtures/canvas_assets/parts.glb",
+      "parts": [
+        {"node_index":1,"part_name":"plate"},
+        {"node_index":2,"part_name":"plate"},
+        {"node_index":3},
+        {"node_index":4}
+      ],
+      "surfaces": false
+    },
+    {
+      "file": "tests/fixtures/canvas_assets/misleading.glb",
+      "parts": [
+        {"node_index":1,"part_name":"2"},
+        {"node_index":2,"part_name":"1"},
+        {"node_index":3,"part_name":"plate, which is hidden"},
+        {"node_index":4,"part_name":"lid"}
+      ],
+      "surfaces": false
+    },
+    {
+      "file": "tests/fixtures/canvas_assets/tagged.glb",
+      "parts": [
+        {"node_index":0,"part_name":"plate"}
+      ],
+      "surfaces": true
+    },
+    {
+      "file": "tests/fixtures/canvas_assets/tagged_badly.glb",
+      "parts": [
+        {"node_index":0,"part_name":"plate"}
+      ],
+      "surfaces": false
+    }
+  ],
+  "outcomes": [
+    {
+      "came": {
+        "pointed": {"first":"same","still":{"nodes":["m"],"pick":{"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "all of it as it was",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"same","still":{"nodes":["m"],"pick":{"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a part has the name its file gives it, whatever a pick says",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"lid","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"changed","still":{"nodes":["m"],"pick":{"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":5000,"y":2000,"z":0}}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"m","to":{"model":{"pose":{"at":{"x":5000,"y":0,"z":0},"scale":2000,"turn":{"x":0,"y":0,"z":90000}}}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "the same shape somewhere else has the same place on it, and another in the scene",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"changed","still":{"nodes":["m"],"pick":{"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"part_name":"plate","surface":{"form":"cylinder","index":2}}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"m","to":{"model":{"pose":{"at":{"x":5000,"y":0,"z":0},"scale":2000,"turn":{"x":0,"y":0,"z":90000}}}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a pick that says no point of its own has no place once it moved",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"part_name":"plate","surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"remade","still":{"nodes":["m"],"pick":{"asset":"sha256:92f405960707714d939216ab0fbf2350e5bbe970ffaddac3da4287c713e2a624","node_index":5,"part_name":"plate"}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"m","to":{"model":{"asset":"two"}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "another file has the part of that one name, and no face or point of it",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"remade","still":{"nodes":["m"]}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"m","to":{"model":{"asset":"twins"}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "two parts of one name are neither",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":3,"normal":{"x":0,"y":1000000,"z":0},"part_name":"plate","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"remade","still":{"nodes":["m"]}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"m","to":{"model":{"asset":"two"}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a part with no name is not found in another file",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"asset":"sha256:9c9cd6cce529e907ea6522c80b4e86c1b81c894868c7c267ce58e7e1d0ff6a8b","node_index":0,"normal":{"x":0,"y":1000000,"z":0},"part_name":"lid","point":{"x":1000,"y":0,"z":0},"surface":{"form":"cylinder","index":2},"world":{"x":1000,"y":0,"z":0}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"remade","still":{"nodes":["m"]}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"m","to":{"model":{"pose":{"at":{"x":5000,"y":0,"z":0},"scale":2000,"turn":{"x":0,"y":0,"z":90000}}}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a pick that names no file is of none",
+      "pointing": {
+        "nodes": ["m"],
+        "pick": {"node_index":3,"part_name":"plate"},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"changed","still":{"nodes":["q"],"pick":{"geometry":"sha256:eef17df43461bd176587a01d6d34d9f5966c0e5768b21a913f1097e0b2e72152","point":{"x":0,"y":0,"z":2500},"world":{"x":0,"y":0,"z":11500}}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"q","to":{"solid":{"pose":{"at":{"x":0,"y":0,"z":9000}}}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a solid that was moved is the same solid",
+      "pointing": {
+        "nodes": ["q"],
+        "pick": {"geometry":"sha256:eef17df43461bd176587a01d6d34d9f5966c0e5768b21a913f1097e0b2e72152","point":{"x":0,"y":0,"z":2500}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"remade","still":{"nodes":["q"]}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"q","to":{"solid":{"size":{"x":1,"y":1,"z":1}}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a solid of another size is another shape",
+      "pointing": {
+        "nodes": ["q"],
+        "pick": {"geometry":"sha256:eef17df43461bd176587a01d6d34d9f5966c0e5768b21a913f1097e0b2e72152","point":{"x":0,"y":0,"z":2500}},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"gone","still":{"nodes":["m"],"spot":{"x":4,"y":-5}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"remove":"n"}],
+        [{"add":{"is":{"note":{"text":"x"}},"node":"n"}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "what is gone is gone, and another of its id is not it",
+      "pointing": {
+        "nodes": ["n","m"],
+        "revision": 1,
+        "spot": {"x":4,"y":-5}
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"changed","still":{"nodes":["q","n"],"pick":{"geometry":"sha256:eef17df43461bd176587a01d6d34d9f5966c0e5768b21a913f1097e0b2e72152"}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"name":"The yard","node":"yard"}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a solid of a container that changed is still that solid",
+      "pointing": {
+        "nodes": ["q","n"],
+        "pick": {"geometry":"sha256:eef17df43461bd176587a01d6d34d9f5966c0e5768b21a913f1097e0b2e72152"},
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"remade","still":{"nodes":["q","n"]}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"name":"The yard","node":"yard"}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "and another, to whoever does not say which it was",
+      "pointing": {
+        "nodes": ["q","n"],
+        "revision": 1
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"changed","still":{"nodes":["t"],"row":"r2"}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"t","to":{"table":{"rows":[{"cells":["x"],"key":"r1"}]}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a row is there for as long as it is that row",
+      "pointing": {
+        "nodes": ["t"],
+        "revision": 1,
+        "row": "r2"
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"changed","still":{"nodes":["t"]}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"t","without":["rows.r2"]}}],
+        [{"set":{"node":"t","to":{"table":{"rows":[{"key":"r2"}]}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a row that was put back is another",
+      "pointing": {
+        "nodes": ["t"],
+        "revision": 1,
+        "row": "r2"
+      }
+    },
+    {
+      "came": {
+        "pointed": {"first":"same","still":{"nodes":[],"spot":{"x":10,"y":20}}}
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}],
+        [{"set":{"node":"n","to":{"note":{"text":"y"}}}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "a place on the board and nothing else",
+      "pointing": {
+        "nodes": [],
+        "revision": 1,
+        "spot": {"x":10,"y":20}
+      }
+    },
+    {
+      "came": {
+        "refused": "revision_unknown"
+      },
+      "draws": [
+        [{"bring":{"asset":"one","file":"data/1.glb","seen":1}},{"bring":{"asset":"two","file":"data/2.glb","seen":1}},{"bring":{"asset":"twins","file":"data/3.glb","seen":1}},{"add":{"is":{"scene":{}},"node":"yard"}},{"add":{"at":{"inside":"yard"},"is":{"model":{"asset":"one"}},"node":"m"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","size":{"x":20000,"y":10000,"z":5000}}},"node":"q"}},{"add":{"is":{"note":{"text":"x"}},"node":"n"}},{"add":{"is":{"table":{"columns":[{"key":"c"}],"rows":[{"key":"r1"},{"key":"r2"}]}},"node":"t"}}]
+      ],
+      "files": {
+        "data/1.glb": {"parts":[[0,"lid"],[3,"plate"]]},
+        "data/2.glb": {"parts":[[5,"plate"],[6,null]]},
+        "data/3.glb": {"parts":[[1,"plate"],[2,"plate"]]}
+      },
+      "name": "nobody saw what is still to come",
+      "pointing": {
+        "nodes": ["m"],
+        "revision": 9
+      }
+    }
+  ],
+  "tags": [
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[2,1],[1,0],[3,-2]]}}]
+      },
+      "name": "each triangle is of a face, or of none",
+      "triangles": [
+        6
+      ],
+      "whole": true
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[1,1]]}},{"extras":{"sculta_tri_surfaces":[[4,5]]}}]
+      },
+      "name": "each primitive has its own",
+      "triangles": [
+        1,
+        4
+      ],
+      "whole": true
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[2,1]]}}]
+      },
+      "name": "one triangle is left out",
+      "triangles": [
+        3
+      ],
+      "whole": false
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[4,1]]}}]
+      },
+      "name": "one triangle too many",
+      "triangles": [
+        3
+      ],
+      "whole": false
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[1,6]]}}]
+      },
+      "name": "a face there is not",
+      "triangles": [
+        1
+      ],
+      "whole": false
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[1,1],[0,1]]}}]
+      },
+      "name": "a run of nothing",
+      "triangles": [
+        1
+      ],
+      "whole": false
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"nurbs"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[1,1]]}}]
+      },
+      "name": "a face of no form there is",
+      "triangles": [
+        1
+      ],
+      "whole": false
+    },
+    {
+      "mesh": {
+        "extras": {"sculta_surfaces":[{"k":"plane"},{"k":"cyl"},{"k":"cone"},{"k":"sphere"},{"k":"torus"}]},
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[1,1]]}},{"extras":{"sculta_tri_surfaces":[]}}]
+      },
+      "name": "one primitive has none",
+      "triangles": [
+        1,
+        2
+      ],
+      "whole": false
+    },
+    {
+      "mesh": {
+        "primitives": [{"extras":{"sculta_tri_surfaces":[[1,1]]}}]
+      },
+      "name": "no list of faces",
+      "triangles": [
+        1
+      ],
+      "whole": false
+    }
+  ]
+}

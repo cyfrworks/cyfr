@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The host's own pages, and what a person sends back from each.
+//!
+//! Both are closed: one shape for each page, and no free map. What the
+//! document sends is held to the page that is presented, and a member that
+//! is not what it may be is named, so that the page can say which.
+
+use prima::GateRejection;
+use prima::identity::grammar::Home;
+use prima::json::Value;
+use serde::Serialize;
+
+use super::form;
+use crate::sync::State;
+use crate::system::port::{AccountFace, Why};
+use crate::wire::{Fields, Unfit, case, is_nothing, text};
+
+/// The most homes the switcher lists.
+pub const MAX_LISTED: usize = 200;
+
+pub const MAX_NAME_CHARS: usize = 80;
+pub const MAX_ADDRESS_CHARS: usize = 2_048;
+
+/// One labelled fact, as cards have them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Fact {
+    pub label: String,
+    pub value: String,
+    /// Written by a model, a reagent or an outsider.
+    pub untrusted: bool,
+}
+
+fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(state.name())
+}
+
+/// What there is to say of a home beside how it is connected. The page has the
+/// words, but for the home's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Note {
+    /// It waits for its person to let this device in, and says where they do.
+    Waits {
+        says: String,
+    },
+    /// It cannot let this device in for now, and is asked again.
+    Later {
+        says: String,
+    },
+    /// Nobody the system trusts vouches for who answers there. It is tried
+    /// again.
+    Untrusted {},
+    /// It did not let this device in.
+    Refused {
+        says: String,
+    },
+    /// It lets this device in no more.
+    Ended {},
+    /// What answers there is no home.
+    NoHome {},
+    /// Its people have their accounts at another directory.
+    OtherDirectory {},
+    /// It and this app are of different catalogs, and the app is the older.
+    AppOlder {},
+    HomeOlder {},
+    /// Neither says that it is.
+    Unlike {},
+    /// Its application ended again and again on this device, or could not be
+    /// shown at all.
+    Stopped {},
+}
+
+impl Note {
+    /// Whether it goes with the try it is of.
+    pub(crate) fn is_for_now(&self) -> bool {
+        matches!(self, Self::Later { .. } | Self::Untrusted {})
+    }
+}
+
+/// One home in the switcher, by the address the host has for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HomeRow {
+    pub home: String,
+    pub name: String,
+    pub origin: String,
+    #[serde(serialize_with = "state_name")]
+    pub state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
+    /// How many of its cards wait.
+    pub waiting: usize,
+    /// Whether it is the one the application shows.
+    pub shown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum SignInPage {
+    /// `account` is the one this app has, where it has one, and `others`
+    /// whether homes are kept of any other.
+    Start {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
+    },
+    Waiting {
+        name: String,
+        code: String,
+    },
+    ConfirmAccount {
+        account: AccountFace,
+    },
+    Failed {
+        why: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
+    },
+}
+
+/// What the host says of something that is over. It is only read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "notice", rename_all = "snake_case")]
+pub enum Notice {
+    /// The card that was asked is over, by its home's word: what it was
+    /// called, and why.
+    Card { title: String, why: Why },
+    /// An answer came to a card that was over by then: what the card was
+    /// called, and what its home said became of it, in the home's own words.
+    Late { title: String, says: String },
+    /// What was signed for came to nothing, or nobody knows what it came to,
+    /// and whoever had asked for it is gone: what its card was called, and why.
+    Undone {
+        title: String,
+        refusal: GateRejection,
+    },
+    /// What came back from a provider's page is of no connection that is
+    /// open here.
+    NotFinished,
+    /// What the next start is to find could not be written. It is tried again.
+    NotKept,
+}
+
+/// A page, from the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "page", rename_all = "snake_case")]
+pub enum Page {
+    Homes {
+        homes: Vec<HomeRow>,
+    },
+    SignIn(SignInPage),
+    Form(Box<form::Shown>),
+    /// What its person signed for is being done. Its person may close it, and
+    /// nothing else waits for it.
+    Works,
+    Notice(Notice),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HomesAct {
+    Show {
+        home: Home,
+    },
+    /// An address, or an invitation's link.
+    Add {
+        address: String,
+    },
+    Rename {
+        home: Home,
+        name: String,
+    },
+    Remove {
+        home: Home,
+    },
+    /// Opens it in the system's browser.
+    Browse {
+        home: Home,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInAct {
+    /// With the account this app has, where it has one.
+    Start,
+    /// With another than that.
+    Another,
+    /// Nothing is kept here of the account this app has, its key included.
+    Forget,
+    /// Nor of any other account.
+    ForgetOthers,
+    Cancel,
+    Confirm,
+}
+
+/// What a person sends from a page of the host's own.
+pub enum Submit {
+    Homes(HomesAct),
+    SignIn(SignInAct),
+}
+
+/// Which page it is of, and nothing that was typed.
+impl std::fmt::Debug for Submit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Homes(_) => "a change of the homes",
+            Self::SignIn(_) => "a step of a sign-in",
+        })
+    }
+}
+
+fn home(value: &Value) -> Option<Home> {
+    Home::parse(value.as_text()?)
+}
+
+impl Submit {
+    /// What `value` sends from `page`, the one that is presented. The
+    /// member at fault is named where it is not that page's submission.
+    pub fn read(page: &Page, value: &Value) -> Result<Self, Unfit> {
+        let fields = Fields::of(value, "submit")?;
+        let of = |name: &'static str| {
+            fields.need("page", |it| (it.as_text() == Some(name)).then_some(()))
+        };
+        match page {
+            Page::Homes { homes } => {
+                of("homes")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                Ok(Self::Homes(homes_act(fields.need("act", case)?, homes)?))
+            }
+            Page::SignIn(step) => {
+                of("sign_in")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                Ok(Self::SignIn(
+                    fields.need("act", |it| sign_in_act(it, step))?,
+                ))
+            }
+            // A form calls its home, and sends nothing here.
+            // Nor does what is only read.
+            Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
+        }
+    }
+}
+
+fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct, Unfit> {
+    let fields = Fields::of(held, "act")?;
+    let listed = |it: &Value| {
+        let named = home(it)?;
+        let is_listed = homes.iter().any(|it| it.home == named.as_str());
+        is_listed.then_some(named)
+    };
+    let own = |names: &[&'static str]| fields.only("act", names, &[]).map(|_| ());
+    Ok(match act {
+        "show" => {
+            own(&["home"])?;
+            HomesAct::Show {
+                home: fields.need("home", listed)?,
+            }
+        }
+        "add" => {
+            own(&["address"])?;
+            let address = fields.need("address", |it| text(it, MAX_ADDRESS_CHARS))?;
+            HomesAct::Add {
+                address: address.to_owned(),
+            }
+        }
+        "rename" => {
+            own(&["home", "name"])?;
+            HomesAct::Rename {
+                home: fields.need("home", listed)?,
+                name: fields
+                    .need("name", |it| text(it, MAX_NAME_CHARS))?
+                    .to_owned(),
+            }
+        }
+        "remove" => {
+            own(&["home"])?;
+            HomesAct::Remove {
+                home: fields.need("home", listed)?,
+            }
+        }
+        "browse" => {
+            own(&["home"])?;
+            HomesAct::Browse {
+                home: fields.need("home", listed)?,
+            }
+        }
+        _ => return Err(Unfit("act")),
+    })
+}
+
+/// An act the step that is shown offers.
+fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
+    let (act, held) = case(value)?;
+    let (begins, has_one, has_others) = match step {
+        SignInPage::Start { account, others }
+        | SignInPage::Failed {
+            account, others, ..
+        } => (true, account.is_some(), *others),
+        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false, false),
+    };
+    let confirms = matches!(step, SignInPage::ConfirmAccount { .. });
+    Some(match act {
+        "start" if begins && is_nothing(held) => SignInAct::Start,
+        "another" if has_one && is_nothing(held) => SignInAct::Another,
+        "forget" if has_one && is_nothing(held) => SignInAct::Forget,
+        "forget_others" if has_others && is_nothing(held) => SignInAct::ForgetOthers,
+        "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
+        "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

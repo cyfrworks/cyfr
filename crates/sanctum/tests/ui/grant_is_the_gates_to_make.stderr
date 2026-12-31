@@ -1,0 +1,7 @@
+error: cannot construct `Grant<_>` with struct literal syntax due to private fields
+ --> tests/ui/grant_is_the_gates_to_make.rs:9:5
+  |
+9 |     sanctum::Grant { subject }
+  |     ^^^^^^^^^^^^^^   ------- private field
+  |
+  = note: ...and other private fields `basis`, `reach`, `ends`, `core` and `stream` that were not provided

@@ -1,0 +1,103 @@
+{
+  "about": "A person sends a file: document, and no text. The bridge hands nothing on and passes over it with the next offset.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#document"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000015
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000015,
+              "message": {
+                "message_id": 64,
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "chat": {
+                  "id": 7000000001,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "type": "private"
+                },
+                "date": 1798365600,
+                "document": {
+                  "file_name": "notes.pdf",
+                  "mime_type": "application/pdf",
+                  "file_id": "made-up-file-notes",
+                  "file_unique_id": "made-up-notes",
+                  "file_size": 536392
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000016
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

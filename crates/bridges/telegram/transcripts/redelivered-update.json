@@ -1,0 +1,154 @@
+{
+  "about": "The same update is returned twice, because the second poll asked from the same offset; it is confirmed only by a poll whose offset is higher than its update_id.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#getupdates"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That a repeated update is the same byte for byte; the documentation says only that an unconfirmed update is returned again."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000005
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000005,
+              "message": {
+                "message_id": 48,
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "chat": {
+                  "id": 7000000001,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "type": "private"
+                },
+                "date": 1798365600,
+                "text": "Remind me to water the plants"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000005
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000005,
+              "message": {
+                "message_id": 48,
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "chat": {
+                  "id": 7000000001,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "type": "private"
+                },
+                "date": 1798365600,
+                "text": "Remind me to water the plants"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000006
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

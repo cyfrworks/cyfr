@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/a_shared_canvas_by_an_athanors_rows.rs:10:27
+   |
+10 |     let _ = commit_shared(own, pass, drawn);
+   |             ------------- ^^^ expected `&SharedTx<'_, '_>`, found `&AthanorTx<'_, '_>`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&SharedTx<'_, '_>`
+              found reference `&AthanorTx<'_, '_>`
+note: function defined here
+  --> src/commit.rs
+   |
+   | pub fn commit_shared<'x>(
+   |        ^^^^^^^^^^^^^

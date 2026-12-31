@@ -1,0 +1,45 @@
+{
+  "about": "A message is refused as it stands: status 200, ok false and an error of what is wrong with it.",
+  "from_docs": [
+    "https://docs.slack.dev/reference/methods/chat.postMessage",
+    "https://docs.slack.dev/reference/block-kit/block-elements/button-element"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data. The request that is refused is an ordinary message, which this answer was not documented for.",
+  "unverified": [
+    "Whether the answer also has response_metadata.messages or an errors list saying what is wrong; the page for chat.postMessage names the error alone."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "Are you there?",
+          "mrkdwn": false,
+          "parse": "none",
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": false,
+          "error": "invalid_blocks"
+        }
+      }
+    }
+  ]
+}

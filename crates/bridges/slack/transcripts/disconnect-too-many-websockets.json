@@ -1,0 +1,24 @@
+{
+  "about": "The app holds more connections than it may (10), and must close one before it opens another.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/tools/python-slack-sdk/reference/socket_mode/aiohttp"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "This reason is named only in a comment in the source of Slack's Python SDK, as its reference shows it; the Socket Mode page gives the limit of 10 and not what happens beyond it.",
+    "The shape of the message, taken from the other disconnects."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "type": "disconnect",
+        "reason": "too_many_websockets",
+        "debug_info": {
+          "host": "wss-111.slack.com"
+        }
+      }
+    }
+  ]
+}

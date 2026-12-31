@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#3f5f8a" data-accent="#b5533c">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #1c2436)" stroke-width="10">
+    <path d="M120 126 H374 Q396 126 396 151 Q396 176 374 176 H120 Z" fill="var(--main, #3f5f8a)" />
+    <path d="M122 137 H368 V165 H122 Z" fill="#efe4cb" stroke-width="8" />
+    <path d="M136 151 H352" fill="none" stroke="#c9b78f" stroke-width="6" data-from="48" />
+    <g transform="rotate(-4 256 104)">
+      <rect x="146" y="80" width="212" height="46" rx="9" fill="var(--accent, #b5533c)" />
+      <path d="M178 80 V126 M326 80 V126" stroke="var(--accent, #6e2c1f)" stroke-width="11" fill="none" />
+    </g>
+    <path d="M226 82 L228 54 H278 L280 78 Q252 88 226 82 Z" fill="#efe4cb" stroke-width="9" />
+    <path d="M254 58 C222 46 230 24 256 4 C278 26 284 48 254 58 Z" fill="var(--glow, #55d5ef)" />
+    <path d="M254 48 C244 42 246 34 256 26 C264 34 264 44 254 48 Z" fill="var(--glow-core, #c4f0f9)" stroke="none" />
+  </g>
+</svg>

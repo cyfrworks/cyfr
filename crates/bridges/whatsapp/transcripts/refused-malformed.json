@@ -1,0 +1,52 @@
+{
+  "about": "A request that is refused as it stands: code 100, an invalid parameter.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages#send-to-a-bsuid",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data. The request that is refused is a whole one, which this answer was not documented for.",
+  "unverified": [
+    "The status 400 is documented for code 100 of another WhatsApp API, and the words \"The parameter to is required.\" for this one; that message reads just so is put together from the two.",
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "type": "text",
+          "text": {
+            "preview_url": false,
+            "body": "Are you there?"
+          },
+          "to": "+12025550143"
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "message": "(#100) The parameter to is required.",
+            "type": "OAuthException",
+            "code": 100,
+            "fbtrace_id": "MadeUpTraceId0001"
+          }
+        }
+      }
+    }
+  ]
+}

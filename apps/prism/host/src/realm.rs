@@ -1,0 +1,2511 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The homes this device is enrolled at, and the one the application shows.
+//!
+//! **Every home stays live.** Each has its connection and its cards here,
+//! whichever is shown, and a card of any of them is presented as it comes.
+//!
+//! **One generation serves one home.** The `main` WebView is made for a home
+//! and destroyed before another is made. A `Realm` is what the host has of
+//! that generation: the bridge, the bytes and the grants. It is dropped with
+//! it, so nothing of one generation is there for the next. The draft and the
+//! name of the page its person was on alone outlast it, and go back to that
+//! same home.
+//!
+//! It is rules, as all of this crate is: the caller does each `Act` in order
+//! and tells what came of it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use prima::device::Id;
+use prima::identity::Identifier;
+use prima::identity::grammar::Home;
+use prima::json::{Value, object};
+use prima::op::{IdempotencyKey, Lane, Replay};
+use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
+use semver::Version;
+use zeroize::Zeroizing;
+
+use self::account::Trial;
+use self::adding::Adding;
+use crate::assets::{self, Broker, COVERS};
+use crate::bridge::{
+    Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
+};
+use crate::catalog::Catalog;
+use crate::channel::Channel;
+use crate::commands::{Command, MAIN, SYSTEM};
+use crate::kept::Kept;
+use crate::keys::{Attended, CardFace, PresenceError};
+use crate::links::{GrantState, Page as Address, is_this_computer};
+use crate::lock::{DeviceState, Keys};
+use crate::oauth::{self, Grants, Redeem};
+use crate::outside::{Draw, Now, Steady, Tries, Wall};
+use crate::refusals::{Fault, refused};
+use crate::saving::Saving;
+use crate::signin::{SignIn, Step, device_name};
+use crate::sync::frame::Answer;
+use crate::sync::{self, Call, Owner, Reading, State, Sync};
+use crate::system::card::{Card, CardState, Verdict};
+use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
+use crate::system::menu::Entry;
+use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
+use crate::system::port::{Asks, HomeFace, ToSystem, Why};
+use crate::system::{self, Asked, Busy, Place, Settle, Surface};
+use crate::transport::{Errand, Line, Net, Post};
+use crate::wire::{Raw, Text};
+
+const CARDS: &str = "system.cards";
+const SETTLE: &str = "system.settle";
+/// The shared threads the person sits in, and a seat taken away in one.
+const SEATS: &str = "shared_thread.list";
+const LEAVE: &str = "shared_thread.remove";
+
+/// What is to be done, in the order given.
+#[derive(Debug)]
+pub enum Act {
+    Net {
+        home: Home,
+        net: Net,
+    },
+    /// Makes the `main` WebView of this generation, for this home. Where it
+    /// cannot be made, `Homes::main_failed` is told.
+    CreateMain {
+        generation: u64,
+        home: Home,
+    },
+    /// Destroys it, with its data store and its web content process, and
+    /// then says so by `Homes::main_gone`. Where one process has one WebView
+    /// profile, the process ends in its place and starts again on `next`.
+    DestroyMain {
+        generation: u64,
+        next: Option<Home>,
+    },
+    ToMain {
+        generation: u64,
+        payload: Payload,
+    },
+    /// Makes the system surface. Where it cannot be made,
+    /// `Homes::system_failed` is told.
+    CreateSystem {
+        instance: u64,
+    },
+    /// Takes it away. `Homes::system_gone` is told once it is.
+    DestroySystem {
+        instance: u64,
+    },
+    ToSystem {
+        instance: u64,
+        told: ToSystem,
+    },
+    /// This WebView could not be made, again and again. It is tried no more
+    /// before `Homes::wake`.
+    Unmade {
+        webview: &'static str,
+    },
+    /// Everything that the next start is to find, in the place of all before.
+    /// `Homes::was_kept` is told whether it could be written.
+    Keep(Box<Kept>),
+    /// Opens the account pages, in the window the system has for a sign-in or
+    /// else in its browser.
+    Open(Text),
+    /// Opens the home itself in the system's browser.
+    Visit(Home),
+    /// Reads the account's log. `Homes::account_read` is told what came.
+    Read(Identifier),
+    /// Opens a provider's page, and says so by `Homes::replied`. Its return is
+    /// `Homes::returned`'s.
+    Provider {
+        asker: Asker,
+        page: Address,
+    },
+    /// Posts a provider's code to its home, under its session.
+    /// `Homes::handed_in` is told whether the home took it.
+    Redeem(Redeem),
+    /// No window is left and none is to come: the person closed the last one,
+    /// or none can be made, which `failed` says. The program ends.
+    Quit {
+        failed: bool,
+    },
+    Prompt(CardFace),
+    EndPrompt(u64),
+    /// Puts the text on the clipboard. `Homes::replied` is told what came of
+    /// this, and of the two below.
+    Copy {
+        asker: Asker,
+        text: Text,
+    },
+    /// Has its person say where the file is saved, which has this name unless
+    /// they give it another. `Homes::chosen` is told once the system's window
+    /// for that has closed, and then `Homes::placed` where they did, or
+    /// `Homes::replied` where they did not.
+    Save {
+        asker: Asker,
+        name: String,
+    },
+    /// Writes the file where they said, all of it or nothing.
+    Write {
+        asker: Asker,
+        bytes: Vec<u8>,
+    },
+    /// Has the person pick files of theirs, in the system's own window.
+    /// `Homes::chosen` is told once that has closed, whatever came of it.
+    Pick {
+        asker: Asker,
+        accept: Vec<String>,
+        many: bool,
+    },
+    /// Opens the page in the system's browser, and says so by
+    /// `Homes::replied`.
+    Browse {
+        asker: Asker,
+        page: Address,
+    },
+    /// Something is there that the person has not seen, or nothing is: the
+    /// window says so in its title, and never what.
+    Unread(bool),
+}
+
+/// Who asked the host for something: a request of one page of one generation's,
+/// or one of a form's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    App {
+        generation: u64,
+        /// How often the page was loaded anew before this one: each counts its
+        /// requests from the first.
+        load: u64,
+        id: u64,
+    },
+    Form(Asked),
+}
+
+impl Asker {
+    /// Whether the application of the generation `of` asked.
+    pub fn is_of(&self, of: u64) -> bool {
+        matches!(self, Self::App { generation, .. } if *generation == of)
+    }
+}
+
+/// Nobody is signed in to the account on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedOut;
+
+/// Why a home is not enrolled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unenrolled {
+    Already,
+    /// It is on another computer, and nothing on the way there is sealed.
+    InTheClear,
+    /// The switcher lists no more.
+    TooMany,
+}
+
+impl Unenrolled {
+    /// The same, as the person who adds the home is told it.
+    pub fn rejection(self) -> GateRejection {
+        let (class, reason, message) = match self {
+            Self::Already => (
+                Class::Conflict,
+                "home_listed",
+                "This CYFR is in your list already.",
+            ),
+            Self::InTheClear => (
+                Class::InvalidArgument,
+                "home_in_the_clear",
+                "This address begins with http://, so anybody on the way there could read and \
+                 change what you do. Use the address of this CYFR that begins with https://. \
+                 Only a CYFR on this computer can be opened without it.",
+            ),
+            Self::TooMany => (
+                Class::Conflict,
+                "homes_full",
+                "Your list holds no more CYFRs. Remove one first.",
+            ),
+        };
+        refused(class, reason, message)
+    }
+}
+
+/// What a call of the host's own is for.
+enum Errands {
+    Settle {
+        card: CardId,
+        verdict: Verdict,
+        title: String,
+    },
+    Form {
+        asked: Asked,
+        form: Form,
+    },
+    /// A piece of the file that is being saved.
+    Piece(Asker),
+    /// A call that is made again: its person signed for it, or the session it
+    /// was made in ended before it was answered.
+    Again {
+        by: By,
+        /// The page that says it is at work, where it was presented.
+        page: Option<u64>,
+        /// What its card was called.
+        title: String,
+    },
+}
+
+/// Whose a call is that waits for its card, or is made again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// The application's, by its number.
+    App(u64),
+    Form(Form),
+    /// The application's, of a page or a session that is over: nobody waits
+    /// for the answer, and what its person signed for is done all the same.
+    Past,
+}
+
+/// A call that waits for its card, kept as it was made.
+struct Held {
+    by: By,
+    call: Call,
+    refusal: GateRejection,
+    /// What its card was called and until when it could be answered, where
+    /// the session it was made in ended while the card was there.
+    left: Option<(String, Option<Wall>)>,
+    /// A session has ended since it was made.
+    is_carried: bool,
+}
+
+impl Held {
+    fn of(by: By, call: Call, refusal: GateRejection) -> Self {
+        Self {
+            by,
+            call,
+            refusal,
+            left: None,
+            is_carried: false,
+        }
+    }
+}
+
+/// A call that is made again as soon as its home has a session again.
+struct Owed {
+    by: By,
+    call: Call,
+    title: String,
+}
+
+struct Enrolled {
+    home: Home,
+    /// As the person named it.
+    name: String,
+    /// What there is to say of it beside how it is connected.
+    note: Option<Note>,
+    channel: Channel,
+    sync: Sync,
+    /// Which of all enrollments of the process it is.
+    nth: u64,
+    /// The last socket of each line, and the last ticket that was posted.
+    sockets: [u64; 2],
+    ticket: u64,
+    session: Option<SessionId>,
+    /// Counts the home's sessions here.
+    epoch: u64,
+    draft: Option<String>,
+    /// The page of the application its person is on, as it last said.
+    page: Option<PageName>,
+    errands: BTreeMap<u64, (Errands, Call)>,
+    held: BTreeMap<CardId, Held>,
+    owed: Vec<Owed>,
+}
+
+impl Enrolled {
+    /// The application's page is over: what it asked for is nobody's now.
+    fn page_over(&mut self) {
+        let again = self
+            .errands
+            .values_mut()
+            .filter_map(|(errand, _)| match errand {
+                Errands::Again { by, .. } => Some(by),
+                Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+            });
+        let held = self.held.values_mut().map(|it| &mut it.by);
+        for by in again.chain(held) {
+            if matches!(by, By::App(_)) {
+                *by = By::Past;
+            }
+        }
+    }
+}
+
+/// The host's side of one generation.
+struct Realm {
+    generation: u64,
+    home: Home,
+    /// How often its page was loaded anew.
+    load: u64,
+    /// Whether its window says that something is unread.
+    unread: bool,
+    bridge: Bridge,
+    broker: Broker,
+    /// Whether its document has handed over its channel.
+    listens: bool,
+    /// The calls that wait for their answer, by the application's numbers.
+    calls: BTreeMap<u64, Call>,
+    /// The threads its open streams cover.
+    covers: BTreeMap<u64, ThreadRef>,
+    /// The person's shared threads, as far as the application has read them
+    /// from the first, and the last of them.
+    listed: Option<(BTreeSet<ThreadRef>, String)>,
+    /// What it was told last of its home, and of the host's asking.
+    told: [String; 2],
+    /// The one file that is being saved, until whoever asked is answered:
+    /// what the home said of it, until it is handed on whole.
+    saving: Option<(Asker, Option<Saving>)>,
+    /// Whether one of the system's windows for files is open over it.
+    chooses: bool,
+}
+
+enum Main {
+    None,
+    /// It could not be made, and is tried again then, or not before
+    /// something says that it may work where no time is said.
+    Waiting {
+        home: Home,
+        until: Option<Steady>,
+    },
+    Shown(Box<Realm>),
+    /// It is being destroyed, and nothing is made until it is gone.
+    Going {
+        generation: u64,
+        next: Option<Home>,
+    },
+}
+
+/// What a page or a question was opened for.
+enum Opened {
+    /// A page of the host's own, for the application's request or for none.
+    Own(Option<Asker>),
+    Form(Open),
+    Question {
+        asker: Asker,
+        link: Option<Address>,
+    },
+}
+
+impl Opened {
+    /// The request of the application's that it was opened for.
+    fn asker(&self) -> Option<Asker> {
+        match self {
+            Self::Own(asker) => *asker,
+            Self::Form(open) => open.asker,
+            Self::Question { asker, .. } => Some(*asker),
+        }
+    }
+}
+
+/// A form, or the page that says what one asked for is at work.
+struct Open {
+    home: Home,
+    /// The request of the application's that opened it.
+    asker: Option<Asker>,
+    form: Form,
+    /// The stream it follows, while it is there to be told of it.
+    follows: Option<&'static str>,
+    /// Whether something was changed in it.
+    changed: bool,
+    /// The provider's page its last answer named.
+    visits: Option<Address>,
+}
+
+impl Open {
+    fn of(home: &Home, asker: Option<Asker>, form: Form) -> Self {
+        Self {
+            home: home.clone(),
+            asker,
+            form,
+            follows: None,
+            changed: false,
+            visits: None,
+        }
+    }
+
+    /// Whether it sends its person to the provider's page of this grant.
+    fn is_for(&self, grant: &GrantState) -> bool {
+        let state = self.visits.as_ref().and_then(oauth::state_of);
+        state.as_ref() == Some(grant)
+    }
+}
+
+pub struct Homes {
+    catalog: Catalog,
+    release: Version,
+    draw: Arc<dyn Draw>,
+    /// The most bytes of assets a realm keeps.
+    room: usize,
+    homes: Vec<Enrolled>,
+    surface: Surface,
+    keys: Keys,
+    /// Whether the device was unlocked when that was last acted on.
+    unlocked: bool,
+    sign_in: SignIn,
+    /// What the next start finds.
+    kept: Kept,
+    /// When it is tried again, where it could not be written.
+    unkept: Option<Steady>,
+    /// The home that is gone to for the page that asks to add one.
+    adding: Option<Adding>,
+    /// The page a sign-in is on, and what it says.
+    sign_in_page: Option<u64>,
+    step: Step,
+    trial: Trial,
+    /// Whether the person closed the last page of the host's own that there
+    /// was, and did not send anything from it.
+    dismissed: bool,
+    /// What this device calls itself, to the account pages and to its homes.
+    device: String,
+    grants: Grants,
+    main: Main,
+    tries: Tries,
+    generation: u64,
+    /// The last number of a realm before this one's for what it read of its
+    /// assets.
+    pieces: u64,
+    opened: BTreeMap<u64, Opened>,
+    /// The last number given to anything of the host's own: a call, a socket,
+    /// a ticket, a home as it was enrolled. The cards of each home are read as
+    /// none.
+    last: u64,
+}
+
+/// Whose the reading of the cards is. What a form follows is read by the
+/// number of its page, and none has this one.
+const CARDS_OWNER: Owner = Owner::Host(0);
+/// How many items of what a form follows are on their way at the most.
+const FOLLOWED: u32 = 16;
+
+fn cards() -> Reading {
+    Reading {
+        stream: CARDS.to_owned(),
+        args: Raw::of(&object([])),
+        cursor: None,
+        credit: 0,
+    }
+}
+
+/// The thread a call or a stream names.
+fn thread_of(args: &Raw) -> Option<ThreadRef> {
+    let args = args.value();
+    ThreadRef::parse(args.get("thread")?.as_text()?).ok()
+}
+
+const fn busy(busy: Busy) -> Fault {
+    match busy {
+        Busy::Card => Fault::CardOpen,
+        Busy::Form => Fault::FormOpen,
+        Busy::Question => Fault::QuestionOpen,
+    }
+}
+
+impl Homes {
+    pub fn new(
+        catalog: Catalog,
+        release: Version,
+        draw: Arc<dyn Draw>,
+        mut keys: Keys,
+        sign_in: SignIn,
+        device: &str,
+        room: usize,
+    ) -> Self {
+        keys.follow(&sign_in);
+        Self {
+            catalog,
+            release,
+            surface: Surface::new(draw.clone()),
+            draw,
+            room,
+            homes: Vec::new(),
+            unlocked: keys.is_unlocked(),
+            keys,
+            sign_in,
+            sign_in_page: None,
+            kept: Kept::default(),
+            unkept: None,
+            adding: None,
+            step: Step::Start,
+            trial: Trial::default(),
+            dismissed: false,
+            device: device_name(device),
+            grants: Grants::default(),
+            main: Main::None,
+            tries: Tries::default(),
+            generation: 0,
+            pieces: 0,
+            opened: BTreeMap::new(),
+            last: 0,
+        }
+    }
+
+    pub fn keys(&mut self) -> &mut Keys {
+        &mut self.keys
+    }
+
+    /// The generation of the `main` WebView there is, and the instance of
+    /// the system document: whoever calls a command is held to them.
+    pub fn current(&self, command: Command) -> Option<u64> {
+        if command.webview() == MAIN {
+            self.realm().map(|realm| realm.generation)
+        } else {
+            self.surface.instance()
+        }
+    }
+
+    /// The home the application shows.
+    pub fn shown(&self) -> Option<&Home> {
+        self.realm().map(|realm| &realm.home)
+    }
+
+    fn realm(&self) -> Option<&Realm> {
+        match &self.main {
+            Main::Shown(realm) => Some(realm),
+            Main::None | Main::Waiting { .. } | Main::Going { .. } => None,
+        }
+    }
+
+    fn realm_mut(&mut self) -> Option<&mut Realm> {
+        match &mut self.main {
+            Main::Shown(realm) => Some(realm),
+            Main::None | Main::Waiting { .. } | Main::Going { .. } => None,
+        }
+    }
+
+    /// The realm, where it is this home's.
+    fn realm_of(&mut self, home: &Home) -> Option<&mut Realm> {
+        self.realm_mut().filter(|realm| realm.home == *home)
+    }
+
+    fn at(&self, home: &Home) -> Option<usize> {
+        self.homes.iter().position(|it| it.home == *home)
+    }
+
+    /// Where something the home at `at` asks is of, for the one account of
+    /// this app. Nothing is asked for nobody.
+    fn place(&self, at: usize) -> Option<Place> {
+        let account = self.sign_in.account()?.into();
+        let Enrolled {
+            home, name, epoch, ..
+        } = &self.homes[at];
+        Some(Place {
+            home: home.clone(),
+            epoch: *epoch,
+            face: HomeFace {
+                name: name.clone(),
+                origin: home.as_str().to_owned(),
+                account,
+            },
+        })
+    }
+
+    /// How a home stands, as its person is told it.
+    fn state_of(&self, at: usize) -> State {
+        let state = self.homes[at].sync.state();
+        if state == State::Live {
+            return state;
+        }
+        match self.keys.state() {
+            DeviceState::Unlocked => state,
+            DeviceState::KeyLocked => State::KeyLocked,
+            DeviceState::Locked | DeviceState::Suspended | DeviceState::Unknown => State::Locked,
+        }
+    }
+
+    // ----- The homes.
+
+    /// Adds a home, which calls this device `client` where it let it in
+    /// before. Nothing is dialed before `connect`.
+    pub fn enroll(&mut self, home: Home, name: &str, client: Option<Id>) -> Result<(), Unenrolled> {
+        if self.at(&home).is_some() {
+            return Err(Unenrolled::Already);
+        }
+        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
+            return Err(Unenrolled::InTheClear);
+        }
+        if self.homes.len() >= MAX_LISTED {
+            return Err(Unenrolled::TooMany);
+        }
+        let mut sync = Sync::new(self.catalog, self.release.clone(), self.draw.clone());
+        self.last += 1;
+        // It waits with everything else until the two agree, and is the
+        // first to be opened then.
+        sync.sub(CARDS_OWNER, Lane::System, cards());
+        self.homes.push(Enrolled {
+            home,
+            name: name.to_owned(),
+            note: None,
+            channel: Channel::new(client, self.draw.clone()),
+            sync,
+            nth: self.last,
+            sockets: [0; 2],
+            ticket: 0,
+            session: None,
+            epoch: 0,
+            draft: None,
+            page: None,
+            errands: BTreeMap::new(),
+            held: BTreeMap::new(),
+            owed: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Does something with a home's connection, and everything that follows.
+    fn with(
+        &mut self,
+        home: &Home,
+        now: Now,
+        then: impl FnOnce(&mut Sync) -> Vec<sync::Out>,
+    ) -> Vec<Act> {
+        let Some(at) = self.at(home) else {
+            return Vec::new();
+        };
+        let out = then(&mut self.homes[at].sync);
+        let mut acts = Vec::new();
+        self.synced(home, out, now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    /// The network, or the app, is back: what failed is tried again.
+    pub fn wake(&mut self, now: Now) -> Vec<Act> {
+        self.surface.disturbed(now.steady);
+        let mut acts = self.on_surface(now, |surface| surface.wake(now.steady));
+        if let Main::Waiting { home, .. } = &self.main
+            && self.tries.wakes(now.steady)
+        {
+            let home = home.clone();
+            self.create(home, now, &mut acts);
+        }
+        for home in self.origins() {
+            acts.extend(self.at_the_door(&home, now, |channel, device| {
+                channel.wake(device, now.steady)
+            }));
+            acts.extend(self.with(&home, now, |sync| sync.wake(now.steady)));
+        }
+        acts
+    }
+
+    fn origins(&self) -> Vec<Home> {
+        self.homes.iter().map(|it| it.home.clone()).collect()
+    }
+
+    /// What a post at the home's HTTP door came to, or none when no answer
+    /// came.
+    pub fn posted(
+        &mut self,
+        home: &Home,
+        errand: Errand,
+        came: Option<Answer>,
+        now: Now,
+    ) -> Vec<Act> {
+        match errand {
+            Errand::Call { enrolled, number } => {
+                let is_its = self
+                    .at(home)
+                    .is_some_and(|at| self.homes[at].nth == enrolled);
+                if is_its {
+                    self.with(home, now, |sync| sync.posted(number, came))
+                } else {
+                    Vec::new()
+                }
+            }
+            Errand::Piece { generation, piece } => {
+                let mut acts = Vec::new();
+                let realm = self.realm_of(home);
+                if let Some(realm) = realm.filter(|it| it.generation == generation) {
+                    let came = realm.broker.piece(piece, came, now.steady);
+                    realm.brokered(came, &mut acts);
+                }
+                acts
+            }
+        }
+    }
+
+    // ----- What a connection brings.
+
+    fn synced(&mut self, home: &Home, out: Vec<sync::Out>, now: Now, acts: &mut Vec<Act>) {
+        for out in out {
+            self.synced_one(home, out, now, acts);
+        }
+    }
+
+    fn synced_one(&mut self, home: &Home, out: sync::Out, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let enrolled = &mut self.homes[at];
+        let mut net = |net| {
+            let home = home.clone();
+            acts.push(Act::Net { home, net });
+        };
+        match out {
+            sync::Out::Dial => net(enrolled.dials(Line::Sync, &mut self.last)),
+            sync::Out::Send(text) => net(enrolled.sends(Line::Sync, text)),
+            sync::Out::Close => net(enrolled.closes(Line::Sync)),
+            sync::Out::Post { number, call } => net(Net::Post(Post {
+                errand: Errand::Call {
+                    enrolled: enrolled.nth,
+                    number,
+                },
+                op: call.op,
+                args: call.args,
+                idem: Some(call.idem),
+                confirmation: call.confirmation,
+            })),
+            sync::Out::GiveUp { number } => net(Net::Abort(Errand::Call {
+                enrolled: enrolled.nth,
+                number,
+            })),
+            sync::Out::State(state) => {
+                let live = state == State::Live;
+                if let Some(realm) = self.realm_of(home).filter(|_| !live) {
+                    let over = realm.broker.disconnected();
+                    realm.brokered(over, acts);
+                }
+                self.reaches(home, live, now, acts);
+            }
+            sync::Out::Answer { to, answer } => self.answered(home, to, answer, now, acts),
+            sync::Out::Item { to, seq, data } => self.item(home, to, (seq, &data), now, acts),
+            sync::Out::End { to, reason } => self.ended(home, to, &reason, now, acts),
+            // It is told with the home, once everything has ended.
+            sync::Out::Activation(_) => {}
+            sync::Out::SessionChanged => self.session_over(home, now, acts),
+            sync::Out::Agreed => self.agreed(home, now, acts),
+            sync::Out::Mismatch(older) => {
+                if let Some(realm) = self.realm_of(home) {
+                    realm.bridge.shut(Fault::CatalogMismatch);
+                }
+                self.mismatched(home, older, now, acts);
+            }
+            // The device asks for another over its channel.
+            sync::Out::Revoked => {
+                self.session_over(home, now, acts);
+                self.homes[at].channel.session_over(now.steady);
+            }
+        }
+    }
+
+    /// The two agree. A session that is not the one before is the home's
+    /// next epoch, and only now is anything of the application's taken.
+    fn agreed(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let enrolled = &mut self.homes[at];
+        enrolled.note = None;
+        let begins = enrolled.session != enrolled.sync.session();
+        if begins {
+            enrolled.session = enrolled.sync.session();
+            enrolled.epoch += 1;
+        }
+        let epoch = enrolled.epoch;
+        if let Some(realm) = self.realm_of(home) {
+            if begins {
+                let over = realm.bridge.raise(epoch);
+                realm.says(over, acts);
+                realm.saving = None;
+            }
+            realm.bridge.enable();
+            let asked = realm.broker.connected(now.steady);
+            realm.brokered(asked, acts);
+        }
+        if begins {
+            self.goes_on(home, now, acts);
+        }
+    }
+
+    /// The home's session is over: what it asked closes, what waited in it
+    /// is answered, and nothing more is taken under its epoch.
+    fn session_over(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        if let Some(at) = self.at(home) {
+            self.homes[at].session = None;
+            self.carries(at);
+        }
+        self.grants.over(home);
+        let closed = self.surface.over(home, now.steady);
+        self.surfaced(closed, now, acts);
+        if let Some(realm) = self.realm_of(home) {
+            realm.bridge.shut(Fault::EpochOver);
+            realm.calls.clear();
+            realm.covers.clear();
+            realm.saving = None;
+            let over = realm.bridge.over();
+            realm.says(over, acts);
+            // Its application says so again in the next session.
+            realm.marks(false, acts);
+        }
+    }
+
+    fn item(
+        &mut self,
+        home: &Home,
+        to: Owner,
+        (seq, data): (u64, &Raw),
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        match to {
+            Owner::App(id) => {
+                if let Some(realm) = self.realm_of(home) {
+                    if let Some(thread) = realm.covers.get(&id) {
+                        realm.broker.covered(id, *thread);
+                    }
+                    let item = realm.bridge.item(id, seq, data);
+                    realm.says(item, acts);
+                }
+            }
+            Owner::Host(page) if to != CARDS_OWNER => {
+                self.tells(self.surface.changes(page, false), acts);
+                let out = self.at(home).map(|at| self.homes[at].sync.credit(to, 1));
+                self.synced(home, out.unwrap_or_default(), now, acts);
+            }
+            // One that is no card is none that can be shown.
+            Owner::Host(_) => {
+                let (Some(at), Ok(card)) = (self.at(home), Card::read(&data.value())) else {
+                    return;
+                };
+                let Some(place) = self.place(at) else {
+                    return;
+                };
+                let (id, state, verdict) = (card.id, card.state, card.verdict);
+                let title = card.title.clone();
+                let shown = self.surface.card(place, card, now.steady);
+                self.surfaced(shown, now, acts);
+                match state {
+                    CardState::Open | CardState::Left => {}
+                    CardState::Settled => {
+                        let signed = (verdict == Some(Verdict::Sign)).then_some(title);
+                        self.card_over(home, id, signed, now, acts);
+                    }
+                    CardState::Expired | CardState::Withdrawn => {
+                        self.card_over(home, id, None, now, acts);
+                    }
+                }
+            }
+        }
+    }
+
+    fn ended(&mut self, home: &Home, to: Owner, reason: &str, now: Now, acts: &mut Vec<Act>) {
+        match to {
+            Owner::App(id) => {
+                if let Some(realm) = self.realm_of(home) {
+                    realm.covers.remove(&id);
+                    let over = realm.broker.uncovered(id);
+                    realm.brokered(over, acts);
+                    let end = realm.bridge.end(id, reason);
+                    realm.says(end, acts);
+                }
+            }
+            // What a form follows began again, or it hears no more of it.
+            Owner::Host(page) if to != CARDS_OWNER => {
+                let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
+                let followed = match self.opened.get(&page) {
+                    Some(Opened::Form(open)) => open.follows,
+                    Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                };
+                if let Some(stream) = followed.filter(|_| anew) {
+                    self.follow(home, page, stream, now, acts);
+                }
+                self.tells(self.surface.changes(page, !anew), acts);
+            }
+            // The cards are read for as long as the home is here, and again
+            // from the start: what is presented already stays.
+            Owner::Host(_) => {
+                if let Some(at) = self.at(home) {
+                    let out = self.homes[at].sync.sub(CARDS_OWNER, Lane::System, cards());
+                    self.synced(home, out, now, acts);
+                }
+            }
+        }
+    }
+
+    fn answered(&mut self, home: &Home, to: Owner, answer: Answer, now: Now, acts: &mut Vec<Act>) {
+        match to {
+            Owner::Host(number) => {
+                let Some(at) = self.at(home) else {
+                    return;
+                };
+                if let Some((errand, call)) = self.homes[at].errands.remove(&number) {
+                    self.ran(home, errand, call, answer, now, acts);
+                }
+            }
+            Owner::App(id) => {
+                let Some(call) = self.realm_of(home).and_then(|it| it.calls.remove(&id)) else {
+                    return;
+                };
+                match &answer {
+                    Err(refusal) if let Some(card) = refusal.card() => {
+                        let held = Held::of(By::App(id), call, refusal.clone());
+                        self.hold(home, card, held, now, acts);
+                    }
+                    Ok(_) | Err(_) => self.told_app(home, id, &call, &answer, acts),
+                }
+            }
+        }
+    }
+
+    /// Tells the application what its call `id` came to.
+    fn told_app(
+        &mut self,
+        home: &Home,
+        id: u64,
+        call: &Call,
+        answer: &Answer,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(realm) = self.realm_of(home) else {
+            return;
+        };
+        let over = match answer {
+            Ok(answer) => realm.seats(call, answer),
+            Err(refusal) => {
+                let is_none = matches!(refusal.class(), Class::Forbidden | Class::NotFound);
+                let thread = thread_of(&call.args).filter(|_| is_none);
+                thread.map_or_else(Vec::new, |thread| realm.broker.ended(thread))
+            }
+        };
+        realm.brokered(over, acts);
+        let ret = realm.bridge.answer(id, answer);
+        realm.says(ret, acts);
+    }
+
+    // ----- Calls over the end of a session.
+
+    /// Takes over the end of a session what its person began and is not done:
+    /// each call that waits for its card, that they signed for, or that a form
+    /// made and nobody answered. The home takes it in the next session as it
+    /// would have in this: a card is of a person and of the very call, and so
+    /// is the key it was made under. What only reads ends here.
+    fn carries(&mut self, at: usize) {
+        let enrolled = &mut self.homes[at];
+        enrolled.page_over();
+        for (errand, call) in std::mem::take(&mut enrolled.errands).into_values() {
+            let owed = match errand {
+                // The home may have taken the signature. Where it has not, it
+                // asks for it again.
+                Errands::Settle {
+                    card,
+                    verdict: Verdict::Sign,
+                    title,
+                } => enrolled.held.remove(&card).map(|held| Owed {
+                    by: held.by,
+                    call: Call {
+                        confirmation: Some(card),
+                        ..held.call
+                    },
+                    title,
+                }),
+                Errands::Form { form, .. } => {
+                    let reads = form.operation(&call.op).is_some_and(|it| it.reads);
+                    (!reads).then(|| Owed {
+                        by: By::Form(form),
+                        call,
+                        title: String::new(),
+                    })
+                }
+                Errands::Again { by, title, .. } => Some(Owed { by, call, title }),
+                Errands::Settle { .. } | Errands::Piece(_) => None,
+            };
+            enrolled.owed.extend(owed);
+        }
+        let (home, surface) = (&enrolled.home, &self.surface);
+        enrolled.held.retain(|card, held| {
+            let shown = surface.card_of(home, *card);
+            held.left = shown.map(|it| (it.title.clone(), it.deadline));
+            // One that was carried before and whose card never came is over.
+            let stays = shown.is_some() || !held.is_carried;
+            held.is_carried = true;
+            stays
+        });
+    }
+
+    /// A session began after another: what was carried over goes on in it.
+    /// Its person is told of a card whose time was over by then, since what
+    /// they had asked for was not done.
+    fn goes_on(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        for Owed { by, call, title } in std::mem::take(&mut self.homes[at].owed) {
+            let operation = self.catalog.operation(&call.op);
+            if operation.is_some_and(|it| it.replay == Replay::Never) {
+                // It is made once, and may have been.
+                let answer = Err(Fault::Uncertain.rejection());
+                self.came_to(home, (by, None, title), call, answer, now, acts);
+            } else {
+                self.make_again(home, by, call, title, now, acts);
+            }
+        }
+        let mut late = Vec::new();
+        let held = &mut self.homes[at].held;
+        let cards: Vec<(CardId, bool)> = held
+            .iter_mut()
+            .map(|(card, held)| {
+                let over = |until: Option<Wall>| until.is_some_and(|until| until <= now.wall);
+                late.extend(held.left.take().filter(|(_, until)| over(*until)));
+                (*card, held.call.confirmation.is_some())
+            })
+            .collect();
+        for (card, again) in cards {
+            let shown = self.surface.own(home, card, again, now.steady);
+            self.surfaced(shown, now, acts);
+        }
+        for (title, _) in late {
+            let why = Why::Expired;
+            self.notes(home, Notice::Card { title, why }, now, acts);
+        }
+    }
+
+    /// Has something said that is over at `home`, under its line.
+    fn notes(&mut self, home: &Home, notice: Notice, now: Now, acts: &mut Vec<Act>) {
+        let place = self.at(home).and_then(|at| self.place(at));
+        let page = Page::Notice(notice);
+        let (_, shown) = self.surface.queue_page(place, page, now.steady);
+        self.surfaced(shown, now, acts);
+    }
+
+    /// Makes a call again as it was. That it is at work is said where its
+    /// person signed for it and nobody else is there to say so.
+    fn make_again(
+        &mut self,
+        home: &Home,
+        by: By,
+        call: Call,
+        title: String,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let state = self.at(home).map(|at| self.homes[at].sync.state());
+        let is_said = state == Some(State::Live) && call.confirmation.is_some();
+        let page = match by {
+            By::Form(form) if is_said => Some(self.follow_up(home, form, Page::Works, now, acts)),
+            By::Form(_) | By::App(_) | By::Past => None,
+        };
+        self.run(home, Errands::Again { by, page, title }, call, now, acts);
+    }
+
+    /// What a call that was made again came to. Where it was signed for and
+    /// stands otherwise by now, it waits for the card that says how.
+    fn came_to(
+        &mut self,
+        home: &Home,
+        (by, page, title): (By, Option<u64>, String),
+        call: Call,
+        answer: Answer,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        if let Err(refusal) = &answer
+            && let Some(card) = refusal.card()
+        {
+            let held = Held::of(by, call, refusal.clone());
+            self.hold(home, card, held, now, acts);
+            if let Some(page) = page {
+                self.close_page(page, FormEnd::Signing, now, acts);
+            }
+            return;
+        }
+        if answer.is_ok() && !matches!(by, By::App(_)) {
+            self.tell_signed(home, acts);
+        }
+        match (by, answer) {
+            (By::App(id), answer) => self.told_app(home, id, &call, &answer, acts),
+            (By::Form(form), answer) => {
+                self.became(home, (form, page), title, (call, answer), now, acts);
+            }
+            (By::Past, Err(refusal)) => {
+                self.notes(home, Notice::Undone { title, refusal }, now, acts);
+            }
+            (By::Past, Ok(_)) => {}
+        }
+    }
+
+    // ----- Calls that wait for a card.
+
+    /// Keeps a call until its card is over. It is of the home and of the
+    /// person who is signed in there, and is dropped with either.
+    fn hold(&mut self, home: &Home, card: CardId, held: Held, now: Now, acts: &mut Vec<Act>) {
+        if let Some(at) = self.at(home) {
+            // One that names a card already is made again for what was signed.
+            let again = held.call.confirmation.is_some();
+            self.homes[at].held.insert(card, held);
+            let shown = self.surface.own(home, card, again, now.steady);
+            self.surfaced(shown, now, acts);
+        }
+    }
+
+    /// A card is over. The call that waited for it is made again as it was,
+    /// naming the card, where it was signed: `signed` is what the card was
+    /// called. Otherwise the application is told what the home said of its
+    /// own, and a form has closed and says nothing.
+    fn card_over(
+        &mut self,
+        home: &Home,
+        card: CardId,
+        signed: Option<String>,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let Some(held) = self.homes[at].held.remove(&card) else {
+            return;
+        };
+        let Some(title) = signed else {
+            if let (By::App(id), Some(realm)) = (held.by, self.realm_of(home)) {
+                let ret = realm.bridge.answer(id, &Err(held.refusal));
+                realm.says(ret, acts);
+            }
+            return;
+        };
+        let call = Call {
+            confirmation: Some(card),
+            ..held.call
+        };
+        self.make_again(home, held.by, call, title, now, acts);
+    }
+
+    // ----- Calls of the host's own.
+
+    fn run(&mut self, home: &Home, errand: Errands, call: Call, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        self.last += 1;
+        let number = self.last;
+        let enrolled = &mut self.homes[at];
+        enrolled.errands.insert(number, (errand, call.clone()));
+        let out = enrolled.sync.call(Owner::Host(number), call);
+        self.synced(home, out, now, acts);
+    }
+
+    /// A call made for the first time.
+    fn fresh(&self, op: &str, args: Raw) -> Call {
+        let drawn = b64::encode_url(&self.draw.bytes::<16>());
+        Call {
+            op: op.to_owned(),
+            args,
+            idem: IdempotencyKey::parse(&drawn).expect("base64url is of a key's characters"),
+            confirmation: None,
+        }
+    }
+
+    fn settle(&mut self, settle: &Settle, now: Now, acts: &mut Vec<Act>) {
+        let is_its = |it: &Enrolled| it.home == settle.home && it.epoch == settle.epoch;
+        if !self.homes.iter().any(is_its) {
+            return;
+        }
+        let verdict = serde_json::to_value(settle.verdict).unwrap_or_default();
+        let card = settle.card.to_string();
+        let mut args = object([
+            ("card", card.as_str().into()),
+            ("revision", settle.revision.into()),
+            ("verdict", verdict.as_str().unwrap_or_default().into()),
+        ]);
+        if let (Value::Object(members), Some(signed)) = (&mut args, &settle.signed) {
+            members.insert("signed".to_owned(), signed.as_str().into());
+        }
+        let errand = Errands::Settle {
+            card: settle.card,
+            verdict: settle.verdict,
+            title: settle.title.clone(),
+        };
+        let call = self.fresh(SETTLE, Raw::of(&args));
+        self.run(&settle.home, errand, call, now, acts);
+    }
+
+    /// What a call of the host's own came to.
+    fn ran(
+        &mut self,
+        home: &Home,
+        errand: Errands,
+        call: Call,
+        answer: Answer,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        match errand {
+            Errands::Settle {
+                card,
+                verdict,
+                title,
+            } => {
+                let done = answer.is_ok();
+                let shown = self.surface.settled(card, answer.map(|_| ()), now.steady);
+                self.surfaced(shown, now, acts);
+                if done {
+                    let signed = (verdict == Verdict::Sign).then_some(title);
+                    self.card_over(home, card, signed, now, acts);
+                }
+            }
+            Errands::Form { asked, form } => {
+                match &answer {
+                    // The form has ended: its card is asked next.
+                    Err(refusal) if let Some(card) = refusal.card() => {
+                        let held = Held::of(By::Form(form), call, refusal.clone());
+                        self.hold(home, card, held, now, acts);
+                        return self.close_page(asked.page, FormEnd::Signing, now, acts);
+                    }
+                    Ok(_) if form.operation(&call.op).is_some_and(|it| !it.reads) => {
+                        if let Some(Opened::Form(open)) = self.opened.get_mut(&asked.page) {
+                            open.changed = true;
+                        }
+                        self.tell_signed(home, acts);
+                    }
+                    Ok(_) | Err(_) => {}
+                }
+                self.told(asked, answer, acts);
+            }
+            Errands::Piece(asker) => self.took_piece(home, asker, answer, now, acts),
+            Errands::Again { by, page, title } => {
+                self.came_to(home, (by, page, title), call, answer, now, acts);
+            }
+        }
+    }
+
+    // ----- CYFR's own forms.
+
+    fn form_page(&self, form: Form, entry: Option<EntryId>, done: Option<Done>) -> Page {
+        Page::Form(Box::new(form::Shown {
+            form,
+            accounts: self.sign_in.accounts(),
+            entry,
+            done,
+        }))
+    }
+
+    /// Has a page presented that says how a form's call stands which was
+    /// signed for, and answers its number.
+    fn follow_up(
+        &mut self,
+        home: &Home,
+        form: Form,
+        page: Page,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) -> u64 {
+        let place = self.at(home).and_then(|at| self.place(at));
+        let (number, shown) = self.surface.queue_page(place, page, now.steady);
+        let open = Opened::Form(Open::of(home, None, form));
+        self.opened.insert(number, open);
+        self.surfaced(shown, now, acts);
+        number
+    }
+
+    /// Says what a form's call came to that its person signed for, in the
+    /// place of the page that says it is at work, where that stands still.
+    fn became(
+        &mut self,
+        home: &Home,
+        (form, page): (Form, Option<u64>),
+        title: String,
+        (call, answer): (Call, Answer),
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let (visits, answer) = match answer {
+            Ok(ok) if call.op == AUTHORIZE => match self.authorizing(home, &ok, now) {
+                Some(address) => (Some(address), Ok(ok)),
+                None => (None, Err(sync::frame::unreadable())),
+            },
+            other => (None, other),
+        };
+        let done = Done {
+            op: call.op,
+            args: call.args,
+            title,
+            came: Came::from(answer),
+        };
+        let came = self.form_page(form, None, Some(done));
+        let number = match page.filter(|page| self.opened.contains_key(page)) {
+            Some(page) => {
+                let shown = self.surface.replace_page(page, came, now.steady);
+                self.surfaced(shown, now, acts);
+                page
+            }
+            None => self.follow_up(home, form, came, now, acts),
+        };
+        if let Some(Opened::Form(open)) = self.opened.get_mut(&number) {
+            open.visits = visits;
+        }
+    }
+
+    /// Reads what the form of `page` follows, from its start.
+    fn follow(&mut self, home: &Home, page: u64, stream: &str, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let lane = self.catalog.stream(stream).map_or(Lane::Bulk, |it| it.lane);
+        let reading = Reading {
+            stream: stream.to_owned(),
+            args: Raw::of(&object([])),
+            cursor: None,
+            credit: FOLLOWED,
+        };
+        let out = self.homes[at].sync.sub(Owner::Host(page), lane, reading);
+        self.synced(home, out, now, acts);
+    }
+
+    /// Whether the home is reached now: a form that follows something of it is
+    /// told. That something is at work there is not said while it is not, and
+    /// how that ended is once it is known.
+    fn reaches(&mut self, home: &Home, is: bool, now: Now, acts: &mut Vec<Act>) {
+        let shown = self.surface.reaches(home, is, now.steady);
+        self.surfaced(shown, now, acts);
+        for (number, opened) in &self.opened {
+            if let Opened::Form(open) = opened
+                && open.home == *home
+                && open.follows.is_some()
+            {
+                self.tells(self.surface.changes(*number, !is), acts);
+            }
+        }
+        let Some(at) = self.at(home).filter(|_| !is) else {
+            return;
+        };
+        let at_work = |(errand, _): &(Errands, Call)| match errand {
+            Errands::Again { page, .. } => *page,
+            Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+        };
+        let errands = self.homes[at].errands.values();
+        let pages: Vec<u64> = errands.filter_map(at_work).collect();
+        for page in pages {
+            self.close_page(page, FormEnd::Closed, now, acts);
+        }
+    }
+
+    /// Has the application read again what it had read of its home: something
+    /// was changed there by its person, and not by it.
+    fn tell_signed(&mut self, home: &Home, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let state = self.state_of(at);
+        let says = says(&self.homes[at], state);
+        let Main::Shown(realm) = &self.main else {
+            return;
+        };
+        if realm.home == *home {
+            let signed = Beside {
+                signed: true,
+                ..Beside::default()
+            };
+            realm.says([realm.bridge.home(&says, signed)], acts);
+        }
+    }
+
+    /// Takes a page or a question off the list of what is open, with whatever
+    /// it followed.
+    fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        let opened = self.opened.remove(&number)?;
+        if let Opened::Form(open) = &opened
+            && let Some(at) = self.at(&open.home)
+        {
+            let out = self.homes[at].sync.unsub(Owner::Host(number));
+            self.synced(&open.home, out, now, acts);
+        }
+        Some(opened)
+    }
+
+    /// The page closes, and whoever asked for it is told how it ended.
+    fn close_page(&mut self, page: u64, end: FormEnd, now: Now, acts: &mut Vec<Act>) {
+        let opened = self.unopen(page, now, acts);
+        if let Some(asker) = opened.and_then(|it| it.asker()) {
+            self.reply(asker, &Reply::Form(end), acts);
+        }
+        let closed = self.surface.close(page, now.steady);
+        self.surfaced(closed, now, acts);
+    }
+
+    // ----- The system surface.
+
+    /// Tells the system document. One that is told of its end as it goes
+    /// hears nothing.
+    fn tells(&self, told: Option<ToSystem>, acts: &mut Vec<Act>) {
+        let instance = self.surface.instance();
+        acts.extend(
+            told.zip(instance)
+                .map(|(told, instance)| Act::ToSystem { instance, told }),
+        );
+    }
+
+    fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        for act in done {
+            match act {
+                system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),
+                system::Act::Destroy(instance) => acts.push(Act::DestroySystem { instance }),
+                system::Act::Unmade => acts.push(Act::Unmade { webview: SYSTEM }),
+                system::Act::Tell(told) => self.tells(Some(told), acts),
+                // It is told with how many cards wait, once all is done.
+                system::Act::Open(_) => {}
+                system::Act::Settle(settle) => self.settle(&settle, now, acts),
+                system::Act::Prompt(face) => acts.push(Act::Prompt(face)),
+                system::Act::EndPrompt(number) => acts.push(Act::EndPrompt(number)),
+                system::Act::Submitted { number, submit } => {
+                    self.submitted(number, submit, now, acts);
+                }
+                system::Act::Call { asked, op, args } => {
+                    self.called(asked, (&op, args), now, acts);
+                }
+                system::Act::Copy { asked, text } => {
+                    let asker = Asker::Form(asked);
+                    acts.push(Act::Copy { asker, text });
+                }
+                system::Act::Visit { asked } => {
+                    let page = match self.opened.get(&asked.page) {
+                        Some(Opened::Form(open)) => open.visits.clone(),
+                        Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                    };
+                    let asker = Asker::Form(asked);
+                    match page {
+                        Some(page) => acts.push(Act::Provider { asker, page }),
+                        None => self.refuse(asker, Fault::Malformed, acts),
+                    }
+                }
+                system::Act::SignOut { asked } => {
+                    self.close_page(asked.page, FormEnd::Done, now, acts);
+                    acts.extend(self.sign_out(now));
+                }
+                system::Act::Answered { number, yes } => {
+                    if let Some(Opened::Question { asker, link }) = self.opened.remove(&number) {
+                        let saves = self.saving(asker).and_then(|it| it.name());
+                        match (yes, link, saves.map(str::to_owned)) {
+                            (true, Some(page), _) => acts.push(Act::Browse { asker, page }),
+                            (true, None, Some(name)) => {
+                                self.chooses(asker, true);
+                                acts.push(Act::Save { asker, name });
+                            }
+                            (_, _, _) => self.reply(asker, &Reply::Cancelled, acts),
+                        }
+                    }
+                }
+                system::Act::Closed { number } => {
+                    self.adds_no_more(number, now, acts);
+                    let Some(opened) = self.unopen(number, now, acts) else {
+                        continue;
+                    };
+                    let reply = match &opened {
+                        Opened::Own(None) => {
+                            self.dismissed = true;
+                            self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
+                            continue;
+                        }
+                        Opened::Form(open) if open.changed => Reply::Form(FormEnd::Done),
+                        Opened::Own(Some(_)) | Opened::Form(_) => Reply::Form(FormEnd::Closed),
+                        Opened::Question { .. } => Reply::Cancelled,
+                    };
+                    if let Some(asker) = opened.asker() {
+                        self.reply(asker, &reply, acts);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A form calls its home, in the session it was opened in.
+    fn called(&mut self, asked: Asked, (op, args): (&str, Raw), now: Now, acts: &mut Vec<Act>) {
+        let Some(Opened::Form(open)) = self.opened.get(&asked.page) else {
+            return;
+        };
+        let (home, form) = (open.home.clone(), open.form);
+        if form::is_carried(op, &args.value()) {
+            let call = self.fresh(op, args);
+            self.run(&home, Errands::Form { asked, form }, call, now, acts);
+        } else {
+            self.told(asked, Err(Fault::Malformed.rejection()), acts);
+        }
+    }
+
+    fn submitted(&mut self, number: u64, submit: Submit, now: Now, acts: &mut Vec<Act>) {
+        match submit {
+            Submit::Homes(HomesAct::Show { home }) => {
+                self.close_page(number, FormEnd::Done, now, acts);
+                self.switch(&home, now, acts);
+            }
+            Submit::Homes(HomesAct::Rename { home, name }) => {
+                acts.extend(self.rename(&home, &name, now));
+            }
+            Submit::Homes(HomesAct::Remove { home }) => acts.extend(self.remove(&home, now)),
+            Submit::Homes(HomesAct::Add { address }) => self.add(number, &address, now, acts),
+            Submit::Homes(HomesAct::Browse { home }) => {
+                acts.push(Act::Visit(home));
+                self.show_rows(now, acts);
+            }
+            Submit::SignIn(act) => self.signs_in(act, now, acts),
+        }
+    }
+
+    /// Presents a page of the host's own that nobody asked for, and answers
+    /// its number.
+    fn present(&mut self, page: Page, now: Now, acts: &mut Vec<Act>) -> u64 {
+        let (number, shown) = self.surface.queue_page(None, page, now.steady);
+        self.opened.insert(number, Opened::Own(None));
+        self.dismissed = false;
+        self.surfaced(shown, now, acts);
+        number
+    }
+
+    /// Says something of the host's own that is over, once what is presented
+    /// has ended. It is only read.
+    pub fn says(&mut self, notice: Notice, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.present(Page::Notice(notice), now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    fn on_surface(
+        &mut self,
+        now: Now,
+        then: impl FnOnce(&mut Surface) -> Vec<system::Act>,
+    ) -> Vec<Act> {
+        let done = then(&mut self.surface);
+        let mut acts = Vec::new();
+        self.surfaced(done, now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    /// The system document of `instance` hands over its channel.
+    pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.on_surface(now, |surface| surface.listen(instance, now.steady))
+    }
+
+    /// A response of that document's, by the command it came by.
+    pub fn system_respond(
+        &mut self,
+        instance: u64,
+        command: Command,
+        text: Zeroizing<String>,
+        now: Now,
+    ) -> Vec<Act> {
+        self.on_surface(now, |surface| {
+            surface.respond(instance, command, text, now.steady)
+        })
+    }
+
+    /// The surface of `instance` could not be made.
+    pub fn system_failed(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        let mut acts = self.on_surface(now, |surface| surface.failed(instance, now.steady));
+        self.stay_seen(now, &mut acts);
+        acts
+    }
+
+    /// The surface of `instance` is gone: it was to be, or the system closed
+    /// it, or its process died.
+    pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
+        self.stay_seen(now, &mut acts);
+        acts
+    }
+
+    /// The program is never there with nothing to be seen of it. Where the
+    /// last window went and none is to come, it ends if its person closed
+    /// that one, or if none can be made. Otherwise something was finished,
+    /// or a sign-in goes on in the browser, and what comes next is shown.
+    fn stay_seen(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let main_is_there = match &self.main {
+            Main::Shown(_) | Main::Going { .. } => true,
+            Main::Waiting { until, .. } => until.is_some(),
+            Main::None => false,
+        };
+        if main_is_there || self.surface.is_there() {
+            return;
+        }
+        let failed = self.surface.is_unmade();
+        if failed || self.dismissed && !self.sign_in.is_under_way() {
+            acts.push(Act::Quit { failed });
+        } else if self.is_signed_in() {
+            acts.extend(self.open_switcher(now));
+        } else {
+            self.ask_to_sign_in(now, acts);
+        }
+    }
+
+    /// The window gained or lost the focus, moved, was sized or covered.
+    pub fn system_disturbed(&mut self, now: Now) {
+        self.surface.disturbed(now.steady);
+    }
+
+    /// A press on the surface, from a container that sees them.
+    pub fn system_input(&mut self, input: system::Input) {
+        self.surface.input(input);
+    }
+
+    /// What the prompt for a decision came to.
+    pub fn decided(
+        &mut self,
+        number: u64,
+        presence: Result<Attended, PresenceError>,
+        now: Now,
+    ) -> Vec<Act> {
+        let done = self
+            .surface
+            .decided(number, presence, &self.keys, now.steady);
+        self.on_surface(now, |_| done)
+    }
+
+    /// The device was locked, unlocked, suspended or resumed.
+    pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.unlocked = state == DeviceState::Unlocked && self.keys.is_unlocked();
+        if self.unlocked {
+            self.tries_key_anew(now, &mut acts);
+            acts.extend(self.wake(now));
+            return acts;
+        }
+        self.rest(now, &mut acts);
+        acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
+        acts
+    }
+
+    // ----- The application.
+
+    /// Shows a home, once the realm of the one before is gone.
+    pub fn show(&mut self, home: &Home, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.switch(home, now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    fn switch(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        if self.at(home).is_none() || self.shown() == Some(home) {
+            return;
+        }
+        if self.kept.shown.as_ref() != Some(home) {
+            self.keeps(|kept| kept.shown = Some(home.clone()), acts);
+        }
+        self.leave(Some(home.clone()), now, acts);
+    }
+
+    /// Ends the realm there is, and has its WebView destroyed. The next is
+    /// made only when that is done.
+    fn leave(&mut self, next: Option<Home>, now: Now, acts: &mut Vec<Act>) {
+        match std::mem::replace(&mut self.main, Main::None) {
+            Main::None => {
+                if let Some(home) = next {
+                    self.create(home, now, acts);
+                }
+            }
+            // It is another home's turn, and as many tries.
+            Main::Waiting { .. } => {
+                self.tries.reset();
+                if let Some(home) = next {
+                    self.create(home, now, acts);
+                }
+            }
+            Main::Going { generation, .. } => self.main = Main::Going { generation, next },
+            Main::Shown(realm) => {
+                let generation = realm.generation;
+                self.end_realm(*realm, now, acts);
+                acts.push(Act::DestroyMain {
+                    generation,
+                    next: next.clone(),
+                });
+                self.main = Main::Going { generation, next };
+            }
+        }
+    }
+
+    /// Everything the host has of a generation goes with it.
+    fn end_realm(&mut self, realm: Realm, now: Now, acts: &mut Vec<Act>) {
+        let Realm {
+            generation,
+            home,
+            broker,
+            ..
+        } = realm;
+        self.pieces = broker.last();
+        for piece in broker.close() {
+            if let assets::Act::Abort { piece } = piece {
+                acts.push(Act::Net {
+                    home: home.clone(),
+                    net: Net::Abort(Errand::Piece { generation, piece }),
+                });
+            }
+        }
+        if let Some(at) = self.at(&home) {
+            let enrolled = &mut self.homes[at];
+            enrolled.page_over();
+            let out = enrolled.sync.drop_app();
+            self.synced(&home, out, now, acts);
+        }
+        let is_its = |opened: &Opened| opened.asker().is_some_and(|it| it.is_of(generation));
+        let pages: Vec<u64> = self
+            .opened
+            .iter()
+            .filter(|(_, opened)| is_its(opened))
+            .map(|(number, _)| *number)
+            .collect();
+        for number in pages {
+            self.unopen(number, now, acts);
+            let closed = self.surface.withdraw(number, now.steady);
+            self.surfaced(closed, now, acts);
+        }
+    }
+
+    fn create(&mut self, home: Home, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(&home) else {
+            return;
+        };
+        self.generation += 1;
+        self.main = Main::Shown(Box::new(self.page_of(at, 0, now)));
+        acts.push(Act::CreateMain {
+            generation: self.generation,
+            home,
+        });
+        // What the host is asking stands over this window from now.
+        let anew = self.surface.owned_anew(now.steady);
+        self.surfaced(anew, now, acts);
+    }
+
+    /// The host's side of a page of this generation that was asked nothing
+    /// yet, the `load`th after the first.
+    fn page_of(&self, at: usize, load: u64, now: Now) -> Realm {
+        let enrolled = &self.homes[at];
+        let mut realm = Realm {
+            generation: self.generation,
+            home: enrolled.home.clone(),
+            load,
+            unread: false,
+            bridge: Bridge::new(self.catalog),
+            broker: Broker::new(self.room, self.pieces),
+            listens: false,
+            calls: BTreeMap::new(),
+            covers: BTreeMap::new(),
+            listed: None,
+            told: [String::new(), String::new()],
+            saving: None,
+            chooses: false,
+        };
+        realm.bridge.raise(enrolled.epoch);
+        if enrolled.sync.state() == State::Mismatch {
+            realm.bridge.shut(Fault::CatalogMismatch);
+        } else if enrolled.session.is_some() {
+            // It agreed in this session: where it is lost just now, what is
+            // asked waits for it.
+            realm.bridge.enable();
+        }
+        if enrolled.sync.is_agreed() {
+            realm.broker.connected(now.steady);
+        }
+        realm
+    }
+
+    /// The `main` WebView of `generation` is gone, its process and its data
+    /// store too. One that ended by itself is made again for its home a little
+    /// later, a few times at the most where each ends soon after it began.
+    pub fn main_gone(&mut self, generation: u64, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        match std::mem::replace(&mut self.main, Main::None) {
+            Main::Going {
+                generation: going,
+                next,
+            } if going == generation => {
+                if let Some(home) = next {
+                    self.create(home, now, &mut acts);
+                }
+            }
+            Main::Shown(realm) if realm.generation == generation => {
+                let (home, spoke) = (realm.home.clone(), realm.listens);
+                self.end_realm(*realm, now, &mut acts);
+                let again = if spoke {
+                    self.tries.fell(now.steady)
+                } else {
+                    self.tries.again(now.steady)
+                };
+                self.waits(home, again, &mut acts);
+            }
+            other => self.main = other,
+        }
+        self.tell(&mut acts);
+        self.stay_seen(now, &mut acts);
+        acts
+    }
+
+    /// The `main` WebView of `generation` could not be made. It is tried
+    /// again later, each time after longer, and a few times at the most.
+    pub fn main_failed(&mut self, generation: u64, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        match std::mem::replace(&mut self.main, Main::None) {
+            Main::Shown(realm) if realm.generation == generation => {
+                let home = realm.home.clone();
+                self.end_realm(*realm, now, &mut acts);
+                let again = self.tries.again(now.steady);
+                self.waits(home, again, &mut acts);
+            }
+            // It was to go anyway, and is not there.
+            going @ Main::Going { .. } => {
+                self.main = going;
+                acts.extend(self.main_gone(generation, now));
+            }
+            other => self.main = other,
+        }
+        self.stay_seen(now, &mut acts);
+        acts
+    }
+
+    /// The application of `home` waits to be made again until then, or is given
+    /// up. Its person is shown their homes in that case, whatever they closed
+    /// before.
+    fn waits(&mut self, home: Home, until: Option<Steady>, acts: &mut Vec<Act>) {
+        if until.is_none() {
+            self.dismissed = false;
+            acts.push(Act::Unmade { webview: MAIN });
+        }
+        self.main = Main::Waiting { home, until };
+    }
+
+    /// Whether the application of `home` was given up.
+    fn is_given_up(&self, home: &Home) -> bool {
+        matches!(&self.main, Main::Waiting { home: its, until: None } if its == home)
+    }
+
+    /// The application of `generation` hands over its channel. It is told
+    /// its home first, and what its person had not sent. One that does so
+    /// again is a page that was loaded anew: what the page before it had
+    /// asked for goes with that.
+    pub fn bridge_listen(&mut self, generation: u64, now: Now) -> Result<Vec<Act>, Fault> {
+        let mut acts = Vec::new();
+        let Some(at) = self.shown().and_then(|home| self.at(home)) else {
+            return Err(Fault::EpochOver);
+        };
+        match std::mem::replace(&mut self.main, Main::None) {
+            Main::Shown(mut realm) if realm.generation == generation && realm.listens => {
+                realm.marks(false, &mut acts);
+                let (load, chooses) = (realm.load + 1, realm.chooses);
+                self.end_realm(*realm, now, &mut acts);
+                let page = self.page_of(at, load, now);
+                self.main = Main::Shown(Box::new(Realm { chooses, ..page }));
+            }
+            main => self.main = main,
+        }
+        let state = self.state_of(at);
+        let Main::Shown(realm) = &mut self.main else {
+            return Err(Fault::EpochOver);
+        };
+        if realm.generation != generation {
+            return Err(Fault::EpochOver);
+        }
+        realm.listens = true;
+        let enrolled = &self.homes[at];
+        let says = says(enrolled, state);
+        realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
+        let first = Beside {
+            draft: enrolled.draft.as_deref(),
+            page: enrolled.page,
+            signed: false,
+        };
+        let first = realm.bridge.home(&says, first);
+        realm.says([first], &mut acts);
+        self.tell(&mut acts);
+        Ok(acts)
+    }
+
+    /// A message of the application of `generation`. A fault is the
+    /// command's own answer: there is no request to tell it under.
+    pub fn bridge_post(
+        &mut self,
+        generation: u64,
+        message: &str,
+        now: Now,
+    ) -> Result<Vec<Act>, Fault> {
+        let mut acts = Vec::new();
+        let Some(realm) = self
+            .realm_mut()
+            .filter(|realm| realm.generation == generation && realm.listens)
+        else {
+            return Err(Fault::EpochOver);
+        };
+        let home = realm.home.clone();
+        match realm.bridge.receive(message) {
+            Ok(Some(said)) => self.said(&home, said, now, &mut acts),
+            Ok(None) => {}
+            Err(Refused::Request(payload)) => realm.says([payload], &mut acts),
+            Err(Refused::Message(fault)) => return Err(fault),
+        }
+        self.tell(&mut acts);
+        Ok(acts)
+    }
+
+    fn said(&mut self, home: &Home, said: FromApp, now: Now, acts: &mut Vec<Act>) {
+        let (Some(at), Some(realm)) = (self.at(home), self.realm_mut()) else {
+            return;
+        };
+        let (generation, load) = (realm.generation, realm.load);
+        let asker = |id| Asker::App {
+            generation,
+            load,
+            id,
+        };
+        let out = match said {
+            FromApp::Op { id, call } => {
+                realm.calls.insert(id, call.clone());
+                self.homes[at].sync.call(Owner::App(id), call)
+            }
+            FromApp::Sub { id, lane, reading } => {
+                if COVERS.contains(&reading.stream.as_str())
+                    && let Some(thread) = thread_of(&reading.args)
+                {
+                    realm.covers.insert(id, thread);
+                }
+                self.homes[at].sync.sub(Owner::App(id), lane, reading)
+            }
+            FromApp::Unsub { id } => {
+                realm.covers.remove(&id);
+                let over = realm.broker.uncovered(id);
+                realm.brokered(over, acts);
+                self.homes[at].sync.unsub(Owner::App(id))
+            }
+            FromApp::Credit { id, n } => self.homes[at].sync.credit(Owner::App(id), n),
+            FromApp::Asset { id, thread, blob } => {
+                let asked = realm.broker.ask(id, thread, blob, now.steady);
+                realm.brokered(asked, acts);
+                Vec::new()
+            }
+            FromApp::Cancel { id } => {
+                let asker = asker(id);
+                let over = realm.broker.cancel(id, now.steady);
+                realm.brokered(over, acts);
+                self.cancel(asker, now, acts);
+                Vec::new()
+            }
+            FromApp::Draft(draft) => {
+                self.homes[at].draft = Some(draft.0);
+                Vec::new()
+            }
+            FromApp::Page(page) => {
+                self.homes[at].page = Some(page);
+                Vec::new()
+            }
+            FromApp::Unread(unread) => {
+                realm.marks(unread, acts);
+                Vec::new()
+            }
+            FromApp::Host { id, act } => {
+                let asker = asker(id);
+                self.host(home, asker, act, now, acts);
+                Vec::new()
+            }
+        };
+        self.synced(home, out, now, acts);
+    }
+
+    fn cancel(&mut self, asker: Asker, now: Now, acts: &mut Vec<Act>) {
+        let is_its = |opened: &Opened| opened.asker() == Some(asker);
+        let number = self
+            .opened
+            .iter()
+            .find_map(|(number, opened)| is_its(opened).then_some(*number));
+        match number {
+            Some(number) => {
+                let closed = self.surface.withdraw(number, now.steady);
+                self.surfaced(closed, now, acts);
+            }
+            // Whatever is done for it still ends as one nobody asked for.
+            None => drop(self.asker_realm(asker)),
+        }
+    }
+
+    fn host(&mut self, home: &Home, asker: Asker, act: HostAct, now: Now, acts: &mut Vec<Act>) {
+        // Nothing the application asks for opens over what is presented.
+        if let Some(open) = self.surface.busy() {
+            self.refuse(asker, busy(open), acts);
+            return;
+        }
+        if self.realm().is_some_and(|realm| realm.chooses) {
+            self.refuse(asker, Fault::QuestionOpen, acts);
+            return;
+        }
+        match act {
+            HostAct::Homes => {
+                let page = self.switcher();
+                self.open(home, page, Opened::Own(Some(asker)), now, acts);
+            }
+            // What waits for its person is asked already, or `busy` said so.
+            HostAct::Cards => {
+                let shown = self.surface.resume(now.steady);
+                self.surfaced(shown, now, acts);
+                self.reply(asker, &Reply::Shown, acts);
+            }
+            HostAct::Form(form, entry) => {
+                let page = self.form_page(form, entry, None);
+                let open = Open {
+                    follows: form.follows(),
+                    ..Open::of(home, Some(asker), form)
+                };
+                self.open(home, page, Opened::Form(open), now, acts);
+            }
+            HostAct::OpenLink(page) => {
+                let facts = vec![Fact {
+                    label: "Address".to_owned(),
+                    value: page.site().to_owned(),
+                    untrusted: true,
+                }];
+                self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
+            }
+            HostAct::Copy(text) => acts.push(Act::Copy { asker, text }),
+            HostAct::Download(saved) => self.save(home, asker, saved, now, acts),
+            HostAct::Pick { accept, many } => {
+                self.chooses(asker, true);
+                acts.push(Act::Pick {
+                    asker,
+                    accept,
+                    many,
+                });
+            }
+        }
+    }
+
+    /// How many cards wait that their person set aside, of every home.
+    pub fn aside(&self) -> usize {
+        self.surface.aside()
+    }
+
+    /// An entry of the program's menu was pressed. Nothing of it opens over
+    /// what is presented, and a page of a home is of the one that is shown.
+    pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
+        match entry {
+            Entry::Homes => self.open_switcher(now),
+            Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
+            Entry::SignOut => self.sign_out(now),
+            Entry::Security => {
+                let mut acts = Vec::new();
+                if let Some(home) = self.shown().cloned() {
+                    let form = Form::Security;
+                    let page = self.form_page(form, None, None);
+                    let open = Open {
+                        follows: form.follows(),
+                        ..Open::of(&home, None, form)
+                    };
+                    self.open(&home, page, Opened::Form(open), now, &mut acts);
+                    self.tell(&mut acts);
+                }
+                acts
+            }
+        }
+    }
+
+    /// Opens the switcher from the app's own menu.
+    pub fn open_switcher(&mut self, now: Now) -> Vec<Act> {
+        if self.surface.busy().is_some() {
+            return Vec::new();
+        }
+        let page = self.switcher();
+        let mut acts = Vec::new();
+        self.present(page, now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    /// Opens a page of `home` that the application asked for, unless something
+    /// is presented already.
+    fn open(&mut self, home: &Home, page: Page, opened: Opened, now: Now, acts: &mut Vec<Act>) {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
+            return;
+        };
+        match self.surface.open_page(place, page, now.steady) {
+            Ok((number, shown)) => {
+                let follows = match &opened {
+                    Opened::Form(open) => open.follows,
+                    Opened::Own(_) | Opened::Question { .. } => None,
+                };
+                self.opened.insert(number, opened);
+                self.surfaced(shown, now, acts);
+                if let Some(stream) = follows {
+                    self.follow(home, number, stream, now, acts);
+                }
+            }
+            Err(open) => {
+                if let Some(asker) = opened.asker() {
+                    self.refuse(asker, busy(open), acts);
+                }
+            }
+        }
+    }
+
+    // ----- A file, from its home to its person's own disk.
+
+    /// Reads the first piece, which says what the file is called and how
+    /// large it is. One is saved at a time.
+    fn save(&mut self, home: &Home, asker: Asker, of: Saved, now: Now, acts: &mut Vec<Act>) {
+        let Some(realm) = self.realm_mut() else {
+            return;
+        };
+        if realm.saving.is_some() {
+            self.refuse(asker, Fault::Busy, acts);
+            return;
+        }
+        realm.saving = Some((asker, Some(Saving::new(of))));
+        self.reads(home, asker, now, acts);
+    }
+
+    fn saving(&mut self, asker: Asker) -> Option<&mut Saving> {
+        let (of, saving) = self.realm_mut()?.saving.as_mut()?;
+        saving.as_mut().filter(|_| *of == asker)
+    }
+
+    /// Reads the next piece, or hands the file on where it is whole.
+    fn reads(&mut self, home: &Home, asker: Asker, now: Now, acts: &mut Vec<Act>) {
+        let Some(saving) = self.saving(asker) else {
+            return;
+        };
+        if let Some((op, args)) = saving.next() {
+            let call = self.fresh(op, Raw::of(&args));
+            self.run(home, Errands::Piece(asker), call, now, acts);
+        } else if let Some(realm) = self.realm_mut()
+            && let Some(saving) = realm.saving.as_mut().and_then(|(_, it)| it.take())
+        {
+            let bytes = saving.whole();
+            acts.push(Act::Write { asker, bytes });
+        }
+    }
+
+    /// The person is asked with what the first piece said. The rest is read
+    /// once they said where it goes.
+    fn took_piece(
+        &mut self,
+        home: &Home,
+        asker: Asker,
+        answer: Answer,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(saving) = self.saving(asker) else {
+            return;
+        };
+        let is_first = saving.name().is_none();
+        let taken = answer.and_then(|piece| saving.take(&piece));
+        let facts = saving.facts();
+        if let Err(refusal) = taken {
+            self.turned_down(asker, refusal, acts);
+        } else if is_first && self.realm().is_some_and(|realm| realm.chooses) {
+            // One was opened while the piece was on its way.
+            self.refuse(asker, Fault::QuestionOpen, acts);
+        } else if is_first {
+            let asks = (Asks::Download, facts);
+            self.question(home, asker, asks, None, now, acts);
+        } else {
+            self.reads(home, asker, now, acts);
+        }
+    }
+
+    /// The person said where the file goes.
+    pub fn placed(&mut self, asker: Asker, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if let Some(home) = self.home_of(asker) {
+            self.reads(&home, asker, now, &mut acts);
+        }
+        acts
+    }
+
+    /// The home of a request that still waits.
+    fn home_of(&self, asker: Asker) -> Option<Home> {
+        let (realm, Asker::App { id, .. }) = (self.realm()?, asker) else {
+            return None;
+        };
+        let waits = realm.is_asked_by(asker) && realm.bridge.waits(id);
+        waits.then(|| realm.home.clone())
+    }
+
+    fn question(
+        &mut self,
+        home: &Home,
+        asker: Asker,
+        (asks, facts): (Asks, Vec<Fact>),
+        link: Option<Address>,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
+            return;
+        };
+        match self.surface.ask(place, asks, facts, now.steady) {
+            Ok((number, shown)) => {
+                let opened = Opened::Question { asker, link };
+                self.opened.insert(number, opened);
+                self.surfaced(shown, now, acts);
+            }
+            Err(open) => self.refuse(asker, busy(open), acts),
+        }
+    }
+
+    /// The system's window for files that `asker` had open has closed.
+    pub fn chosen(&mut self, asker: Asker) -> Vec<Act> {
+        self.chooses(asker, false);
+        Vec::new()
+    }
+
+    fn chooses(&mut self, asker: Asker, is_open: bool) {
+        let realm = self.realm_mut();
+        // It is over the window, whichever page has been loaded there since.
+        if let Some(realm) = realm.filter(|realm| asker.is_of(realm.generation)) {
+            realm.chooses = is_open;
+        }
+    }
+
+    /// What the host did for a request came to.
+    pub fn replied(&mut self, asker: Asker, came: Result<Reply, GateRejection>) -> Vec<Act> {
+        let mut acts = Vec::new();
+        match came {
+            Ok(reply) => self.reply(asker, &reply, &mut acts),
+            Err(refusal) => self.turned_down(asker, refusal, &mut acts),
+        }
+        acts
+    }
+
+    fn turned_down(&mut self, asker: Asker, refusal: GateRejection, acts: &mut Vec<Act>) {
+        match asker {
+            Asker::App { id, .. } => {
+                if let Some(realm) = self.asker_realm(asker) {
+                    let ret = realm.bridge.answer(id, &Err(refusal));
+                    realm.says(ret, acts);
+                }
+            }
+            Asker::Form(asked) => self.told(asked, Err(refusal), acts),
+        }
+    }
+
+    fn reply(&mut self, asker: Asker, reply: &Reply, acts: &mut Vec<Act>) {
+        match asker {
+            Asker::App { id, .. } => {
+                if let Some(realm) = self.asker_realm(asker) {
+                    let ret = realm.bridge.reply(id, reply);
+                    realm.says(ret, acts);
+                }
+            }
+            Asker::Form(asked) => self.told(asked, Ok(Raw::of(&object([]))), acts),
+        }
+    }
+
+    fn refuse(&mut self, asker: Asker, fault: Fault, acts: &mut Vec<Act>) {
+        self.turned_down(asker, fault.rejection(), acts);
+    }
+
+    /// The realm of `asker`, whose request ends here, and with it what was
+    /// saved for it.
+    fn asker_realm(&mut self, asker: Asker) -> Option<&mut Realm> {
+        let realm = self.realm_mut();
+        let its = realm.filter(|realm| realm.is_asked_by(asker))?;
+        its.saving.take_if(|(of, _)| *of == asker);
+        Some(its)
+    }
+
+    /// Tells a form what it asked came to.
+    fn told(&mut self, asked: Asked, answer: Answer, acts: &mut Vec<Act>) {
+        let told = self.surface.came(asked, answer);
+        self.tells(told, acts);
+    }
+
+    /// Tells the application its home, and that the host is asking, where
+    /// either is not what it was told last.
+    fn tell(&mut self, acts: &mut Vec<Act>) {
+        let Some(at) = self.shown().and_then(|home| self.at(home)) else {
+            return;
+        };
+        let state = self.state_of(at);
+        let enrolled = &self.homes[at];
+        let waiting = self.surface.waiting(&enrolled.home);
+        let asking = Bridge::sys_state(self.surface.is_open(), waiting);
+        let Main::Shown(realm) = &mut self.main else {
+            return;
+        };
+        if !realm.listens {
+            return;
+        }
+        let home = realm.bridge.home(&says(enrolled, state), Beside::default());
+        for (told, payload) in [home, asking].into_iter().enumerate() {
+            if realm.told[told] != payload.json {
+                realm.told[told].clone_from(&payload.json);
+                realm.says([payload], acts);
+            }
+        }
+    }
+
+    // ----- Time.
+
+    /// When after `now` `tick` has something to do, if nothing happens
+    /// before.
+    pub fn due(&self, now: Now) -> Option<Steady> {
+        let homes = self.homes.iter();
+        let homes = homes.flat_map(|it| [it.channel.due(), it.sync.due()]);
+        let broker = self.realm().and_then(|realm| realm.broker.due(now.steady));
+        let main = match self.main {
+            Main::Waiting { until, .. } => until,
+            Main::None | Main::Shown(_) | Main::Going { .. } => None,
+        };
+        // An attempt ends at a time by the wall.
+        let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
+        homes
+            .flatten()
+            .chain(self.surface.due())
+            .chain(broker)
+            .chain(main)
+            .chain(sign_in)
+            .chain(self.trial.again)
+            .chain(self.unkept)
+            .min()
+    }
+
+    pub fn tick(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        // The device came to be locked or unlocked and its platform did not
+        // say so, whichever of them it is.
+        let state = self.keys.state();
+        if self.unlocked != (state == DeviceState::Unlocked) {
+            acts.extend(self.device(state, now));
+        }
+        if self.trial.again.is_some_and(|at| now.steady >= at) {
+            self.tries_key(now, &mut acts);
+        }
+        self.keeps_again(now, &mut acts);
+        for home in self.origins() {
+            acts.extend(self.at_the_door(&home, now, |channel, device| {
+                channel.tick(device, now.steady)
+            }));
+            acts.extend(self.with(&home, now, |sync| sync.tick(now.steady)));
+        }
+        acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
+        if let Some(realm) = self.realm_mut() {
+            let asked = realm.broker.tick(now.steady);
+            realm.brokered(asked, &mut acts);
+        }
+        if let Main::Waiting {
+            home,
+            until: Some(until),
+        } = &self.main
+            && now.steady >= *until
+        {
+            let home = home.clone();
+            self.create(home, now, &mut acts);
+        }
+        let done = self.sign_in.tick(now.wall);
+        self.signed(done, now, &mut acts);
+        acts
+    }
+}
+
+fn says(enrolled: &Enrolled, state: State) -> HomeSays<'_> {
+    HomeSays {
+        origin: enrolled.home.as_str(),
+        name: &enrolled.name,
+        activation: enrolled.sync.activation(),
+        state,
+    }
+}
+
+impl Realm {
+    /// Has its window say whether something is `unread`, where it says
+    /// otherwise.
+    fn marks(&mut self, unread: bool, acts: &mut Vec<Act>) {
+        if std::mem::replace(&mut self.unread, unread) != unread {
+            acts.push(Act::Unread(unread));
+        }
+    }
+
+    /// Whether `asker` is of the page that is there now.
+    fn is_asked_by(&self, asker: Asker) -> bool {
+        matches!(asker, Asker::App { generation, load, .. }
+            if (generation, load) == (self.generation, self.load))
+    }
+
+    /// What an answer says of the threads the person sits in. One that is
+    /// not in their list any more, once all of it was read, and one a seat
+    /// was taken away in, are given out nothing of.
+    fn seats(&mut self, call: &Call, answer: &Raw) -> Vec<assets::Act> {
+        if call.op == LEAVE {
+            let left = thread_of(&call.args);
+            return left.map_or(Vec::new(), |thread| self.broker.ended(thread));
+        }
+        if call.op != SEATS {
+            return Vec::new();
+        }
+        let args = call.args.value();
+        let after = args.get("after").and_then(Value::as_text);
+        // A page is of the reading whose last page it goes on from.
+        let mut seated = match (after, self.listed.take()) {
+            (None, _) => BTreeSet::new(),
+            (Some(after), Some((seated, last))) if last == after => seated,
+            (Some(_), _) => return Vec::new(),
+        };
+        let answer = answer.value();
+        let page = || {
+            let page = answer.get("threads")?;
+            let id = |it: &Value| ThreadRef::parse(it.get("thread")?.as_text()?).ok();
+            let threads: Option<Vec<ThreadRef>> =
+                page.get("threads")?.as_list()?.iter().map(id).collect();
+            Some((threads?, page.get("more")?.as_bool()?))
+        };
+        let Some((threads, more)) = page() else {
+            return Vec::new();
+        };
+        let last = threads.last().map(ThreadRef::to_string);
+        seated.extend(threads);
+        match (more, last) {
+            (true, Some(last)) => {
+                self.listed = Some((seated, last));
+                Vec::new()
+            }
+            (true, None) => Vec::new(),
+            (false, _) => self.broker.seated(&seated),
+        }
+    }
+
+    /// Tells the application, once it listens.
+    fn says(&self, payloads: impl IntoIterator<Item = Payload>, acts: &mut Vec<Act>) {
+        if self.listens {
+            let generation = self.generation;
+            acts.extend(payloads.into_iter().map(|payload| Act::ToMain {
+                generation,
+                payload,
+            }));
+        }
+    }
+
+    fn brokered(&mut self, done: Vec<assets::Act>, acts: &mut Vec<Act>) {
+        let generation = self.generation;
+        for act in done {
+            match act {
+                assets::Act::Ask { piece, args } => acts.push(Act::Net {
+                    home: self.home.clone(),
+                    net: Net::Post(Post {
+                        errand: Errand::Piece { generation, piece },
+                        op: assets::OPERATION.to_owned(),
+                        args,
+                        idem: None,
+                        confirmation: None,
+                    }),
+                }),
+                assets::Act::Abort { piece } => acts.push(Act::Net {
+                    home: self.home.clone(),
+                    net: Net::Abort(Errand::Piece { generation, piece }),
+                }),
+                assets::Act::Give { to, asset } => {
+                    let ret = self.bridge.reply(to, &Reply::Asset(asset));
+                    self.says(ret, acts);
+                }
+                assets::Act::Refuse { to, fault } => {
+                    let ret = self.bridge.refuse(to, fault);
+                    self.says(ret, acts);
+                }
+            }
+        }
+    }
+}
+
+mod account;
+mod adding;
+mod door;
+#[cfg(test)]
+mod tests;

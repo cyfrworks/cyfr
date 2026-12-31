@@ -1,0 +1,56 @@
+{
+  "about": "The number is sending faster than it may: code 130429. Nothing says when to try again; the page says the error comes until the number is within its limit.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/throughput"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The documented example also has error_subcode, which it says is no longer returned from v16.0 on. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The HTTP status: the page says to go by code and not by status, and gives none for this code.",
+    "That v27.0 is a released Graph API version: every WhatsApp example uses it, while the Graph API change log opened lists v26.0 as the newest."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v27.0/100000000000002/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "messaging_product": "whatsapp",
+          "recipient_type": "individual",
+          "to": "+12025550143",
+          "type": "text",
+          "text": {
+            "preview_url": false,
+            "body": "Third message this second"
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "message": "(#130429) Rate limit hit",
+            "type": "OAuthException",
+            "code": 130429,
+            "error_data": {
+              "messaging_product": "whatsapp",
+              "details": "Cloud API message throughput has been reached."
+            },
+            "fbtrace_id": "MadeUpTraceId0001"
+          }
+        }
+      }
+    }
+  ]
+}

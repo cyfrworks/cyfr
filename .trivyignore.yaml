@@ -1,0 +1,293 @@
+# Findings CYFR cannot take a fix for yet, with what would lift each.
+#
+# Every entry names its owner in a comment (`# owner: @handle`), carries an
+# `expired_at` date and is scoped to the paths where the finding was
+# observed, so the same identifier anywhere else still fails. On its
+# `expired_at` date Trivy stops honouring the entry and the finding fails
+# again, and tests/security-scan-test.sh, which the Security workflow runs
+# on every change to this file and every week, refuses an entry without an
+# owner, without a date, without paths or past its date. An owner lifts the
+# entry or renews it with a new date and the reason it still holds.
+#
+# vulnerabilities: read by every image scan, those of
+# .github/workflows/suites.yml, which run for each change of what an image is
+# built from and on every push to main, and the one in
+# .github/workflows/release.yml, which runs before an image is published.
+# Every other fixable HIGH or CRITICAL still fails those jobs.
+#
+# Twenty-two live in npm's bundled tar, pinned by npm's lockfile. The
+# image's npm is the one Node 26.14.0, the newest Node LTS, bundles:
+# 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
+# newest release, was measured (2026-12-08) depending on tar ^7.5.22,
+# and no npm release bundles tar 7.5.24 or tar 8.
+# Patching a dependency inside npm's own tree is not something an image
+# should do to itself, and npm cannot be removed —
+# the backends service launches its backends through `npx` and the builds
+# service installs a tincture's dependencies with `npm install`, so npm is
+# runtime code in both rather than build tooling.
+#
+# What reaches it is an archive npm fetches for a build or a backend: a
+# package a stdio server's backend command names, or a dependency of a
+# tincture's package.json, from the registry npm is pointed at or from an
+# address the package file or its lockfile names, among the hosts
+# Locus's egress rules let that spawn reach. npm extracts an archive as
+# it arrives and checks its digest at the end, and it extracts a package
+# whose install scripts the caller's policy denies, so an archive reaches
+# the extraction whether or not its code ever runs.
+#
+# What an extraction can do is bounded by the spawn it runs in: it runs
+# under the uid Locus gives that build or backend (a pooled one, or the
+# person's kept one) and writes as that uid, and its memory is charged to
+# that spawn, which its own bound or the machine's ends, another spawn's
+# end under the machine's bound included. Where the package's code does
+# run (a build's `npm ci` runs install scripts the policy allows, `npx`
+# runs the package itself) that is the reach the code has too. The
+# entries below accept that reach for an archive whose code does not
+# run, until the image's npm bundles a tar that carries the fixes.
+#
+# misconfigurations: read by the repository's misconfiguration scan in
+# .github/workflows/security.yml, which fails on every other HIGH or
+# CRITICAL finding.
+
+vulnerabilities:
+  # tar 7.5.22: denial of service, node-tar's UnpackSync never completing
+  # a sync-stream extraction, fixed at 8.0.0, which no npm release bundles
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 8.0.0 or later.
+  - id: CVE-2026-140252
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  # tar 7.5.22: denial of service, a link path's length (CVE-2026-140118)
+  # or a deep symbolic link's (CVE-2026-140119) driving quadratic work in
+  # the async extraction's path reservation until the heap is exhausted,
+  # which the process cannot catch. npm's installer drops an archive's
+  # hard and symbolic link entries before the extractor reserves a path
+  # for them (pacote's extraction filter), so the archives `npm ci` and
+  # `npx` extract do not reach it. Fixed at 8.0.0, which no npm release
+  # bundles. Lift once the npm the image's Node bundles carries 8.0.0 or
+  # later.
+  - id: CVE-2026-140118
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140119
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: an archive's headers read differently by node-tar than by
+  # other tools, through NUL bytes in names (CVE-2026-140234), PAX records
+  # split on newlines (CVE-2026-140235, CVE-2026-140238), a PAX size
+  # applied to the wrong entry (CVE-2026-140236) and a global PAX header's
+  # link path (CVE-2026-140239), so an entry can be forged or overwrite
+  # another's path. Fixed at 8.0.0, which no npm release bundles. Lift once
+  # the npm the image's Node bundles carries 8.0.0 or later.
+  - id: CVE-2026-140234
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140235
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140236
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140238
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140239
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: an archive's symbolic links placing a link or a file
+  # outside the directory it is extracted into, through nested or chained
+  # links and a link path checked by its text alone. Fixed at 8.0.0, which
+  # no npm release bundles. Lift once the npm the image's Node bundles
+  # carries 8.0.0 or later.
+  - id: CVE-2026-140244
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140245
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140246
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140247
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140248
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140249
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140250
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: denial of service, an uncaught exception on a four-byte
+  # zstd archive (CVE-2026-140241) and an async extraction that never
+  # completes on a hierarchical link path (CVE-2026-140251), both fixed at
+  # 8.0.0, and a small archive exhausting memory or CPU through path
+  # reservations (CVE-2026-140240), fixed at 8.0.2. No npm release bundles
+  # tar 8. Lift once the npm the image's Node bundles carries 8.0.2 or
+  # later.
+  - id: CVE-2026-140241
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140251
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140240
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: denial of service by memory, the decompression ratio's
+  # bound read only after a chunk's whole inflated output is in memory
+  # (CVE-2026-140229), path reservations growing with the depth of a
+  # symlink's link path until the process is killed (CVE-2026-140230), and
+  # decompressed data and zero-size entries queued without bound
+  # (CVE-2026-140231). All fixed at 8.0.0, which no npm release bundles
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 8.0.0 or later.
+  - id: CVE-2026-140229
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140230
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140231
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: a PAX size of Infinity passing validation, so entries are
+  # lost on extraction. Fixed at 7.5.24, which no npm release bundles
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 7.5.24 or later.
+  - id: CVE-2026-140242
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 7.5.24.
+
+misconfigurations:
+  # No USER line: the image starts as root on purpose. cyfr-locus stays root
+  # holding only SETUID, SETGID and KILL to give every build, backend and
+  # runner a pooled uid of its own. A USER line would break it. Review by the
+  # date; lift if it stops needing root at start.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "Dockerfile.locus"
+    statement: cyfr-locus gives each spawn a uid of its own; see the comment above.
+
+  # USER 0:0: the hosting machine's image starts cyfr-hostd as root on
+  # purpose. It starts each home's cyfrd and cyfr-teller under OS users of
+  # that home's own, which takes root, and refuses to serve as anyone else
+  # (enterprise/cmd/cyfr-hostd/main.go). Lift if cyfr-hostd can start a
+  # home under its own users without starting as root itself.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "scripts/release/enterprise.Dockerfile"
+    statement: cyfr-hostd starts each home's cyfrd and cyfr-teller under per-home OS users; see the comment above.
+
+  # USER 0:0: the Compose proof's stand-in for Tailscale is root on purpose, as
+  # the tailscale/tailscale image it stands in for is. `cyfr` joins a tailnet
+  # in a container of that image and names no user
+  # (apps/codex/internal/access/join.go), so another default user would prove
+  # another join. It is built for a test and is in nothing CYFR ships. Lift if
+  # tailscale/tailscale, or the join, stops running as root.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "tests/compose-proof/tailscale-standin/Dockerfile"
+    statement: a test's stand-in, never shipped, runs as the image it stands in for; see the comment above.
+
+  # USER 0:0: the tools that make the backends image suites' encrypted volume
+  # are root on purpose. losetup, cryptsetup, dmsetup and mkfs make a loop
+  # device, a real dm-crypt mapping and its filesystem
+  # (tests/locus-backends-image/checkpoints.py), which the kernel lets root
+  # alone do. It is built for a test and is in nothing CYFR ships. Lift if the
+  # suites are given an encrypted volume that they do not make themselves.
+  - id: DS-0002
+    # owner: @moonmoon69
+    expired_at: 2027-04-15
+    paths:
+      - "tests/locus-backends-image/checkpoints.Dockerfile"
+    statement: a test's tools, never shipped, make a dm-crypt volume, which takes root; see the comment above.
+
+  # apt-get install without --no-install-recommends, in stages of the image.
+  # Lift by adding the flag to those `apt-get install` lines and checking that
+  # the image still builds and passes its suites.
+  - id: DS-0029
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "Dockerfile.locus"
+    statement: recommended packages are still installed; lift by adding --no-install-recommends.

@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 CYFR Works Inc. */
+
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#f6f5f1, #17181b);
+  --ink: light-dark(#1c1d20, #ecebe6);
+  --quiet: light-dark(#5d6068, #a3a6ad);
+  --line: light-dark(#d9d7d0, #383b41);
+  --accent: light-dark(#1f5fd1, #8db3ff);
+  font: 15px/1.45 system-ui, sans-serif;
+}
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--ground); color: var(--ink); }
+header, .row, .answers { display: flex; flex-wrap: wrap; }
+header, .row { align-items: center; border-bottom: 1px solid var(--line); }
+header { gap: 12px; padding: 6px 16px; }
+header p { margin: 0; flex: 1; }
+header p, dt, label span, .status { color: var(--quiet); }
+/* Its buttons stand first, in one place whatever is asked: what the application wrote moves neither. */
+aside { flex-basis: 100%; display: flex; align-items: flex-start; gap: 12px; }
+aside p { order: 1; min-width: 0; padding: 7px 0; color: var(--ink); }
+aside a, main a { padding: 7px 10px; border-radius: 8px; text-decoration: none; }
+main a { display: inline-block; margin: 16px; }
+/* A link that is handed on is read and copied whole. */
+.link { font-family: ui-monospace, monospace; user-select: all; }
+.warning { color: var(--accent); }
+.outside { max-width: 30rem; margin: 12vh auto 0; padding: 0 16px; }
+.outside:empty { display: none; }
+aside q { display: block; max-height: 9rem; overflow: auto; }
+aside p, aside q, .row p, dialog p, dialog h2, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
+aside q, dd, pre, .row p { white-space: pre-wrap; }
+.own, .beside { display: flex; gap: 8px; }
+.beside { flex-wrap: wrap; }
+/* The cards that were set aside, counted. */
+.aside { white-space: nowrap; }
+/* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */
+.aside, .time { display: grid; font-variant-numeric: tabular-nums; }
+.time { margin: 8px 0 0; color: var(--quiet); }
+.time > span, .time::before { grid-area: 1 / 1; }
+.time::before, .aside::after { content: attr(data-room); visibility: hidden; }
+.aside::after { height: 0; white-space: pre; }
+.row { gap: 8px; padding: 6px 0; }
+.row p { flex: 1 1 12rem; margin: 0; }
+h3 { margin: 16px 0 4px; font-size: 1rem; }
+main { position: relative; flex: 1; overflow: hidden; }
+iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+dialog {
+  width: min(92vw, 30rem); max-height: 86vh; overflow: auto; box-sizing: border-box; padding: 20px;
+  border: 1px solid var(--line); border-radius: 12px; background: light-dark(#ffffff, #212327); color: var(--ink);
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+/* The kernel's own line above a card or a form: which CYFR asks, and of which account. It stays in sight while what is under it scrolls. */
+.whose {
+  position: sticky; top: -20px; z-index: 1; margin: -20px -20px 10px; padding: 12px 20px 8px; overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line); background: light-dark(#ffffff, #212327); color: var(--quiet); font-size: 0.85rem; line-height: 1.45;
+}
+/* The account has room for two lines from the first, so that nothing under it moves as a long name comes. */
+.whose span { display: block; }
+.whose .who { min-height: 2.9em; }
+.whose button { font-size: inherit; padding: 0 8px; margin: -1px 0; }
+h2 { margin: 0 0 8px; font-size: 1.15rem; }
+/* What a fact is called takes two fifths of its line at the most, and wraps there: what it says is what is signed for. */
+dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }
+dd { margin: 0; }
+/* On a narrow page it stands above what it says, which has the whole line. */
+@media (max-width: 30rem) {
+  dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  dt { font-size: 0.92rem; }
+  dd { margin-bottom: 8px; }
+}
+.untrusted { font-family: ui-monospace, monospace; border-left: 3px solid var(--line); padding-left: 8px; }
+pre { margin: 12px 0; max-height: 14rem; overflow: auto; }
+dialog.secret { border: 2px solid var(--accent); }
+label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 8px 0; }
+/* What a field does stands under it, and close to it. */
+.told small { display: block; margin: -4px 0 12px; color: var(--quiet); font-size: 0.85rem; line-height: 1.4; }
+label.check { display: flex; align-items: baseline; gap: 8px; }
+input, select, textarea, button { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
+button { cursor: pointer; }
+/* What a press does nothing to yet looks so, and comes to be itself as its wait ends. */
+[data-waits] { transition: opacity 120ms; }
+[data-held~="guard"] [data-waits="guard"], [data-held~="all"] [data-waits="all"] { opacity: 0.45; cursor: default; transition: none; }
+aside a, main a, button.approve { background: var(--accent); color: light-dark(#ffffff, #10131a); }
+button.approve { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.status { min-height: 1.45em; margin: 8px 0 0; }
+p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; }
+/* The desktop app asks in a window of its own, which the dialog fills. */
+.surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
+.surface dialog::backdrop { background: var(--ground); }
+.code, .account { font-size: 1.2rem; font-weight: 600; }
+.code { font-family: ui-monospace, monospace; }
+.answers { justify-content: flex-end; gap: 8px; margin-top: 12px; }
+[hidden] { display: none; }

@@ -1,0 +1,38 @@
+{
+  "about": "No gateway was available to take the request: status 502; wait and try again.",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#http"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The body of a 502; none is documented, so none is shown."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Two things: a call at 10:00 and lunch at 12:30.",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 502,
+        "body_text": ""
+      }
+    }
+  ]
+}

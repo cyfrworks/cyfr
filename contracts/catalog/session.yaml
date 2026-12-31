@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: session
+owner: sanctum
+
+operations:
+  # Signing out. The answer comes with the cookie cleared.
+  # It names the session, so that it ends no other: whoever asks again may have
+  # another one's cookie by then. It may be any of the person's own.
+  session.end:
+    summary: End a session of yours, as by signing out of this CYFR here.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [session]
+      properties:
+        session: { $ref: "#/$defs/SessionId" }
+    answers:
+      ended: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { ended: done }
+    words:
+      title: Sign out
+      labels: { session: Session }
+
+  # The person's sessions that go on, the newest first, the last that one
+  # frame holds, and a page of their devices here: first those that are let in
+  # or suspended, then those that were removed, each the newest first. A
+  # device that waits is in `pairing.waiting`. No part of a session's token is
+  # said.
+  session.list:
+    summary: Where you are signed in, and your devices here.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last device of the page before.
+        after: { $ref: "#/$defs/DeviceKey" }
+    answers:
+      listed:
+        type: object
+        additionalProperties: false
+        required: [devices, more, sessions]
+        properties:
+          devices: { type: array, maxItems: 64, items: { $ref: "#/$defs/Device" } }
+          # Whether there are devices after these.
+          more: { type: boolean }
+          sessions: { type: array, maxItems: 64, items: { $ref: "#/$defs/Session" } }
+    words:
+      title: Where you are signed in
+
+  # A device locks the session it unlocked. It signed the lock when it
+  # unlocked, so that whoever holds the device can end what it began. It is
+  # answered alike whether or not the session was still there.
+  session.lock:
+    summary: Lock the session a device of yours unlocked.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [proof]
+      properties:
+        # The lock the device signed when it unlocked the session, as
+        # `cyfr-device-proof/v1` writes one (contracts/vectors/device_unlock.json).
+        proof: { x-document: { maxBytes: 4096 } }
+    answers:
+      locked: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { locked: done }
+    words:
+      title: Lock
+
+  # A device unlocks the browser beside it, in two calls. Without a proof it
+  # is given a challenge, which names the session to be. With the proof of
+  # that challenge it is given a ticket, which its browser posts once for the
+  # session's cookie. Both are `cyfr-device-proof/v1`'s
+  # (contracts/vectors/device_unlock.json).
+  session.unlock:
+    summary: Open a session in the browser beside a device of yours.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: never
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        proof: { x-document: { maxBytes: 4096 } }
+    answers:
+      challenge: { $ref: "#/$defs/Challenge" }
+      ticketed:
+        type: object
+        additionalProperties: false
+        required: [expires_at, session_id, ticket]
+        properties:
+          expires_at: { $ref: "#/$defs/Time" }
+          session_id: { $ref: "#/$defs/SessionId" }
+          ticket: { type: string, minLength: 43, maxLength: 43 }
+    comes_to: { challenge: begun, ticketed: done }
+    words:
+      title: Unlock
+
+streams:
+  # That the sessions of `session.list` are others, and never which: whoever
+  # hears it reads that list again. It says so once as it opens, and ends with
+  # the session it is read in, whose end it never tells.
+  session.changes:
+    summary: That where you are signed in is not as it was.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Others" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+
+$defs:
+  Others: { type: object, additionalProperties: false, properties: {} }
+  Challenge:
+    type: object
+    additionalProperties: false
+    required:
+      [protocol, purpose, home, athanor, client_id, device_key, nonce, expires_at, session_id]
+    properties:
+      protocol: { type: string, minLength: 1, maxLength: 32 }
+      purpose: { type: string, enum: [unlock] }
+      home: { type: string, minLength: 1, maxLength: 300 }
+      athanor: { type: string, minLength: 1, maxLength: 128 }
+      client_id: { type: string, minLength: 1, maxLength: 128 }
+      device_key: { type: string, minLength: 43, maxLength: 43 }
+      nonce: { type: string, minLength: 43, maxLength: 43 }
+      expires_at: { $ref: "#/$defs/Time" }
+      session_id: { $ref: "#/$defs/SessionId" }
+  Device:
+    type: object
+    additionalProperties: false
+    required: [at, device, name, state]
+    properties:
+      # When it came to stand as it does.
+      at: { $ref: "#/$defs/Time" }
+      device: { $ref: "#/$defs/DeviceKey" }
+      # What it called itself as its person let it in, and where it calls
+      # itself something else since, that.
+      name: { type: string, minLength: 1, maxLength: 64 }
+      calls_itself: { type: string, minLength: 1, maxLength: 64 }
+      # Suspended is one that a restore put out, for which its person has not
+      # answered since: it waits where it came by until they let it back in
+      # (`pairing.readmit`) or remove it.
+      state: { type: string, enum: [admitted, suspended, removed] }
+  # The id of the device's key, as the account's log names it.
+  DeviceKey: { type: string, minLength: 1, maxLength: 71 }
+  Session:
+    type: object
+    additionalProperties: false
+    required: [address, expires_at, here, opened_at, session]
+    properties:
+      # Where the browser reached this CYFR.
+      address: { type: string, minLength: 1, maxLength: 300 }
+      # The device that unlocked it.
+      device: { $ref: "#/$defs/DeviceKey" }
+      expires_at: { $ref: "#/$defs/Time" }
+      # Whether it is the one that asks.
+      here: { type: boolean }
+      opened_at: { $ref: "#/$defs/Time" }
+      session: { $ref: "#/$defs/SessionId" }
+  SessionId:
+    type: string
+    x-rust: prima::SessionId
+    minLength: 40
+    maxLength: 40
+    examples: [ses_01a09fee-045b-770b-b745-a62792bb8798]
+  # Milliseconds since the Unix epoch.
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }

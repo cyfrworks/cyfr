@@ -1,0 +1,46 @@
+{
+  "about": "Too many messages were sent: status 429, and the seconds to wait are in the Retry-After header.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/web-api/rate-limits",
+    "https://docs.slack.dev/reference/methods/chat.postMessage"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That the 429 has a JSON body: the rate limits page shows the status line and the header alone, and the error \"ratelimited\" is on the method's page. That page also lists \"rate_limited\" for posting too many messages."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "Third message this second",
+          "mrkdwn": false,
+          "parse": "none",
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "retry-after": "30"
+        },
+        "body": {
+          "ok": false,
+          "error": "ratelimited"
+        }
+      }
+    }
+  ]
+}

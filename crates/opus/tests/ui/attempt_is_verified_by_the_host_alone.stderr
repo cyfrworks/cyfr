@@ -1,0 +1,13 @@
+error[E0603]: module `locus` is private
+ --> tests/ui/attempt_is_verified_by_the_host_alone.rs:7:22
+  |
+7 | fn calls(call: opus::locus::host::Call) {
+  |                      ^^^^^        ---- struct `Call` is not publicly re-exported
+  |                      |
+  |                      private module
+  |
+note: the module `locus` is defined here
+ --> src/lib.rs
+  |
+  | mod locus;
+  | ^^^^^^^^^

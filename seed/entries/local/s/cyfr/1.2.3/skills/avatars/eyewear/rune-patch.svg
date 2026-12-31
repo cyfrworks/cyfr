@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#3a3346" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M206 220L366 182L377 208L212 254Z" fill="var(--main, #3a3346)" stroke="var(--main, #1b1624)" stroke-width="9"/>
+  <path d="M114 214Q170 190 228 214C232 262 212 302 171 320C130 302 110 262 114 214Z" fill="var(--main, #3a3346)" stroke="var(--main, #1b1624)" stroke-width="11"/>
+  <path d="M128 225Q150 216 172 215L140 274Q128 250 128 225Z" fill="var(--main, #665b7c)"/>
+  <path d="M171 216L199 254L171 294L143 254Z" fill="var(--glow, #55d5ef)" stroke="var(--main, #1b1624)" stroke-width="7"/>
+  <path d="M171 236L183 254L171 273L159 254Z" fill="var(--glow-core, #c4f0f9)"/>
+</svg>

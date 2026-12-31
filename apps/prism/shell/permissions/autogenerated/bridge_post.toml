@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bridge-post"
+description = "Enables the bridge_post command without any pre-configured scope."
+commands.allow = ["bridge_post"]
+
+[[permission]]
+identifier = "deny-bridge-post"
+description = "Denies the bridge_post command without any pre-configured scope."
+commands.deny = ["bridge_post"]

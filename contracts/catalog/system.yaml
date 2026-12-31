@@ -1,0 +1,297 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: system
+owner: sanctum
+
+operations:
+  # Every surface settles every card with this one operation. Which verdicts
+  # a surface may give is Sanctum's to say, and never the caller's.
+  system.settle:
+    summary: Answer a card.
+    effect: write
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: true
+    replay: keyed
+    reduces_authority: by_card
+    recorded: true
+    resource: { arg: card, kind: card }
+    args:
+      type: object
+      additionalProperties: false
+      required: [card, revision, verdict]
+      properties:
+        card: { $ref: "#/$defs/CardId" }
+        # The card as it was shown. Another one is another question.
+        revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        verdict: { $ref: "#/$defs/Verdict" }
+        # With `sign`: the confirmation the account's key signed, as the
+        # account's pages or the app returned it.
+        signed: { type: string, minLength: 1, maxLength: 16384 }
+    answers:
+      settled:
+        type: object
+        additionalProperties: false
+        required: [card, revision, verdict]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+          revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+          verdict: { $ref: "#/$defs/Verdict" }
+    comes_to: { settled: done }
+    words:
+      title: Answer
+
+  # What a person is handed to sign names its card by this reference, and
+  # never by the id, which alone would let its reader answer it. A card that
+  # was answered or has ended is not there any more.
+  system.card:
+    summary: A change of yours that waits for your signature.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [reference]
+      properties:
+        # The `id` of the record.
+        reference: { type: string, minLength: 47, maxLength: 47 }
+    answers:
+      card: { $ref: "#/$defs/Card" }
+    words:
+      title: Waits for your signature
+
+  # What a person always allows: each is one kind of call, by one caller or by
+  # any, that is let on without asking again.
+  system.answers:
+    summary: What you always allow.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last answer of the page before.
+        after: { $ref: "#/$defs/AnswerId" }
+    answers:
+      answers:
+        type: object
+        additionalProperties: false
+        required: [answers, more]
+        properties:
+          answers:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Answer" }
+          more: { type: boolean }
+    words:
+      title: Standing answers
+
+  # The next such call asks again.
+  system.forget:
+    summary: Take back something you always allow.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    resource: { arg: answer, kind: standing_answer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [answer]
+      properties:
+        answer: { $ref: "#/$defs/AnswerId" }
+    answers:
+      forgotten:
+        type: object
+        additionalProperties: false
+        required: [answer]
+        properties:
+          answer: { $ref: "#/$defs/AnswerId" }
+    comes_to: { forgotten: done }
+    words:
+      title: Forget this answer
+      labels: { answer: Answer }
+
+  # The broadest standing delegation there is: an answer to what one reagent
+  # asked holds for any other that asks the same. It is one answer still, and
+  # is taken back as any is.
+  system.broaden:
+    summary: Have something you allowed a reagent for good hold for any that asks it.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: question_always_any
+    kernel_only: true
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: answer, kind: standing_answer }
+    args:
+      type: object
+      additionalProperties: false
+      required: [answer]
+      properties:
+        answer: { $ref: "#/$defs/AnswerId" }
+    answers:
+      broadened:
+        type: object
+        additionalProperties: false
+        required: [answer]
+        properties:
+          answer: { $ref: "#/$defs/AnswerId" }
+    comes_to: { broadened: done }
+    words:
+      title: Allow this for any reagent
+      sentence: Any reagent that asks for this is then allowed, without asking you.
+      labels: { answer: Answer }
+
+  # What a restore suspended acts again only by its person's signature, one
+  # thing at a time: something that acts for them, or a credential of
+  # theirs. What was suspended when they left the home is given back so too.
+  system.reenable:
+    summary: Have something of yours that was suspended be in use again.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: restore_reenable
+    kernel_only: true
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [item]
+      properties:
+        item: { $ref: "#/$defs/Suspended" }
+    answers:
+      reenabled:
+        type: object
+        additionalProperties: false
+        required: [item]
+        properties:
+          item: { $ref: "#/$defs/Suspended" }
+    comes_to: { reenabled: done }
+    words:
+      title: Use this again
+      sentence: It is in use again, as it was before it was suspended.
+      labels: { item: What }
+
+streams:
+  system.cards:
+    summary: The cards that wait for you, and what became of them.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Card" }
+    lane: system
+    kind: journal
+    replay_window: { items: 500 }
+    planes: [external]
+    caller: any
+    scope: athanor
+    kernel_only: true
+
+$defs:
+  CardId:
+    type: string
+    minLength: 41
+    maxLength: 41
+    x-rust: prima::CardId
+    examples: [card_01a09fee-045b-770b-b745-a62792bb8798]
+  # Which of these a surface may give a card is `contracts/authority.json`'s
+  # to say: a card names the ones its reader may give it.
+  Verdict:
+    type: string
+    enum: [deny, allow_once, allow_always, cancel, sign, dismiss]
+  # No card is longer than a frame of `/sync` carries, whatever it shows:
+  # with every character of every text written in six bytes, the most JSON
+  # writes one in, a card is under 262,144 bytes.
+  Card:
+    type: object
+    additionalProperties: false
+    required: [card, revision, kind, state, title, facts, verdicts]
+    properties:
+      card: { $ref: "#/$defs/CardId" }
+      revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      kind:
+        type: string
+        enum: [line, ask, fresh_confirmation, restore_checklist]
+      state: { type: string, enum: [open, left, settled, expired, withdrawn] }
+      title: { type: string, minLength: 1, maxLength: 300 }
+      sentence: { type: string, maxLength: 400 }
+      facts:
+        type: array
+        maxItems: 32
+        items: { $ref: "#/$defs/Fact" }
+      # What this surface may answer. A verdict that is not here is refused.
+      verdicts:
+        type: array
+        maxItems: 6
+        items: { $ref: "#/$defs/Verdict" }
+      deadline: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # When it was asked, of one that was left for its person: they were not
+      # there.
+      asked_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # What a settled card was answered.
+      verdict: { $ref: "#/$defs/Verdict" }
+      # With `sign` among the verdicts: the record the account's key signs.
+      signing: { type: string, minLength: 1, maxLength: 16384 }
+      # Where its person answers it, for a surface that may not.
+      link: { type: string, minLength: 1, maxLength: 512 }
+      # Which of the lines a line is: one of `secret` asks to disclose one.
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
+      # What exactly would be done, as it would be sent: on an ask, for as
+      # long as it waits. An outsider's text, of 4,096 characters at most, with
+      # what nobody would see in it spelled out.
+      payload: { type: string, minLength: 1, maxLength: 6144 }
+  Fact:
+    type: object
+    additionalProperties: false
+    required: [label, value, untrusted]
+    properties:
+      label: { type: string, minLength: 1, maxLength: 80 }
+      value: { type: string, maxLength: 512 }
+      # Written by a reagent, a model or an outsider: shown as text that may
+      # say anything.
+      untrusted: { type: boolean }
+  AnswerId: { type: string, minLength: 1, maxLength: 64 }
+  # One thing of the person's that is suspended, by its id: something that
+  # acts for them (a chat, a schedule, a webhook or a feed), or
+  # a credential of their vault.
+  Suspended: { type: string, minLength: 40, maxLength: 40 }
+  Answer:
+    type: object
+    additionalProperties: false
+    required: [answer, line, caller, about, may_be_for_any]
+    properties:
+      answer: { $ref: "#/$defs/AnswerId" }
+      line: { type: string, enum: [http, credential, storage, secret, ask, tool, operation, aloud] }
+      # Who asks: a reagent by its reference, whichever version of it, your Aqua, or
+      # any reagent. Where versions of the reagent from two makers were chosen,
+      # whose it is stands behind it.
+      caller: { type: string, minLength: 1, maxLength: 600 }
+      # What it is an answer about, in one line.
+      about: { type: string, minLength: 1, maxLength: 3700 }
+      # Whether its person may have it be for any reagent (`system.broaden`).
+      may_be_for_any: { type: boolean }
+      # When it ends by itself. One without is good until it is forgotten.
+      until: { type: integer, minimum: 0, maximum: 9007199254740991 }

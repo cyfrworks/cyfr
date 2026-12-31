@@ -1,0 +1,14 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f0f8a1bc987c39ffa996aae727bbad6009947e693aabcc78e133d06bab226211 # shrinks to values = ["a-_-_a-_0"], pieces = [None], picks = [Index(0), Index(0), Index(0), Index(0), Index(0), Index(0), Index(0), Index(0)], cuts = [Index(1844674407370955162)]
+cc ff21bff716ce8ad45f5f116f4c88fb8cf23d88b4cf599ad6ef315af75ce6c6a5 # shrinks to (credentials, text) = (["a_"], "a_a_"), cuts = [Index(3689348814741910324)]
+cc 8a9ff002b3c7f1a8d6bcf22db1f8eafd5b27ee9ce329b3220b1a7cdfd990e95e # shrinks to read = ScopeSet({ath_00000000-0001-7000-8000-000000000000}), here = 0, readers = [Reader { athanor: ath_00000000-0001-7101-8101-010101010101, seats: [] }, Reader { athanor: ath_00000000-0001-7000-8000-000000000000, seats: [] }]
+cc f420d48ae04c0598d799961e8830753459eacb650e1f95f99ad1b0c7bc38674d # shrinks to versions = ["10.9.0-a", "10.9.0-0", "0.0.0"]
+cc 986a0aa5eb761a695eb125e7879419fd776104845e0d3e0cf3c9c0b5aeec6085 # shrinks to inner = "dddddddd", (before, after) = ("", "d"), (head, tail) = ("", "")
+cc 0fd02f5feaaf2660d61102d11f79b73de6237a32f864a7ebc3abf3e74343b96b # shrinks to prefix = ["v1"], path = ["v10"], (prefix_ends, path_ends) = (false, false)
+cc 155063a38f99656a1a384b87f3b14a0872c65b651df62c1558b6f0083d566851 # shrinks to a = Destination { hosts: [Below("a.com")], scheme: Https, port: 443, methods: [Put], paths: [PathPrefix("/v1/chat/x")] }, b = Destination { hosts: [Exact("a.com")], scheme: Https, port: 443, methods: [Put], paths: [PathPrefix("/v1")] }, c = Destination { hosts: [], scheme: Https, port: 443, methods: [], paths: [] }
+cc 753714d1da459236077e9f983faf59e409ee4a31d991f95a90868d82367d4fcb # shrinks to a = Destination { hosts: [], scheme: Https, port: 443, methods: [], paths: [PathPrefix("/v1")] }, b = Destination { hosts: [], scheme: Https, port: 443, methods: [], paths: [] }, c = Destination { hosts: [], scheme: Https, port: 443, methods: [], paths: [PathPrefix("/v1/chat")] }

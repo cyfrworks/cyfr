@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/// An exchange with a language model: the interface CYFR's two shipped
+/// model reagents, openai and openrouter, export. It is theirs, not
+/// CYFR's: CYFR's assistant calls it by its qualified names, as any caller
+/// would. A later model reagent copies this file to speak it too.
+package model:chat@1.0.0;
+
+/// Chat with a model, describe what the reagent can do, and list the
+/// models its key can reach.
+interface chat {
+    /// A free-form value of the provider's or the caller's: a JSON
+    /// document as text.
+    type json = string;
+
+    enum role { user, assistant, tool }
+
+    /// Image bytes for the model to see, as padded base64 text.
+    record image {
+        media-type: string,
+        data: string,
+    }
+
+    /// A document's bytes for the model to read, as padded base64 text.
+    record document {
+        media-type: string,
+        data: string,
+        filename: option<string>,
+    }
+
+    /// A call the model made of one of the request's tools.
+    record tool-call {
+        id: string,
+        name: string,
+        /// The call's arguments, a JSON object.
+        arguments: json,
+        /// What the reagent needs to continue from this call, handed back
+        /// unchanged in a later request.
+        provider-data: option<json>,
+    }
+
+    /// A tool's answer to a call, in a `tool` message.
+    record tool-result {
+        tool-call-id: string,
+        name: string,
+        content: string,
+        /// Whether the tool failed; false when none is given.
+        is-error: option<bool>,
+    }
+
+    /// A part of a message. Images and documents go in `user` messages,
+    /// tool calls in `assistant` messages, tool results in `tool`
+    /// messages.
+    variant block {
+        text(string),
+        image(image),
+        document(document),
+        tool-call(tool-call),
+        tool-result(tool-result),
+    }
+
+    record message {
+        role: role,
+        /// Its parts, at least one. Text is one `text` block.
+        content: list<block>,
+    }
+
+    /// A tool the model may call.
+    record tool {
+        name: string,
+        description: string,
+        /// The tool's arguments, as a JSON Schema object.
+        parameters: json,
+    }
+
+    /// A value of one of the options `describe` declares. An `enum`
+    /// option's value is one of its values, as text.
+    variant option-value {
+        %string(string),
+        integer(s64),
+        boolean(bool),
+    }
+
+    /// One option set for a request.
+    record setting {
+        name: string,
+        value: option-value,
+    }
+
+    record request {
+        model: string,
+        system: option<string>,
+        /// At least one message.
+        messages: list<message>,
+        /// The tools the model may call; none when none are given.
+        tools: option<list<tool>>,
+        /// Tools the provider runs itself, by the names `describe` lists;
+        /// none when none are given.
+        provider-tools: option<list<string>>,
+        /// At least 1; the reagent's default when none is given.
+        max-tokens: option<u64>,
+        temperature: option<f64>,
+        /// Options `describe` declares, each at most once; none when none
+        /// are given. A reagent that declares none ignores them.
+        options: option<list<setting>>,
+    }
+
+    enum stop-reason { end-turn, tool-call, max-tokens, content-filter, other }
+
+    record usage {
+        input-tokens: u64,
+        output-tokens: u64,
+        cache-read-tokens: u64,
+        cache-write-tokens: u64,
+    }
+
+    /// A part of the model's answer.
+    variant answer-block {
+        text(string),
+        tool-call(tool-call),
+    }
+
+    record response {
+        /// The model that answered, as the provider names it.
+        model: string,
+        content: list<answer-block>,
+        stop-reason: stop-reason,
+        usage: usage,
+    }
+
+    enum decline-kind {
+        /// The request does not hold to this interface, or the provider
+        /// refused it as malformed.
+        invalid-request,
+        /// The run's grant did not disclose the key.
+        secret-denied,
+        /// The provider refused the key.
+        authentication,
+        rate-limited,
+        overloaded,
+        /// Any other failure of the provider's.
+        provider-error,
+        /// The provider's stream ended before its closing signal.
+        incomplete-stream,
+        /// A model this reagent does not know.
+        unknown-model,
+    }
+
+    /// Why the model, or its provider, did not answer. It is the
+    /// reagent's result, never CYFR's error.
+    record declined {
+        kind: decline-kind,
+        message: string,
+        /// The provider's own account, when it gave one.
+        provider: option<json>,
+    }
+
+    /// The kind of value an option takes.
+    variant option-kind {
+        /// One of these values, each non-empty and listed once.
+        %enum(list<string>),
+        %string,
+        integer,
+        boolean,
+    }
+
+    /// An option a caller may set per request.
+    record option-declaration {
+        /// Non-empty, and unique among the options.
+        name: string,
+        kind: option-kind,
+        /// A value of the option's kind.
+        default: option<option-value>,
+    }
+
+    /// What `describe` says of one model. Every limit is at least 1.
+    record model-limits {
+        id: string,
+        context-window: u64,
+        max-output-tokens: option<u64>,
+        /// Only where the provider bounds the input on its own.
+        max-input-tokens: option<u64>,
+    }
+
+    record description {
+        provider: string,
+        /// Whether a request may carry tools.
+        tools: bool,
+        provider-tools: list<string>,
+        media-types: list<string>,
+        streaming: bool,
+        /// The `max-tokens` used when a request sets none.
+        default-max-tokens: option<u64>,
+        /// What a caller may set per request; none when none are given.
+        options: option<list<option-declaration>>,
+        /// The model asked about, when `describe` was asked about one.
+        model: option<model-limits>,
+    }
+
+    /// A model the key can reach.
+    record model {
+        id: string,
+        name: string,
+        context-window: option<u64>,
+        max-output-tokens: option<u64>,
+    }
+
+    /// Answer a request whole. While it runs, the reagent streams the
+    /// answer on its run's events (`cyfr:host/events`), each a JSON
+    /// object: `text.delta {text}`, `tool_call.start {index, id, name}`,
+    /// `tool_call.delta {index, arguments}`, `tool_call.end {index}`,
+    /// `usage {usage}`, `stop {stop_reason}` and `declined {declined}`.
+    /// Their members are spelt as Prima.Model's grammar spells them
+    /// (`input_tokens`, `end_turn`); `declined` is its JSON form.
+    chat: async func(request: request) -> result<response, declined>;
+
+    /// What the reagent can do. Asked of no model, it answers without a
+    /// key; asked of one, it adds that model's limits, from the provider's
+    /// own listing where it reports them, which may use the key. A model
+    /// the reagent does not know is declined `unknown-model`.
+    describe: async func(model: option<string>) -> result<description, declined>;
+
+    /// The models the bound key can reach.
+    models: async func() -> result<list<model>, declined>;
+}
+
+/// The world the model reagents build: CYFR's offer, and this interface.
+world model-reagent {
+    include cyfr:host/reagent@1.0.0;
+    export chat;
+}

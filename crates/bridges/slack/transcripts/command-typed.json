@@ -1,0 +1,44 @@
+{
+  "about": "A command the app registered with Slack is typed in the direct message: Slack takes it for one and sends a \"slash_commands\" envelope, which is acknowledged like any other.",
+  "from_docs": [
+    "https://docs.slack.dev/interactivity/implementing-slash-commands",
+    "https://docs.slack.dev/tools/node-slack-sdk/socket-mode/",
+    "https://docs.slack.dev/apis/events-api/using-socket-mode"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids and names are invented and a token is written {}. The fields are those of the page for a command sent over HTTP.",
+  "unverified": [
+    "That over Socket Mode the payload has the fields the page shows for HTTP: the SDK's page names the slash_commands event and reads body.command, and no page shows the whole envelope.",
+    "What channel_name is in a direct message."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000030",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "team_domain": "made-up-workspace",
+          "channel_id": "D0MADEUP03",
+          "channel_name": "directmessage",
+          "user_id": "U0MADEUP02",
+          "user_name": "made.up.robin",
+          "command": "/stop",
+          "text": "",
+          "api_app_id": "A0MADEUP01",
+          "is_enterprise_install": "false",
+          "response_url": "https://hooks.slack.com/commands/T0MADEUP01/1000000000004/{}",
+          "trigger_id": "1000000000001.1000000000002.made-up-trigger"
+        },
+        "type": "slash_commands",
+        "accepts_response_payload": true
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000030"
+      }
+    }
+  ]
+}

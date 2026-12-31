@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# What the desktop app shows, as the job `web` of the same run built it once
+# for every system, in web/prism/native. The caller checks the repository out
+# first.
+name: What the desktop app shows
+description: Take the run's one build of web/prism, by its digest
+inputs:
+  sha256:
+    description: The digest that the job `web` gave
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set out what the app shows
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: web
+
+    - name: Check that it is the one that was built
+      shell: bash
+      env:
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        # Every system's machine has this one.
+        read -r sha256 _ < <(openssl dgst -sha256 -r web.tar)
+        [ "$sha256" = "$SHA256" ] || { echo "web.tar is of $sha256, and not of $SHA256" >&2; exit 1; }
+        rm -rf web/prism/native
+        tar -xf web.tar -C web/prism
+        rm web.tar

@@ -1,0 +1,46 @@
+{
+  "about": "The bot has made too many requests of every kind (the limit is 50 a second): global is true, and nothing may be sent until retry_after has passed.",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/rate-limits#global-rate-limit"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The numbers are the documented ones. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Fifty-first message this second",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "retry-after": "65",
+          "x-ratelimit-global": "true",
+          "x-ratelimit-scope": "global"
+        },
+        "body": {
+          "message": "You are being rate limited.",
+          "retry_after": 64.57,
+          "global": true
+        }
+      }
+    }
+  ]
+}

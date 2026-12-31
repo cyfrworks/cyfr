@@ -1,0 +1,42 @@
+{
+  "about": "The bot token has been revoked, so a message is refused with status 200 and ok false.",
+  "from_docs": [
+    "https://docs.slack.dev/reference/methods/chat.postMessage"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "Are you there?",
+          "mrkdwn": false,
+          "parse": "none",
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": false,
+          "error": "token_revoked"
+        }
+      }
+    }
+  ]
+}

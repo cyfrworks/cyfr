@@ -1,0 +1,1442 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! How a home is set up, and who reaches it through the link: the one token
+//! that makes its first person and an administrator of whoever opens it, and
+//! the installations the link lets through.
+
+use std::time::Duration;
+
+use prima::device::wire::Admission;
+use prima::link::{JoinCode, Path as Taken, PeerKey};
+use sanctum::ops::DoorHandlers;
+use sanctum::testing::carol;
+use sanctum::{Greeted, LetIn, LinkChannel, Reach, Resolved, Tracked, Waits};
+use tokio::time::timeout;
+
+use super::door::{
+    caller_of, demotes, door, invites, keeps_out, lets_back, refused, signed, takes_back,
+};
+use super::sessions::{bob_and_device, device_of, home_of_both};
+use super::*;
+
+/// How long nothing has to come for it to be taken that nothing does.
+const QUIET: Duration = Duration::from_millis(100);
+
+/// Whether the socket `tracked` is of goes on, read again as it is.
+async fn goes_on(tracked: &mut Tracked) -> bool {
+    timeout(QUIET, tracked.ended()).await.is_err()
+}
+
+/// Whether the link service is told to drop nobody over `channel`.
+async fn drops_nobody(channel: &mut LinkChannel) -> bool {
+    timeout(QUIET, channel.dropped()).await.is_err()
+}
+
+/// The installation whose tunnel key is `byte` all over.
+pub(super) fn peer(byte: u8) -> PeerKey {
+    PeerKey::parse(&format!("{byte:02x}").repeat(32)).unwrap()
+}
+
+fn closed() -> (Class, String) {
+    (Class::Forbidden, "setup_closed".to_owned())
+}
+
+fn not_admitted() -> (Class, String) {
+    (Class::Forbidden, "not_admitted".to_owned())
+}
+
+/// A home that knows Carol's account too.
+fn home_of_three() -> Home {
+    let directory = Directory::holding(&[&alice(), &bob(), &carol()]);
+    home_with(None, directory, &[])
+}
+
+/// How long something may take that is to happen at once.
+const WITHIN: Duration = Duration::from_secs(20);
+
+/// What `work` comes to if it is ready at once, and it is given up if not.
+fn at_once<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match work.as_mut().poll(&mut context) {
+        std::task::Poll::Ready(came) => Some(came),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// Why a device was not let in.
+fn why<T>(came: Result<T, Refusal>) -> (Class, String) {
+    let why = came.map(drop).unwrap_err();
+    (why.class, why.reason.as_str().to_owned())
+}
+
+fn not_let_in() -> (Class, String) {
+    (Class::Unauthenticated, "device_not_let_in".to_owned())
+}
+
+/// The home `home` was, closed, restored as it declares and opened again.
+async fn restored(home: Home) -> Home {
+    let folder = restore::closed(home).await;
+    restore::declare(&folder.0, restore::declared());
+    restore::restores(&folder.0, restore::declared())
+        .await
+        .unwrap();
+    home_with(Some(folder), everyone(), &[])
+}
+
+/// Alice, Bob with his device, and Carol with hers.
+fn everyone() -> Directory {
+    let carol = carol().with_its_device("page-key-00");
+    Directory::holding(&[&alice(), &bob_and_device(), &carol])
+}
+
+impl Home {
+    /// What the hello of `account`'s device comes to, said through the
+    /// installation `by` with what it brings.
+    async fn greets_through(
+        &self,
+        by: PeerKey,
+        account: &Account,
+        admission: Option<Admission>,
+    ) -> Result<Greeted, Refusal> {
+        self.greets_as("Laptop", by, account, admission).await
+    }
+
+    /// The same of a device that calls itself `name`.
+    async fn greets_as(
+        &self,
+        name: &str,
+        by: PeerKey,
+        account: &Account,
+        admission: Option<Admission>,
+    ) -> Result<Greeted, Refusal> {
+        let devices = self.sanctum.devices().through(by);
+        let hello = account.device_hello(name, admission);
+        let asking = devices.hello(ORIGIN, Ingress::Tunnel, hello)?;
+        let answer = account.device_answers(asking.request());
+        devices.answer(asking, &answer).await
+    }
+
+    /// Alice's device says hello with `admission` through the installation a
+    /// restore suspended, and waits there for her: it is told where she lets
+    /// it back in, and nothing else.
+    async fn waits_to_be_let_back_in(&self, admission: Option<Admission>) -> Waits {
+        let come = self.greets_through(peer(1), &alice(), admission).await;
+        let Ok(Greeted::Waits(waits)) = come else {
+            panic!("her device waits for her")
+        };
+        let said = waits.message;
+        assert!(said.contains("was restored") && said.contains("let it back in under Security"));
+        assert!(self.settled(&waits).await.unwrap().is_none());
+        assert_eq!(self.reach(&peer(1)).await, Reach::Joining);
+        waits
+    }
+
+    /// What her answer for the device that waits came to.
+    async fn settled(&self, waits: &Waits) -> Result<Option<LetIn>, Refusal> {
+        let devices = self.sanctum.devices().through(peer(1));
+        devices.settled(waits).await
+    }
+
+    /// A stranger's installation `by` with a socket open as far as it
+    /// reaches, and the link service's channel beside it.
+    async fn holds_open(&self, by: PeerKey, joining: bool) -> (LinkChannel, Tracked) {
+        let link = self.sanctum.link();
+        let mut channel = link.channel_open("cyfr://link/1".to_owned());
+        let mut held = link.track(by, joining).unwrap();
+        assert!(goes_on(&mut held).await);
+        assert!(drops_nobody(&mut channel).await);
+        (channel, held)
+    }
+}
+
+/// Holds what a stranger's installation `by` held to be over, at once: its
+/// socket ended, and the link service told to drop it.
+async fn let_go((mut channel, mut held): (LinkChannel, Tracked), by: PeerKey) {
+    timeout(WITHIN, held.ended())
+        .await
+        .expect("its socket ends");
+    let dropped = timeout(WITHIN, channel.dropped()).await;
+    assert_eq!(dropped.expect("the link service is told"), by);
+}
+
+impl Home {
+    /// `account` opens the setup token `token` at the test's address.
+    async fn sets_up(
+        &self,
+        account: &Account,
+        token: &Secret<String>,
+    ) -> Result<sanctum::NewSession, Refusal> {
+        let people = self.sanctum.people();
+        people.setup(signed(self, account).await, token).await
+    }
+
+    /// Whether `caller` administers the home: the door's rules are an
+    /// administrator's to read.
+    async fn administers(&self, caller: &Caller) -> bool {
+        let args = raw(json!({ "show": "rules" }));
+        let first = self.sanctum.clone();
+        let gate = self.sanctum.gate();
+        let listed = gate.answer::<sanctum::ops::DoorList>(
+            caller,
+            args,
+            move |call| Box::pin(async move { DoorHandlers::list(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        listed.await.is_ok()
+    }
+
+    pub(super) async fn reach(&self, peer: &PeerKey) -> Reach {
+        self.sanctum.link().reach(peer).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_home_that_was_given_a_setup_token_makes_its_first_person_by_it_alone() {
+    let home = home_in_a_file();
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let said = token.expose_secret();
+    assert_eq!(said.len(), 64);
+    assert!(said.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    // What the home keeps of it is its digest, which opens nothing.
+    assert!(!home.keeps(said));
+    assert!(home.keeps(&Digest::of(said.as_bytes()).to_string()));
+
+    // Whoever comes first without it is nobody's administrator.
+    let people = home.sanctum.people();
+    let plain = people.sign_in(signed(&home, &alice()).await).await;
+    assert_eq!(
+        refused(plain),
+        (Class::SetupRequired, "not_set_up".to_owned())
+    );
+    // Nor is whoever brings another, or what is spelled as none.
+    for other in [
+        "0".repeat(64),
+        said.to_uppercase(),
+        said[1..].to_owned(),
+        String::new(),
+    ] {
+        let other = Secret::new(other);
+        assert_eq!(refused(home.sets_up(&alice(), &other).await), closed());
+    }
+
+    let opened = home.sets_up(&alice(), &token).await.unwrap();
+    let her = caller_of(&home, opened).await;
+    assert!(home.administers(&her).await);
+    // The door lets her account in from now on.
+    let allowed =
+        json!([{ "account": alice().identifier, "person": person_of(&her), "rule": "allow" }]);
+    assert_eq!(door(&home, &her, "rules").await, allowed);
+    assert!(people.sign_in(signed(&home, &alice()).await).await.is_ok());
+
+    // It was good once, whoever brings it again.
+    for account in [alice(), bob()] {
+        assert_eq!(refused(home.sets_up(&account, &token).await), closed());
+    }
+    let nobody = people.sign_in(signed(&home, &bob()).await).await;
+    assert_eq!(refused(nobody), not_admitted());
+}
+
+#[tokio::test]
+async fn a_setup_token_makes_whoever_opens_it_an_administrator_and_the_last_given_is_the_one() {
+    let home = home_of_three();
+    let admin = home.alice().await;
+    let (_, code) = invites(&home, &admin).await;
+    let people = home.sanctum.people();
+    let code = Secret::new(code);
+    let joined = people.join(signed(&home, &bob()).await, &code);
+    let him = caller_of(&home, joined.await.unwrap()).await;
+    assert!(!home.administers(&him).await);
+
+    // Someone the home lets in already is made one by it.
+    let first = home.sanctum.mint_setup_token().await.unwrap();
+    let second = home.sanctum.mint_setup_token().await.unwrap();
+    assert_eq!(refused(home.sets_up(&bob(), &first).await), closed());
+    let opened = home.sets_up(&bob(), &second).await.unwrap();
+    let him = caller_of(&home, opened).await;
+    assert!(home.administers(&him).await);
+    let again = people.sign_in(signed(&home, &bob()).await).await.unwrap();
+    assert_eq!(person_of(&him), person_of(&caller_of(&home, again).await));
+
+    // And so is someone new, though the home has people.
+    let third = home.sanctum.mint_setup_token().await.unwrap();
+    let opened = home.sets_up(&carol(), &third).await.unwrap();
+    let her = caller_of(&home, opened).await;
+    assert!(home.administers(&her).await);
+}
+
+#[tokio::test]
+async fn nobody_the_home_keeps_out_comes_back_by_a_setup_token() {
+    let home = home_of_three();
+    let admin = home.alice().await;
+    let (_, code) = invites(&home, &admin).await;
+    let people = home.sanctum.people();
+    let code = Secret::new(code);
+    let joined = people.join(signed(&home, &bob()).await, &code);
+    joined.await.unwrap();
+    for account in [bob(), carol()] {
+        keeps_out(&home, &admin, &account).await;
+    }
+
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    // Someone who was removed, and an account a rule keeps out unmet.
+    // The first is told so, as wherever they come, and the other what any is.
+    let removed = (Class::Forbidden, "removed".to_owned());
+    for (account, why) in [(bob(), removed), (carol(), not_admitted())] {
+        assert_eq!(refused(home.sets_up(&account, &token).await), why);
+    }
+    // A token that is none says nothing of anybody.
+    let none = Secret::new("0".repeat(64));
+    assert_eq!(refused(home.sets_up(&bob(), &none).await), closed());
+    // Neither spent it.
+    assert!(home.sets_up(&alice(), &token).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_device_sets_a_home_up_by_the_token_its_hello_brings() {
+    let home = home();
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let brought = |said: &str| Some(Admission::Setup(Secret::new(said.to_owned())));
+    let hello = |admission| {
+        let devices = home.sanctum.devices().through(peer(1));
+        let hello = alice().device_hello("Laptop", admission);
+        async move {
+            let asking = devices.hello(ORIGIN, Ingress::Tunnel, hello)?;
+            let answer = alice().device_answers(asking.request());
+            devices.answer(asking, &answer).await
+        }
+    };
+    let why = |greeted: Result<Greeted, Refusal>| {
+        let why = greeted.map(drop).unwrap_err();
+        (why.class, why.reason.as_str().to_owned())
+    };
+    assert_eq!(why(hello(None).await).1, "not_set_up");
+    assert_eq!(why(hello(brought(&"0".repeat(64))).await), closed());
+    assert_eq!(home.reach(&peer(1)).await, Reach::Provisional);
+
+    let Ok(Greeted::LetIn(let_in)) = hello(brought(token.expose_secret())).await else {
+        panic!("the device that set the home up is let in with its person")
+    };
+    let her = Caller::from(let_in.caller);
+    assert!(home.administers(&her).await);
+    // The installation it came through is hers, and no other is anyone's.
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(person_of(&her)));
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+}
+
+#[tokio::test]
+async fn a_peer_reaches_as_far_as_the_homes_rows_say_now() {
+    let home = home();
+    let link = home.sanctum.link();
+    // Nobody is set up, and there is nothing to set the home up by: no
+    // peer reaches it.
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    assert_eq!(link.admit(peer(1)).await, Some(false));
+    // Once it has a token, any peer may come to set it up.
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    assert_eq!(home.reach(&peer(1)).await, Reach::Provisional);
+    assert_eq!(link.admit(peer(1)).await, Some(true));
+    let people = home.sanctum.people().through(peer(1));
+    let opened = people.setup(signed(&home, &alice()).await, &token).await;
+    let admin = caller_of(&home, opened.unwrap()).await;
+    let her = person_of(&admin);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
+    assert_eq!(link.admit(peer(1)).await, Some(true));
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+    assert_eq!(link.admit(peer(2)).await, Some(false));
+
+    // While an invitation would let someone in, a stranger may come as far
+    // as saying who they are.
+    let (invitation, _) = invites(&home, &admin).await;
+    assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
+    assert_eq!(link.admit(peer(2)).await, Some(true));
+    takes_back(&home, &admin, &invitation).await;
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+
+    // One that came through a peer that stands is not whose the peer is.
+    let (_, code) = invites(&home, &admin).await;
+    let joined = home.sanctum.people().through(peer(1));
+    let code = Secret::new(code);
+    let joined = joined.join(signed(&home, &bob()).await, &code);
+    joined.await.unwrap();
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
+}
+
+#[tokio::test]
+async fn a_key_that_was_refused_is_kept_for_its_person_to_let_in_by_its_code() {
+    let home = home();
+    let link = home.sanctum.link();
+    home.alice().await;
+    let shown = JoinCode::of(&peer(1));
+    assert_eq!(link.resolve(&shown.code), Resolved::None);
+    assert_eq!(link.admit(peer(1)).await, Some(false));
+    assert_eq!(link.resolve(&shown.code), Resolved::One(peer(1)));
+    let spaced = format!(" {}-{} ", shown.code[..8].to_uppercase(), &shown.code[8..]);
+    assert_eq!(link.resolve(&spaced), Resolved::One(peer(1)));
+    for none in ["", "0000000000000000", &shown.check, &shown.code[1..]] {
+        assert_eq!(link.resolve(none), Resolved::None, "{none}");
+    }
+
+    // It is kept two minutes from when it last asked.
+    home.clock.advance_ms(2 * MINUTE_MS);
+    assert_eq!(link.resolve(&shown.code), Resolved::One(peer(1)));
+    assert_eq!(link.admit(peer(1)).await, Some(false));
+    home.clock.advance_ms(2 * MINUTE_MS);
+    assert_eq!(link.resolve(&shown.code), Resolved::One(peer(1)));
+    home.clock.advance_ms(1);
+    assert_eq!(link.resolve(&shown.code), Resolved::None);
+
+    // And 32 are, the one that asked longest ago the first to go.
+    for byte in 1..=33 {
+        assert_eq!(link.admit(peer(byte)).await, Some(false));
+    }
+    assert_eq!(link.resolve(&shown.code), Resolved::None);
+    for byte in 2..=33 {
+        let code = JoinCode::of(&peer(byte)).code;
+        assert_eq!(link.resolve(&code), Resolved::One(peer(byte)), "{byte}");
+    }
+}
+
+#[tokio::test]
+async fn so_many_keys_join_at_once_and_each_for_so_long() {
+    let home = home();
+    let link = home.sanctum.link();
+    let admin = home.alice().await;
+    invites(&home, &admin).await;
+    for byte in 1..=16 {
+        assert_eq!(link.admit(peer(byte)).await, Some(true), "{byte}");
+    }
+    assert_eq!(link.admit(peer(17)).await, Some(false));
+    // One that is joining keeps the stay it began.
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(link.admit(peer(1)).await, Some(true));
+    assert_eq!(link.admit(peer(17)).await, Some(false));
+
+    // The link service's report ends the stay of each that it names past
+    // two minutes, and tells the service so.
+    let mut channel = link.channel_open("cyfr://link/1".to_owned());
+    home.clock.advance_ms(MINUTE_MS);
+    let reported = |bytes: std::ops::RangeInclusive<u8>| {
+        bytes.map(|byte| (peer(byte), Taken::Relay)).collect()
+    };
+    channel.reconcile(reported(1..=2)).await;
+    let mut dropped = [channel.dropped().await, channel.dropped().await];
+    dropped.sort_unstable();
+    assert_eq!(dropped, [peer(1), peer(2)]);
+    assert!(drops_nobody(&mut channel).await);
+    // Their places are free, and the others' stays are over too.
+    assert_eq!(link.admit(peer(17)).await, Some(true));
+    assert_eq!(link.admit(peer(18)).await, Some(true));
+}
+
+#[tokio::test]
+async fn the_newest_open_channel_says_the_link_and_where_each_peer_is() {
+    let home = home();
+    let link = home.sanctum.link();
+    let admin = home.alice().await;
+    assert_eq!(link.link(), None);
+    let first = link.channel_open("cyfr://link/1/first".to_owned());
+    assert_eq!(link.link().as_deref(), Some("cyfr://link/1/first"));
+    let second = link.channel_open("cyfr://link/1/second".to_owned());
+    assert_eq!(link.link().as_deref(), Some("cyfr://link/1/second"));
+
+    // Before a channel's first report nobody is connected.
+    invites(&home, &admin).await;
+    first.reconcile(vec![(peer(1), Taken::Direct)]).await;
+    assert_eq!(link.path(&peer(1)), None);
+    let report = vec![
+        (peer(1), Taken::Direct),
+        (peer(2), Taken::Relay),
+        (peer(3), Taken::Away),
+    ];
+    second.reconcile(report).await;
+    assert_eq!(link.path(&peer(1)), Some(Taken::Direct));
+    assert_eq!(link.path(&peer(2)), Some(Taken::Relay));
+    assert_eq!(link.path(&peer(3)), None);
+    assert_eq!(link.path(&peer(4)), None);
+    second.reconcile(Vec::new()).await;
+    assert_eq!(link.path(&peer(1)), None);
+
+    // A channel's link and report end with it.
+    drop(second);
+    assert_eq!(link.link().as_deref(), Some("cyfr://link/1/first"));
+    assert_eq!(link.path(&peer(1)), Some(Taken::Direct));
+    drop(first);
+    assert_eq!((link.link(), link.path(&peer(1))), (None, None));
+}
+
+#[tokio::test]
+async fn a_reported_peer_the_home_does_not_list_is_dropped() {
+    let home = home();
+    let link = home.sanctum.link();
+    home.alice().await;
+    let mut channel = link.channel_open("cyfr://link/1".to_owned());
+    let mut other = link.channel_open("cyfr://link/1".to_owned());
+    channel.reconcile(vec![(peer(1), Taken::Direct)]).await;
+    // Every open channel is told.
+    assert_eq!(channel.dropped().await, peer(1));
+    assert_eq!(other.dropped().await, peer(1));
+    assert!(drops_nobody(&mut channel).await);
+    // It is connected no more, until the service reports it again.
+    assert_eq!(link.path(&peer(1)), None);
+}
+
+#[tokio::test]
+async fn setting_the_home_up_ends_every_socket_of_a_peer_that_was_provisional() {
+    let home = home();
+    let link = home.sanctum.link();
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let mut channel = link.channel_open("cyfr://link/1".to_owned());
+    let (mut hers, mut others) = (
+        link.track(peer(1), false).unwrap(),
+        link.track(peer(2), false).unwrap(),
+    );
+    assert!(goes_on(&mut hers).await);
+    assert!(goes_on(&mut others).await);
+
+    let people = home.sanctum.people().through(peer(1));
+    people
+        .setup(signed(&home, &alice()).await, &token)
+        .await
+        .unwrap();
+    others.ended().await;
+    assert_eq!(channel.dropped().await, peer(2));
+    assert!(goes_on(&mut hers).await);
+    assert!(drops_nobody(&mut channel).await);
+    // What a refused peer opens afterwards is ended as soon as it is read.
+    let mut late = link.track(peer(2), false).unwrap();
+    late.ended().await;
+}
+
+#[tokio::test]
+async fn a_peer_stands_for_as_long_as_its_person_and_its_device_are_let_in() {
+    let home = home_of_both();
+    let link = home.sanctum.link();
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let devices = home.sanctum.devices().through(peer(1));
+    let hello = alice().device_hello("Laptop", Some(Admission::Setup(token)));
+    let asking = devices.hello(ORIGIN, Ingress::Tunnel, hello).unwrap();
+    let answer = alice().device_answers(asking.request());
+    let Ok(Greeted::LetIn(_)) = devices.answer(asking, &answer).await else {
+        panic!("the device is let in")
+    };
+    let admin = home.alice().await;
+    let her = person_of(&admin);
+
+    // Bob comes by an invitation, and his device through another peer.
+    let (_, code) = invites(&home, &admin).await;
+    let devices = home.sanctum.devices().through(peer(2));
+    let invited = Some(Admission::Invitation(Secret::new(code)));
+    let hello = bob_and_device().device_hello("Phone", invited);
+    let asking = devices.hello(ORIGIN, Ingress::Tunnel, hello).unwrap();
+    let answer = bob_and_device().device_answers(asking.request());
+    let Ok(Greeted::LetIn(his)) = devices.answer(asking, &answer).await else {
+        panic!("his device is let in with him")
+    };
+    let him = his.caller.person();
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
+    assert_eq!(home.reach(&peer(2)).await, Reach::Standing(him));
+
+    let mut channel = link.channel_open("cyfr://link/1".to_owned());
+    let (mut hers, mut his) = (
+        link.track(peer(1), false).unwrap(),
+        link.track(peer(2), false).unwrap(),
+    );
+    assert!(goes_on(&mut his).await);
+    // Removing him ends what his installation holds, and nobody else's.
+    keeps_out(&home, &admin, &bob()).await;
+    his.ended().await;
+    assert_eq!(channel.dropped().await, peer(2));
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+    assert!(goes_on(&mut hers).await);
+
+    // And removing her device ends what came through with it.
+    home.removes_device(&admin, &alice()).await;
+    hers.ended().await;
+    assert_eq!(channel.dropped().await, peer(1));
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+}
+
+#[tokio::test]
+async fn joining_peers_hold_so_many_sockets_and_keep_them_while_they_join() {
+    let home = home();
+    let link = home.sanctum.link();
+    let admin = home.alice().await;
+    let (invitation, _) = invites(&home, &admin).await;
+    let why = |tracked: Result<sanctum::Tracked, Refusal>| {
+        let why = tracked.map(drop).unwrap_err();
+        (why.class, why.reason.as_str().to_owned())
+    };
+    let mut held = Vec::new();
+    for byte in 1..=4 {
+        held.push(link.track(peer(byte), true).unwrap());
+        held.push(link.track(peer(byte), true).unwrap());
+        let third = why(link.track(peer(byte), true));
+        assert_eq!(third, (Class::RateLimited, "asking_too_often".to_owned()));
+    }
+    let ninth = why(link.track(peer(5), true));
+    assert_eq!(ninth, (Class::RateLimited, "joining_full".to_owned()));
+    // One whose device was let in holds a joining peer's socket no more,
+    // and a seat is given back with its socket.
+    held[0].let_in();
+    let mut ninth = link.track(peer(5), true).unwrap();
+    assert_eq!(why(link.track(peer(6), true)).1, "joining_full");
+    drop(held.pop());
+    let tenth = link.track(peer(6), true).unwrap();
+
+    // What a joining peer holds beside its joining sockets ends as soon as
+    // it is read, and all of it once the home is open to nobody new.
+    let mut plain = link.track(peer(5), false).unwrap();
+    plain.ended().await;
+    assert!(goes_on(&mut ninth).await);
+    takes_back(&home, &admin, &invitation).await;
+    drop(tenth);
+    let mut late = link.track(peer(5), true).unwrap();
+    late.ended().await;
+
+    // A joining peer asks only so often in a minute.
+    for _ in 0..30 {
+        link.asks(&peer(9)).unwrap();
+    }
+    let often = link.asks(&peer(9)).unwrap_err();
+    assert_eq!(often.reason.as_str(), "asking_too_often");
+    link.asks(&peer(8)).unwrap();
+    home.clock.advance_ms(MINUTE_MS);
+    link.asks(&peer(9)).unwrap();
+}
+
+/// An installation somebody came through by a browser alone is no device's way
+/// back, and a restore keeps nothing of it: it reaches the home no more until
+/// somebody is invited, who may then come through it as through any.
+#[tokio::test]
+async fn a_restore_keeps_no_installation_that_no_device_came_through() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let people = home.sanctum.people().through(peer(1));
+    let opened = people.setup(signed(&home, &alice()).await, &token).await;
+    let admin = caller_of(&home, opened.unwrap()).await;
+    let stands = Reach::Standing(person_of(&admin));
+    assert_eq!(home.reach(&peer(1)).await, stands);
+
+    let home = restored(home).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let admin = home.alice().await;
+    let (_, code) = invites(&home, &admin).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    let invited = Some(Admission::Invitation(Secret::new(code)));
+    let joined = home
+        .greets_through(peer(1), &bob_and_device(), invited)
+        .await;
+    assert!(matches!(joined, Ok(Greeted::LetIn(_))));
+}
+
+#[tokio::test]
+async fn a_setup_token_a_snapshot_held_unopened_opens_nothing_once_the_home_is_restored() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let home = restored(home).await;
+    let brought = || Some(Admission::Setup(Secret::new(token.expose_secret().clone())));
+    for account in [alice(), bob()] {
+        assert_eq!(refused(home.sets_up(&account, &token).await), closed());
+        let greeted = home.greets_through(peer(1), &alice(), brought()).await;
+        assert_eq!(why(greeted), closed());
+    }
+    // It is a home that was given a token still: nobody is its first person
+    // by signing in.
+    let people = home.sanctum.people();
+    let plain = people.sign_in(signed(&home, &alice()).await).await;
+    assert_eq!(
+        refused(plain),
+        (Class::SetupRequired, "not_set_up".to_owned())
+    );
+    // The next it is given opens it.
+    let again = home.sanctum.mint_setup_token().await.unwrap();
+    assert!(home.sets_up(&alice(), &again).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_device_a_restore_put_out_waits_where_it_came_by_until_its_person_lets_it_back_in() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    let Ok(Greeted::LetIn(first)) = home.greets_through(peer(1), &alice(), set_up).await else {
+        panic!("the device that set the home up is let in")
+    };
+    let her = first.caller.person();
+    // Bob comes by an invitation, his device through an installation of
+    // his own.
+    let admin = home.alice().await;
+    let (_, code) = invites(&home, &admin).await;
+    let invited = Some(Admission::Invitation(Secret::new(code)));
+    let his = bob_and_device();
+    let joined = home.greets_through(peer(2), &his, invited).await;
+    let Ok(Greeted::LetIn(his)) = joined else {
+        panic!("his device is let in with him")
+    };
+    let him = his.caller.person();
+    assert_eq!(home.reach(&peer(2)).await, Reach::Standing(him));
+    let old = first.certificate.clone().expect("it is issued one");
+    drop((first, his));
+
+    // After a restore each installation is a way back, and no more.
+    let home = restored(home).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
+    // It is one for its own person alone: nobody else the home knows is
+    // let in through it, and nobody it does not.
+    let others = home.greets_through(peer(1), &bob_and_device(), None).await;
+    assert_eq!(why(others), not_let_in());
+    let carol = carol().with_its_device("page-key-00");
+    let unmet = home.greets_through(peer(1), &carol, None).await;
+    assert_eq!(why(unmet), not_admitted());
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+
+    // Her device says hello with nothing but its key, and waits for her. What
+    // it was let in by before is good for nothing, and so is a token of the
+    // home's own.
+    let devices = home.sanctum.devices().through(peer(1));
+    let client = old.terms().client_id.clone();
+    let connects = devices.connect(ORIGIN, Ingress::Tunnel, &client, *old);
+    assert_eq!(why(connects.await), not_let_in());
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    drop(home.waits_to_be_let_back_in(set_up).await);
+    let waits = home.waits_to_be_let_back_in(None).await;
+    // It is let in by no answer that is not signed for.
+    let me = home.alice().await;
+    let unsigned = home.settles(&me, &alice(), "admit").await;
+    assert_eq!(super::why(unsigned).1, "device_not_found");
+    let asked_for = json!({ "device": alice().device_kid() });
+    asked(home.asks_return(&me, raw(asked_for)).await);
+    assert!(home.settled(&waits).await.unwrap().is_none());
+    // Once she signs it is let in where it waits, and the installation is hers
+    // as it was.
+    home.readmits_device(&me, &alice()).await;
+    let Ok(Some(back)) = home.settled(&waits).await else {
+        panic!("her device is let back in")
+    };
+    assert_eq!(back.caller.person(), her);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
+    // It connects under the certificate it was issued now.
+    let certificate = back.certificate.clone().expect("it is issued another");
+    let devices = home.sanctum.devices().through(peer(1));
+    let client = certificate.terms().client_id.clone();
+    let asked = devices.connect(ORIGIN, Ingress::Tunnel, &client, *certificate);
+    let proving = asked.await.unwrap();
+    let proof = alice().device_proves(proving.challenge());
+    assert!(devices.proven(proving, &proof).await.is_ok());
+
+    // Whoever the home lets in no more has no way back.
+    let admin = home.alice().await;
+    keeps_out(&home, &admin, &bob()).await;
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+    let denied = home.greets_through(peer(2), &bob_and_device(), None).await;
+    assert_eq!(why(denied), (Class::Forbidden, "removed".to_owned()));
+}
+
+/// A device a restore put out is told to its person: on their checklist and in
+/// the list of their devices. Once they remove it, it does not even wait.
+#[tokio::test]
+async fn a_device_a_restore_put_out_is_listed_and_can_be_removed() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    let Ok(Greeted::LetIn(first)) = home.greets_through(peer(1), &alice(), set_up).await else {
+        panic!("the device that set the home up is let in")
+    };
+    drop(first);
+    let home = restored(home).await;
+    let me = home.alice().await;
+    let kid = json!(alice().device_kid());
+    let stands = async || {
+        let device = home.listed(&me).await["devices"][0].clone();
+        assert_eq!(device["device"], kid);
+        (device["state"].clone(), device["name"].clone())
+    };
+    let (state, name) = stands().await;
+    assert_eq!(state, "suspended");
+    let [told] = restore::waiting(&home, &me).await;
+    let facts = told.facts.iter();
+    let device = facts.filter(|fact| fact.label == "Suspended devices");
+    let device: Vec<_> = device.map(|fact| json!(fact.value)).collect();
+    assert_eq!(device, [format!("“{}”", name.as_str().unwrap())]);
+
+    // Its person signs for removing it, as for one that is let in, and it is
+    // told so where it waits.
+    let waits = home.waits_to_be_let_back_in(None).await;
+    assert_eq!(stands().await.0, "suspended");
+    home.removes_device(&me, &alice()).await;
+    assert_eq!(why(home.settled(&waits).await), not_let_in());
+    assert_eq!(stands().await.0, "removed");
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let back = home.greets_through(peer(1), &alice(), None).await;
+    assert_eq!(why(back), not_let_in());
+    // Nothing is left of it to remove.
+    let again = home.asks_removal(&me, raw(json!({ "device": kid }))).await;
+    let not_found = at(Class::NotFound, "device_not_found", Stage::Fresh);
+    assert_eq!(super::why(again), not_found);
+}
+
+/// A device that a restore put out is let back in with her passkey alone, on
+/// whichever browser or device she gives it: another device's key does not do,
+/// and the card says so. That is so where the device waits, where she removed it
+/// since, and where it came by no installation. Everything else she signs for
+/// with either, and this one too once she let it back in.
+#[tokio::test]
+async fn a_device_a_restore_put_out_is_let_back_in_with_a_passkey_alone() {
+    let args = || json!({ "device": alice().device_kid() });
+    for how in ["it waits", "she removed it", "it came by no installation"] {
+        let home = if how == "it came by no installation" {
+            let home = home_with(Some(Folder::new()), everyone(), &[]);
+            let me = home.alice().await;
+            home.lets_device_in(&me, &alice()).await;
+            restored(home).await
+        } else {
+            restored_with_a_device(false).await
+        };
+        let me = home.alice().await;
+        let other = home.adds_device(alice(), "alice-recovery");
+        let let_in = home.lets_device_in(&me, &other).await;
+        let its = device_of(&let_in);
+        let removes = async || {
+            let card = asked(home.asks_removal(&me, raw(args())).await);
+            answer(home.signs_by_device(&me, &other, card).await);
+            answer(home.asks_removal(&me, with(card, args())).await);
+        };
+        if how == "she removed it" {
+            removes().await;
+        }
+        let says_so = async |card| {
+            let facts = home.card(&me, card).await.facts;
+            let mut said = facts.into_iter().filter(|it| it.label == "Confirm with");
+            said.next().map(|fact| fact.value)
+        };
+
+        let card = asked(home.asks_return(&me, raw(args())).await);
+        let said = says_so(card).await.expect("its card says so");
+        assert!(said.starts_with("Your passkey alone"), "{how}: {said}");
+        let no = at(Class::Forbidden, "passkey_needed", Stage::Handler);
+        for caller in [&me, &its] {
+            let signed = home.signs_by_device(caller, &other, card).await;
+            assert_eq!(super::why(signed), no, "{how}");
+            // It is asked for still.
+            let again = home.asks_return(caller, with(card, args())).await;
+            assert_eq!(asked(again), card, "{how}");
+        }
+        // Her passkey does, where that other device asks.
+        answer(home.signs(&its, &alice(), card).await);
+        answer(home.asks_return(&its, with(card, args())).await);
+        let back = home.greets_through(peer(1), &alice(), None).await;
+        assert!(matches!(back, Ok(Greeted::LetIn(_))), "{how}");
+
+        removes().await;
+        let card = asked(home.asks_return(&me, raw(args())).await);
+        assert_eq!(says_so(card).await, None, "{how}");
+        answer(home.signs_by_device(&me, &other, card).await);
+        answer(home.asks_return(&me, with(card, args())).await);
+    }
+}
+
+/// A home that was restored, which Alice's device had come into through its
+/// installation: with her, or let in by the session her passkey opened.
+async fn restored_with_a_device(by_passkey: bool) -> Home {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    if by_passkey {
+        home.sets_up(&alice(), &token).await.unwrap();
+        let me = home.alice().await;
+        let Ok(Greeted::Waits(waits)) = home.greets_through(peer(1), &alice(), None).await else {
+            panic!("her device waits for her")
+        };
+        answer(home.settles(&me, &alice(), "admit").await);
+        let devices = home.sanctum.devices().through(peer(1));
+        let let_in = devices.settled(&waits).await.unwrap();
+        assert!(let_in.is_some());
+    } else {
+        let set_up = Some(Admission::Setup(token));
+        let come = home.greets_through(peer(1), &alice(), set_up).await;
+        assert!(matches!(come, Ok(Greeted::LetIn(_))));
+    }
+    let home = restored(home).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    home
+}
+
+/// What ends a device in a home that was never restored ends one that a restore
+/// suspended: its own key taken away, though it is listed again, the key that
+/// had let it in taken away, a recovery, though it lists the very same keys, and
+/// an account that was closed. The home reads of it as the device comes, and it
+/// does not wait.
+#[tokio::test]
+async fn what_ends_a_device_ends_one_that_a_restore_suspended() {
+    let account = alice().identifier;
+    let its_log = || alice().log.clone();
+    for (what, by_passkey, log) in [
+        ("its own key", false, alice().with_its_device_again()),
+        (
+            "the key that let it in",
+            true,
+            alice().without_its_passkey(),
+        ),
+        ("a recovery", false, alice().recovered()),
+        ("a closing", false, its_log()),
+    ] {
+        let home = restored_with_a_device(by_passkey).await;
+        if what == "a closing" {
+            home.directory.close(&account);
+            let closed = home.greets_through(peer(1), &alice(), None).await;
+            assert!(closed.is_err(), "{what}");
+        }
+        home.directory.serve(&account, log);
+        let back = home.greets_through(peer(1), &alice(), None).await;
+        assert_eq!(why(back), not_let_in(), "{what}");
+        assert_eq!(home.reach(&peer(1)).await, Reach::Refused, "{what}");
+    }
+    // With nothing taken away each of the two waits. Once she lets it back in,
+    // it ends with the key she did that by, as in a home that was never
+    // restored.
+    for by_passkey in [false, true] {
+        let home = restored_with_a_device(by_passkey).await;
+        let waits = home.waits_to_be_let_back_in(None).await;
+        let me = home.alice().await;
+        home.readmits_device(&me, &alice()).await;
+        assert!(home.settled(&waits).await.unwrap().is_some());
+        home.directory
+            .serve(&account, alice().without_its_passkey());
+        testing::follow_all(&home.sanctum).await;
+        let back = home.greets_through(peer(1), &alice(), None).await;
+        assert_eq!(why(back), not_let_in(), "{by_passkey}");
+    }
+}
+
+/// What the snapshot had read of an account lets no device back in: its key
+/// may have been taken away since. While the directory does not answer neither
+/// the device nor its person gets further than being told so, and once the home
+/// has read the account the device waits or stays out by that. Whoever had it
+/// read, as its person signing in, had it read for the device too.
+#[tokio::test]
+async fn no_device_is_let_back_in_before_its_account_was_read_since_the_restore() {
+    let unread = (Class::Unavailable, "account_unread_since".to_owned());
+    let account = alice().identifier;
+    let comes = async |home: &Home| home.greets_through(peer(1), &alice(), None).await;
+    for is_gone in [false, true] {
+        let home = restored_with_a_device(false).await;
+        if is_gone {
+            let log = alice().without_its_device("alice-recovery");
+            home.directory.serve(&account, log);
+        }
+        home.directory.reachable(false);
+        let me = home.alice().await;
+        for _ in 0..2 {
+            assert_eq!(why(comes(&home).await), unread, "{is_gone}");
+            assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+            // She is not asked to sign for it either.
+            let asked_for = json!({ "device": alice().device_kid() });
+            let told = super::why(home.asks_return(&me, raw(asked_for)).await);
+            assert_eq!((told.0, told.1), unread, "{is_gone}");
+        }
+        home.directory.reachable(true);
+        if is_gone {
+            assert_eq!(why(comes(&home).await), not_let_in());
+        } else {
+            let waits = home.waits_to_be_let_back_in(None).await;
+            home.readmits_device(&me, &alice()).await;
+            assert!(home.settled(&waits).await.unwrap().is_some());
+        }
+    }
+    let home = restored_with_a_device(false).await;
+    home.alice().await;
+    home.directory.reachable(false);
+    drop(home.waits_to_be_let_back_in(None).await);
+
+    // Restored once more, it is to be read once more.
+    let home = restored(home).await;
+    home.directory.reachable(false);
+    assert_eq!(why(comes(&home).await), unread);
+    // Once what the snapshot had read is too old to be gone by at all, it is
+    // told what anyone is.
+    home.clock.advance_ms(25 * 60 * MINUTE_MS);
+    let too_old = (Class::Unavailable, "directory_unread".to_owned());
+    assert_eq!(why(comes(&home).await), too_old);
+    home.directory.reachable(true);
+    drop(home.waits_to_be_let_back_in(None).await);
+}
+
+/// A device that came to the home at its own address, and by no installation, is
+/// put out by a restore as any other is: its person is told of it and when that
+/// was, it is let in by nothing until their account was read since, and then
+/// it waits for them.
+#[tokio::test]
+async fn a_device_that_came_by_no_installation_waits_after_a_restore_as_any_other() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    home.clock.advance_ms(60 * MINUTE_MS);
+    let me = home.alice().await;
+    home.lets_device_in(&me, &alice()).await;
+    let let_in = home.listed(&me).await["devices"][0]["at"].clone();
+    let home = restored(home).await;
+    home.directory.reachable(false);
+    let me = home.alice().await;
+    let device = home.listed(&me).await["devices"][0].clone();
+    assert_eq!(device["state"], "suspended");
+    let put_out = arca::testkit::clock().now().0;
+    assert_eq!(device["at"], put_out);
+    assert_ne!(device["at"], let_in);
+    let [told] = restore::waiting(&home, &me).await;
+    let mut facts = told.facts.iter();
+    let fact = facts.find(|fact| fact.label == "Suspended devices");
+    let fact = fact.expect("she is told of it");
+    let name = device["name"].as_str().unwrap();
+    assert_eq!(fact.value, format!("“{name}”"));
+
+    let unread = (Class::Unavailable, "account_unread_since".to_owned());
+    let comes = async || home.says_hello(&alice(), ORIGIN, None).await;
+    assert_eq!(why(comes().await), unread);
+    let args = || json!({ "device": alice().device_kid() });
+    let no = super::why(home.asks_return(&me, raw(args())).await);
+    assert_eq!((no.0, no.1), unread);
+
+    home.directory.reachable(true);
+    let Ok(Greeted::Waits(waits)) = comes().await else {
+        panic!("her device waits for her")
+    };
+    assert!(waits.message.contains("let it back in under Security"));
+    let settled = async || home.sanctum.devices().settled(&waits).await;
+    assert!(settled().await.unwrap().is_none());
+    home.readmits_device(&me, &alice()).await;
+    assert!(settled().await.unwrap().is_some());
+    let back = home.listed(&me).await["devices"][0].clone();
+    assert_eq!(back["state"], "admitted");
+}
+
+/// A device that waits for its person opens nothing with the home's setup token,
+/// new here or put out by a restore: they administer nothing by it, and it is as
+/// good as it was once the device is let in.
+#[tokio::test]
+async fn a_device_that_waits_leaves_the_setup_token_as_it_was() {
+    for is_suspended in [false, true] {
+        let home = home_with(Some(Folder::new()), everyone(), &[]);
+        let admin = home.alice().await;
+        let (_, code) = invites(&home, &admin).await;
+        let his = bob_and_device();
+        let home = if is_suspended {
+            let invited = Some(Admission::Invitation(Secret::new(code)));
+            let come = home.greets_through(peer(2), &his, invited).await;
+            assert!(matches!(come, Ok(Greeted::LetIn(_))));
+            drop(come);
+            restored(home).await
+        } else {
+            let people = home.sanctum.people();
+            let (signed, code) = (signed(&home, &bob()).await, Secret::new(code));
+            people.join(signed, &code).await.unwrap();
+            home
+        };
+        let people = home.sanctum.people();
+        let signed_in = people.sign_in(signed(&home, &bob()).await).await;
+        let him = caller_of(&home, signed_in.unwrap()).await;
+        let token = home.sanctum.mint_setup_token().await.unwrap();
+        let brings = || Some(Admission::Setup(Secret::new(token.expose_secret().clone())));
+        let come = home.says_hello(&his, ORIGIN, brings()).await;
+        let Ok(Greeted::Waits(waits)) = come else {
+            panic!("his device waits for him")
+        };
+        assert!(!home.administers(&him).await, "{is_suspended}");
+        if is_suspended {
+            home.readmits_device(&him, &his).await;
+        } else {
+            answer(home.settles(&him, &his, "admit").await);
+        }
+        let devices = home.sanctum.devices();
+        assert!(devices.settled(&waits).await.unwrap().is_some());
+        assert!(!home.administers(&him).await, "{is_suspended}");
+        // Let in, it opens the home with it, once.
+        let come = home.says_hello(&his, ORIGIN, brings()).await;
+        assert!(matches!(come, Ok(Greeted::LetIn(_))), "{is_suspended}");
+        assert!(home.administers(&him).await, "{is_suspended}");
+        let spent = home.sets_up(&alice(), &token).await;
+        assert_eq!(refused(spent), closed());
+    }
+}
+
+/// Whether an account was read since the restore is no matter of clocks: the
+/// machine a home is restored on may be behind the one its snapshot is of.
+#[tokio::test]
+async fn a_suspended_device_waits_where_the_clock_is_behind_the_snapshots() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    home.clock.advance_ms(60 * MINUTE_MS);
+    let ahead = home.clock.now();
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    let come = home.greets_through(peer(1), &alice(), set_up).await;
+    assert!(matches!(come, Ok(Greeted::LetIn(_))));
+    drop(come);
+    let home = restored(home).await;
+    assert!(home.clock.now() < ahead);
+    drop(home.waits_to_be_let_back_in(None).await);
+}
+
+/// A suspended installation is kept for the one person and the one device it was
+/// of. Somebody new who is invited after the restore is not let in through it,
+/// by a device or by a browser, and it stays where it was: her device is
+/// listed, waits there and is let back in. Their invitation is still good,
+/// through an installation of their own.
+#[tokio::test]
+async fn a_newcomer_takes_over_no_suspended_installation() {
+    let home = restored_with_a_device(false).await;
+    let me = home.alice().await;
+    let (_, code) = invites(&home, &me).await;
+    let invited = || Some(Admission::Invitation(Secret::new(code.clone())));
+    let anothers = (Class::Forbidden, "installation_anothers".to_owned());
+    let taken = home
+        .greets_through(peer(1), &bob_and_device(), invited())
+        .await;
+    assert_eq!(why(taken), anothers);
+    let people = home.sanctum.people().through(peer(1));
+    let brought = Secret::new(code.clone());
+    let joined = people.join(signed(&home, &bob()).await, &brought).await;
+    assert_eq!(refused(joined), anothers);
+    let device = home.listed(&me).await["devices"][0].clone();
+    assert_eq!(device["state"], "suspended");
+
+    let joined = home
+        .greets_through(peer(2), &bob_and_device(), invited())
+        .await;
+    assert!(matches!(joined, Ok(Greeted::LetIn(_))));
+    let waits = home.waits_to_be_let_back_in(None).await;
+    home.readmits_device(&me, &alice()).await;
+    assert!(home.settled(&waits).await.unwrap().is_some());
+    let stands = Reach::Standing(person_of(&me));
+    assert_eq!(home.reach(&peer(1)).await, stands);
+}
+
+/// A suspended device is first in the list, however many were removed since, and
+/// every other is on a page after it, each once.
+#[tokio::test]
+async fn a_suspended_device_is_listed_before_all_that_are_history() {
+    let home = restored_with_a_device(false).await;
+    let me = home.alice().await;
+    for number in 1..=70 {
+        home.clock.advance_ms(1);
+        let device = alice().at_device(number);
+        testing::has_device(&home.sanctum, person_of(&me), &device, "removed").await;
+    }
+    let first = home.listed(&me).await;
+    let its = json!(alice().device_kid());
+    let front = &first["devices"][0];
+    assert_eq!(
+        (&front["device"], &front["state"]),
+        (&its, &json!("suspended"))
+    );
+    assert_eq!(first["more"], true);
+    let page = |listed: &Value| -> Vec<String> {
+        let devices = listed["devices"].as_array().unwrap().iter();
+        devices
+            .map(|it| it["device"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let mut all = page(&first);
+    assert_eq!(all.len(), 64);
+    let rest = home.listed_from(&me, json!({ "after": all[63] })).await;
+    assert_eq!(rest["more"], false);
+    all.extend(page(&rest));
+    assert_eq!(all.len(), 71);
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 71);
+}
+
+/// A device's person knows it by the name they let it in by. One that comes
+/// back calling itself something else, however often, is listed by that name,
+/// with what it calls itself beside it, and each card they sign for it says the
+/// same two.
+#[tokio::test]
+async fn a_device_that_comes_back_keeps_the_name_its_person_was_told() {
+    let home = restored_with_a_device(false).await;
+    let me = home.alice().await;
+    for (says, beside) in [
+        ("Kitchen tablet", json!("Kitchen tablet")),
+        ("Laptop", Value::Null),
+        ("Phone", json!("Phone")),
+    ] {
+        let back = home.greets_as(says, peer(1), &alice(), None).await;
+        assert!(matches!(back, Ok(Greeted::Waits(_))), "{says}");
+        let device = home.listed(&me).await["devices"][0].clone();
+        let named = (&device["name"], &device["calls_itself"]);
+        assert_eq!(named, (&json!("Laptop"), &beside), "{says}");
+    }
+    let asks = || raw(json!({ "device": alice().device_kid() }));
+    for card in [
+        asked(home.asks_return(&me, asks()).await),
+        asked(home.asks_removal(&me, asks()).await),
+    ] {
+        let facts = home.card(&me, card).await.facts.into_iter();
+        let facts = facts.filter(|it| it.label != "Device");
+        let named: Vec<_> = facts.map(|it| (it.label, it.value)).collect();
+        for told in [("Name", "Laptop"), ("Calls itself now", "Phone")] {
+            assert!(named.contains(&(told.0.to_owned(), told.1.to_owned())));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_home_that_closes_to_newcomers_ends_at_once_what_a_stranger_holds() {
+    let home = home_with(None, everyone(), &[]);
+    let admin = home.alice().await;
+    // An invitation is used up in a browser.
+    let (_, code) = invites(&home, &admin).await;
+    let joining = home.holds_open(peer(2), true).await;
+    let people = home.sanctum.people();
+    let code = Secret::new(code);
+    let joined = people.join(signed(&home, &bob()).await, &code);
+    joined.await.unwrap();
+    let_go(joining, peer(2)).await;
+
+    // One is taken back.
+    let (invitation, _) = invites(&home, &admin).await;
+    let joining = home.holds_open(peer(3), true).await;
+    takes_back(&home, &admin, &invitation).await;
+    let_go(joining, peer(3)).await;
+
+    // And whoever gave one administers the home no more.
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let opened = home.sets_up(&bob(), &token).await.unwrap();
+    let him = caller_of(&home, opened).await;
+    invites(&home, &him).await;
+    let joining = home.holds_open(peer(4), true).await;
+    demotes(&home, &admin, &bob()).await;
+    let_go(joining, peer(4)).await;
+
+    // Or their account is closed.
+    invites(&home, &admin).await;
+    let joining = home.holds_open(peer(5), true).await;
+    home.directory.close(&alice().identifier);
+    testing::follow_all(&home.sanctum).await;
+    let_go(joining, peer(5)).await;
+}
+
+/// Keeps every thread that reads the home's file busy until what this
+/// answers is dropped: whatever is read meanwhile waits behind them.
+fn readers_busy(home: &Home) -> Vec<std::sync::mpsc::Sender<()>> {
+    let store = home.sanctum.store();
+    let busy = |_| {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let waits = store.read(move |_| {
+            // Until nobody holds the other end.
+            let _ = held.recv();
+            Ok::<_, Refusal>(())
+        });
+        // It is asked for, and goes on though nobody waits for it.
+        assert!(at_once(waits).is_none());
+        release
+    };
+    // More of them than a home has readers.
+    (0..16).map(busy).collect()
+}
+
+#[tokio::test]
+async fn a_wait_that_was_given_up_loses_nothing_of_what_changed() {
+    let home = home_in_a_file();
+    let admin = home.alice().await;
+    for by in [peer(1), peer(2)] {
+        let (invitation, _) = invites(&home, &admin).await;
+        let (mut channel, mut held) = home.holds_open(by, true).await;
+        takes_back(&home, &admin, &invitation).await;
+        // Whoever waits hears of it, and stops before the rows were read
+        // again, over and over: something else came first each time.
+        let busy = readers_busy(&home);
+        for _ in 0..3 {
+            assert!(at_once(held.ended()).is_none());
+            assert!(at_once(channel.dropped()).is_none());
+        }
+        drop(busy);
+        // Whoever waits next reads them all the same.
+        let_go((channel, held), by).await;
+    }
+}
+
+#[tokio::test]
+async fn a_device_its_person_removed_has_no_way_back_by_a_restore() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    let Ok(Greeted::LetIn(first)) = home.greets_through(peer(1), &alice(), set_up).await else {
+        panic!("the device that set the home up is let in")
+    };
+    let her = first.caller.person();
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
+    // She removes it: the installation it came through is nobody's.
+    let admin = home.alice().await;
+    home.removes_device(&admin, &alice()).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let removed = home.greets_through(peer(1), &alice(), None).await;
+    assert_eq!(why(removed), not_let_in());
+    drop(first);
+
+    // A restore makes it no way back: the device stays out until she lets
+    // it in again.
+    let home = restored(home).await;
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let removed = home.greets_through(peer(1), &alice(), None).await;
+    assert_eq!(why(removed), not_let_in());
+}
+
+#[tokio::test]
+async fn whoever_was_kept_out_and_let_in_again_comes_back_by_no_installation() {
+    // Whether they were kept out before the restore or after it.
+    for before in [true, false] {
+        let home = home_with(Some(Folder::new()), everyone(), &[]);
+        let admin = home.alice().await;
+        let (_, code) = invites(&home, &admin).await;
+        let invited = Some(Admission::Invitation(Secret::new(code)));
+        let his = bob_and_device();
+        let joined = home.greets_through(peer(2), &his, invited).await;
+        let Ok(Greeted::LetIn(let_in)) = joined else {
+            panic!("his device is let in with him")
+        };
+        let him = let_in.caller.person();
+        assert_eq!(home.reach(&peer(2)).await, Reach::Standing(him));
+        drop(let_in);
+        let home = if before {
+            keeps_out(&home, &admin, &bob()).await;
+            lets_back(&home, &admin, &bob()).await;
+            restored(home).await
+        } else {
+            let home = restored(home).await;
+            assert_eq!(home.reach(&peer(2)).await, Reach::Joining);
+            let admin = home.alice().await;
+            keeps_out(&home, &admin, &bob()).await;
+            lets_back(&home, &admin, &bob()).await;
+            home
+        };
+        // The home lets him in, and his installation is no way back: his
+        // device waits for him to let it in, as any does.
+        assert_eq!(home.reach(&peer(2)).await, Reach::Refused, "{before}");
+        let back = home.greets_through(peer(2), &his, None).await;
+        assert_eq!(why(back), not_let_in(), "{before}");
+    }
+}
+
+#[tokio::test]
+async fn an_installation_is_a_way_back_for_the_device_that_came_through_it_alone() {
+    let home = home_with(Some(Folder::new()), everyone(), &[]);
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let set_up = Some(Admission::Setup(token));
+    let Ok(Greeted::LetIn(first)) = home.greets_through(peer(1), &alice(), set_up).await else {
+        panic!("the device that set the home up is let in")
+    };
+    let her = first.caller.person();
+    // Another installation is hers by her browser alone.
+    let again = home.sanctum.mint_setup_token().await.unwrap();
+    let people = home.sanctum.people().through(peer(2));
+    let by_browser = people.setup(signed(&home, &alice()).await, &again);
+    by_browser.await.unwrap();
+    assert_eq!(home.reach(&peer(2)).await, Reach::Standing(her));
+    drop(first);
+
+    let home = restored(home).await;
+    // Another device of hers is not let in through the one her first device
+    // came by, though her account lists it. The one no device came by reaches
+    // the home no more, whichever of them says hello through it.
+    let other = home.adds_device(alice(), "alice-recovery");
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    let another = home.greets_through(peer(1), &other, None).await;
+    assert_eq!(why(another), not_let_in());
+    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    let waits = home.waits_to_be_let_back_in(None).await;
+    let me = home.alice().await;
+    home.readmits_device(&me, &alice()).await;
+    let back = home.settled(&waits).await.unwrap().expect("she let it in");
+    assert_eq!(back.caller.person(), her);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Standing(her));
+}
+
+/// She set the home up in the installation's browser, and her device said
+/// hello through it after that. It is the device's from then on.
+#[tokio::test]
+async fn an_installation_a_browser_came_by_is_the_first_devices_that_comes_by_it() {
+    for removed in [true, false] {
+        let home = home_with(Some(Folder::new()), everyone(), &[]);
+        let token = home.sanctum.mint_setup_token().await.unwrap();
+        let people = home.sanctum.people().through(peer(1));
+        let by_browser = people.setup(signed(&home, &alice()).await, &token).await;
+        let her = caller_of(&home, by_browser.unwrap()).await;
+        let standing = Reach::Standing(person_of(&her));
+
+        let lets_in = async |account: &Account| {
+            let greeted = home.greets_through(peer(1), account, None).await;
+            let Ok(Greeted::Waits(waits)) = greeted else {
+                panic!("her device waits for her")
+            };
+            answer(home.settles(&her, account, "admit").await);
+            let settled = home.sanctum.devices().settled(&waits).await;
+            settled.unwrap().expect("she let it in")
+        };
+        let first = lets_in(&alice()).await;
+        // It is told of whatever comes after: here nothing changes for it.
+        let mut held = home.sanctum.link().track(peer(1), false).unwrap();
+        assert!(goes_on(&mut held).await);
+        assert_eq!(home.reach(&peer(1)).await, standing);
+
+        if removed {
+            // The next one takes it from nobody.
+            let other = home.adds_device(alice(), "alice-recovery");
+            lets_in(&other).await;
+            home.removes_device(&her, &other).await;
+            assert!(goes_on(&mut held).await);
+            assert_eq!(home.reach(&peer(1)).await, standing);
+            home.removes_device(&her, &alice()).await;
+            assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+            let ended = timeout(WITHIN, held.ended()).await;
+            ended.expect("its socket ends");
+            continue;
+        }
+        drop((first, held));
+        let home = restored(home).await;
+        let waits = home.waits_to_be_let_back_in(None).await;
+        let me = home.alice().await;
+        home.readmits_device(&me, &alice()).await;
+        assert!(home.settled(&waits).await.unwrap().is_some());
+        assert_eq!(home.reach(&peer(1)).await, standing);
+    }
+}
+
+#[tokio::test]
+async fn a_home_that_was_given_no_token_is_set_up_by_nobody() {
+    let home = home_with(None, everyone(), &[]);
+    // No peer reaches it, and nobody is its first person, whichever way they
+    // come: by a device, or by a browser.
+    assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+    let not_set_up = (Class::SetupRequired, "not_set_up".to_owned());
+    let by_device = home.greets_through(peer(1), &alice(), None).await;
+    assert_eq!(why(by_device), not_set_up);
+    for ingress in [
+        Ingress::Loopback,
+        Ingress::Tunnel,
+        Ingress::Proxy,
+        Ingress::HomeSocket,
+    ] {
+        let mut answer = signed(&home, &alice()).await;
+        answer.ingress = ingress;
+        let people = home.sanctum.people();
+        assert_eq!(
+            refused(people.sign_in(answer).await),
+            not_set_up,
+            "{ingress:?}"
+        );
+        let devices = home.sanctum.devices();
+        let hello = alice().device_hello("Laptop", None);
+        let asking = devices.hello(ORIGIN, ingress, hello).unwrap();
+        let answer = alice().device_answers(asking.request());
+        assert_eq!(
+            why(devices.answer(asking, &answer).await),
+            not_set_up,
+            "{ingress:?}"
+        );
+    }
+    // Nor did any of them begin to be.
+    let token = home.sanctum.mint_setup_token().await.unwrap();
+    let opened = home.sets_up(&alice(), &token).await.unwrap();
+    assert!(home.administers(&caller_of(&home, opened).await).await);
+}

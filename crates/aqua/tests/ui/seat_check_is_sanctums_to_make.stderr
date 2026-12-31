@@ -1,0 +1,20 @@
+error: cannot construct `SeatCheck<'_>` with struct literal syntax due to private fields
+  --> tests/ui/seat_check_is_sanctums_to_make.rs:10:5
+   |
+10 |     arca::SeatCheck { thread, person }
+   |     ^^^^^^^^^^^^^^^   ------  ------ private field
+   |                       |
+   |                       private field
+   |
+   = note: ...and other private fields `standing` and `_brand` that were not provided
+help: you might have meant to use the `mint` associated function
+   |
+10 -     arca::SeatCheck { thread, person }
+10 +     arca::SeatCheck::mint(_, _, _, _, _)
+   |
+
+error[E0616]: field `core` of struct `Sanctum` is private
+  --> tests/ui/seat_check_is_sanctums_to_make.rs:14:23
+   |
+14 |     tx.security(&home.core.cap)
+   |                       ^^^^ private field

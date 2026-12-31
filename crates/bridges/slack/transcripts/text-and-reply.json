@@ -1,0 +1,152 @@
+{
+  "about": "An ordinary direct message (channel_type is \"im\"), its acknowledgement, and a plain reply.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/events/message.im",
+    "https://docs.slack.dev/reference/methods/chat.postMessage",
+    "https://docs.slack.dev/apis/web-api/using-web-api-with-postman"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That a direct message carries client_msg_id, team and rich_text blocks: the page for message.im says messages often have more fields than it shows, and these are taken from its pages for other message events.",
+    "Slack documents the 3 seconds for events sent over HTTP; its Socket Mode page asks for an acknowledgement and names no time."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000002",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "client_msg_id": "6b000000-0000-4000-8000-000000000001",
+            "type": "message",
+            "text": "What is on my calendar tomorrow?",
+            "user": "U0MADEUP02",
+            "ts": "1798365700.000100",
+            "team": "T0MADEUP01",
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xq",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "What is on my calendar tomorrow?"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "channel": "D0MADEUP03",
+            "event_ts": "1798365700.000100",
+            "channel_type": "im"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP002",
+          "event_time": 1798365700,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000002"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "Two things: a call at 10:00 and lunch at 12:30.",
+          "mrkdwn": false,
+          "parse": "none",
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": true,
+          "channel": "D0MADEUP03",
+          "ts": "1798365702.000200",
+          "message": {
+            "user": "U0MADEUP99",
+            "type": "message",
+            "ts": "1798365702.000200",
+            "bot_id": "B0MADEUP01",
+            "app_id": "A0MADEUP01",
+            "text": "Two things: a call at 10:00 and lunch at 12:30.",
+            "team": "T0MADEUP01",
+            "bot_profile": {
+              "id": "B0MADEUP01",
+              "app_id": "A0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "name": "Test Assistant",
+              "icons": {
+                "image_36": "https://a.slack-edge.com/80588/img/plugins/app/bot_36.png",
+                "image_48": "https://a.slack-edge.com/80588/img/plugins/app/bot_48.png",
+                "image_72": "https://a.slack-edge.com/80588/img/plugins/app/service_72.png"
+              },
+              "deleted": false,
+              "updated": 1798300000,
+              "team_id": "T0MADEUP01"
+            },
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xq",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "Two things: a call at 10:00 and lunch at 12:30."
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

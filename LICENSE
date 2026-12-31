@@ -1,0 +1,29 @@
+CYFR Licensing
+==============
+
+CYFR's own code and documentation are licensed under the **Apache License
+2.0**, its authentication, policy and vault (`crates/sanctum/`) included.
+Third parties' code and media in the tree, such as vendored libraries and
+fonts, keep the licenses they carry.
+
+The repository has one zone reserved for the **Functional Source License,
+Version 1.1, Apache 2.0 Future License** (FSL-1.1-Apache-2.0):
+`enterprise/`, which holds the hosting daemon. It is software that runs
+many CYFRs for others.
+
+The boundary is the directory: CYFR's own code and documentation under
+`enterprise/` are FSL-1.1-Apache-2.0, and
+everywhere else they are Apache-2.0. The source files
+`.github/workflows/license-lint.yml` checks carry an in-band
+`SPDX-License-Identifier` header (there is no `REUSE.toml`), and that
+workflow enforces the boundary mechanically. The canonical license texts
+live in the `LICENSES/` directory.
+
+* `LICENSES/Apache-2.0.txt` — Apache License 2.0 (OSI-approved).
+* `LICENSES/FSL-1.1-Apache-2.0.txt` — the canonical, unmodified
+  Functional Source License 1.1 with Apache 2.0 as the future license.
+
+See `FAIR_SOURCE.md` and the `README.md` "License" section for the
+practical implications.
+
+Copyright 2026 CYFR Works Inc.

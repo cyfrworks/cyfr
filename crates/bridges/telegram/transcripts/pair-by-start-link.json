@@ -1,0 +1,121 @@
+{
+  "about": "A person opens t.me/<bot>?start=<code> and presses Start, so the pairing code arrives as \"/start <code>\" with a bot_command entity over the first six characters.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/features#deep-linking",
+    "https://core.telegram.org/bots/api#messageentity"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000002
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000002,
+              "message": {
+                "message_id": 43,
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "chat": {
+                  "id": 7000000001,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "type": "private"
+                },
+                "date": 1798365600,
+                "text": "/start K7QM2XWP9R",
+                "entities": [
+                  {
+                    "offset": 0,
+                    "length": 6,
+                    "type": "bot_command"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/sendMessage",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "chat_id": 7000000001,
+          "text": "Paired. You can write to me here.",
+          "link_preview_options": {
+            "is_disabled": true
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": {
+            "message_id": 44,
+            "from": {
+              "id": 7100000002,
+              "is_bot": true,
+              "first_name": "Test Assistant",
+              "username": "made_up_assistant_bot"
+            },
+            "chat": {
+              "id": 7000000001,
+              "first_name": "Robin",
+              "last_name": "Vale",
+              "username": "made_up_robin",
+              "type": "private"
+            },
+            "date": 1798365602,
+            "text": "Paired. You can write to me here."
+          }
+        }
+      }
+    }
+  ]
+}

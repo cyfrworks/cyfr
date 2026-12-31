@@ -1,0 +1,101 @@
+{
+  "about": "A person reacts to a message in a group where the bot is an administrator: message_reaction. It can arrive although it was not asked for: updates made before allowed_updates changed are still delivered for a short time. The bridge hands nothing on and passes over it with the next offset.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#messagereactionupdated"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000016
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000016,
+              "message_reaction": {
+                "chat": {
+                  "id": -1001000000001,
+                  "title": "Garden Club",
+                  "type": "supergroup"
+                },
+                "message_id": 61,
+                "user": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "date": 1798365605,
+                "old_reaction": [],
+                "new_reaction": [
+                  {
+                    "type": "emoji",
+                    "emoji": "👍"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000017
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

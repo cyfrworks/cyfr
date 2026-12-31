@@ -1,0 +1,54 @@
+{
+  "about": "A person mentions the bot in a channel: app_mention, which Slack does not send for direct messages. The bridge hands nothing on, and still acknowledges the envelope so that it is not sent again.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/events/app_mention"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000012",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "type": "app_mention",
+            "user": "U0MADEUP02",
+            "text": "<@U0MADEUP99> are you there?",
+            "ts": "1798365804.000100",
+            "channel": "C0MADEUP04",
+            "event_ts": "1798365804.000100"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP014",
+          "event_time": 1798365800,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000012"
+      }
+    }
+  ]
+}

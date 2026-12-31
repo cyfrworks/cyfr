@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#b9552c" data-accent="#efdcb8">
+  <g data-layer="behind" stroke-linejoin="round">
+    <path d="M98 356 C84 262 100 170 160 118 Q256 70 352 118 C412 170 428 262 414 356 Z" fill="var(--main, #6b2a16)" stroke="var(--main, #43180d)" stroke-width="11" />
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #43180d)" stroke-width="11">
+    <path d="M78 340 C66 262 78 190 112 138 L100 20 L204 72 Q256 58 308 72 L412 20 L400 138 C434 190 446 262 434 340 L396 348 C400 280 390 216 360 186 Q256 150 152 186 C122 216 112 280 116 348 Z" fill="var(--main, #b9552c)" />
+    <path d="M78 336 L62 372 L84 370 L88 396 L108 376 L126 390 L118 344 Q98 350 78 336 Z M434 336 L450 372 L428 370 L424 396 L404 376 L386 390 L394 344 Q414 350 434 336 Z" fill="var(--accent, #efdcb8)" stroke-width="10" />
+    <path d="M120 50 L172 82 C152 92 138 104 126 120 Z M392 50 L340 82 C360 92 374 104 386 120 Z" fill="var(--accent, #efdcb8)" stroke-width="7" />
+    <path d="M256 66 C238 100 234 130 256 172 C278 130 274 100 256 66 Z" fill="var(--accent, #efdcb8)" stroke="none" />
+    <path d="M172 118 Q206 104 228 144 Q194 154 172 118 Z M340 118 Q306 104 284 144 Q318 154 340 118 Z" fill="var(--glow, #55d5ef)" stroke-width="9" />
+    <path d="M96 308 C92 264 100 226 122 198 M416 308 C420 264 412 226 390 198" fill="none" stroke="var(--main, #d9804f)" stroke-width="9" data-from="48" />
+  </g>
+</svg>

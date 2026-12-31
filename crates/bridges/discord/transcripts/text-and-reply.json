@@ -1,0 +1,114 @@
+{
+  "about": "An ordinary direct message, with fields a bridge does not need, and a reply.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#message-create",
+    "https://docs.discord.com/developers/resources/message#message-object",
+    "https://docs.discord.com/developers/resources/message#create-message"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The status 200 of Create Message: the page says it returns a message and gives no number."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:00.120000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000103",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "What is on my calendar tomorrow?",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000003",
+            "username": "made.up.robin",
+            "discriminator": "0",
+            "global_name": "Robin Vale",
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0
+          },
+          "attachments": [],
+          "nonce": "1310000000000000900",
+          "channel_type": 1
+        },
+        "s": 4,
+        "t": "MESSAGE_CREATE"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Two things: a call at 10:00 and lunch at 12:30.",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "x-ratelimit-limit": "5",
+          "x-ratelimit-remaining": "4",
+          "x-ratelimit-reset": "1798365605.123",
+          "x-ratelimit-reset-after": "4.5",
+          "x-ratelimit-bucket": "abcd1234"
+        },
+        "body": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:01.300000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000104",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "Two things: a call at 10:00 and lunch at 12:30.",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000002",
+            "username": "Test Assistant",
+            "discriminator": "1234",
+            "global_name": null,
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0,
+            "bot": true
+          },
+          "attachments": []
+        }
+      }
+    }
+  ]
+}

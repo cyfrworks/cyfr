@@ -1,0 +1,51 @@
+{
+  "about": "Too many messages were sent; the seconds to wait are in parameters.retry_after.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#responseparameters",
+    "https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this",
+    "https://github.com/tdlib/telegram-bot-api/blob/master/telegram-bot-api/Query.cpp",
+    "https://github.com/tdlib/telegram-bot-api/blob/master/telegram-bot-api/HttpConnection.cpp"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "parameters.retry_after and the 429 are documented; the wording of the description and the Retry-After header come from the source of Telegram's own Bot API server."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/sendMessage",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "chat_id": 7000000001,
+          "text": "Third message this second",
+          "link_preview_options": {
+            "is_disabled": true
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "retry-after": "7"
+        },
+        "body": {
+          "ok": false,
+          "error_code": 429,
+          "description": "Too Many Requests: retry after 7",
+          "parameters": {
+            "retry_after": 7
+          }
+        }
+      }
+    }
+  ]
+}

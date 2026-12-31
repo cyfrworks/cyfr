@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/limit_for_ceiling.rs:12:10
+   |
+12 |     most(asked);
+   |     ---- ^^^^^ expected `PlatformCeiling`, found `ResourceLimit`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: function defined here
+  --> tests/ui/limit_for_ceiling.rs:8:4
+   |
+ 8 | fn most(_ceiling: PlatformCeiling) {}
+   |    ^^^^ -------------------------

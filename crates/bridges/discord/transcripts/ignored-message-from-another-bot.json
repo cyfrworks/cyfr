@@ -1,0 +1,63 @@
+{
+  "about": "Another bot writes in a server's channel (author.bot is true). It is sent only to a connection that asks for more than direct messages. The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#message-create",
+    "https://docs.discord.com/developers/resources/user#user-object"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:00.120000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000111",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "Nightly report is ready",
+          "components": [],
+          "channel_id": "1300000000000000006",
+          "author": {
+            "id": "1300000000000000077",
+            "username": "Reports",
+            "discriminator": "4321",
+            "global_name": null,
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0,
+            "bot": true
+          },
+          "attachments": [],
+          "channel_type": 0,
+          "member": {
+            "roles": [],
+            "premium_since": null,
+            "pending": false,
+            "nick": null,
+            "mute": false,
+            "joined_at": "2026-01-05T09:00:00.000000+00:00",
+            "flags": 0,
+            "deaf": false,
+            "communication_disabled_until": null,
+            "banner": null,
+            "avatar": null
+          },
+          "guild_id": "1300000000000000005"
+        },
+        "s": 13,
+        "t": "MESSAGE_CREATE"
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/run_needs_an_admitted_call.rs:10:24
+   |
+10 |     let _ = runs.start(args);
+   |                  ----- ^^^^ expected `Admitted<RunStart>`, found `RunStartArgs`
+   |                  |
+   |                  arguments to this method are incorrect
+   |
+   = note: expected struct `sanctum::gate::Admitted<RunStart>`
+              found struct `RunStartArgs`
+note: method defined here
+  --> src/runs.rs
+   |
+   |     pub async fn start(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
+   |                  ^^^^^

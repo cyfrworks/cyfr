@@ -1,0 +1,13 @@
+error[E0599]: no variant named `Plain` found for enum `prima::teller::Answer`
+ --> tests/ui/answer_unsealed.rs:9:21
+  |
+9 |     let _ = Answer::Plain {
+  |                     ^^^^^ variant not found in `prima::teller::Answer`
+
+error[E0560]: struct `prima::locus::recipient::Disclosed` has no field named `value`
+  --> tests/ui/answer_unsealed.rs:13:9
+   |
+13 |         value: "sk-1".to_owned(),
+   |         ^^^^^ `prima::locus::recipient::Disclosed` does not have this field
+   |
+   = note: available fields are: `enc`, `ciphertext`

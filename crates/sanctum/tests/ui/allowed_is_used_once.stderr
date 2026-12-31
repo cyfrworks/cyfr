@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `allowed`
+  --> tests/ui/allowed_is_used_once.rs:11:26
+   |
+ 9 | async fn twice(custody: &Custody, allowed: Allowed, one: Attach, other: Attach) {
+   |                                   ------- move occurs because `allowed` has type `sanctum::cards::Allowed`, which does not implement the `Copy` trait
+10 |     let _ = custody.send(allowed, one).await;
+   |                          ------- value moved here
+11 |     let _ = custody.send(allowed, other).await;
+   |                          ^^^^^^^ value used here after move

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#4c5a43" data-accent="#9b6a3f" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M100 366Q166 394 256 412Q346 394 412 366C452 406 476 460 486 524H26C36 460 60 406 100 366Z" fill="var(--main, #4c5a43)" stroke="var(--main, #1b2217)" stroke-width="11"/>
+  <path d="M102 382Q166 408 256 426L254 450Q150 436 84 404Z" fill="var(--main, #76876a)"/>
+  <path d="M70 406L472 470L484 514L50 448Z" fill="var(--accent, #9b6a3f)" stroke="var(--main, #1b2217)" stroke-width="9"/>
+  <path d="M122 410H170V456Q170 482 146 482Q122 482 122 456Z" fill="var(--glow, #55d5ef)" stroke="var(--main, #1b2217)" stroke-width="9"/>
+  <path d="M130 392H162V414H130Z" fill="var(--accent, #c4935f)" stroke="var(--main, #1b2217)" stroke-width="8"/>
+  <path d="M135 428V454" stroke="var(--glow-core, #c4f0f9)" stroke-width="8" fill="none"/>
+  <path d="M232 426H280V472Q280 498 256 498Q232 498 232 472Z" fill="var(--glow, #55d5ef)" stroke="var(--main, #1b2217)" stroke-width="9"/>
+  <path d="M240 408H272V430H240Z" fill="var(--accent, #c4935f)" stroke="var(--main, #1b2217)" stroke-width="8"/>
+  <path d="M245 444V470" stroke="var(--glow-core, #c4f0f9)" stroke-width="8" fill="none"/>
+  <path d="M342 442H390V488Q390 514 366 514Q342 514 342 488Z" fill="var(--glow, #55d5ef)" stroke="var(--main, #1b2217)" stroke-width="9"/>
+  <path d="M350 424H382V446H350Z" fill="var(--accent, #c4935f)" stroke="var(--main, #1b2217)" stroke-width="8"/>
+  <path d="M355 460V486" stroke="var(--glow-core, #c4f0f9)" stroke-width="8" fill="none"/>
+</svg>

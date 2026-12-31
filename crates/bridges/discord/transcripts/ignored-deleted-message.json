@@ -1,0 +1,23 @@
+{
+  "about": "A person deletes a direct message: MESSAGE_DELETE, with ids alone; the direct message intent brings these too. The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/events/gateway-events#message-delete",
+    "https://docs.discord.com/developers/events/gateway#list-of-intents"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "id": "1310000000000000103",
+          "channel_id": "1300000000000000004"
+        },
+        "s": 16,
+        "t": "MESSAGE_DELETE"
+      }
+    }
+  ]
+}

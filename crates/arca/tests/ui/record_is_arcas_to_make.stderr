@@ -1,0 +1,50 @@
+error: cannot construct `Delivered<'_>` with struct literal syntax due to private fields
+ --> tests/ui/record_is_arcas_to_make.rs:9:5
+  |
+9 |     Delivered { kind }
+  |     ^^^^^^^^^   ---- private field
+  |
+  = note: ...and other private fields that were not provided
+help: you might have meant to use the `of` associated function
+  |
+9 -     Delivered { kind }
+9 +     Delivered::of(_, _, _, _)
+  |
+
+error: lifetime may not live long enough
+  --> tests/ui/record_is_arcas_to_make.rs:13:13
+   |
+12 | fn keep<'a, 'b, C: Consumer>(of: &C, tx: &WriteTx<'b>, record: &Delivered<'a>) {
+   |         --  -- lifetime `'b` defined here
+   |         |
+   |         lifetime `'a` defined here
+13 |     let _ = of.react(tx, record);
+   |             ^^^^^^^^^^^^^^^^^^^^ argument requires that `'a` must outlive `'b`
+   |
+   = help: consider adding the following bound: `'a: 'b`
+   = note: requirement occurs because of the type `WriteTx<'_>`, which makes the generic argument `'_` invariant
+   = note: the struct `WriteTx<'x>` is invariant over the parameter `'x`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+  --> tests/ui/record_is_arcas_to_make.rs:13:13
+   |
+12 | fn keep<'a, 'b, C: Consumer>(of: &C, tx: &WriteTx<'b>, record: &Delivered<'a>) {
+   |         --  -- lifetime `'b` defined here
+   |         |
+   |         lifetime `'a` defined here
+13 |     let _ = of.react(tx, record);
+   |             ^^^^^^^^^^^^^^^^^^^^ argument requires that `'b` must outlive `'a`
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: requirement occurs because of the type `Delivered<'_>`, which makes the generic argument `'_` invariant
+   = note: the struct `Delivered<'x>` is invariant over the parameter `'x`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: one or more lifetime errors were found in this item
+  --> tests/ui/record_is_arcas_to_make.rs:12:4
+   |
+12 | fn keep<'a, 'b, C: Consumer>(of: &C, tx: &WriteTx<'b>, record: &Delivered<'a>) {
+   |    ^^^^
+   |
+   = help: `'a` and `'b` must be the same: replace one with the other

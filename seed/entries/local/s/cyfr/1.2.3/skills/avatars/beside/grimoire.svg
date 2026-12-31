@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#84394a" data-accent="#d1a34d" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(8 0) rotate(-8 74 360)">
+  <path d="M30 282H134V440H30Q10 440 10 420V302Q10 282 30 282Z" fill="var(--main, #55202d)" stroke="var(--main, #2c0f17)" stroke-width="11"/>
+  <path d="M26 414H131V433H28Q16 428 26 414Z" fill="var(--accent, #ecdfc4)"/>
+  <path d="M30 278H134V412H30Q10 412 10 430V298Q10 278 30 278Z" fill="var(--main, #84394a)" stroke="var(--main, #2c0f17)" stroke-width="11"/>
+  <path d="M34 288V402" stroke="var(--main, #b8667a)" stroke-width="10" fill="none"/>
+  <path d="M110 283H129V304ZM129 386V407H110Z" fill="var(--accent, #d1a34d)" stroke="var(--accent, #d1a34d)" stroke-width="5"/>
+  <path d="M86 294L120 345L86 396L52 345Z" fill="var(--glow, #55d5ef)" stroke="var(--main, #2c0f17)" stroke-width="9"/>
+  <path d="M86 320L102 345L86 370L70 345Z" fill="var(--glow-core, #c4f0f9)"/>
+  </g>
+</svg>

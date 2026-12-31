@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Layered last by harness.py's `Stack(checkpoints=VOLUME)`: the locus service
+# is given a volume the suite made (checkpoints.py), as an operator gives it
+# the encrypted one a person's VM left alone is saved on, and is told of it.
+services:
+  locus:
+    environment:
+      - LOCUS_CHECKPOINT_DIR=/var/lib/cyfr-checkpoints
+    volumes:
+      - checkpoints:/var/lib/cyfr-checkpoints
+volumes:
+  checkpoints:
+    external: true
+    name: ${CHECKPOINT_VOLUME:?set CHECKPOINT_VOLUME}

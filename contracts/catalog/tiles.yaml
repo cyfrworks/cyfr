@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: tiles
+owner: aqua
+
+streams:
+  # The tiles a canvas of the thread draws, whole. A change is said by a
+  # `reset` and no more: whoever reads them reads them again. Of a Daily thread they are of every day, and with them how each
+  # workspace stands. Of a shared one it is its tiles and its own item, and
+  # nothing of who is at work.
+  tiles.changes:
+    summary: The tiles of a thread, as a canvas draws them.
+    subject:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread:
+          type: string
+          minLength: 40
+          maxLength: 40
+          x-rust: prima::ThreadRef
+          examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+    item: { $ref: "#/$defs/Drawn" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+
+$defs:
+  # A tile or a thread, as contracts/vectors/tiles_stream.json has each.
+  Drawn: { x-document: { maxBytes: 65536 } }

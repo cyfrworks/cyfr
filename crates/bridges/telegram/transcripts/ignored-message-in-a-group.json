@@ -1,0 +1,102 @@
+{
+  "about": "A person writes in a group the bot is in (chat.type is supergroup), and names the bot. The bridge hands nothing on and passes over it with the next offset.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#chat"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000011
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000011,
+              "message": {
+                "message_id": 61,
+                "from": {
+                  "id": 7000000001,
+                  "is_bot": false,
+                  "first_name": "Robin",
+                  "last_name": "Vale",
+                  "username": "made_up_robin",
+                  "language_code": "en"
+                },
+                "chat": {
+                  "id": -1001000000001,
+                  "title": "Garden Club",
+                  "type": "supergroup"
+                },
+                "date": 1798365600,
+                "text": "@made_up_assistant_bot are you there?",
+                "entities": [
+                  {
+                    "offset": 0,
+                    "length": 22,
+                    "type": "mention"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000012
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

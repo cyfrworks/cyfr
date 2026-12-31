@@ -1,0 +1,96 @@
+{
+  "about": "Another bot writes in a private chat (from.is_bot is true). The bridge hands nothing on and passes over it with the next offset.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#user"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That a message from one bot to another arrives as an ordinary private message; the documentation defines is_bot and lets chat_id name a bot, but shows no such update."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000010
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": [
+            {
+              "update_id": 500000010,
+              "message": {
+                "message_id": 60,
+                "from": {
+                  "id": 7100000099,
+                  "is_bot": true,
+                  "first_name": "Other Bot",
+                  "username": "made_up_other_bot"
+                },
+                "chat": {
+                  "id": 7100000099,
+                  "first_name": "Other Bot",
+                  "username": "made_up_other_bot",
+                  "type": "private"
+                },
+                "date": 1798365600,
+                "text": "Hello from another program"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/getUpdates",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "timeout": 25,
+          "allowed_updates": [
+            "message",
+            "callback_query"
+          ],
+          "offset": 500000011
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": []
+        }
+      }
+    }
+  ]
+}

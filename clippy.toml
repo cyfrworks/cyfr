@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# What no crate of the workspace calls or names, but where an
+# `#[expect(clippy::disallowed_methods, reason = "…")]` or
+# `#[expect(clippy::disallowed_types, reason = "…")]` beside it says why
+# that one place may. An expectation nothing fulfils fails the check as a
+# call without one does.
+#
+# A crate with a `clippy.toml` of its own is held to that file alone: it
+# repeats what of this one reaches it (`crates/prima/clippy.toml`).
+
+# Work is started under a scope that supervises it, restarts it by its
+# policy and ends it in order. A domain is handed `prima::task::Tasks`,
+# and `cyfrd`'s `Scope` is what it is handed.
+disallowed-methods = [
+    { path = "tokio::spawn", reason = "a task nobody supervises outlives its home: start it through `prima::task::Tasks`" },
+    { path = "std::thread::spawn", reason = "a thread nobody supervises outlives its home: start work through `prima::task::Tasks`" },
+]
+
+disallowed-types = [
+    { path = "tokio::task::JoinSet", reason = "tasks nobody supervises outlive their home: start them through `prima::task::Tasks`" },
+]

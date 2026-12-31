@@ -1,0 +1,45 @@
+{
+  "about": "The person has blocked the bot or takes no direct messages from it, so the message is refused with code 50007; it must not be tried again.",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/opcodes-and-status-codes#json"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The status 403; the code and the words are documented, and the status they come with is not.",
+    "That being blocked is among the reasons for 50007; the page gives none. It also lists 50278, \"Cannot send messages to this user due to having no mutual guilds\"."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Are you there?",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "message": "Cannot send messages to this user",
+          "code": 50007
+        }
+      }
+    }
+  ]
+}

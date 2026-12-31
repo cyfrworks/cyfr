@@ -1,0 +1,89 @@
+{
+  "about": "A person sends a picture in a direct message: files is there, and bot_id is present and null. The bridge hands nothing on, and still acknowledges the envelope so that it is not sent again.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/events/message/file_share"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "Whether the event also has subtype \"file_share\": the page is named for it, but its example has none and it says both that the event is no longer served and that Events API deliveries continue."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000015",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "type": "message",
+            "text": "What plant is this?",
+            "files": [
+              {
+                "id": "F0MADEUP01",
+                "created": 1798365807,
+                "timestamp": 1798365807,
+                "name": "plant.png",
+                "title": "plant.png",
+                "mimetype": "image/png",
+                "filetype": "png",
+                "pretty_type": "PNG",
+                "user": "U0MADEUP02",
+                "editable": false,
+                "size": 196920,
+                "mode": "hosted",
+                "is_external": false,
+                "external_type": "",
+                "is_public": false,
+                "public_url_shared": false,
+                "display_as_bot": false,
+                "username": "",
+                "url_private": "https://files.slack.com/files-pri/T0MADEUP01-F0MADEUP01/plant.png",
+                "url_private_download": "https://files.slack.com/files-pri/T0MADEUP01-F0MADEUP01/download/plant.png",
+                "image_exif_rotation": 1,
+                "original_w": 512,
+                "original_h": 512,
+                "permalink": "https://made-up-workspace.slack.com/files/U0MADEUP02/F0MADEUP01/plant.png",
+                "has_rich_preview": false
+              }
+            ],
+            "user": "U0MADEUP02",
+            "upload": true,
+            "display_as_bot": false,
+            "bot_id": null,
+            "ts": "1798365807.000086",
+            "channel": "D0MADEUP03",
+            "event_ts": "1798365807.000086",
+            "channel_type": "im"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP017",
+          "event_time": 1798365800,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000015"
+      }
+    }
+  ]
+}

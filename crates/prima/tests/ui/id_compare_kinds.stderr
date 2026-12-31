@@ -1,0 +1,7 @@
+error[E0308]: mismatched types
+ --> tests/ui/id_compare_kinds.rs:9:28
+  |
+9 |     let _same = athanor == thread;
+  |                 -------    ^^^^^^ expected `AthanorId`, found `SharedThreadId`
+  |                 |
+  |                 expected because this is `AthanorId`

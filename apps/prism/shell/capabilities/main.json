@@ -1,0 +1,8 @@
+{
+  "identifier": "main",
+  "description": "What the application may call: its one port to the host.",
+  "local": true,
+  "windows": [],
+  "webviews": ["main"],
+  "permissions": ["allow-bridge-post", "allow-bridge-listen"]
+}

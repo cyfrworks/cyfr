@@ -1,0 +1,1600 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The system surface: where CYFR itself asks the person something. The
+//! host owns every presentation of it, and the document that draws them
+//! only reports.
+//!
+//! ```text
+//!  queued ─► guarded ─► armed ─┬─ a verdict other than sign ─► settling ─► closed
+//!              ▲   │      │    └─ sign ─► deciding ─► settling ─► closed
+//!              └───┴──────┘                  └─ no presence ─► shown again, anew
+//! ```
+//!
+//! **A token is spent once.** Each presentation has its own, and a response
+//! is held to it, to the document it was given to, to the guard and to what
+//! the card offers together, in one step. Nothing after that step looks at
+//! any of them again.
+//!
+//! **A form asks while it stands.** What it calls at its home is held to the
+//! same token, to the form's own row (`form`), and to the guard where it
+//! changes something, and spends nothing.
+//!
+//! **One surface at a time.** One that is to go is there until the platform
+//! says that it is gone, and the next is asked for only then. One that cannot
+//! be made is tried again a few times, and then not until something changes.
+//!
+//! **A card can be set aside.** It waits as before, and its home hears
+//! nothing of it: it is presented no more until its person takes up again
+//! what they set aside, or a call made in this app comes to wait for it.
+//!
+//! **A home that is out of reach asks nothing.** Its card is taken down as
+//! the home goes, and asked again when it is back, so that no window stands
+//! over the other homes with an answer that goes nowhere.
+//!
+//! **A card that ends under its person's eyes is said to have.** Where its
+//! home ends the card that is presented, a page of one line says so in its
+//! place, before anything else is asked.
+//!
+//! **That something is at work keeps nobody waiting.** It is said only while
+//! there is nothing else to show, and goes for good as anything comes.
+//!
+//! ***Sign* becomes a pending decision**, which the host holds alone. It
+//! names the card, its revision and its record. A signature consumes it, and
+//! whatever ends the card, the session, the surface or the device's being
+//! unlocked cancels it: from then on nothing can be signed for it.
+
+pub mod card;
+pub mod form;
+pub mod menu;
+pub mod page;
+pub mod port;
+
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use prima::identity::grammar::Home;
+use prima::secret::eq_ct;
+use prima::{CardId, Class, GateRejection, b64};
+use zeroize::Zeroizing;
+
+use crate::commands::Command;
+use crate::keys::{Attended, CardFace, ConfirmRecord, HolderError, PresenceError, Standing};
+use crate::lock::Keys;
+use crate::outside::{Draw, Millis, Steady, Tries};
+use crate::refusals::{Fault, refused};
+use crate::sync::frame::Answer;
+use crate::wire::{Raw, Text};
+use card::{Card, CardState, Verdict};
+use form::{Form, MAX_FORM_CALLS};
+use page::{Fact, Notice, Page, Submit};
+use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
+
+/// How long a presentation stands unchanged before a press on it counts.
+pub const GUARD_MS: Millis = 400;
+
+/// How long a *sign* waits for its person's presence.
+pub const DECISION_MS: Millis = 60_000;
+
+/// How many random bytes a presentation's token is.
+pub const TOKEN_BYTES: usize = 32;
+
+/// Which home a presentation is of, in which of its sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub home: Home,
+    pub epoch: u64,
+    pub face: HomeFace,
+}
+
+/// What is presented, where something else may not open over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    Card,
+    Form,
+    Question,
+}
+
+/// What is to be done, in the order given.
+#[derive(Debug)]
+pub enum Act {
+    /// Makes the surface, whose document is this instance. Where it cannot
+    /// be made, `Surface::failed` is told.
+    Create(u64),
+    /// Takes it away. `Surface::gone` is told once it is, and nothing is
+    /// made in its place before.
+    Destroy(u64),
+    /// The surface could not be made, again and again. What waits for it
+    /// waits on, and nothing is answered in its place.
+    Unmade,
+    Tell(ToSystem),
+    /// Whether the host is asking something now.
+    Open(bool),
+    Settle(Settle),
+    /// Asks for the person's presence. `Surface::decided` is told.
+    Prompt(CardFace),
+    /// Takes that prompt away.
+    EndPrompt(u64),
+    /// A page was sent. `Surface::finish` is told what came of it.
+    Submitted {
+        number: u64,
+        submit: Submit,
+    },
+    /// A form calls its home. `Surface::came` is told what came of this, and
+    /// of the three below.
+    Call {
+        asked: Asked,
+        op: String,
+        args: Raw,
+    },
+    /// A form puts text on the clipboard.
+    Copy {
+        asked: Asked,
+        text: Text,
+    },
+    /// To open the provider's page that this form's last answer named.
+    Visit {
+        asked: Asked,
+    },
+    /// The person signs out of their account on this device.
+    SignOut {
+        asked: Asked,
+    },
+    /// A question was answered.
+    Answered {
+        number: u64,
+        yes: bool,
+    },
+    /// A page or a question closed unanswered.
+    Closed {
+        number: u64,
+    },
+}
+
+/// Something that a form asked for: in which presentation, of which page, and
+/// under which number. Each presentation numbers its own from the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    pub page: u64,
+    pub showing: u64,
+    pub id: u64,
+}
+
+/// A call of `system.settle`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settle {
+    pub home: Home,
+    pub epoch: u64,
+    pub card: CardId,
+    pub revision: u64,
+    pub verdict: Verdict,
+    /// With *sign*: what the device's key signed.
+    pub signed: Option<String>,
+    /// What the card is called.
+    pub title: String,
+}
+
+enum Subject {
+    Card(Card),
+    Page {
+        number: u64,
+        page: Page,
+    },
+    Question {
+        number: u64,
+        asks: Asks,
+        facts: Vec<Fact>,
+    },
+}
+
+struct Item {
+    place: Option<Place>,
+    subject: Subject,
+}
+
+impl Item {
+    fn is_of(&self, home: &Home) -> bool {
+        self.place.as_ref().is_some_and(|it| it.home == *home)
+    }
+
+    fn card(&self) -> Option<&Card> {
+        match &self.subject {
+            Subject::Card(card) => Some(card),
+            Subject::Page { .. } | Subject::Question { .. } => None,
+        }
+    }
+
+    /// Whether it is the card `card` of `home`.
+    fn is_card(&self, home: &Home, card: CardId) -> bool {
+        self.is_of(home) && self.card().is_some_and(|it| it.id == card)
+    }
+
+    /// The number a page or a question is known by.
+    fn number(&self) -> Option<u64> {
+        match self.subject {
+            Subject::Card(_) => None,
+            Subject::Page { number, .. } | Subject::Question { number, .. } => Some(number),
+        }
+    }
+
+    /// Whether it only says that something is at work.
+    fn is_at_work(&self) -> bool {
+        matches!(
+            self.subject,
+            Subject::Page {
+                page: Page::Works,
+                ..
+            }
+        )
+    }
+}
+
+/// A sign that was taken and is not signed yet. Its `standing` falls with
+/// it, and with that every presence that was given for it.
+struct Decision {
+    number: u64,
+    record: ConfirmRecord,
+    deadline: Steady,
+    #[expect(
+        dead_code,
+        reason = "it says that the decision stands by not being dropped"
+    )]
+    standing: Standing,
+}
+
+enum Stage {
+    Guarded {
+        until: Steady,
+    },
+    Armed,
+    Deciding(Box<Decision>),
+    Settling(Verdict),
+    /// A page's submission is being carried out.
+    Working,
+}
+
+/// A press as the container that takes it reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// A button or a key went down on the control of a verdict. A held key
+    /// repeats.
+    Down {
+        on: Verdict,
+        repeats: bool,
+    },
+    Up {
+        on: Verdict,
+    },
+}
+
+/// The last press of a presentation, where its container reports presses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+    /// None was reported: the document holds its presses to the rule itself.
+    Unseen,
+    /// One began on this control while armed.
+    Held(Verdict),
+    /// It ended there too, with no transition between.
+    Whole(Verdict),
+    Spoiled,
+}
+
+/// What a form asked for in this presentation: the last number it used, and
+/// those that are not answered yet.
+#[derive(Default)]
+struct Calls {
+    last: u64,
+    open: BTreeSet<u64>,
+}
+
+struct Shown {
+    item: Item,
+    /// Its number among all presentations.
+    seq: u64,
+    token: String,
+    stage: Stage,
+    press: Press,
+    calls: Calls,
+}
+
+impl Shown {
+    /// Whether its token can still be spent.
+    fn is_live(&self) -> bool {
+        matches!(self.stage, Stage::Guarded { .. } | Stage::Armed)
+    }
+
+    /// The form that is presented, by its page's number.
+    fn form(&self) -> Option<(u64, Form)> {
+        match &self.item.subject {
+            Subject::Page {
+                number,
+                page: Page::Form(shown),
+            } => Some((*number, shown.form)),
+            Subject::Page { .. } | Subject::Card(_) | Subject::Question { .. } => None,
+        }
+    }
+
+    /// What a form asks for while it stands, each answered under its number.
+    /// Of a page that is no form it is dropped, and a call is held to the
+    /// form's own row.
+    fn asks(&mut self, said: FromSystem) -> Option<Act> {
+        let (page, form) = self.form()?;
+        let showing = self.seq;
+        let asked = |id| Asked { page, showing, id };
+        let (id, taken, act) = match said {
+            FromSystem::Call { id, op, args, .. } => {
+                let taken = match form.operation(&op) {
+                    Some(it) => self.takes(id, !it.reads),
+                    None => Err(Fault::KernelOnly.rejection()),
+                };
+                let asked = asked(id);
+                (id, taken, Act::Call { asked, op, args })
+            }
+            FromSystem::Copy { id, text, .. } => {
+                let asked = asked(id);
+                (id, self.takes(id, true), Act::Copy { asked, text })
+            }
+            FromSystem::Visit { id, .. } => {
+                let asked = asked(id);
+                (id, self.takes(id, true), Act::Visit { asked })
+            }
+            FromSystem::SignOut { id, .. } => {
+                let taken = match form {
+                    Form::Security => self.takes(id, true),
+                    Form::Secret | Form::Pair | Form::Share => Err(Fault::KernelOnly.rejection()),
+                };
+                (id, taken, Act::SignOut { asked: asked(id) })
+            }
+            FromSystem::Verdict { .. }
+            | FromSystem::Submit { .. }
+            | FromSystem::Answer { .. }
+            | FromSystem::Closed { .. } => return None,
+        };
+        Some(match taken {
+            Ok(()) => act,
+            Err(refusal) => Act::Tell(self.ret(id, Err(refusal))),
+        })
+    }
+
+    fn ret(&self, id: u64, answer: Answer) -> ToSystem {
+        ToSystem::Ret {
+            token: self.token.clone(),
+            id,
+            came: answer.into(),
+        }
+    }
+
+    /// Takes the number `id` of a form's call, and holds what `changes`
+    /// something to the guard.
+    fn takes(&mut self, id: u64, changes: bool) -> Result<(), GateRejection> {
+        if id <= self.calls.last {
+            return Err(Fault::NumberReused.rejection());
+        }
+        self.calls.last = id;
+        if changes && !matches!(self.stage, Stage::Armed) {
+            return Err(guarded());
+        }
+        if self.calls.open.len() >= MAX_FORM_CALLS {
+            return Err(Fault::Busy.rejection());
+        }
+        self.calls.open.insert(id);
+        Ok(())
+    }
+}
+
+/// Cards, each by the home that asks it.
+#[derive(Default)]
+struct Cards(Vec<(Home, CardId)>);
+
+impl Cards {
+    fn has(&self, item: &Item) -> bool {
+        self.0.iter().any(|(home, card)| item.is_card(home, *card))
+    }
+
+    /// Lists the card, and answers whether it was not listed before.
+    fn put(&mut self, home: &Home, card: CardId) -> bool {
+        let is_new = !self.0.iter().any(|it| it.0 == *home && it.1 == card);
+        if is_new {
+            self.0.push((home.clone(), card));
+        }
+        is_new
+    }
+
+    /// Lists the card no more, and answers whether it was listed.
+    fn take(&mut self, home: &Home, card: CardId) -> bool {
+        let before = self.0.len();
+        self.0.retain(|it| it.0 != *home || it.1 != card);
+        self.0.len() < before
+    }
+
+    /// Lists the card of that id no more, whichever home's, and answers
+    /// whether one was listed.
+    fn take_card(&mut self, card: CardId) -> bool {
+        let before = self.0.len();
+        self.0.retain(|it| it.1 != card);
+        self.0.len() < before
+    }
+
+    fn end(&mut self, home: &Home) {
+        self.0.retain(|it| it.0 != *home);
+    }
+}
+
+/// The surface itself: a window or a view of the platform's.
+enum Document {
+    None,
+    /// It was asked for. `listens` once its document has handed over its
+    /// channel.
+    Up {
+        number: u64,
+        listens: bool,
+    },
+    /// It is being taken away, and is there until the platform says that it
+    /// is not. Its document is nobody by now.
+    Going {
+        number: u64,
+    },
+    /// It could not be made, and is tried again then.
+    Later {
+        until: Steady,
+    },
+    /// It is not tried again before something says that it may work now.
+    Unmade,
+}
+
+pub struct Surface {
+    draw: Arc<dyn Draw>,
+    document: Document,
+    /// Whether the surface there is was made before the window it is to be
+    /// owned by. It goes as soon as what it presents can be shown anew.
+    unowned: bool,
+    tries: Tries,
+    waiting: VecDeque<Item>,
+    shown: Option<Shown>,
+    /// The cards their person set aside. Each waits, and none is presented.
+    aside: Cards,
+    /// The cards that a call made in this app waits for. None of them is set
+    /// aside: its person has just asked for it here.
+    own: Cards,
+    /// Those of them that are asked in the place of a card its person
+    /// signed: what they signed for was not done.
+    again: Cards,
+    /// The homes that are out of reach now. No card of theirs is presented:
+    /// an answer to it would only wait, and its person goes on with another
+    /// home meanwhile.
+    lost: Vec<Home>,
+    /// The cards whose answer was on its way as their home went out of
+    /// reach. None is asked again before that answer has come to something.
+    answered: Cards,
+    /// The last number given to an instance, a presentation, a page, a
+    /// question or a decision.
+    last: u64,
+}
+
+impl Surface {
+    pub fn new(draw: Arc<dyn Draw>) -> Self {
+        Self {
+            draw,
+            document: Document::None,
+            unowned: false,
+            tries: Tries::default(),
+            waiting: VecDeque::new(),
+            shown: None,
+            aside: Cards::default(),
+            own: Cards::default(),
+            again: Cards::default(),
+            lost: Vec::new(),
+            answered: Cards::default(),
+            last: 0,
+        }
+    }
+
+    fn number(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// The instance of the document that may call, while there is one.
+    pub fn instance(&self) -> Option<u64> {
+        match self.document {
+            Document::Up { number, .. } => Some(number),
+            Document::None | Document::Going { .. } | Document::Later { .. } | Document::Unmade => {
+                None
+            }
+        }
+    }
+
+    /// Whether there is a surface, or one will be made in its time. None is
+    /// where nothing waits, and where it was given up.
+    pub(crate) fn is_there(&self) -> bool {
+        match self.document {
+            Document::Up { .. } | Document::Going { .. } | Document::Later { .. } => true,
+            Document::None | Document::Unmade => false,
+        }
+    }
+
+    /// Whether it was given up.
+    pub(crate) fn is_unmade(&self) -> bool {
+        matches!(self.document, Document::Unmade)
+    }
+
+    /// Whether the host is asking something.
+    pub fn is_open(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// The number of a page that `is_it` knows, where one is presented or is
+    /// about to be.
+    pub fn page(&self, is_it: impl Fn(&Page) -> bool) -> Option<u64> {
+        let shown = self.shown.iter().map(|it| &it.item);
+        shown
+            .chain(&self.waiting)
+            .find_map(|item| match &item.subject {
+                Subject::Page { number, page } if is_it(page) => Some(*number),
+                Subject::Page { .. } | Subject::Card(_) | Subject::Question { .. } => None,
+            })
+    }
+
+    /// How many cards of `home` wait for their person.
+    pub fn waiting(&self, home: &Home) -> usize {
+        let shown = self.shown.iter().map(|it| &it.item);
+        shown
+            .chain(&self.waiting)
+            .filter(|it| it.is_of(home) && it.card().is_some())
+            .count()
+    }
+
+    /// How many cards wait that their person set aside.
+    pub fn aside(&self) -> usize {
+        self.aside.0.len()
+    }
+
+    /// Whether it is a card that cannot be presented now: it was set aside,
+    /// its home is out of reach, or its answer is on its way.
+    fn is_held(&self, item: &Item) -> bool {
+        let is_lost = self.lost.iter().any(|home| item.is_of(home));
+        let held = self.aside.has(item) || self.answered.has(item) || is_lost;
+        item.card().is_some() && held
+    }
+
+    /// Where the first of what waits is that can be presented now.
+    fn next(&self) -> Option<usize> {
+        self.waiting.iter().position(|item| !self.is_held(item))
+    }
+
+    /// What is presented, or is next to be. A card that is held is neither,
+    /// and that something is at work keeps nobody waiting.
+    fn asks(&self) -> Option<&Item> {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let asks = |item: &&Item| !item.is_at_work() && !self.is_held(item);
+        shown.chain(&self.waiting).find(asks)
+    }
+
+    /// What is presented or about to be, which nothing opens over. Where the
+    /// surface was given up that is nothing: nobody has it before them.
+    pub fn busy(&self) -> Option<Busy> {
+        let item = self.asks().filter(|_| !self.is_unmade())?;
+        Some(match item.subject {
+            Subject::Card(_) => Busy::Card,
+            Subject::Page { .. } => Busy::Form,
+            Subject::Question { .. } => Busy::Question,
+        })
+    }
+
+    /// Opens a page the application asked for, or refuses it because
+    /// something is presented already. It is known by the number answered.
+    pub fn open_page(
+        &mut self,
+        place: Place,
+        page: Page,
+        now: Steady,
+    ) -> Result<(u64, Vec<Act>), Busy> {
+        if let Some(busy) = self.busy() {
+            return Err(busy);
+        }
+        Ok(self.queue_page(Some(place), page, now))
+    }
+
+    /// Opens a page the host itself has, once what is presented has ended
+    /// and before anything else that waits.
+    pub fn queue_page(&mut self, place: Option<Place>, page: Page, now: Steady) -> (u64, Vec<Act>) {
+        let number = self.number();
+        let subject = Subject::Page { number, page };
+        self.waiting.push_front(Item { place, subject });
+        self.is_asked_for();
+        (number, self.advance(now))
+    }
+
+    /// Asks a question the application's request raises.
+    pub fn ask(
+        &mut self,
+        place: Place,
+        asks: Asks,
+        facts: Vec<Fact>,
+        now: Steady,
+    ) -> Result<(u64, Vec<Act>), Busy> {
+        if let Some(busy) = self.busy() {
+            return Err(busy);
+        }
+        let number = self.number();
+        let subject = Subject::Question {
+            number,
+            asks,
+            facts,
+        };
+        let place = Some(place);
+        self.waiting.push_front(Item { place, subject });
+        self.is_asked_for();
+        Ok((number, self.advance(now)))
+    }
+
+    /// A page says something else now: it is presented anew. One that says
+    /// what it said stands as it is, unless whoever sent something from it
+    /// waits to hear.
+    pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
+        let is_it = |item: &Item| item.number() == Some(number);
+        if let Some(item) = self.waiting.iter_mut().find(|item| is_it(item)) {
+            item.subject = Subject::Page { number, page };
+            return Vec::new();
+        }
+        let is_new = |shown: &mut Shown| {
+            let says = |subject: &Subject| matches!(subject, Subject::Page { page: it, .. } if *it == page);
+            let works = matches!(shown.stage, Stage::Working);
+            is_it(&shown.item) && (works || !says(&shown.item.subject))
+        };
+        let Some(shown) = self.shown.take_if(is_new) else {
+            return Vec::new();
+        };
+        let item = Item {
+            subject: Subject::Page { number, page },
+            ..shown.item
+        };
+        self.again(&shown.token, item, now)
+    }
+
+    /// What was submitted was not done: the page is presented anew, and says
+    /// why not. One that has said so stands as it is, with what its person
+    /// typed since, and says this now.
+    pub fn finish(&mut self, number: u64, why: GateRejection, now: Steady) -> Vec<Act> {
+        let is_it = |shown: &Shown| shown.item.number() == Some(number);
+        let works = |shown: &mut Shown| is_it(shown) && matches!(shown.stage, Stage::Working);
+        if let Some(shown) = self.shown.take_if(works) {
+            return self.again_saying(&shown.token, shown.item, why, now);
+        }
+        let stands = self.shown.as_ref().is_some_and(is_it);
+        let said = stands.then(|| self.say(None, why)).flatten();
+        said.into_iter().collect()
+    }
+
+    /// The page `number` has done what it was for, and closes.
+    pub fn close(&mut self, number: u64, now: Steady) -> Vec<Act> {
+        self.waiting.retain(|item| item.number() != Some(number));
+        let is_it = |shown: &mut Shown| shown.item.number() == Some(number);
+        match self.shown.take_if(is_it) {
+            Some(shown) => self.closed(&shown.token, Why::Answered, now),
+            None => self.advance(now),
+        }
+    }
+
+    /// What something that a form asked for came to. Where the presentation
+    /// that asked is gone nobody is told, also where its page is presented
+    /// anew since.
+    pub fn came(&mut self, asked: Asked, answer: Answer) -> Option<ToSystem> {
+        let shown = self.shown.as_mut()?;
+        let waits = shown.seq == asked.showing && shown.calls.open.remove(&asked.id);
+        waits.then(|| shown.ret(asked.id, answer))
+    }
+
+    /// What the form `number` follows said something, or is `lost` for now.
+    pub fn changes(&self, number: u64, lost: bool) -> Option<ToSystem> {
+        let shown = self.shown.as_ref()?;
+        (shown.item.number() == Some(number)).then(|| ToSystem::Changes {
+            token: shown.token.clone(),
+            lost,
+        })
+    }
+
+    /// An item of the cards' stream: a card that waits, or what became of
+    /// one.
+    pub fn card(&mut self, place: Place, card: Card, now: Steady) -> Vec<Act> {
+        let (home, id, revision) = (place.home.clone(), card.id, card.revision);
+        let is_it = |item: &Item| item.is_of(&home) && item.card().is_some_and(|it| it.id == id);
+        if !card.waits() {
+            self.aside.take(&home, id);
+            self.own.take(&home, id);
+            self.again.take(&home, id);
+            self.answered.take(&home, id);
+            self.waiting.retain(|item| !is_it(item));
+            return match &self.shown {
+                Some(shown) if is_it(&shown.item) => {
+                    let why = ended(&card, &shown.stage);
+                    self.end(why, now)
+                }
+                Some(_) | None => Vec::new(),
+            };
+        }
+        let is_older = |item: &Item| item.card().is_some_and(|it| it.revision < revision);
+        let item = Item {
+            place: Some(place),
+            subject: Subject::Card(card),
+        };
+        if let Some(shown) = self.shown.as_ref().filter(|shown| is_it(&shown.item)) {
+            if !is_older(&shown.item) {
+                return Vec::new();
+            }
+            // Nothing replaces one that is deciding or settling: what it
+            // became waits its turn.
+            if shown.is_live() {
+                self.waiting.push_front(item);
+                return self.end(Why::Replaced, now);
+            }
+        }
+        match self.waiting.iter_mut().find(|item| is_it(item)) {
+            Some(held) if is_older(held) => {
+                // What was answered is another question now.
+                self.answered.take(&home, id);
+                *held = item;
+            }
+            Some(_) => {}
+            None => self.waiting.push_back(item),
+        }
+        self.advance(now)
+    }
+
+    /// What settling the presented card came to.
+    pub fn settled(
+        &mut self,
+        card: CardId,
+        came: Result<(), GateRejection>,
+        now: Steady,
+    ) -> Vec<Act> {
+        let is_it = |shown: &mut Shown| {
+            shown.item.card().map(|it| it.id) == Some(card)
+                && matches!(shown.stage, Stage::Settling(_))
+        };
+        let Some(shown) = self.shown.take_if(is_it) else {
+            // It was taken down as its home went out of reach. Where the
+            // home did not take the answer, the card is asked again.
+            let again = came.is_err_and(|why| !is_over(&why));
+            return match again && self.answered.take_card(card) {
+                true => self.advance(now),
+                false => Vec::new(),
+            };
+        };
+        match came {
+            Ok(()) => self.closed(&shown.token, Why::Answered, now),
+            // The card is another by now, and comes again as it is: nothing
+            // is said of the one that was. Where what it became waits
+            // already, that is asked; until it comes, this one is.
+            Err(why) if why.refusal().reason.as_str() == CHANGED => {
+                let is_it = |item: &Item| {
+                    let place = shown.item.place.as_ref();
+                    place.is_some_and(|place| item.is_card(&place.home, card))
+                };
+                if self.waiting.iter().any(is_it) {
+                    self.closed(&shown.token, Why::Replaced, now)
+                } else {
+                    self.again(&shown.token, shown.item, now)
+                }
+            }
+            // It is over, and the home says how: answered, run out or taken
+            // back. Its own words are said, and no guess at them.
+            Err(why) if is_over(&why) => {
+                if let Some(card) = shown.item.card() {
+                    let (title, says) = (card.title.clone(), why.refusal().message.to_string());
+                    let number = self.number();
+                    let page = Page::Notice(Notice::Late { title, says });
+                    self.waiting.push_front(Item {
+                        place: shown.item.place.clone(),
+                        subject: Subject::Page { number, page },
+                    });
+                }
+                self.closed(&shown.token, Why::SettledElsewhere, now)
+            }
+            Err(why) => self.again_saying(&shown.token, shown.item, why, now),
+        }
+    }
+
+    /// Its person takes up again every card they set aside, the first of
+    /// them first.
+    pub fn resume(&mut self, now: Steady) -> Vec<Act> {
+        self.aside = Cards::default();
+        self.is_asked_for();
+        self.advance(now)
+    }
+
+    /// The card `card` of `home`, where it waits or is presented.
+    pub fn card_of(&self, home: &Home, card: CardId) -> Option<&Card> {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let mut items = shown.chain(&self.waiting);
+        items.find(|item| item.is_card(home, card))?.card()
+    }
+
+    /// A call made in this app came to wait for the card `card` of `home`,
+    /// `again` where it is one that was made anew for a card its person
+    /// signed. The card is set aside no more, and where it is presented it
+    /// is so anew, as one that cannot be.
+    pub fn own(&mut self, home: &Home, card: CardId, again: bool, now: Steady) -> Vec<Act> {
+        let is_new = self.own.put(home, card);
+        if again {
+            self.again.put(home, card);
+        }
+        let was_aside = self.aside.take(home, card);
+        let is_it = |shown: &mut Shown| shown.is_live() && shown.item.is_card(home, card);
+        match self.shown.take_if(|shown| is_new && is_it(shown)) {
+            Some(shown) => self.again(&shown.token, shown.item, now),
+            None if was_aside => self.advance(now),
+            None => Vec::new(),
+        }
+    }
+
+    /// The document of `instance` hands over its channel. It is known by the
+    /// instance alone, and once: a second time, from it or from any other,
+    /// the surface is torn down.
+    pub fn listen(&mut self, instance: u64, now: Steady) -> Vec<Act> {
+        match &mut self.document {
+            Document::Up { number, listens } if *number == instance && !*listens => {
+                *listens = true;
+                self.advance(now)
+            }
+            Document::Up { number, .. } => {
+                let number = *number;
+                self.document = Document::Going { number };
+                let mut acts = self.unanswerable();
+                acts.push(Act::Destroy(number));
+                acts
+            }
+            // One that is being taken away is nobody, whatever it says.
+            Document::None | Document::Going { .. } | Document::Later { .. } | Document::Unmade => {
+                Vec::new()
+            }
+        }
+    }
+
+    /// The surface of `instance` is gone, by the system's doing or because
+    /// it was to be. Only now is another made.
+    pub fn gone(&mut self, instance: u64, now: Steady) -> Vec<Act> {
+        match self.document {
+            Document::Going { number } if number == instance => {
+                self.document = Document::None;
+                self.advance(now)
+            }
+            Document::Up { number, listens } if number == instance => {
+                if !listens {
+                    // It never came to be of use, as one that cannot be made.
+                    return self.failed(instance, now);
+                }
+                let mut acts = self.unanswerable();
+                let again = self.tries.fell(now);
+                acts.extend(self.waits(again));
+                acts
+            }
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => Vec::new(),
+        }
+    }
+
+    /// The surface of `instance` could not be made. It is tried again later
+    /// and each time after longer, and a few times at the most.
+    pub fn failed(&mut self, instance: u64, now: Steady) -> Vec<Act> {
+        if self.instance() != Some(instance) {
+            return Vec::new();
+        }
+        let again = self.tries.again(now);
+        self.waits(again)
+    }
+
+    /// There is no surface now. What is to be shown on one waits until
+    /// `again`, or where there is none until something says that it may work.
+    fn waits(&mut self, again: Option<Steady>) -> Vec<Act> {
+        if let Some(until) = again {
+            self.document = match self.next() {
+                Some(_) => Document::Later { until },
+                None => Document::None,
+            };
+            return Vec::new();
+        }
+        self.document = Document::Unmade;
+        // Whoever asked for a page or a question is not kept waiting for a
+        // surface there is none of. A card waits: it is its home's.
+        let mut acts = vec![Act::Unmade];
+        self.waiting.retain(|item| {
+            let number = item.number();
+            acts.extend(number.map(|number| Act::Closed { number }));
+            number.is_none()
+        });
+        acts
+    }
+
+    /// The window the surface is owned by and modal to is another now. A
+    /// platform takes an owner only as a window is made, so the surface is
+    /// made anew: what it presents is shown again there, guarded. Nothing
+    /// interrupts a decision, a settlement or a submission: the surface goes
+    /// once that has ended.
+    pub fn owned_anew(&mut self, now: Steady) -> Vec<Act> {
+        let Document::Up { number, .. } = self.document else {
+            return Vec::new();
+        };
+        if self.shown.as_ref().is_some_and(|shown| !shown.is_live()) {
+            self.unowned = true;
+            return Vec::new();
+        }
+        let mut acts = Vec::new();
+        if let Some(shown) = self.shown.take() {
+            self.waiting.push_front(shown.item);
+            acts.push(Act::Open(false));
+        }
+        self.unowned = false;
+        if self.next().is_none() {
+            return self.advance(now);
+        }
+        self.document = Document::Going { number };
+        acts.push(Act::Destroy(number));
+        acts
+    }
+
+    /// Something says that what failed may work now.
+    pub fn wake(&mut self, now: Steady) -> Vec<Act> {
+        match self.document {
+            Document::Later { .. } | Document::Unmade if self.tries.wakes(now) => {
+                self.document = Document::None;
+                self.advance(now)
+            }
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => Vec::new(),
+        }
+    }
+
+    /// Its person asked for something to be shown: a surface that was given up
+    /// is tried once more for that.
+    fn is_asked_for(&mut self) {
+        if self.is_unmade() {
+            self.document = Document::None;
+        }
+    }
+
+    /// Nothing its document was given a token for can be answered any more.
+    /// A card waits still, first of all; a page or a question has closed.
+    fn unanswerable(&mut self) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if let Some(shown) = self.shown.take() {
+            acts.extend(prompt_of(&shown.stage));
+            acts.push(Act::Open(false));
+            match shown.item.number() {
+                Some(number) => acts.push(Act::Closed { number }),
+                None => self.waiting.push_front(shown.item),
+            }
+        }
+        acts
+    }
+
+    /// That something is at work is said only while nothing else is there to
+    /// be shown, and ends for good as anything comes.
+    fn gives_way(&mut self) -> Vec<Act> {
+        if self.asks().is_none() {
+            return Vec::new();
+        }
+        let mut acts = Vec::new();
+        let mut ends = |item: &Item| {
+            let number = item.number().filter(|_| item.is_at_work());
+            acts.extend(number.map(|number| Act::Closed { number }));
+            number.is_some()
+        };
+        self.waiting.retain(|item| !ends(item));
+        if let Some(shown) = self.shown.take_if(|shown| ends(&shown.item)) {
+            acts.push(Act::Tell(ToSystem::Close {
+                token: shown.token,
+                why: Why::Replaced,
+            }));
+        }
+        acts
+    }
+
+    /// Presents what waits, making the surface first where there is none,
+    /// and takes the surface away once nothing does.
+    fn advance(&mut self, now: Steady) -> Vec<Act> {
+        let mut acts = self.gives_way();
+        if self.shown.is_none() {
+            acts.extend(self.presents(now));
+        }
+        acts
+    }
+
+    fn presents(&mut self, now: Steady) -> Vec<Act> {
+        match self.document {
+            Document::Up { number, .. } if self.next().is_none() || self.unowned => {
+                self.unowned = false;
+                self.document = Document::Going { number };
+                vec![Act::Destroy(number)]
+            }
+            Document::None if self.next().is_some() => {
+                let number = self.number();
+                self.document = Document::Up {
+                    number,
+                    listens: false,
+                };
+                vec![Act::Create(number)]
+            }
+            Document::Up { listens: true, .. } => {
+                let next = self.next().and_then(|at| self.waiting.remove(at));
+                match next {
+                    Some(item) => vec![Act::Open(true), self.present(item, now)],
+                    None => Vec::new(),
+                }
+            }
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => Vec::new(),
+        }
+    }
+
+    /// A new presentation of `item`, under a token of its own.
+    fn present(&mut self, item: Item, now: Steady) -> Act {
+        let token = b64::encode_url(&self.draw.bytes::<TOKEN_BYTES>());
+        let seq = self.number();
+        let showing = Showing {
+            token: token.clone(),
+            seq,
+            home: item.place.as_ref().map(|it| it.face.clone()),
+        };
+        let told = match &item.subject {
+            Subject::Card(card) => ToSystem::Card {
+                showing,
+                card: card.clone(),
+                own: self.own.has(&item),
+                again: self.again.has(&item),
+            },
+            Subject::Page { page, .. } => ToSystem::Page {
+                showing,
+                page: page.clone(),
+            },
+            Subject::Question { asks, facts, .. } => ToSystem::Ask {
+                showing,
+                ask: *asks,
+                facts: facts.clone(),
+            },
+        };
+        self.shown = Some(Shown {
+            item,
+            seq,
+            token,
+            stage: Stage::Guarded {
+                until: now + GUARD_MS,
+            },
+            press: Press::Unseen,
+            calls: Calls::default(),
+        });
+        Act::Tell(told)
+    }
+
+    /// The home is reached now, or is not. While it is not, its card that is
+    /// presented is taken down, whatever its person was doing with it, and
+    /// waits with the others of that home: nothing is signed for it, and an
+    /// answer that was on its way stays so. Reached again, they are asked.
+    pub fn reaches(&mut self, home: &Home, is: bool, now: Steady) -> Vec<Act> {
+        self.lost.retain(|it| it != home);
+        if is {
+            return self.advance(now);
+        }
+        self.lost.push(home.clone());
+        let is_its = |shown: &mut Shown| shown.item.is_of(home) && shown.item.card().is_some();
+        let Some(shown) = self.shown.take_if(is_its) else {
+            return Vec::new();
+        };
+        let mut acts: Vec<Act> = prompt_of(&shown.stage).into_iter().collect();
+        if let (Stage::Settling(_), Some(card)) = (&shown.stage, shown.item.card()) {
+            self.answered.put(home, card.id);
+        }
+        self.waiting.push_front(shown.item);
+        acts.extend(self.closed(&shown.token, Why::Withdrawn, now));
+        acts
+    }
+
+    /// The same thing presented anew, with a new token and its guard.
+    fn again(&mut self, token: &str, item: Item, now: Steady) -> Vec<Act> {
+        let close = ToSystem::Close {
+            token: token.to_owned(),
+            why: Why::Replaced,
+        };
+        if self.unowned {
+            self.waiting.push_front(item);
+            let mut acts = vec![Act::Tell(close), Act::Open(false)];
+            acts.extend(self.advance(now));
+            return acts;
+        }
+        vec![Act::Tell(close), self.present(item, now)]
+    }
+
+    fn again_saying(
+        &mut self,
+        token: &str,
+        item: Item,
+        refusal: GateRejection,
+        now: Steady,
+    ) -> Vec<Act> {
+        let mut acts = self.again(token, item, now);
+        acts.extend(self.say(None, refusal));
+        acts
+    }
+
+    fn say(&self, field: Option<&'static str>, refusal: GateRejection) -> Option<Act> {
+        let token = self.shown.as_ref()?.token.clone();
+        Some(Act::Tell(ToSystem::Say {
+            token,
+            field,
+            refusal,
+        }))
+    }
+
+    /// What was presented under `token` has closed.
+    fn closed(&mut self, token: &str, why: Why, now: Steady) -> Vec<Act> {
+        let token = token.to_owned();
+        let mut acts = vec![Act::Tell(ToSystem::Close { token, why }), Act::Open(false)];
+        acts.extend(self.advance(now));
+        acts
+    }
+
+    /// Ends what is presented, whatever its person was doing.
+    fn end(&mut self, why: Why, now: Steady) -> Vec<Act> {
+        let Some(shown) = self.shown.take() else {
+            return Vec::new();
+        };
+        let mut acts: Vec<Act> = prompt_of(&shown.stage).into_iter().collect();
+        acts.extend(shown.item.number().map(|number| Act::Closed { number }));
+        self.over_card(&shown.item, why);
+        acts.extend(self.closed(&shown.token, why, now));
+        acts
+    }
+
+    /// Has it said next that the card `item` is over, where it is one, and
+    /// `why`: its person was looking at it as it went.
+    fn over_card(&mut self, item: &Item, why: Why) {
+        // A session that is over ends all of its home's at once, and whoever
+        // ends it says so.
+        let told = matches!(why, Why::SettledElsewhere | Why::Withdrawn | Why::Expired);
+        if let (true, Some(card)) = (told, item.card()) {
+            let title = card.title.clone();
+            let number = self.number();
+            let page = Page::Notice(Notice::Card { title, why });
+            self.waiting.push_front(Item {
+                place: item.place.clone(),
+                subject: Subject::Page { number, page },
+            });
+        }
+    }
+
+    /// When `tick` has something to do, if nothing happens before.
+    pub fn due(&self) -> Option<Steady> {
+        if let Document::Later { until } = self.document {
+            return Some(until);
+        }
+        match &self.shown.as_ref()?.stage {
+            Stage::Guarded { until } => Some(*until),
+            Stage::Deciding(decision) => Some(decision.deadline),
+            Stage::Armed | Stage::Settling(_) | Stage::Working => None,
+        }
+    }
+
+    pub fn tick(&mut self, now: Steady) -> Vec<Act> {
+        if matches!(self.document, Document::Later { until } if now >= until) {
+            self.document = Document::None;
+            return self.advance(now);
+        }
+        let Some(shown) = &mut self.shown else {
+            return Vec::new();
+        };
+        match &shown.stage {
+            Stage::Guarded { until } if now >= *until => {
+                shown.stage = Stage::Armed;
+                let token = shown.token.clone();
+                vec![Act::Tell(ToSystem::Arm { token })]
+            }
+            Stage::Deciding(decision) if now >= decision.deadline => self.undecided(now),
+            Stage::Guarded { .. }
+            | Stage::Deciding(_)
+            | Stage::Armed
+            | Stage::Settling(_)
+            | Stage::Working => Vec::new(),
+        }
+    }
+
+    /// The window gained or lost the focus, moved, was sized, covered or
+    /// uncovered, or the app came back. A press that is under way counts for
+    /// nothing, and the guard starts over.
+    pub fn disturbed(&mut self, now: Steady) {
+        if let Some(shown) = self.shown.as_mut().filter(|shown| shown.is_live()) {
+            shown.stage = Stage::Guarded {
+                until: now + GUARD_MS,
+            };
+            if shown.press != Press::Unseen {
+                shown.press = Press::Spoiled;
+            }
+        }
+    }
+
+    /// A press as a container that sees them reports it. From then on a
+    /// verdict counts only by a press that began and ended on its control
+    /// while the presentation was armed.
+    pub fn input(&mut self, input: Input) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let armed = matches!(shown.stage, Stage::Armed);
+        shown.press = match (input, shown.press) {
+            (Input::Down { on, repeats: false }, _) if armed => Press::Held(on),
+            // It repeats what began before it.
+            (Input::Down { on, repeats: true }, Press::Held(held)) if held == on => {
+                Press::Held(held)
+            }
+            (Input::Up { on }, Press::Held(held)) if armed && held == on => Press::Whole(on),
+            (Input::Down { .. } | Input::Up { .. }, _) => Press::Spoiled,
+        };
+    }
+
+    /// A response of the document of `instance`, by the command it came by.
+    /// One that is not that command's, from another document, under a token
+    /// that is not live or before the presentation is armed is dropped.
+    pub fn respond(
+        &mut self,
+        instance: u64,
+        command: Command,
+        text: Zeroizing<String>,
+        now: Steady,
+    ) -> Vec<Act> {
+        match self.document {
+            Document::Up {
+                number,
+                listens: true,
+            } if number == instance => {}
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => return Vec::new(),
+        }
+        let Ok(said) = FromSystem::read(text) else {
+            return Vec::new();
+        };
+        if said.command() != command {
+            return Vec::new();
+        }
+        let token = said.token().as_bytes();
+        let is_its = |shown: &Shown| shown.is_live() && eq_ct(token, shown.token.as_bytes());
+        let Some(shown) = self.shown.as_mut().filter(|shown| is_its(shown)) else {
+            return Vec::new();
+        };
+        let armed = matches!(shown.stage, Stage::Armed);
+        match said {
+            FromSystem::Verdict { verdict, .. } if armed => self.verdict(verdict, now),
+            FromSystem::Submit { submit, .. } if armed => {
+                let Subject::Page { number, page } = &shown.item.subject else {
+                    return Vec::new();
+                };
+                match Submit::read(page, &submit) {
+                    Ok(submit) => {
+                        let number = *number;
+                        shown.stage = Stage::Working;
+                        vec![Act::Submitted { number, submit }]
+                    }
+                    Err(unfit) => self
+                        .say(Some(unfit.0), Fault::Malformed.rejection())
+                        .into_iter()
+                        .collect(),
+                }
+            }
+            FromSystem::Answer { yes, .. } if armed => {
+                let Subject::Question { number, .. } = shown.item.subject else {
+                    return Vec::new();
+                };
+                let token = shown.token.clone();
+                self.shown = None;
+                let mut acts = vec![Act::Answered { number, yes }];
+                acts.extend(self.closed(&token, Why::Answered, now));
+                acts
+            }
+            // Of a card it says that its person set it aside, which is taken
+            // as an answer is: once armed, and of no card of this app's own.
+            FromSystem::Closed { .. } if shown.item.card().is_some() => {
+                if !armed || self.own.has(&shown.item) {
+                    return Vec::new();
+                }
+                let Some(shown) = self.shown.take() else {
+                    return Vec::new();
+                };
+                if let (Some(place), Some(card)) = (&shown.item.place, shown.item.card()) {
+                    self.aside.put(&place.home, card.id);
+                }
+                // It waits behind what was set aside before it.
+                let behind = self.waiting.iter().rposition(|item| self.aside.has(item));
+                self.waiting
+                    .insert(behind.map_or(0, |at| at + 1), shown.item);
+                self.closed(&shown.token, Why::Answered, now)
+            }
+            FromSystem::Closed { .. } => {
+                let Some(shown) = self.shown.take() else {
+                    return Vec::new();
+                };
+                match shown.item.number() {
+                    None => self.again(&shown.token, shown.item, now),
+                    Some(number) => {
+                        let mut acts = vec![Act::Closed { number }];
+                        acts.extend(self.closed(&shown.token, Why::Answered, now));
+                        acts
+                    }
+                }
+            }
+            FromSystem::Verdict { .. } | FromSystem::Submit { .. } | FromSystem::Answer { .. } => {
+                Vec::new()
+            }
+            FromSystem::Call { .. }
+            | FromSystem::Copy { .. }
+            | FromSystem::Visit { .. }
+            | FromSystem::SignOut { .. } => shown.asks(said).into_iter().collect(),
+        }
+    }
+
+    /// A verdict under the live token of an armed presentation. Where the
+    /// card offers it and the press was whole, the token is spent here.
+    fn verdict(&mut self, verdict: Verdict, now: Steady) -> Vec<Act> {
+        let decision = self.last + 1;
+        let Some(shown) = &mut self.shown else {
+            return Vec::new();
+        };
+        let (Subject::Card(card), Some(place)) = (&shown.item.subject, &shown.item.place) else {
+            return Vec::new();
+        };
+        let pressed = matches!(shown.press, Press::Unseen) || shown.press == Press::Whole(verdict);
+        if !card.verdicts.contains(&verdict) || !pressed {
+            return Vec::new();
+        }
+        if verdict != Verdict::Sign {
+            let settle = Settle {
+                home: place.home.clone(),
+                epoch: place.epoch,
+                card: card.id,
+                revision: card.revision,
+                verdict,
+                signed: None,
+                title: card.title.clone(),
+            };
+            shown.stage = Stage::Settling(verdict);
+            return vec![Act::Settle(settle)];
+        }
+        // Only a kind that is signed offers it.
+        let signing = card.signing.as_ref();
+        let Some(record) = signing.and_then(|it| ConfirmRecord::read(it, &place.home)) else {
+            return self.say(None, unsignable()).into_iter().collect();
+        };
+        let standing = Standing::new();
+        let named = (card.id, card.revision);
+        let face = CardFace::new(decision, &card.title, named, record.digest(), &standing);
+        shown.stage = Stage::Deciding(Box::new(Decision {
+            number: decision,
+            record,
+            deadline: now + DECISION_MS,
+            standing,
+        }));
+        self.last = decision;
+        let token = shown.token.clone();
+        vec![Act::Tell(ToSystem::Wait { token }), Act::Prompt(face)]
+    }
+
+    /// What the prompt for the decision `number` came to. A presence signs
+    /// the card's record and is settled with it; the decision is gone
+    /// before the key is asked, so it is consumed once whatever comes. A card
+    /// nothing signed is shown again, and says why where its person did not
+    /// put it off themselves.
+    pub fn decided(
+        &mut self,
+        number: u64,
+        presence: Result<Attended, PresenceError>,
+        keys: &Keys,
+        now: Steady,
+    ) -> Vec<Act> {
+        let Some(shown) = &mut self.shown else {
+            return Vec::new();
+        };
+        let (Subject::Card(card), Some(place)) = (&shown.item.subject, &shown.item.place) else {
+            return Vec::new();
+        };
+        let stage = std::mem::replace(&mut shown.stage, Stage::Settling(Verdict::Sign));
+        let decision = match stage {
+            Stage::Deciding(decision) if decision.number == number => decision,
+            other => {
+                shown.stage = other;
+                return Vec::new();
+            }
+        };
+        let is_its = |it: &Attended| now < decision.deadline && it.is_for(card.id, card.revision);
+        let (signed, why) = match presence.map(|it| Some(it).filter(is_its)) {
+            Ok(Some(attended)) => match keys.confirm(attended, &decision.record, now) {
+                Ok(signed) => (Some(signed), None),
+                Err(error) => (None, unopened(error)),
+            },
+            Ok(None) => (None, None),
+            Err(error) => (None, unattended(error)),
+        };
+        drop(decision);
+        if signed.is_some() {
+            return vec![Act::Settle(Settle {
+                home: place.home.clone(),
+                epoch: place.epoch,
+                card: card.id,
+                revision: card.revision,
+                verdict: Verdict::Sign,
+                signed,
+                title: card.title.clone(),
+            })];
+        }
+        let mut acts = self.shown_again(now);
+        acts.extend(why.and_then(|why| self.say(None, why)));
+        acts
+    }
+
+    fn shown_again(&mut self, now: Steady) -> Vec<Act> {
+        match self.shown.take() {
+            Some(shown) => self.again(&shown.token, shown.item, now),
+            None => Vec::new(),
+        }
+    }
+
+    /// The decision is over and nothing is signed: its card is shown again.
+    fn undecided(&mut self, now: Steady) -> Vec<Act> {
+        let prompt = self.shown.as_ref().and_then(|it| prompt_of(&it.stage));
+        if prompt.is_none() {
+            return Vec::new();
+        }
+        let mut acts: Vec<Act> = prompt.into_iter().collect();
+        acts.extend(self.shown_again(now));
+        acts
+    }
+
+    /// The device was locked or suspended.
+    pub fn locked(&mut self, now: Steady) -> Vec<Act> {
+        self.undecided(now)
+    }
+
+    /// Whoever asked for the page or the question `number` asks no more.
+    pub fn withdraw(&mut self, number: u64, now: Steady) -> Vec<Act> {
+        let is_it = |item: &Item| item.number() == Some(number);
+        if self.shown.as_ref().is_some_and(|it| is_it(&it.item)) {
+            return self.end(Why::Withdrawn, now);
+        }
+        let before = self.waiting.len();
+        self.waiting.retain(|item| !is_it(item));
+        let mut acts = Vec::new();
+        if self.waiting.len() < before {
+            acts.push(Act::Closed { number });
+            acts.extend(self.advance(now));
+        }
+        acts
+    }
+
+    /// The home's session is over, or the home is no longer here: everything
+    /// asked in it closes.
+    pub fn over(&mut self, home: &Home, now: Steady) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.aside.end(home);
+        self.own.end(home);
+        self.again.end(home);
+        self.answered.end(home);
+        self.lost.retain(|it| it != home);
+        self.waiting.retain(|item| {
+            let is_its = item.is_of(home);
+            if is_its {
+                acts.extend(item.number().map(|number| Act::Closed { number }));
+            }
+            !is_its
+        });
+        let is_its = |shown: &Shown| shown.item.is_of(home);
+        if self.shown.as_ref().is_some_and(is_its) {
+            acts.extend(self.end(Why::Revoked, now));
+        } else {
+            acts.extend(self.advance(now));
+        }
+        acts
+    }
+}
+
+/// The prompt a decision has out, to be taken away as it is cancelled.
+fn prompt_of(stage: &Stage) -> Option<Act> {
+    match stage {
+        Stage::Deciding(decision) => Some(Act::EndPrompt(decision.number)),
+        Stage::Guarded { .. } | Stage::Armed | Stage::Settling(_) | Stage::Working => None,
+    }
+}
+
+/// Why a card that waits no more closes.
+fn ended(card: &Card, stage: &Stage) -> Why {
+    match card.state {
+        CardState::Expired => Why::Expired,
+        // One that waits still and offers no answer here any more is not asked.
+        CardState::Withdrawn | CardState::Open | CardState::Left => Why::Withdrawn,
+        CardState::Settled => match stage {
+            Stage::Settling(verdict) if card.verdict == Some(*verdict) => Why::Answered,
+            Stage::Settling(_)
+            | Stage::Guarded { .. }
+            | Stage::Armed
+            | Stage::Deciding(_)
+            | Stage::Working => Why::SettledElsewhere,
+        },
+    }
+}
+
+/// The home's reason for refusing an answer to a card that changed since it
+/// was shown.
+const CHANGED: &str = "card_changed";
+
+/// Whether a settlement was refused because the card is over already.
+fn is_over(why: &GateRejection) -> bool {
+    matches!(
+        why.class(),
+        Class::Conflict | Class::Stale | Class::NotFound
+    )
+}
+
+/// The answer to what a form would change before its presentation is armed.
+fn guarded() -> GateRejection {
+    refused(
+        Class::Conflict,
+        "guarded",
+        "This page had only just come, or changed. Nothing was done. Press it again.",
+    )
+}
+
+/// Why nobody was shown to be there. One who put it off knows.
+fn unattended(error: PresenceError) -> Option<GateRejection> {
+    let (reason, message) = match error {
+        PresenceError::Cancelled => return None,
+        PresenceError::Failed => (
+            "not_recognized",
+            "Your computer could not tell that it is you. Nothing was signed.",
+        ),
+        PresenceError::LockedOut => (
+            "locked_out",
+            "Your computer takes no more tries for now. Nothing was signed.",
+        ),
+        PresenceError::Unavailable => (
+            "no_presence",
+            "This computer has no way to ask whether it is you. Nothing was signed: \
+             open this CYFR in your browser and sign there.",
+        ),
+    };
+    Some(refused(Class::Unavailable, reason, message))
+}
+
+/// Why the key did not sign for a person who was there. What ended the
+/// decision itself is said by that.
+fn unopened(error: HolderError) -> Option<GateRejection> {
+    match error {
+        HolderError::Locked
+        | HolderError::SignedOut
+        | HolderError::OtherRecord
+        | HolderError::PresenceExpired
+        | HolderError::Cancelled => None,
+        HolderError::Absent | HolderError::Unavailable => Some(refused(
+            Class::Unavailable,
+            "key_not_opened",
+            "This computer could not open its key. Nothing was signed.",
+        )),
+    }
+}
+
+fn unsignable() -> GateRejection {
+    refused(
+        Class::Corrupt,
+        "unreadable_record",
+        "What this asks you to sign could not be read. Nothing was signed.",
+    )
+}
+
+#[cfg(test)]
+mod tests;

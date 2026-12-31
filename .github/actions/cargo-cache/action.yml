@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# What the workspace depends on, as main built it of this lockfile with this
+# release of Rust, or else of another: a change of either builds again what it
+# changes alone. It was built with the linker scripts/measure/linker.sh
+# (fast-product.yml), and with another Cargo builds everything again. It is
+# read here and never saved.
+name: Cargo's cache
+description: Restore what main built of the workspace's dependencies
+inputs:
+  exact:
+    description: Whether to take no other's. A job that saves what it builds asks for it, since what it leaves would then hold both
+    default: 'false'
+outputs:
+  cache-hit:
+    description: Whether the cache is of this very lockfile, release and features
+    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-primary-key:
+    description: The key to save it by
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Restore Cargo's cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          target
+        key: v3-cargo-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
+        restore-keys: |
+          ${{ inputs.exact != 'true' && format('v3-cargo-{0}{1}-{2}-', runner.os, runner.arch == 'ARM64' && '-arm64' || '', hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
+          ${{ inputs.exact != 'true' && format('v3-cargo-{0}{1}-', runner.os, runner.arch == 'ARM64' && '-arm64' || '') || '' }}

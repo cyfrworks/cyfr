@@ -1,0 +1,28 @@
+{
+  "about": "A person changes their phone number: type \"system\", with no contacts. The body reads like a message and is not one. The bridge answers 200, so that it is not sent again, and hands nothing on.",
+  "from_docs": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/system"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, phone numbers, names, times and texts are invented; the access token and the verify token are written {}. Every push is signed over body_text as UTF-8 with the made-up app secret \"not-a-real-app-secret\". The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "signed_with": "not-a-real-app-secret",
+  "exchange": [
+    {
+      "by": "platform",
+      "push": {
+        "headers": {
+          "content-type": "application/json",
+          "content-length": "561",
+          "x-hub-signature-256": "sha256=8627efb61771693bd349eb7156e36b1a3e027f5fb5dac901c1f4103cb72bf107"
+        },
+        "body_text": "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"100000000000001\",\"changes\":[{\"value\":{\"messaging_product\":\"whatsapp\",\"metadata\":{\"display_phone_number\":\"12025550100\",\"phone_number_id\":\"100000000000002\"},\"messages\":[{\"from\":\"12025550143\",\"id\":\"wamid.MADEUP00000000000000000000029\",\"timestamp\":\"1798365809\",\"system\":{\"body\":\"User Robin Vale changed from 12025550143 to 12025550145\",\"wa_id\":\"12025550145\",\"type\":\"user_changed_number\",\"user_id\":\"US.10000000000000000003\",\"previous_user_id\":\"US.10000000000000000001\"},\"type\":\"system\"}]},\"field\":\"messages\"}]}]}"
+      }
+    },
+    {
+      "by": "bridge",
+      "http": {
+        "status": 200
+      }
+    }
+  ]
+}

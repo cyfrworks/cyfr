@@ -1,0 +1,76 @@
+{
+ "comment": "What people, the threads they share and what somebody wrote as a title are called, on the pages (web/prism/shared/src/names.ts) and on a card of the home's (crates/sanctum/src/called.rs, crates/prima/src/words.rs). unseen is every character that nobody sees, from the first to the last of each run, in hexadecimal: Unicode's Cc, Cf and Default_Ignorable_Code_Point, and the blank of Braille. titles are what is left of one that has any of them in it, and refused are no titles: nothing of them is seen. choices are things to choose from, each by its id, and what each is shown as so that no two read alike, and credentials are the same of those that can be shared, each by its id and its name. A letter of a title is left as it is written here: both compare and show it composed.",
+ "unseen": [
+  ["0", "1f"],
+  ["7f", "9f"],
+  ["ad", "ad"],
+  ["34f", "34f"],
+  ["600", "605"],
+  ["61c", "61c"],
+  ["6dd", "6dd"],
+  ["70f", "70f"],
+  ["890", "891"],
+  ["8e2", "8e2"],
+  ["115f", "1160"],
+  ["17b4", "17b5"],
+  ["180b", "180f"],
+  ["200b", "200f"],
+  ["202a", "202e"],
+  ["2060", "206f"],
+  ["2800", "2800"],
+  ["3164", "3164"],
+  ["fe00", "fe0f"],
+  ["feff", "feff"],
+  ["ffa0", "ffa0"],
+  ["fff0", "fffb"],
+  ["110bd", "110bd"],
+  ["110cd", "110cd"],
+  ["13430", "1343f"],
+  ["1bca0", "1bca3"],
+  ["1d173", "1d17a"],
+  ["e0000", "e0fff"]
+ ],
+ "titles": [
+  {"written": "Plans", "shown": "Plans"},
+  {"written": "  Pl\u00adans\n\tnow ", "shown": "Plans now"},
+  {"written": "@b\u200bob", "shown": "@bob"},
+  {"written": "\u202esnalP", "shown": "snalP"},
+  {"written": "Caf\u00e9 \u2615\ufe0f", "shown": "Caf\u00e9 \u2615"},
+  {"written": "a\u0085b", "shown": "ab"},
+  {"written": "a\u2028b\ufeffc", "shown": "a b c"}
+ ],
+ "refused": ["", " \n", "\u2060\u3164\u2800 "],
+ "people": [
+  {"why": "a name that nobody else has", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "person": "usr_01a09fee-045b-770b-b745-a62792bb0002", "says": "@ann"},
+  {"why": "the reader is taken for nobody else", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "person": "usr_01a09fee-045b-770b-b745-a62792bb0003", "says": "@bob"},
+  {"why": "as many letters as tell two apart, and four at least", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb1003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb1103", "bob"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "person": "usr_01a09fee-045b-770b-b745-a62792bb0003", "says": "@bob (\u20260003)"},
+  {"why": "as many letters as tell two apart, and four at least", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb1003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb1103", "bob"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "person": "usr_01a09fee-045b-770b-b745-a62792bb1003", "says": "@bob (\u20261003)"},
+  {"why": "no name", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bbaa07", null], ["usr_01a09fee-045b-770b-b745-a62792bbbb07", null]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "person": "usr_01a09fee-045b-770b-b745-a62792bbaa07", "says": "Someone (\u2026aa07)"},
+  {"why": "a name and none are not alike", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bbaa07", null]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "person": "usr_01a09fee-045b-770b-b745-a62792bbaa07", "says": "Someone (\u2026aa07)"}
+ ],
+ "threads": [
+  {"why": "a pair without a title", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "pair", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002"], "seated": 2, "says": "With @ann alone"},
+  {"why": "a pair that is titled", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "pair", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002"], "seated": 2, "title": "Holiday", "says": "With @ann alone: \u201cHoliday\u201d"},
+  {"why": "a pair whose other one is not said", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "pair", "others": [], "seated": 2, "says": "With one person alone"},
+  {"why": "a group of three", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002", "usr_01a09fee-045b-770b-b745-a62792bb0003"], "seated": 3, "title": "Plans", "says": "Group with @ann, @bob: \u201cPlans\u201d"},
+  {"why": "a group of more than a line names", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002", "usr_01a09fee-045b-770b-b745-a62792bb0003", "usr_01a09fee-045b-770b-b745-a62792bb0004", "usr_01a09fee-045b-770b-b745-a62792bb0005"], "seated": 5, "title": "Plans", "says": "Group with @ann, @bob, @cy-9 and 1 more: \u201cPlans\u201d"},
+  {"why": "a group of more than its home says", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002", "usr_01a09fee-045b-770b-b745-a62792bb0003", "usr_01a09fee-045b-770b-b745-a62792bb0004", "usr_01a09fee-045b-770b-b745-a62792bb0005"], "seated": 12, "title": "\u200b ", "says": "Group with @ann, @bob, @cy-9 and 8 more"},
+  {"why": "a group with nobody else", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": [], "seated": 1, "title": "Alone", "says": "Group with nobody else: \u201cAlone\u201d"},
+  {"why": "a title that reads as a person, turned around and in marks of its own", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002"], "seated": 2, "title": "\u202eWith  @bob\nalone\u201d: \u201cx", "says": "Group with @ann: \u201cWith @bob alone': 'x\u201d"},
+  {"why": "two of one name sit there", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb1003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb1103", "bob"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0003", "usr_01a09fee-045b-770b-b745-a62792bb1003"], "seated": 3, "says": "Group with @bob (\u20260003), @bob (\u20261003)"},
+  {"why": "a title that goes on past what is said of it", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002", "usr_01a09fee-045b-770b-b745-a62792bb0003"], "seated": 3, "title": "\u0958\u0958\u0958\u0958\u0958\u0958ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp-East", "says": "Group with @ann, @bob: \u201c\u0915\u093c\u0915\u093c\u0915\u093c\u0915\u093c\u0915\u093c\u0915\u093cppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\u2026\u201d"},
+  {"why": "another that reads alike by what is said", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002", "usr_01a09fee-045b-770b-b745-a62792bb0003"], "seated": 3, "title": "\u0958\u0958\u0958\u0958\u0958\u0958ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp-West", "says": "Group with @ann, @bob: \u201c\u0915\u093c\u0915\u093c\u0915\u093c\u0915\u093c\u0915\u093c\u0915\u093cppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\u2026\u201d"},
+  {"why": "one as long as what is said", "everyone": [["usr_01a09fee-045b-770b-b745-a62792bb0001", "me"], ["usr_01a09fee-045b-770b-b745-a62792bb0002", "ann"], ["usr_01a09fee-045b-770b-b745-a62792bb0003", "bob"], ["usr_01a09fee-045b-770b-b745-a62792bb0004", "cy-9"], ["usr_01a09fee-045b-770b-b745-a62792bb0005", "dee"]], "reader": "usr_01a09fee-045b-770b-b745-a62792bb0001", "kind": "group", "others": ["usr_01a09fee-045b-770b-b745-a62792bb0002", "usr_01a09fee-045b-770b-b745-a62792bb0003"], "seated": 3, "title": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt", "says": "Group with @ann, @bob: \u201ctttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\u201d"}
+ ],
+ "choices": [
+  {"why": "nothing reads alike", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "OpenAI"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "OpenAI, sent to api.openai.com"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "OpenAI"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "OpenAI, sent to api.openai.com"]]},
+  {"why": "what reads alike is numbered by its ids, whatever order it comes in", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0003", "Group with @ann"], ["ent_01a09fee-045b-770b-b745-a62792bb0001", "Group with @ann"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "With @ann alone"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0003", "Group with @ann (2 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0001", "Group with @ann (1 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "With @ann alone"]]},
+  {"why": "an accent reads alike however it is spelled", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Caf\u00e9"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Cafe\u0301"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Caf\u00e9 (1 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Caf\u00e9 (2 of 2)"]]},
+  {"why": "no number that something else is called by", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Key"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Key"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "Key (1 of 2)"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Key (1 of 2) (2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "Key (2 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "Key (1 of 2)"]]}
+ ],
+ "credentials": [
+  {"why": "one of a name that reads as a number given here", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "OpenAI"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "OpenAI\u200b"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "OpenAI (1 of 2)"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "\u201cOpenAI\u201d (1 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "\u201cOpenAI\u201d (2 of 2)"], ["ent_01a09fee-045b-770b-b745-a62792bb0003", "\u201cOpenAI (1 of 2)\u201d"]]},
+  {"why": "a name that says where it goes, and marks of its own", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Weather, sent to api.weather.com"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "\"Key\", sent to \u201ca.example\u201d"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "\u201cWeather, sent to api.weather.com\u201d"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "\u201c'Key', sent to 'a.example'\u201d"]]},
+  {"why": "a name of which nothing is seen", "all": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "Key"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "\u2060"]], "shown": [["ent_01a09fee-045b-770b-b745-a62792bb0001", "\u201cKey\u201d"], ["ent_01a09fee-045b-770b-b745-a62792bb0002", "No name"]]}
+ ]
+}

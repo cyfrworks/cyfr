@@ -1,0 +1,74 @@
+{
+  "about": "A person writes in a public channel (channel_type is \"channel\"). The bridge hands nothing on, and still acknowledges the envelope so that it is not sent again.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/reference/events/message.channels"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000010",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "client_msg_id": "6b000000-0000-4000-8000-000000000002",
+            "type": "message",
+            "text": "Has anybody seen the ladder?",
+            "user": "U0MADEUP02",
+            "ts": "1798365802.000100",
+            "team": "T0MADEUP01",
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xq",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "Has anybody seen the ladder?"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "channel": "C0MADEUP04",
+            "event_ts": "1798365802.000100",
+            "channel_type": "channel"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP012",
+          "event_time": 1798365800,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000010"
+      }
+    }
+  ]
+}

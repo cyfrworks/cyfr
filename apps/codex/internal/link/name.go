@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Package link owns a server's tunnel key as cyfr keeps it: the key pair
+// the first run (`cyfr up`) mints, and the private name and address its public half
+// gives the server, which contracts/vectors/link.json holds. It also holds the link service, cyfr-link
+// (Serve), and the grammar of the link and of an installation's request.
+//
+// The link service's outbound calls, the whole of the pinned tailcat
+// library's network use, are its own inventory:
+//   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
+//     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
+//     HTTPS_PROXY is honoured);
+//   - at a start with no region kept (RegionFile), STUN over IPv4 and
+//     IPv6 to every region, falling back to an HTTPS /derp/latency-check
+//     and an ICMP echo per region;
+//   - while it runs, the chosen region alone: its relay on 443, STUN every
+//     20 to 26 seconds while a peer is connected, and a network check every
+//     5 minutes and on a network change;
+//   - after a failed DNS lookup alone, a cloud resolver fallback that can
+//     ask 169.254.169.254 on Azure, Hyper-V or old GCP.
+//
+// Never a control plane, a log upload, an update check or a metrics
+// upload: the image builds it with tailcat's build tags, which leave out
+// captive portal detection, log upload, client metrics and the port
+// mapper. An admitted peer is told the public address and port the relay's
+// STUN sees and never this container's own interface addresses: the
+// compose file runs the service with TS_DEBUG_OMIT_LOCAL_ADDRS=true, which
+// drops magicsock's EndpointLocal kind alone. The service still answers
+// the endpoints a peer advertises, so whether a peer on the server's
+// network forms a direct path depends on the peer's end. The library
+// registers /debug/pprof and /debug/vars on Go's default mux, which the
+// service never serves. On disk it keeps one file, the relay region it
+// runs on (RegionFile), in a volume of its own, and it makes no TUN
+// device, route or firewall rule.
+package link
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/hex"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// The .env names of the tunnel key: its private half and pre-shared key,
+// read by the link service alone, and its public half, which names the
+// server's private address.
+const (
+	KeyVar    = "CYFR_LINK_KEY"
+	PublicVar = "CYFR_LINK_PUBLIC"
+)
+
+// Public is a tunnel public key, the X25519 public half.
+type Public [32]byte
+
+var (
+	publicText  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	keyText     = regexp.MustCompile(`^privkey:([0-9a-f]{64}),psk:([0-9a-f]{64})$`)
+	base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+)
+
+// ParsePublic reads CYFR_LINK_PUBLIC's text: exactly 64 lowercase
+// hexadecimal digits, the form the first run writes and the boot reads.
+func ParsePublic(text string) (Public, bool) {
+	var p Public
+	if !publicText.MatchString(text) {
+		return p, false
+	}
+	_, err := hex.Decode(p[:], []byte(text))
+	return p, err == nil
+}
+
+// String is p as CYFR_LINK_PUBLIC holds it.
+func (p Public) String() string { return hex.EncodeToString(p[:]) }
+
+// Name is the server's private name: `h-` and the first 16 characters of
+// the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the key's
+// 32 bytes, 80 bits in 18 characters.
+func (p Public) Name() string {
+	sum := sha256.Sum256(p[:])
+	return "h-" + base32Lower.EncodeToString(sum[:])[:16]
+}
+
+// Address is the server's private address on port:
+// http://<private name>.localhost:<port>, the address its own machine
+// reaches it at whatever browser address it has. It is the origin as a
+// browser serialises it, so on port 80, http's default, it has no port.
+func (p Public) Address(port int) string {
+	if port == 80 {
+		return "http://" + p.Name() + ".localhost"
+	}
+	return "http://" + p.Name() + ".localhost:" + strconv.Itoa(port)
+}
+
+// Mint is a new tunnel key: CYFR_LINK_KEY's text, the private key and the
+// pre-shared key in the text forms the link service reads
+// (`privkey:<hex>,psk:<hex>`), and the public half. The private key is 32
+// random bytes clamped as an X25519 node key is; the pre-shared key is 32
+// random bytes, never all zero.
+func Mint() (string, Public, error) {
+	var private, psk [32]byte
+	if _, err := rand.Read(private[:]); err != nil {
+		return "", Public{}, err
+	}
+	private[0] &= 248
+	private[31] = (private[31] & 127) | 64
+	for psk == ([32]byte{}) {
+		if _, err := rand.Read(psk[:]); err != nil {
+			return "", Public{}, err
+		}
+	}
+	k, err := ecdh.X25519().NewPrivateKey(private[:])
+	if err != nil {
+		return "", Public{}, err
+	}
+	var public Public
+	copy(public[:], k.PublicKey().Bytes())
+	return strings.Join([]string{"privkey:" + hex.EncodeToString(private[:]), "psk:" + hex.EncodeToString(psk[:])}, ","), public, nil
+}
+
+// errKeyText is ParseKey's one refusal. It names the variable and its
+// form and never the value, which is the server's tunnel secret.
+var errKeyText = errors.New(KeyVar + " is not privkey:<64 hex>,psk:<64 hex> with neither key all zero")
+
+// ParseKey reads CYFR_LINK_KEY's text as Mint writes it: the private key
+// and the pre-shared key, 32 bytes each. A zero key of either kind is
+// refused: tailcat takes a zero key as "make a new one" at each start,
+// which would give the server a new address, or its link a new
+// pre-shared key, every time it starts.
+func ParseKey(text string) (private, psk [32]byte, err error) {
+	m := keyText.FindStringSubmatch(text)
+	if m == nil {
+		return private, psk, errKeyText
+	}
+	hex.Decode(private[:], []byte(m[1]))
+	hex.Decode(psk[:], []byte(m[2]))
+	if private == ([32]byte{}) || psk == ([32]byte{}) {
+		return [32]byte{}, [32]byte{}, errKeyText
+	}
+	return private, psk, nil
+}

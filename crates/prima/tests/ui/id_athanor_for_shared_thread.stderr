@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/id_athanor_for_shared_thread.rs:10:12
+   |
+10 |     seated(athanor);
+   |     ------ ^^^^^^^ expected `SharedThreadId`, found `AthanorId`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: function defined here
+  --> tests/ui/id_athanor_for_shared_thread.rs:6:4
+   |
+ 6 | fn seated(_thread: prima::SharedThreadId) {}
+   |    ^^^^^^ ------------------------------

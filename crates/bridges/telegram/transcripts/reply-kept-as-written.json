@@ -1,0 +1,65 @@
+{
+  "about": "A reply full of formatting characters is sent with neither parse_mode nor entities, so the text is not read as markup; the link preview is turned off.",
+  "from_docs": [
+    "https://core.telegram.org/bots/api",
+    "https://core.telegram.org/bots/api#formatting-options",
+    "https://core.telegram.org/bots/api#linkpreviewoptions"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; the token in the path is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "Whether Telegram still marks the web address and the @name in the answer with \"url\" and \"mention\" entities of its own when no parse_mode is given; the documentation lists those entity types and does not say when they are found. No entities are shown here.",
+    "Whether an @name in a private chat can notify anybody; the documentation does not say."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{}/sendMessage",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "chat_id": 7000000001,
+          "text": "2 * 3 < 7 & a_b_c > 1, so tell @everyone: https://example.com/a_b*c",
+          "link_preview_options": {
+            "is_disabled": true
+          }
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "ok": true,
+          "result": {
+            "message_id": 47,
+            "from": {
+              "id": 7100000002,
+              "is_bot": true,
+              "first_name": "Test Assistant",
+              "username": "made_up_assistant_bot"
+            },
+            "chat": {
+              "id": 7000000001,
+              "first_name": "Robin",
+              "last_name": "Vale",
+              "username": "made_up_robin",
+              "type": "private"
+            },
+            "date": 1798365602,
+            "text": "2 * 3 < 7 & a_b_c > 1, so tell @everyone: https://example.com/a_b*c",
+            "link_preview_options": {
+              "is_disabled": true
+            }
+          }
+        }
+      }
+    }
+  ]
+}

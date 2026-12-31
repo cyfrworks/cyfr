@@ -1,0 +1,17 @@
+error[E0616]: field `cap` of struct `Foundation` is private
+ --> tests/ui/security_cap_is_not_handed_out.rs:7:10
+  |
+7 |     base.cap
+  |          ^^^ private field
+
+error: cannot construct `SecurityCap` with struct literal syntax due to private fields
+  --> tests/ui/security_cap_is_not_handed_out.rs:11:5
+   |
+11 |     arca::SecurityCap {}
+   |     ^^^^^^^^^^^^^^^^^
+   |
+help: you might have meant to use the `of` associated function
+   |
+11 -     arca::SecurityCap {}
+11 +     arca::SecurityCap::of(_)
+   |

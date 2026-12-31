@@ -1,0 +1,31 @@
+error: lifetime may not live long enough
+ --> tests/ui/rows_outlive_their_transaction.rs:9:5
+  |
+8 | fn written<'x>(tx: &WriteTx<'x>, grant: &AthanorGrant<'x>) -> AthanorTx<'static, 'x> {
+  |                    - let's call the lifetime of this reference `'1`
+9 |     tx.athanor(grant)
+  |     ^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'static`
+
+error: lifetime may not live long enough
+  --> tests/ui/rows_outlive_their_transaction.rs:13:5
+   |
+12 | fn read<'x>(tx: &ReadTx<'x>, seat: &SeatCheck<'x>) -> SharedRead<'static, 'x> {
+   |         -- lifetime `'x` defined here
+13 |     tx.shared(seat)
+   |     ^^^^^^^^^^^^^^^ returning this value requires that `'x` must outlive `'static`
+
+error: lifetime may not live long enough
+  --> tests/ui/rows_outlive_their_transaction.rs:13:5
+   |
+12 | fn read<'x>(tx: &ReadTx<'x>, seat: &SeatCheck<'x>) -> SharedRead<'static, 'x> {
+   |                 - let's call the lifetime of this reference `'1`
+13 |     tx.shared(seat)
+   |     ^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'static`
+
+error: one or more lifetime errors were found in this item
+  --> tests/ui/rows_outlive_their_transaction.rs:12:4
+   |
+12 | fn read<'x>(tx: &ReadTx<'x>, seat: &SeatCheck<'x>) -> SharedRead<'static, 'x> {
+   |    ^^^^
+   |
+   = help: replace `'x` with `'static`

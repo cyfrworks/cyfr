@@ -1,0 +1,440 @@
+# syntax=docker/dockerfile:1.7-labs@sha256:b99fecfe00268a8b556fad7d9c37ee25d716ae08a5d7320e6d51c4dd83246894
+# The Locus container: the untrusted things CYFR runs, and nothing else.
+# Given the folder its homes have their files in, /srv/locus, cyfr-locus starts
+# three roles, each as a process of its own. Its own `role runtime` is the
+# runtime, the WASM runner's worker service, which each home reaches, and which
+# reaches each home, over the one stream the home makes to it
+# (contracts/vectors/locus_stream.json, worker_api.json and host_api.json). Its
+# own `role builds` compiles reagents and tinctures over the build wire
+# (contracts/vectors/locus_builds.json), sources in a signed request and
+# artifacts in its answer. Its own `role backends` runs the stdio MCP servers
+# CYFR registers over the backends wire
+# (contracts/vectors/locus_backends.json). Each knows a home by one key, which
+# the keeper makes for that role alone from the secret in the home's file
+# (contracts/vectors/locus_homes.json).
+# No role sees another's key, variables, processes, files, port or spawns.
+# The home's image (Dockerfile) carries no compilers, engine or backend; this
+# one carries no endpoint of the product's, no database and no tenant state.
+# Compose runs it once as locus, behind its egress guard, and once more as that
+# guard (`cyfr-locus guard-control`, apps/locus/keeper/guard): the guard holds
+# NET_ADMIN alone, installs the egress rules in a network namespace of its own,
+# which locus then shares, makes each role process's and each spawn's one route,
+# and runs no role.
+#
+# Process model: cyfr-locus runs as root holding only SETUID, SETGID and
+# KILL (it refuses to start with any other capability) and starts its own
+# `role NAME` for each role, as that role's user in a space of its own:
+# locus-runtime (10011), locus-builds (10012) and locus-backends (10013), each
+# with a run folder of its own under /run/locus and an environment holding its
+# own variables alone, no key among them. It runs
+# every runner, build or backend under a pooled uid of its own — runners
+# as locus-runner01…locus-runner96 (30101-30196), as many at once as
+# the pool's memory admits (contracts/vectors/locus_roles.json), builds as
+# locus-build01…locus-build16 (30001-30016), backends as
+# locus-backend01…locus-backend32 (20001-20032) — with a 0700 home under
+# its role's folder of /var/lib/locus/homes, or a program's kept home on its
+# person's disk, in their CYFR's folder of /var/lib/locus/kept, owned by that disk's
+# one uid (40001-49999, no user entry), inside a memory bound of its own that the keeper sets by
+# its kind (a build 1 GiB, a runner and a backend half of the pool's work,
+# never under 400 MiB and 384 MiB), and inside the
+# pool's work, one memory bound for all of Locus's work, at its role's
+# processors (LOCUS_CORE_RESERVE_BYTES, LOCUS_SERVICE_BYTES and
+# LOCUS_<ROLE>_CPU_LIMIT). When a runner, a build or a
+# backend ends every process of its uid is killed and everything the uid
+# left is removed before another gets it; when a role process ends, every
+# spawn of its own is retired and it starts again alone. A role process
+# refuses to serve without cyfr-locus. A runner is the WASM
+# runner, cyfr-runner (apps/locus/runner), which runs one execution
+# subtree at a time with its control channel on file descriptor 3 and its
+# relay on 4, holds no key, and the runtime's service loads no reagent.
+#
+# The memory bound is a cgroup v2 group cyfr-locus makes for each spawn, so
+# the container must be started with the security option
+# `writable-cgroups=true` (Docker Engine 28 or later on a cgroup v2 host).
+# It adds no capability. Without it cyfr-locus can make no role's group
+# and refuses to start; nothing runs unbounded.
+#
+# Every spawn runs in a space of its own: cyfr-locus clones it into a user,
+# network and IPC namespace mapping only its pooled uid and gid, so it
+# holds no capability and shares no loopback, abstract socket or System V
+# object with anything else, and the space's first process into a pid,
+# mount and cgroup namespace, where it builds the space's files under
+# /var/lib/locus/space: this image read-only, a /proc of the space's own
+# processes, its own /tmp, /dev/shm, /run and terminals, its group alone,
+# and its home, the only home it sees. Each pool names its spaces' reach:
+# the runtime's runners are relay spaces (`runner:…:relay`), whose loopback
+# stays down and whose relay is their one way to anything; builds and
+# backends are routed spaces (`:routed`), each with its own loopback and
+# the one route the guard makes for it (`--guard`), and so is each role
+# process, its port forwarded in from CYFR's network alone. The space
+# takes no capability of the container's, but three things of the host and
+# the engine: the host allows unprivileged user namespaces
+# (user.max_user_namespaces above 0); the container runs under the seccomp
+# profile /etc/cyfr/keeper.json carries, Docker's default with clone
+# allowed to make the space's namespaces and the space's mounts allowed,
+# unshare, setns and socketcall denied, socket's and socketpair's domain
+# and personality's persona compared by their low 32 bits, as the kernel
+# reads them, and every 32-bit and x32 call killed (docker-compose.yml's locus service's
+# `security_opt: seccomp=./keeper.seccomp.json`,
+# apps/locus/keeper/seccomp/keeper.json shipped beside it); and on a host
+# with AppArmor, under this release's profile by its name
+# (apps/codex/internal/apparmor, which `cyfr up` and `cyfr update` load
+# and .env's CYFR_LOCUS_APPARMOR names), with its system paths unmasked
+# (`systempaths=unconfined`). Without any of them, cyfr-locus refuses to
+# start, naming what to check. The read-only root the runtime's runners
+# see carries the build toolchain's files too; they still hold no
+# capability, no route and no descriptor but their channel and relay.
+
+# The rustup-init both Rust stages install, version- and checksum-pinned
+# (hashes from static.rust-lang.org's own .sha256 files) instead of
+# `curl | sh` of a moving script that runs as root at build time.
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA_AMD64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG RUSTUP_SHA_ARM64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+
+# ---- The WASM runner, cyfr-runner (apps/locus/runner): built --locked
+# under the Rust release rust-toolchain.toml names, from the crate, Prima and
+# the WIT tree its bindings read; and wac, which a reagent's build composes the
+# libraries it embeds with, upstream's release binary for the image's
+# architecture checked against its pinned sha256 by its one installer
+# (scripts/wac.sh). Only the two binaries leave this stage ----
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runner
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH="/usr/local/cargo/bin:$PATH"
+ARG RUSTUP_VERSION
+ARG RUSTUP_SHA_AMD64
+ARG RUSTUP_SHA_ARM64
+WORKDIR /src
+COPY rust-toolchain.toml ./
+RUN ARCH=$(dpkg --print-architecture) \
+    && RUST_TOOLCHAIN=$(sed -n 's/^channel = "\([0-9][0-9.]*\)"$/\1/p' rust-toolchain.toml) \
+    && { [ -n "$RUST_TOOLCHAIN" ] || { echo "rust-toolchain.toml names no channel"; exit 1; }; } \
+    && case "$ARCH" in \
+         amd64) RUST_TRIPLE=x86_64-unknown-linux-gnu; RUSTUP_SHA=$RUSTUP_SHA_AMD64 ;; \
+         arm64) RUST_TRIPLE=aarch64-unknown-linux-gnu; RUSTUP_SHA=$RUSTUP_SHA_ARM64 ;; \
+         *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
+       esac \
+    && curl --proto '=https' --tlsv1.2 -fsSL \
+       "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${RUST_TRIPLE}/rustup-init" \
+       -o /tmp/rustup-init \
+    && echo "${RUSTUP_SHA}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
+    && rm /tmp/rustup-init \
+    && [ "$(rustc --version | cut -d' ' -f2)" = "$RUST_TOOLCHAIN" ]
+COPY scripts/wac.sh /tmp/wac.sh
+COPY scripts/ci/retry.sh /tmp/ci/retry.sh
+RUN bash /tmp/wac.sh install /out/wac
+# Cargo reads the manifest of every crate of the workspace, whichever it builds:
+# each is here with a library and a program of nothing, so that no other crate's
+# source is part of the runner's build.
+COPY Cargo.toml Cargo.lock ./
+COPY --parents contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml ./
+RUN for manifest in contracts/gen/Cargo.toml crates/*/Cargo.toml crates/bridges/*/Cargo.toml; do \
+      mkdir "${manifest%/*}/src" && touch "${manifest%/*}/src/lib.rs" "${manifest%/*}/src/main.rs" || exit 1; \
+    done
+COPY wit/ wit/
+COPY crates/prima/ crates/prima/
+COPY apps/locus/runner/ apps/locus/runner/
+RUN cargo build --locked --profile runner-release -p cyfr-runner \
+    && install -D -m 0755 target/runner-release/cyfr-runner /out/cyfr-runner
+
+# ---- The process helper, cyfr-locus, cyfr-stub and the brain drivers
+# cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned
+# to the Go release apps/locus/keeper/go.mod names ----
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS keeper
+WORKDIR /src
+COPY apps/locus/keeper/go.mod apps/locus/keeper/go.sum ./
+RUN go mod download
+COPY apps/locus/keeper/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-locus . \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-stub ./cmd/cyfr-stub \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-claude-code ./cmd/cyfr-claude-code \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-codex ./cmd/cyfr-codex \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-acp ./cmd/cyfr-acp \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-guest ./cmd/cyfr-guest \
+    && mkdir /out/links && go run ./internal/drivers/links > /tmp/drivers \
+    && while read -r driver binary; do \
+         test -x "/out/${binary:-$driver}" || exit 1; \
+         [ -z "$binary" ] || ln -s "$binary" "/out/links/$driver" || exit 1; \
+       done < /tmp/drivers
+
+# ---- A person's machine (apps/locus/keeper/internal/vm): the guest kernel,
+# its system-call table, by which the guest's first process compiles the
+# keeper's seccomp profile (package outer), and its VMM, on amd64 alone. Linux, pinned by its archive's sha256, built
+# from Firecracker's microVM configuration at the pinned release (each file
+# pinned by its sha256) with apps/locus/guest/kernel.config over it, and
+# Firecracker itself, pinned by its release archive's sha256. The arm64
+# image carries neither: its keeper runs no machine, as on a host without
+# KVM, until a Raspberry Pi 5 proves one. ----
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS guest
+ARG TARGETARCH
+ARG LINUX_VERSION=6.18.66
+ARG LINUX_SHA256=ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9
+ARG FIRECRACKER_VERSION=v1.18.0
+ARG FIRECRACKER_SHA256=1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd
+ARG FIRECRACKER_CONFIG_SHA256=ba22401a0c7292a4c024ebcd10a562d4a1f1bfd2faed671406d3b159c0cf5215
+ARG FIRECRACKER_CI_CONFIG_SHA256=6ce47107d9fb695a873ffc4733a1d8e1b4941c4f272e20dac4bf163dfb77f47e
+COPY apps/locus/guest/kernel.config /tmp/kernel.config
+RUN mkdir -p /out && if [ "$TARGETARCH" != amd64 ]; then exit 0; fi \
+    && apt-get update && apt-get install -y --no-install-recommends build-essential flex bison bc libelf-dev \
+       libssl-dev xz-utils cpio kmod python3 dwarves ca-certificates curl \
+    && cd /tmp \
+    && curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz" -o linux.tar.xz \
+    && echo "${LINUX_SHA256}  linux.tar.xz" | sha256sum -c - \
+    && configs="https://raw.githubusercontent.com/firecracker-microvm/firecracker/${FIRECRACKER_VERSION}/resources/guest_configs" \
+    && curl -fsSL "$configs/microvm-kernel-ci-x86_64-6.18.config" -o microvm.config \
+    && curl -fsSL "$configs/ci.config" -o ci.config \
+    && echo "${FIRECRACKER_CONFIG_SHA256}  microvm.config" | sha256sum -c - \
+    && echo "${FIRECRACKER_CI_CONFIG_SHA256}  ci.config" | sha256sum -c - \
+    && curl -fsSL "https://github.com/firecracker-microvm/firecracker/releases/download/${FIRECRACKER_VERSION}/firecracker-${FIRECRACKER_VERSION}-x86_64.tgz" -o firecracker.tgz \
+    && echo "${FIRECRACKER_SHA256}  firecracker.tgz" | sha256sum -c - \
+    && tar -xzf firecracker.tgz "release-${FIRECRACKER_VERSION}-x86_64/firecracker-${FIRECRACKER_VERSION}-x86_64" \
+    && install -m 0755 "release-${FIRECRACKER_VERSION}-x86_64/firecracker-${FIRECRACKER_VERSION}-x86_64" /out/firecracker \
+    && mkdir linux && tar -xJf linux.tar.xz -C linux --strip-components=1 && cd linux \
+    && cp ../microvm.config .config \
+    && scripts/kconfig/merge_config.sh -m .config ../ci.config /tmp/kernel.config \
+    && make olddefconfig \
+    && grep -E '^CONFIG_.*=y|^# CONFIG_.* is not set' /tmp/kernel.config | while read -r option; do grep -qx "$option" .config || { echo "the guest kernel's configuration lacks: $option"; exit 1; }; done \
+    && make -j"$(nproc)" vmlinux \
+    && install -m 0644 vmlinux /out/vmlinux \
+    && install -m 0644 arch/x86/entry/syscalls/syscall_64.tbl /out/syscall_64.tbl \
+    && cd / && rm -rf /tmp/linux /tmp/*.tar.xz /tmp/*.tgz
+
+# ---- The toolchain runtime ----
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+
+LABEL org.opencontainers.image.source="https://github.com/cyfrworks/cyfr"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+
+# Debian publishes a fixed package before the base image is rebuilt around
+# it, so take what the archive has at build time: the image scans in
+# suites.yml and release.yml fail on a fixable HIGH or CRITICAL.
+# APT_REFRESH is the archive's key (scripts/apt-key.sh), which CI reads
+# when its build starts: the layer is reused while the archive holds what
+# it held, and built again on the archive's packages as soon as one moves,
+# a published fix among them. The script, mounted for this layer alone,
+# holds apt's lists to that key, so no layer is cached under a key its
+# lists were not. A local build may leave it at 0, unchecked.
+ARG APT_REFRESH=0
+RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
+    bash /tmp/apt-key.sh --update "${APT_REFRESH}" && apt-get upgrade -y && apt-get install -y \
+    libstdc++6 \
+    openssl \
+    ca-certificates \
+    curl \
+    locales \
+    build-essential \
+    iptables \
+    squashfs-tools \
+    e2fsprogs \
+    procps \
+    && rm -rf /var/lib/apt/lists/* \
+    && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen \
+    && locale-gen
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH="/usr/local/cargo/bin:$PATH"
+
+# The pinned rustup-init (above) installs the Rust release
+# rust-toolchain.toml names as the default toolchain, so a build does not
+# take whatever stable is current.
+ARG RUSTUP_VERSION
+ARG RUSTUP_SHA_AMD64
+ARG RUSTUP_SHA_ARM64
+COPY rust-toolchain.toml /tmp/rust-toolchain.toml
+RUN ARCH=$(dpkg --print-architecture) \
+    && RUST_TOOLCHAIN=$(sed -n 's/^channel = "\([0-9][0-9.]*\)"$/\1/p' /tmp/rust-toolchain.toml) \
+    && { [ -n "$RUST_TOOLCHAIN" ] || { echo "rust-toolchain.toml names no channel"; exit 1; }; } \
+    && case "$ARCH" in \
+         amd64) RUST_TRIPLE=x86_64-unknown-linux-gnu; RUSTUP_SHA=$RUSTUP_SHA_AMD64 ;; \
+         arm64) RUST_TRIPLE=aarch64-unknown-linux-gnu; RUSTUP_SHA=$RUSTUP_SHA_ARM64 ;; \
+         *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
+       esac \
+    && curl --proto '=https' --tlsv1.2 -fsSL \
+       "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${RUST_TRIPLE}/rustup-init" \
+       -o /tmp/rustup-init \
+    && echo "${RUSTUP_SHA}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
+    && rm /tmp/rustup-init /tmp/rust-toolchain.toml \
+    && [ "$(rustc --version | cut -d' ' -f2)" = "$RUST_TOOLCHAIN" ] \
+    && rustup target add wasm32-wasip2 \
+    && rm -rf /usr/local/cargo/registry /usr/local/cargo/git \
+    && mkdir -p /usr/local/cargo/registry /usr/local/cargo/git
+
+# Node.js LTS for tincture builds (npm + Vite) and for the stdio MCP
+# servers the backends role runs (`npx -y <package>`). Direct binary
+# install, checksum-pinned against nodejs.org's SHASUMS256.txt for this
+# version.
+ARG NODE_VERSION=26.14.0
+RUN ARCH=$(dpkg --print-architecture) \
+    && case "$ARCH" in \
+         amd64) NODE_ARCH=x64; NODE_SHA=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1 ;; \
+         arm64) NODE_ARCH=arm64; NODE_SHA=99064162db575e6a4cf77a6c34ea278b41d535808078766ec6ebd833915e872b ;; \
+         *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
+       esac \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
+       -o /tmp/node.tar.xz \
+    && echo "${NODE_SHA}  /tmp/node.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+    && rm /tmp/node.tar.xz \
+    && node --version && npm --version
+
+# The toolchains stay root-owned: a build or a backend reads them and
+# writes only its own home, so none can alter what the next one runs
+# with. Every spawn's PATH ends with the system's, which cyfr-locus fixes
+# (apps/locus/keeper/internal/stage/spec.go), so the Rust toolchain's
+# commands are linked into /usr/local/bin.
+RUN ln -s /usr/local/cargo/bin/* /usr/local/bin/
+
+# The three role users, the runner pool, the build pool and the backend
+# pool: each user is alone in its own group and belongs to no other. The
+# locus group, which has no member, shares the kept homes' root. /run/locus
+# is root's, 0711, holding a 0700 folder of each role's own: the role's
+# temporary files and the socket its spawns' relays connect to. The home
+# root holds a folder of each role's, where each spawn of the role makes
+# its 0700 home; compose mounts a tmpfs of mode 1733 over each.
+# /var/lib/locus/kept is the kept homes' root, the `homes` volume, which
+# takes this directory's owner and mode when it is first made: root's and
+# the locus group's, 1773, as the keeper's start checks; the keeper alone
+# lists it, and makes a folder like it there for each home it runs for, in
+# which a disk's uid, which has no user entry, makes its own
+# 0700 folder, the person's disk. /var/lib/locus/space is where a space's first
+# process builds the space's files, in a mount namespace of its own: here
+# it stays empty.
+RUN groupadd -r -g 10001 locus \
+    && for role in runtime:10011 builds:10012 backends:10013; do \
+         name="locus-${role%%:*}"; uid="${role##*:}"; \
+         groupadd -r -g "$uid" "$name" \
+         && useradd -r -u "$uid" -g "$name" -d /nonexistent -M -s /usr/sbin/nologin "$name" \
+         && install -d -m 0700 -o "$name" -g "$name" "/run/locus/${role%%:*}" \
+         && install -d -m 1733 -o root -g root "/var/lib/locus/homes/${role%%:*}" || exit 1; \
+       done \
+    && for i in $(seq 1 96); do \
+         name="$(printf 'locus-runner%02d' "$i")"; uid=$((30100 + i)); \
+         groupadd -r -g "$uid" "$name" \
+         && useradd -r -u "$uid" -g "$name" -d /nonexistent -M -s /usr/sbin/nologin "$name" || exit 1; \
+       done \
+    && for i in $(seq 1 16); do \
+         name="$(printf 'locus-build%02d' "$i")"; uid=$((30000 + i)); \
+         groupadd -r -g "$uid" "$name" \
+         && useradd -r -u "$uid" -g "$name" -d /nonexistent -M -s /usr/sbin/nologin "$name" || exit 1; \
+       done \
+    && for i in $(seq 1 32); do \
+         name="$(printf 'locus-backend%02d' "$i")"; uid=$((20000 + i)); \
+         groupadd -r -g "$uid" "$name" \
+         && useradd -r -u "$uid" -g "$name" -d /nonexistent -M -s /usr/sbin/nologin "$name" || exit 1; \
+       done \
+    && chmod 0711 /run/locus \
+    && chmod 0755 /var/lib/locus/homes \
+    && install -d -m 1773 -o root -g locus /var/lib/locus/kept \
+    && install -d -m 0755 -o root -g root /var/lib/locus/space
+
+ENV LANG=en_US.UTF-8
+ENV LANGUAGE=en_US:en
+ENV LC_ALL=en_US.UTF-8
+
+COPY --from=keeper /out/cyfr-locus /usr/local/bin/cyfr-locus
+# A person's machine: the guest agent, which a guest's kernel runs as its
+# first process from the image's programs (squashfs-tools' mksquashfs, above,
+# makes them into the machines' device in the `guest` volume), and on amd64
+# the guest kernel and Firecracker (package vm). e2fsprogs' mke2fs, above,
+# makes each person's disk image, their VM's one writable drive (package
+# home).
+# The volume's mount point, /var/lib/locus/guest, is Docker's to make: a
+# new volume is root's, 0755, and each machine's sockets are kept there
+# too, in a folder root's and its VMM's group's alone.
+COPY --from=keeper /out/cyfr-guest /usr/local/bin/cyfr-guest
+COPY --from=guest /out/ /usr/lib/cyfr/guest/
+# CYFR's drivers and the stub, in /opt/cyfr/bin alone, which is first on a
+# kept program's PATH (apps/locus/keeper/internal/stage/spec.go), so a
+# command of the same name a person installs is never found in their place.
+# The MCP stdio server through which each harness a brain driver runs
+# reaches CYFR's tools: it asks the driver's socket for the list and for
+# each call's answer, and holds nothing.
+COPY --from=keeper /out/cyfr-stub /opt/cyfr/bin/cyfr-stub
+# Claude Code's driver, as a brain of CYFR's: the start of a brain row's
+# command, before the harness's own, which it starts and speaks the
+# harness's protocol to in the row's kept home; it speaks the brain wire to
+# its holder, and on a terminal runs the harness unchanged. The image
+# carries no Claude Code: the row's command fetches it.
+COPY --from=keeper /out/cyfr-claude-code /opt/cyfr/bin/cyfr-claude-code
+# What Claude Code's driver runs beside itself in the image's own Node, and
+# the pin of Anthropic's SDK it speaks to Claude Code through. The SDK
+# itself is not in the image.
+COPY apps/locus/keeper/cmd/cyfr-claude-code/sdk/ /opt/cyfr/lib/claude-code/
+# OpenAI Codex's driver, as a brain of CYFR's, the same way: it starts the
+# harness's app-server in the row's kept home and speaks its protocol.
+COPY --from=keeper /out/cyfr-codex /opt/cyfr/bin/cyfr-codex
+# The one driver of programs that speak the Agent Client Protocol, linked
+# under one name a program, the name it runs under picking its program
+# (cyfr-antigravity, cyfr-opencode, cyfr-grok), the links the drivers'
+# one declaration names (apps/locus/keeper/internal/drivers). Its harness
+# reaches CYFR's tools through the stub in socket mode, on a socket inside
+# the session's own space.
+COPY --from=keeper /out/cyfr-acp /opt/cyfr/bin/cyfr-acp
+COPY --from=keeper /out/links/ /opt/cyfr/bin/
+COPY apps/locus/keeper/seccomp/keeper.json /etc/cyfr/keeper.json
+# The name of the AppArmor profile this release runs under, which the
+# keeper proves at its boot (its stage.ProfileNameFile).
+COPY apps/codex/internal/apparmor/name /etc/cyfr/apparmor-profile
+# The container's health probe, each role that has what starts it
+# (HEALTHCHECK).
+COPY --chmod=0755 apps/locus/health.sh /usr/local/bin/locus-health
+# The WASM runner the runtime's service starts every runner as (the Go
+# runtime's RunnerCommand).
+COPY --from=runner /out/cyfr-runner /usr/local/bin/cyfr-runner
+# wac, on the PATH every build runs with (the keeper's stage.Path), as the
+# Rust toolchain's commands are: a reagent that embeds libraries is
+# composed with it (apps/locus/keeper/internal/builds).
+COPY --from=runner /out/wac/wac /usr/local/bin/wac
+# The licences, where Debian keeps a package's.
+COPY LICENSE FAIR_SOURCE.md /usr/share/doc/cyfr-locus/
+COPY LICENSES/ /usr/share/doc/cyfr-locus/LICENSES/
+
+# The crates every scaffolded reagent depends on, fetched once into
+# a root-owned Cargo home; each build copies its registry cache into the
+# build's own Cargo home (`LOCUS_BUILDS_CARGO_SEED`). The manifest is the
+# one the builds role writes for a build whose sources carry none
+# (`cyfr-locus builds-sources`), so the seed follows the scaffold.
+ENV LOCUS_BUILDS_CARGO_SEED=/opt/cyfr/cargo-seed
+RUN mkdir -p /tmp/cargo-seed/src && : > /tmp/cargo-seed/src/lib.rs \
+    && cyfr-locus builds-sources Cargo.toml > /tmp/cargo-seed/Cargo.toml \
+    && CARGO_HOME="$LOCUS_BUILDS_CARGO_SEED" cargo fetch --manifest-path /tmp/cargo-seed/Cargo.toml \
+    && rm -rf /tmp/cargo-seed
+
+# The image's identity, last of every file: a digest of its root, every
+# path's type, mode, owner and link target and every file's contents, each
+# field preceded by its length so none runs into the next, which names the
+# machines' device the keeper makes from it, so a new image makes a new one
+# (package vm's ImageDigest and Programs).
+RUN cyfr-locus image-digest > /etc/cyfr/image-digest
+
+# Each of the three roles answers at its port, each at its wire's version
+# (apps/locus/health.sh); without the folder of homes that starts them, it is
+# unhealthy.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
+    CMD ["locus-health"]
+
+# Run with `cap_drop: [ALL]`, `cap_add: [SETUID, SETGID, KILL]`,
+# `security_opt: [no-new-privileges, writable-cgroups=true,
+# seccomp=keeper.json]`, a read-only root, `ipc: none`, the homes and
+# /run/locus tmpfs mounts, the kept homes' volume, the folder its homes have
+# their files in at /srv/locus, and the guard's control mounted read-only at
+# /run/cyfr-guard-control, behind that guard (docker-compose.yml's locus
+# service). Where that folder has the homes' own in it (--homes, which names
+# the role homes dial too), cyfr-locus starts a role process for each `--role
+# <name>:<uid>:<port>:<pool>[:private][:kept|:floor]`: the runtime's, private,
+# whose runners the warm floor keeps; the builds'; and the backends', whose
+# programs keep their homes under --kept-homes, in a folder there for each home
+# this Locus runs for, each uid of 40001-49999 a person's disk's for its
+# life, shared by all that person's homes and given to no pool and to no
+# other person's disk. Every role is cyfr-locus's own `role <name>`
+# (--self-role), so no command follows.
+ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30196:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--homes", "runtime:/srv/locus", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]

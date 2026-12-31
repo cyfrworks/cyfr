@@ -1,0 +1,62 @@
+{
+  "about": "A person sends a picture in a direct message: attachments is not empty and content is an empty string. The bridge hands nothing on and sends nothing.",
+  "from_docs": [
+    "https://docs.discord.com/developers/resources/message#attachment-object",
+    "https://docs.discord.com/developers/events/gateway-events#message-create"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "The host of proxy_url; the page calls it a proxied address and shows none."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "op": 0,
+        "d": {
+          "type": 0,
+          "tts": false,
+          "timestamp": "2026-12-27T10:00:00.120000+00:00",
+          "pinned": false,
+          "mentions": [],
+          "mention_roles": [],
+          "mention_everyone": false,
+          "id": "1310000000000000113",
+          "flags": 0,
+          "embeds": [],
+          "edited_timestamp": null,
+          "content": "",
+          "components": [],
+          "channel_id": "1300000000000000004",
+          "author": {
+            "id": "1300000000000000003",
+            "username": "made.up.robin",
+            "discriminator": "0",
+            "global_name": "Robin Vale",
+            "avatar": null,
+            "avatar_decoration_data": null,
+            "collectibles": null,
+            "primary_guild": null,
+            "public_flags": 0
+          },
+          "attachments": [
+            {
+              "id": "1310000000000000500",
+              "filename": "plant.png",
+              "size": 196920,
+              "url": "https://cdn.discordapp.com/attachments/1300000000000000004/1310000000000000500/plant.png",
+              "proxy_url": "https://media.discordapp.net/attachments/1300000000000000004/1310000000000000500/plant.png",
+              "width": 512,
+              "height": 512,
+              "content_type": "image/png",
+              "flags": 0
+            }
+          ],
+          "channel_type": 1
+        },
+        "s": 17,
+        "t": "MESSAGE_CREATE"
+      }
+    }
+  ]
+}

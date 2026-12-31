@@ -1,0 +1,46 @@
+package example:shapes@0.1.0;
+
+/// Shapes and their areas.
+interface geometry {
+    /// A length in metres.
+    type metres = f64;
+
+    /// A shape.
+    variant shape {
+        point,
+        /// Its radius.
+        circle(metres),
+        square(metres),
+    }
+
+    /// A shape's area in square metres.
+    area: func(shape: shape) -> f64;
+
+    /// A canvas the reagent holds.
+    resource canvas {
+        constructor();
+        draw: func(shape: shape);
+    }
+
+    /// A canvas by another name.
+    type board = canvas;
+
+    /// Draw a shape on a board: for a composing caller, never for JSON.
+    paint: func(on: borrow<board>, shape: shape);
+
+    /// Forget every shape drawn.
+    reset: func();
+}
+
+world shapes {
+    export geometry;
+
+    /// Whether the reagent is ready.
+    export ready: func() -> bool;
+
+    export notes: interface {
+        /// The newest notes first, at most `limit` (10 when none is
+        /// given).
+        recent: async func(limit: option<u32>) -> list<string>;
+    }
+}

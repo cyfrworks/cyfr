@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: shared_thread
+owner: sanctum
+
+# Everyone seated in a shared thread is equal there: anyone renames it, seats
+# someone of the home, or takes a seat away. Nobody closes it for the others.
+# What is said in one is its thread's (`thread.yaml`, `message.yaml`).
+operations:
+  # In the order of the threads' ids, those you have put away among them.
+  # `more` says whether another page follows.
+  shared_thread.list:
+    summary: The shared threads you sit in.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last thread of the page before. It is a place in this list and
+        # reaches no thread: nobody is looked for among those seated there.
+        after: { type: string, minLength: 1, maxLength: 64 }
+    answers:
+      threads:
+        type: object
+        additionalProperties: false
+        required: [threads, more]
+        properties:
+          threads:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Sitting" }
+          more: { type: boolean }
+    words:
+      title: Shared threads
+
+  # Whoever the home lets in, the caller among them, in the order of their
+  # ids. `more` says whether another page follows. Whoever is let in no more
+  # is named to an administrator alone (`door.list`).
+  shared_thread.everyone:
+    summary: Everyone of this CYFR, each by their name.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last person of the page before.
+        after: { $ref: "#/$defs/PersonId" }
+    answers:
+      everyone:
+        type: object
+        additionalProperties: false
+        required: [people, more]
+        properties:
+          people:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Named" }
+          more: { type: boolean }
+    words:
+      title: Everyone here
+
+  # Whoever is named is seated in the commit that makes the thread, or
+  # nobody is and there is no thread: each is someone the home lets in, and
+  # together with the caller no more than a thread seats.
+  shared_thread.create:
+    summary: Start a shared thread, with you in it and whoever you name.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { $ref: "#/$defs/Title" }
+        people:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/$defs/PersonId" }
+    answers:
+      created:
+        type: object
+        additionalProperties: false
+        required: [thread]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+    comes_to: { created: done }
+    words:
+      title: New shared thread
+      labels: { title: Title, people: People }
+
+  # Two people have one pair, and asking again finds it.
+  shared_thread.pair:
+    summary: Open the thread you and one other person have between you.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: person, kind: person }
+    args:
+      type: object
+      additionalProperties: false
+      required: [person]
+      properties:
+        person: { $ref: "#/$defs/PersonId" }
+    answers:
+      paired:
+        type: object
+        additionalProperties: false
+        required: [thread]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+    comes_to: { paired: done }
+    words:
+      title: Talk with someone
+      labels: { person: Person }
+
+  # A page is in the order of the ids, and `more` says whether another
+  # follows.
+  shared_thread.people:
+    summary: Who sits in a shared thread you sit in.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: shared
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        # The last person of the page before.
+        after: { $ref: "#/$defs/PersonId" }
+    answers:
+      people:
+        type: object
+        additionalProperties: false
+        required: [people, more]
+        properties:
+          people:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/PersonId" }
+          more: { type: boolean }
+    words:
+      title: People here
+      labels: { thread: Thread }
+
+  # The title is everyone's. The other two are of the caller's own seat.
+  shared_thread.update:
+    summary: Rename a shared thread, or change how you sit in it.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: shared
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        title: { $ref: "#/$defs/Title" }
+        # Whether what is said there reaches your Aqua.
+        aqua_listens: { type: boolean }
+        # Whether you have put the thread away, for yourself alone.
+        archived: { type: boolean }
+    answers:
+      updated:
+        type: object
+        additionalProperties: false
+        required: [thread]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+    comes_to: { updated: done }
+    words:
+      title: Change this thread
+      labels: { thread: Thread, title: Title, aqua_listens: Your Aqua listens, archived: Put away }
+
+  shared_thread.add:
+    summary: Seat someone of this CYFR in a shared thread.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: shared
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, person]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        person: { $ref: "#/$defs/PersonId" }
+    answers:
+      seated:
+        type: object
+        additionalProperties: false
+        required: [thread, person]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+          person: { $ref: "#/$defs/PersonId" }
+    comes_to: { seated: done }
+    words:
+      title: Add someone
+      sentence: They read everything in this thread, also what was said before they came.
+      labels: { thread: Thread, person: Person }
+
+  # Naming yourself is leaving. A thread nobody sits in any more closes.
+  shared_thread.remove:
+    summary: Take a seat away in a shared thread, or leave it.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: shared
+    kernel_only: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    resource: { arg: thread, kind: shared_thread }
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, person]
+      properties:
+        thread: { $ref: "#/$defs/SharedThreadId" }
+        person: { $ref: "#/$defs/PersonId" }
+    answers:
+      unseated:
+        type: object
+        additionalProperties: false
+        required: [thread, person, open]
+        properties:
+          thread: { $ref: "#/$defs/SharedThreadId" }
+          person: { $ref: "#/$defs/PersonId" }
+          # Whether anyone still sits there.
+          open: { type: boolean }
+    comes_to: { unseated: done }
+    words:
+      title: Remove from this thread
+      sentence: "They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays."
+      labels: { thread: Thread, person: Person }
+
+$defs:
+  SharedThreadId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::SharedThreadId
+    examples: [sth_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  Title: { type: string, minLength: 1, maxLength: 120 }
+  # Someone of the home, as everyone there may know them.
+  Named:
+    type: object
+    additionalProperties: false
+    required: [person]
+    properties:
+      person: { $ref: "#/$defs/PersonId" }
+      # The name their account holds at its registry, as the home last read
+      # it there. None for an account that holds none, and for one the home
+      # has not read yet.
+      name: { type: string, minLength: 1, maxLength: 39 }
+  # A thread the caller sits in, and how they do.
+  Sitting:
+    type: object
+    additionalProperties: false
+    required: [thread, kind, seated, others, archived, aqua_listens]
+    properties:
+      thread: { $ref: "#/$defs/SharedThreadId" }
+      kind: { type: string, enum: [group, pair] }
+      # One of two people has none until either gives it one.
+      title: { $ref: "#/$defs/Title" }
+      # How many sit there, the caller among them.
+      seated: { type: integer, minimum: 1, maximum: 1000000 }
+      # Who else sits there, in the order of their ids: the first eight of
+      # them. Of a pair it is the other one.
+      others:
+        type: array
+        maxItems: 8
+        items: { $ref: "#/$defs/PersonId" }
+      archived: { type: boolean }
+      aqua_listens: { type: boolean }

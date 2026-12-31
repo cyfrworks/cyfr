@@ -1,0 +1,89 @@
+{
+  "about": "A reply full of formatting characters, kept as written: text with & < > escaped, mrkdwn off, parse \"none\" and no link_names.",
+  "from_docs": [
+    "https://docs.slack.dev/messaging/formatting-message-text",
+    "https://docs.slack.dev/reference/block-kit/composition-objects/text-object",
+    "https://docs.slack.dev/reference/methods/chat.postMessage"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "That mrkdwn false leaves * and _ as typed in the top-level text is documented; that parse \"none\" also stops links is documented for the default only, and the page says elsewhere that mrkdwn formatting is ignored with parse \"full\".",
+    "How Slack writes the message back in its answer when mrkdwn is false; the text is shown unchanged here.",
+    "Whether & < > must be escaped inside a plain_text object; the page shows none in one."
+  ],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "authorization": "Bearer {}"
+        },
+        "body": {
+          "channel": "D0MADEUP03",
+          "text": "2 * 3 &lt; 7 &amp; a_b_c &gt; 1, so tell @here: https://example.com/a_b*c",
+          "mrkdwn": false,
+          "parse": "none",
+          "unfurl_links": false,
+          "unfurl_media": false
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "ok": true,
+          "channel": "D0MADEUP03",
+          "ts": "1798365720.000200",
+          "message": {
+            "user": "U0MADEUP99",
+            "type": "message",
+            "ts": "1798365720.000200",
+            "bot_id": "B0MADEUP01",
+            "app_id": "A0MADEUP01",
+            "text": "2 * 3 &lt; 7 &amp; a_b_c &gt; 1, so tell @here: https://example.com/a_b*c",
+            "team": "T0MADEUP01",
+            "bot_profile": {
+              "id": "B0MADEUP01",
+              "app_id": "A0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "name": "Test Assistant",
+              "icons": {
+                "image_36": "https://a.slack-edge.com/80588/img/plugins/app/bot_36.png",
+                "image_48": "https://a.slack-edge.com/80588/img/plugins/app/bot_48.png",
+                "image_72": "https://a.slack-edge.com/80588/img/plugins/app/service_72.png"
+              },
+              "deleted": false,
+              "updated": 1798300000,
+              "team_id": "T0MADEUP01"
+            },
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xq",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "2 * 3 &lt; 7 &amp; a_b_c &gt; 1, so tell @here: https://example.com/a_b*c"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

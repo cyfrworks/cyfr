@@ -1,0 +1,11 @@
+error[E0616]: field `cap` of struct `Foundation` is private
+ --> tests/ui/security_cap_stays_inside.rs:7:10
+  |
+7 |     base.cap
+  |          ^^^ private field
+
+error[E0616]: field `core` of struct `Sanctum` is private
+  --> tests/ui/security_cap_stays_inside.rs:14:23
+   |
+14 |     tx.security(&home.core.cap)
+   |                       ^^^^ private field

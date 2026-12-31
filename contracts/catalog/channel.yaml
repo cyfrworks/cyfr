@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: channel
+owner: sanctum
+
+operations:
+  channel.pair:
+    summary: Let a chat reach your Aqua.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: channel_pairing
+    kernel_only: true
+    replay: never
+    reduces_authority: false
+    recorded: true
+    resource: { arg: bot, kind: vault_entry }
+    args:
+      type: object
+      additionalProperties: false
+      required: [platform, bot]
+      properties:
+        platform: { $ref: "#/$defs/Platform" }
+        # The vault entry that holds the bot's token.
+        bot: { $ref: "#/$defs/EntryId" }
+        # The one that holds the token this CYFR opens its connection to the
+        # chat app with, where that is another than the bot's: on Slack, and
+        # nowhere else.
+        opened_with: { $ref: "#/$defs/EntryId" }
+        # The signing credential the chat app signs what it sends here with:
+        # on WhatsApp, and nowhere else.
+        signed_with: { $ref: "#/$defs/EntryId" }
+    answers:
+      # Nothing reaches the chat until its person sends this code to the bot.
+      unpaired:
+        type: object
+        additionalProperties: false
+        required: [channel, code, expires_at]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+          code: { type: string, minLength: 8, maxLength: 16 }
+          expires_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+          # What the chat app shows when it asks whether the address it is
+          # to send to is this chat's, where it does: on WhatsApp. It is
+          # said here and never again: the home keeps its hash.
+          verify_token: { type: string, minLength: 22, maxLength: 128 }
+    comes_to: { unpaired: begun }
+    words:
+      title: Pair a chat
+      # The card names the chat app where this says "the chat app".
+      sentence: Whoever sends this code to your bot can talk to your Aqua as you. The chat app can read every message you and your Aqua send there, and the names of people in this CYFR on what your Aqua asks you there.
+      labels: { platform: Chat app, bot: Bot, opened_with: Connects with, signed_with: Signed with }
+
+  # For a script or an app of its person's own, and a chat app this CYFR has
+  # no bridge to. Whoever carries its messages calls this home with the token,
+  # which is let to what any chat is and to nothing else.
+  channel.create:
+    summary: Let a script or an app of your own reach your Aqua.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: channel_pairing
+    kernel_only: true
+    replay: never
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label: { $ref: "#/$defs/Label" }
+    answers:
+      # The token is said here and never again: the home keeps its hash.
+      created:
+        type: object
+        additionalProperties: false
+        required: [channel, token]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+          token: { type: string, minLength: 22, maxLength: 128 }
+    comes_to: { created: done }
+    words:
+      title: Connect a script or app of your own
+      sentence: Whoever holds the token writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. They can stop your Aqua, and refuse whatever waits for your answer.
+      labels: { label: Name }
+
+  channel.list:
+    summary: The chats that reach your Aqua.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        # The last chat of the page before.
+        after: { $ref: "#/$defs/StandingId" }
+    answers:
+      # In the order they were asked for, none left out.
+      channels:
+        type: object
+        additionalProperties: false
+        required: [channels, more]
+        properties:
+          channels:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/$defs/Channel" }
+          more: { type: boolean }
+    words:
+      title: Chats
+
+  # What a chat may allow is widened by its person alone, in the kernel's own
+  # page: SECURITY.md §10 has them enable it for each chat. A call that only
+  # pauses it, or only takes back that it may allow once, takes authority
+  # away; one that has it go on or lets it allow once gives some, and one
+  # that says neither, or would leave the chat as it is, takes nothing away.
+  channel.update:
+    summary: Set whether a chat may allow something once, and pause it or have it go on.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+    replay: safe
+    reduces_authority: by_arguments
+    recorded: true
+    resource: { arg: channel, kind: channel }
+    args:
+      type: object
+      additionalProperties: false
+      required: [channel]
+      properties:
+        channel: { $ref: "#/$defs/StandingId" }
+        # Whether what a run or a turn asks leave for, a secret apart, may be
+        # allowed once from the chat.
+        allow_once: { type: boolean }
+        # A paused chat reaches nobody until its person has it go on.
+        paused: { type: boolean }
+    answers:
+      updated:
+        type: object
+        additionalProperties: false
+        required: [channel, allow_once, paused]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+          allow_once: { type: boolean }
+          paused: { type: boolean }
+    comes_to: { updated: done }
+    words:
+      title: Change this chat
+      labels: { channel: Chat, allow_once: May allow something once, paused: Paused }
+
+  channel.revoke:
+    summary: End a chat for good.
+    effect: destructive
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    resource: { arg: channel, kind: channel }
+    args:
+      type: object
+      additionalProperties: false
+      required: [channel]
+      properties:
+        channel: { $ref: "#/$defs/StandingId" }
+    answers:
+      revoked:
+        type: object
+        additionalProperties: false
+        required: [channel]
+        properties:
+          channel: { $ref: "#/$defs/StandingId" }
+    comes_to: { revoked: done }
+    words:
+      title: End this chat
+      sentence: It reaches your Aqua no more, and what it asked for that still runs is stopped. To use it again, pair it anew.
+      labels: { channel: Chat }
+
+$defs:
+  # Those this CYFR has a bridge to.
+  Platform: { type: string, enum: [telegram, slack, discord, whatsapp] }
+  # What its person calls a chat app: WeChat.
+  Label: { type: string, minLength: 1, maxLength: 80 }
+  EntryId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
+  StandingId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::StandingId
+    examples: [std_01a09fee-045b-770b-b745-a62792bb8798]
+  Channel:
+    type: object
+    additionalProperties: false
+    required: [channel, platform, state, allow_once, made_at]
+    properties:
+      channel: { $ref: "#/$defs/StandingId" }
+      # `external` for one that calls with a token of its own.
+      platform: { type: string, enum: [telegram, slack, discord, whatsapp, external] }
+      # What its person called it, where it is `external`.
+      label: { $ref: "#/$defs/Label" }
+      # The vault entry that holds the bot's token, where there is a bot.
+      bot: { $ref: "#/$defs/EntryId" }
+      # The chat app's identifier for the chat that was paired, once the code
+      # was sent there. Where a chat is between one person and the bot, as on
+      # Telegram, it identifies that person's account at the chat app. An
+      # outsider's text.
+      chat: { type: string, minLength: 1, maxLength: 64 }
+      state: { type: string, enum: [active, suspended, revoked] }
+      # Why it is suspended: it waits for its code, its person paused it, or
+      # a restore did. Or why it is silent though it is active: a token it
+      # goes by cannot be used, since it ended, waits since a restore, or is
+      # sent another way than its chat app reads it.
+      reason: { type: string, enum: [unpaired, paused, restore, person_denied, athanor_archived, token_unfit] }
+      # Whether something may be allowed once from the chat.
+      allow_once: { type: boolean }
+      made_at: { type: integer, minimum: 0, maximum: 9007199254740991 }

@@ -1,0 +1,587 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The shipped seed entries, loaded as they are into an athanor.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use arca::ScopedRead;
+use compendium::ops::{EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs};
+use compendium::ports::Facts;
+use compendium::testkit::{FakeBuilds, seed_folder};
+use compendium::{Compendium, SHIPPED, Shipped};
+use prima::digest::Digest;
+use prima::entry::EntryKind;
+use prima::placement::Placement;
+use prima::task::Exit;
+use prima::{AthanorId, Class, Ingress, Refusal};
+use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Outside, Parts, alice};
+use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
+
+use crate::support::{Home, entry};
+
+const HTTP: &str = "r:local.http:2.0.4";
+const OPENAI: &str = "r:local.openai:2.1.0";
+
+/// A shipped file, as the release holds it.
+fn shipped_file(path: &str) -> Vec<u8> {
+    std::fs::read(seed_folder().join("entries/local").join(path)).unwrap()
+}
+
+/// An athanor no other test reads.
+fn athanor(number: u8) -> AthanorId {
+    AthanorId::mint(1, [number; 10])
+}
+
+/// A home whose `athanor` holds what the release fills one with.
+async fn filled(athanor: AthanorId) -> Home {
+    let home = Home::new();
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    assert_eq!(home.fill(athanor, &shipped).await, Ok(SHIPPED.len()));
+    home
+}
+
+/// The entries of the seed folder, each at its version, by its folders.
+fn in_the_folder() -> Vec<String> {
+    let below = |folder: &Path| {
+        let items = std::fs::read_dir(folder).unwrap();
+        items.map(|item| item.unwrap().path()).collect::<Vec<_>>()
+    };
+    let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut found = Vec::new();
+    for namespace in below(&seed_folder().join("entries")) {
+        for kind in below(&namespace) {
+            for named in below(&kind) {
+                for version in below(&named) {
+                    let [of, kind, named, version] =
+                        [&namespace, &kind, &named, &version].map(|it| name(it));
+                    found.push(format!("{kind}:{of}.{named}:{version}"));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor() {
+    let shipped = in_the_folder().into_iter();
+    let shipped: Vec<_> = shipped.filter(|it| !it.starts_with("t:")).collect();
+    assert_eq!(shipped, SHIPPED);
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    let athanor = athanor(15);
+    let home = Home::new();
+    assert_eq!(home.fill(athanor, &shipped).await, Ok(SHIPPED.len()));
+    for one in shipped {
+        let named = one.entry().clone();
+        let read = home.read(athanor, move |compendium, rows| {
+            // The one that is active, as the release has it.
+            let unversioned = named.unversioned();
+            let entries = compendium.entries();
+            let view = entries.inspect(rows, &unversioned)?;
+            assert_eq!(view.entry, named);
+            assert_eq!(view.manifest, one.manifest());
+            if named.kind == EntryKind::Reagent {
+                let runnable = entries.runnable(rows, &unversioned)?;
+                assert_eq!(runnable.entry, named);
+                assert_eq!(runnable.artifact.digest, one.artifact());
+            }
+            // The Gate is told the same of it.
+            let in_use = Facts.in_use(rows, &unversioned)?;
+            assert_eq!(in_use.map(|code| code.manifest), Some(one.manifest()));
+            Ok(())
+        });
+        read.await.unwrap();
+    }
+    // Its programs find the scroll by its name.
+    let used = home.sanctum.store().read(move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        compendium::ports::Scrolls.active(tx, &grant)
+    });
+    let used = used.await.unwrap().into_iter();
+    let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
+    assert_eq!(used, [("s:local.cyfr:1.2.3".to_owned(), "cyfr".to_owned())]);
+}
+
+#[tokio::test]
+async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
+    let athanor = athanor(1);
+    let home = filled(athanor).await;
+    let read = home.read(athanor, |compendium, rows| {
+        let entries = compendium.entries();
+        let runnable = entries.runnable(rows, &entry("r:local.openai"))?;
+        // The active version is the one shipped, found at its version too.
+        assert_eq!(runnable, entries.runnable(rows, &entry(OPENAI))?);
+        assert_eq!(runnable.entry, entry(OPENAI));
+        let view = entries.inspect(rows, &entry(OPENAI))?;
+        assert_eq!(view.manifest, runnable.code.manifest);
+        assert!(view.description.starts_with("OpenAI's models"));
+        assert_eq!(runnable.artifact.scope, rows.scope());
+        Ok(runnable)
+    });
+    let runnable = read.await.unwrap();
+    let bytes = home
+        .compendium
+        .entries()
+        .artifact(&runnable.artifact)
+        .await
+        .unwrap();
+
+    // Its blob is the shipped bytes, named by what they hash to.
+    let shipped = shipped_file("r/openai/2.1.0/reagent.wasm");
+    assert_eq!(bytes, shipped);
+    assert_eq!(runnable.artifact.digest, Digest::of(&shipped));
+    assert_eq!(runnable.artifact.size, shipped.len() as u64);
+
+    // Its manifest's digest is of the canonical text of the shipped file.
+    let manifest = shipped_file("r/openai/2.1.0/cyfr-manifest.json");
+    let canonical = prima::jcs::canonical(&prima::json::read(&manifest).unwrap()).unwrap();
+    assert_eq!(runnable.code.manifest, Digest::of(canonical.as_bytes()));
+
+    // The key is never the reagent's to read: it is placed in the request.
+    let [need] = runnable.needs.as_slice() else {
+        panic!("one need")
+    };
+    assert_eq!((need.name.as_str(), need.required), ("api_key", true));
+    assert_eq!(need.hosts, ["api.openai.com"]);
+    let placement = need.attach.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
+    assert_eq!(runnable.egress.domains, ["api.openai.com"]);
+    assert_eq!(runnable.egress.schemes, ["https"]);
+    assert_eq!(runnable.limits.timeout, "3m");
+}
+
+#[tokio::test]
+async fn the_web_reagent_loads_and_asks_for_no_credential() {
+    let athanor = athanor(2);
+    let home = filled(athanor).await;
+    let read = home.read(athanor, |compendium, rows| {
+        compendium.entries().runnable(rows, &entry("r:local.http"))
+    });
+    let runnable = read.await.unwrap();
+    let bytes = home
+        .compendium
+        .entries()
+        .artifact(&runnable.artifact)
+        .await
+        .unwrap();
+    assert_eq!(runnable.entry, entry(HTTP));
+    assert_eq!(bytes, shipped_file("r/http/2.0.4/reagent.wasm"));
+    assert!(runnable.needs.is_empty());
+    assert_eq!(runnable.egress.domains, ["*"]);
+    assert_eq!(runnable.egress.schemes, ["https", "http"]);
+    assert_eq!(runnable.egress.methods, ["GET", "POST", "HEAD"]);
+    assert!(runnable.egress.allows("https", "example.com", "GET"));
+    assert!(!runnable.egress.allows("https", "example.com", "DELETE"));
+    assert_eq!(runnable.limits.timeout, "30s");
+    assert_eq!(runnable.limits.rate_requests, 60);
+}
+
+#[tokio::test]
+async fn both_reagents_are_runnable_and_a_tincture_is_not() {
+    let athanor = athanor(3);
+    let home = filled(athanor).await;
+    let page = entry("t:local.page:1.0.0");
+    let page = Shipped::read(&tincture("page", "1.0.0"), &page).unwrap();
+    assert_eq!(home.fill(athanor, &[page]).await, Ok(1));
+    let read = home.read(athanor, |compendium, rows| {
+        let entries = compendium.entries();
+        let reagents = [HTTP, OPENAI].map(|named| entries.runnable(rows, &entry(named)));
+        assert!(entries.inspect(rows, &entry("t:local.page")).is_ok());
+        let others = ["t:local.page", "r:local.http:9.9.9", "r:local.gone"]
+            .map(|named| entries.runnable(rows, &entry(named)).unwrap_err().class);
+        Ok((reagents, others))
+    });
+    let (reagents, others) = read.await.unwrap();
+    let [http, openai] = reagents.map(Result::unwrap);
+    assert_eq!((http.entry, openai.entry), (entry(HTTP), entry(OPENAI)));
+    assert_eq!(others, [Class::NotFound; 3]);
+
+    // An athanor nobody filled holds none of them.
+    let empty = home.read(self::athanor(4), |compendium, rows| {
+        let entries = compendium.entries();
+        Ok([HTTP, OPENAI].map(|named| entries.runnable(rows, &entry(named)).is_err()))
+    });
+    assert_eq!(empty.await, Ok([true, true]));
+}
+
+/// A component that does nothing, told from every other by `mark`.
+pub fn component(mark: &str) -> Vec<u8> {
+    let section = [&[4][..], b"mark", mark.as_bytes()].concat();
+    let length = u8::try_from(section.len()).unwrap();
+    assert!(length < 128);
+    [b"\0asm\x0d\0\x01\0\0", &[length][..], &section].concat()
+}
+
+/// The WIT of such a component.
+pub const EMPTY_WIT: &str = "package local:empty;\nworld empty {}\n";
+
+/// The seed folder of the release `release`, holding one reagent at
+/// `version`, whose manifest says `more`. Another release's has other bytes.
+/// Each call makes a folder of its own, which goes with what it answers.
+pub fn release(release: &str, name: &str, version: &str, more: &str) -> Folder {
+    let manifest =
+        format!(r#"{{"name":"{name}","publisher":"local","version":"{version}"{more}}}"#);
+    let files = [
+        ("cyfr-manifest.json", manifest.as_bytes()),
+        ("reagent.wasm", &component(&format!("{release} {version}"))),
+        ("wit/world.wit", EMPTY_WIT.as_bytes()),
+    ];
+    holding(&format!("r/{name}/{version}"), &files)
+}
+
+/// The same, holding one tincture of one page.
+pub fn tincture(name: &str, version: &str) -> Folder {
+    let manifest = format!(
+        r#"{{"name":"{name}","publisher":"local","version":"{version}","tincture":{{"entry":"index.html"}}}}"#
+    );
+    let page = format!("<!doctype html><title>{name} {version}</title>");
+    let files = [
+        ("cyfr-manifest.json", manifest.as_bytes()),
+        ("index.html", page.as_bytes()),
+    ];
+    holding(&format!("t/{name}/{version}"), &files)
+}
+
+/// The same, holding one scroll of `files`.
+pub fn scroll(name: &str, version: &str, files: &[(&str, &[u8])]) -> Folder {
+    let manifest =
+        format!(r#"{{"name":"{name}","publisher":"local","version":"{version}","scroll":{{}}}}"#);
+    let manifest = ("cyfr-manifest.json", manifest.as_bytes());
+    let files = [&[manifest][..], files].concat();
+    holding(&format!("s/{name}/{version}"), &files)
+}
+
+/// A seed folder with `files` in the local entry's folder `at`.
+pub fn holding(at: &str, files: &[(&str, &[u8])]) -> Folder {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+    let root = std::env::temp_dir().join(format!("cyfr-seed-{process}-{made}"));
+    for (path, bytes) in files {
+        let file = root.join("entries/local").join(at).join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    }
+    Folder(root)
+}
+
+/// A folder of a test's own.
+pub struct Folder(PathBuf);
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        drop(std::fs::remove_dir_all(&self.0));
+    }
+}
+
+#[test]
+fn a_release_is_read_whole_while_others_are_made() {
+    let made = || {
+        for _ in 0..40 {
+            let root = release("first", "raced", "1.0.0", "");
+            let read = Shipped::read(&root, &entry("r:local.raced:1.0.0"));
+            assert!(read.is_ok(), "{:?}", read.map(drop));
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(made);
+        }
+    });
+}
+
+fn read(of: &str, name: &str, version: &str) -> Shipped {
+    let named = entry(&format!("r:local.{name}:{version}"));
+    Shipped::read(&release(of, name, version, ""), &named).unwrap()
+}
+
+#[tokio::test]
+async fn a_stored_version_never_changes_in_any_athanor() {
+    let home = Home::new();
+    let first = read("first", "fixed", "1.0.0");
+    // The same bytes again, here or in another athanor, are the same version.
+    for athanor in [athanor(7), athanor(7), athanor(8)] {
+        assert_eq!(
+            home.fill(athanor, std::slice::from_ref(&first)).await,
+            Ok(1)
+        );
+    }
+    let changed = read("second", "fixed", "1.0.0");
+    assert_ne!(first.artifact(), changed.artifact());
+    for athanor in [athanor(7), athanor(8)] {
+        let refused = home
+            .fill(athanor, std::slice::from_ref(&changed))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.reason.as_str(), "version_immutable");
+    }
+    let kept = home.read(athanor(7), move |compendium, rows| {
+        compendium.entries().runnable(rows, &entry("r:local.fixed"))
+    });
+    let kept = kept.await.unwrap().artifact;
+    assert_eq!(kept.digest, first.artifact());
+    let bytes = home.compendium.entries().artifact(&kept).await.unwrap();
+    assert_eq!(bytes, component("first 1.0.0"));
+}
+
+#[test]
+fn bytes_that_are_no_component_and_a_manifest_of_another_entry_are_not_read() {
+    let module = release("first", "module", "1.0.0", "");
+    let named = entry("r:local.module:1.0.0");
+    assert!(Shipped::read(&module, &named).is_ok());
+    let folder = module.join("entries/local/r/module/1.0.0");
+    std::fs::write(folder.join("reagent.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    let refused = Shipped::read(&module, &named).map(drop);
+    assert_eq!(refused.unwrap_err().reason.as_str(), "reagent_invalid");
+    // The folder of one version read as another's.
+    let refused = Shipped::read(&module, &entry("r:local.module:1.0.1")).map(drop);
+    assert_eq!(refused.unwrap_err().class, Class::Corrupt);
+    let none = std::env::temp_dir().join("cyfr-seed-of-none");
+    let refused = Shipped::read(&none, &entry(HTTP)).map(drop);
+    assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
+}
+
+/// A link, whichever part of an entry it stands for, is not followed: the rest
+/// of a release is not read without it either.
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_release_is_not_read() {
+    use std::os::unix::fs::symlink;
+
+    let page = |tag: &str| {
+        let folder = tincture("linked", "1.0.0");
+        std::fs::write(folder.join("outside.html"), tag).unwrap();
+        folder
+    };
+    let refused = |root: &Path, named: &str| {
+        let refused = Shipped::read(root, &entry(named)).map(drop);
+        assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
+    };
+    let at = "entries/local/t/linked/1.0.0";
+    for path in ["index.html", "cyfr-manifest.json", "beside.js", "assets"] {
+        let root = page("outside");
+        let link = root.join(at).join(path);
+        drop(std::fs::remove_file(&link));
+        symlink(root.join("outside.html"), link).unwrap();
+        refused(&root, "t:local.linked:1.0.0");
+    }
+    // The folder of a version, of an entry, or of a kind.
+    for part in [at, "entries/local/t/linked", "entries/local/t"] {
+        let root = page("outside");
+        std::fs::rename(root.join(part), root.join("elsewhere")).unwrap();
+        symlink(root.join("elsewhere"), root.join(part)).unwrap();
+        refused(&root, "t:local.linked:1.0.0");
+    }
+    let root = release("first", "linked", "1.0.0", "");
+    let component = root.join("entries/local/r/linked/1.0.0/reagent.wasm");
+    std::fs::rename(&component, root.join("elsewhere.wasm")).unwrap();
+    symlink(root.join("elsewhere.wasm"), component).unwrap();
+    refused(&root, "r:local.linked:1.0.0");
+    // Its `wit` folder, whole.
+    let root = release("first", "linked", "1.0.0", "");
+    let wit = root.join("entries/local/r/linked/1.0.0/wit");
+    std::fs::rename(&wit, root.join("elsewhere")).unwrap();
+    symlink(root.join("elsewhere"), wit).unwrap();
+    refused(&root, "r:local.linked:1.0.0");
+    // What a build fetched is passed by, and a link that is called so is a
+    // link.
+    let root = page("outside");
+    std::fs::create_dir(root.join("elsewhere")).unwrap();
+    symlink(root.join("elsewhere"), root.join(at).join("node_modules")).unwrap();
+    refused(&root, "t:local.linked:1.0.0");
+}
+
+/// What a tincture's build fetched beside its sources, links and all, is none
+/// of what is shipped, and stops nothing of it.
+#[cfg(unix)]
+#[test]
+fn the_packages_a_build_fetched_are_passed_by() {
+    let named = entry("t:local.built:1.0.0");
+    let root = tincture("built", "1.0.0");
+    let as_shipped = Shipped::read(&root, &named).unwrap().artifact();
+    let fetched = root.join("entries/local/t/built/1.0.0/node_modules");
+    let deep = fetched.join("a/1/2/3/4/5/6/7/8/9");
+    for folder in [&deep, &fetched.join(".bin")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::os::unix::fs::symlink("../a/run.js", fetched.join(".bin/a")).unwrap();
+    for nth in 0..300 {
+        std::fs::write(fetched.join(format!("a/{nth}.js")), "0").unwrap();
+    }
+    assert_eq!(Shipped::read(&root, &named).unwrap().artifact(), as_shipped);
+}
+
+/// A name that is no text is no name a release gives a file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_no_text_is_not_read() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = tincture("named", "1.0.0");
+    let name = std::ffi::OsStr::from_bytes(b"a\xff.js");
+    std::fs::write(root.join("entries/local/t/named/1.0.0").join(name), "0").unwrap();
+    let refused = Shipped::read(&root, &entry("t:local.named:1.0.0")).map(drop);
+    assert_eq!(refused.unwrap_err().reason.as_str(), "seed_unreadable");
+}
+
+#[tokio::test]
+async fn two_copies_of_one_version_with_other_bytes_fill_nothing() {
+    let home = Home::new();
+    let (one, other) = (
+        read("one", "twice", "1.0.0"),
+        read("other", "twice", "1.0.0"),
+    );
+    // Neither of the two is stored, and nothing that came with them.
+    let batch = [read("one", "beside", "1.0.0"), one.clone(), other];
+    let refused = home.fill(athanor(10), &batch).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "version_immutable");
+    let held = home.read(athanor(10), |compendium, rows| {
+        let entries = compendium.entries();
+        let missing = |named: &str| entries.inspect(rows, &entry(named)).is_err();
+        Ok(missing("r:local.twice:1.0.0") && missing("r:local.beside:1.0.0"))
+    });
+    assert_eq!(held.await, Ok(true));
+    // The same copy twice is one version.
+    assert_eq!(home.fill(athanor(10), &[one.clone(), one]).await, Ok(2));
+}
+
+#[tokio::test]
+async fn the_gate_of_one_opening_is_told_nothing_of_another_s_entries() {
+    // Two openings whose athanors share an id.
+    let (first, second) = (filled(athanor(13)).await, Home::new());
+    async fn told(home: &Home) -> Result<(bool, bool), Refusal> {
+        let read = home.read(athanor(13), |compendium, rows| {
+            let in_use = Facts.in_use(rows, &entry(HTTP))?;
+            let runnable = compendium.entries().runnable(rows, &entry(HTTP)).is_ok();
+            Ok((in_use.is_some(), runnable))
+        });
+        read.await
+    }
+    assert_eq!(told(&first).await, Ok((true, true)));
+    assert_eq!(told(&second).await, Ok((false, false)));
+}
+
+#[tokio::test]
+async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
+    let home = Home::new();
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    let filling = home
+        .compendium
+        .seed()
+        .stage(athanor(14), &shipped)
+        .await
+        .unwrap();
+    let (compendium, all) = (home.compendium.clone(), shipped.clone());
+    let undone = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor(14));
+        let rows = tx.athanor(&grant);
+        compendium.seed().follow(tx, &grant, &all, filling)?;
+        // Within the transaction it is all there.
+        assert!(compendium.entries().runnable(&rows, &entry(HTTP)).is_ok());
+        let undone = prima::Reason::new("undone");
+        Err::<(), _>(Refusal::new(Class::Conflict, undone, "No."))
+    });
+    assert!(undone.await.is_err());
+    // Nothing of it is: no entry runs, and none is told of.
+    let left = home.read(athanor(14), |compendium, rows| {
+        let entries = compendium.entries();
+        let gone = |named: &str| entries.inspect(rows, &entry(named)).is_err();
+        Ok([HTTP, OPENAI, "r:local.files:1.1.0"].map(gone))
+    });
+    assert_eq!(left.await, Ok([true; 3]));
+    // And the same fill, committed, is whole.
+    assert_eq!(home.fill(athanor(14), &shipped).await, Ok(SHIPPED.len()));
+}
+
+/// Signs `account` in at a home whose Gate decides by its own rows.
+pub async fn signs_in(sanctum: &Sanctum, account: &Account) -> Caller {
+    const ORIGIN: &str = "https://home.example";
+    let session = sanctum::testing::signs_in(sanctum, account, ORIGIN);
+    let (people, session) = (sanctum.people(), session.await.unwrap());
+    let browser = people.session(&session.token, ORIGIN, Ingress::Loopback);
+    browser.await.unwrap().into()
+}
+
+#[tokio::test]
+async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
+    let tasks = Arc::new(Inline::default());
+    let parts = Parts {
+        entries: Arc::new(Facts),
+        directory: Arc::new(Directory::holding(&[&alice()])),
+        catalog: compendium::ops::declare(prima::Catalog::default()),
+        tasks: tasks.clone(),
+        ..Parts::default()
+    };
+    let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
+    let shipped = Shipped::all(&seed_folder()).unwrap();
+    let builds = Arc::new(FakeBuilds::default());
+    let compendium = Compendium::new(
+        sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        shipped,
+    );
+    let compendium = Arc::new(compendium);
+
+    let me = signs_in(&sanctum, &alice()).await;
+    // Whoever signed in is told which version of the reagent they run, once
+    // they hold it.
+    let runs = async || {
+        let call = RawCall::of(&EntryInspectArgs {
+            entry: entry("r:local.http"),
+            after: None,
+            digest: None,
+            file: None,
+            from: None,
+            functions: None,
+            log: None,
+            release: None,
+            webhook: None,
+        });
+        let call = sanctum.gate().admit::<EntryInspect>(&me, call.unwrap());
+        let call = call.await.unwrap();
+        match EntryHandlers::inspect(&*compendium, call).await? {
+            EntryInspectAnswer::Entry { active, .. } => Ok::<_, Refusal>(active),
+            _ => panic!("an entry"),
+        }
+    };
+    // The record is owed, and nobody has reacted to it yet.
+    assert_eq!(runs().await.unwrap_err().class, Class::NotFound);
+    compendium.start();
+    let (ends, fills) = tasks.take("compendium.fill").unwrap();
+    let fills = tokio::spawn(fills);
+    let filled = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(version) = runs().await {
+                return version;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let version = filled.await.expect("it is filled");
+    assert_eq!(version.as_deref(), Some("2.0.4"));
+    ends.cancel();
+    assert_eq!(fills.await.unwrap(), Exit::Done);
+
+    // A consumer that starts again goes on from its place, and one who
+    // signs in again makes no second athanor.
+    signs_in(&sanctum, &alice()).await;
+    compendium.start();
+    let (ends, fills) = tasks.take("compendium.fill").unwrap();
+    ends.cancel();
+    assert_eq!(fills.await, Exit::Done);
+    assert!(runs().await.is_ok());
+}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" data-place="canvas" data-main="#e6ebf1" data-accent="#efb443">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke="var(--main, #1d2433)" stroke-width="10">
+    <path d="M206 246 L230 222 H282 L306 246" fill="none" stroke-width="28" /><path d="M206 246 L230 222 H282 L306 246" fill="none" stroke="var(--accent, #efb443)" stroke-width="12" />
+    <path d="M108 238 H96 V270 H108 M404 238 H416 V270 H404" fill="var(--accent, #efb443)" stroke-width="9" />
+    <circle cx="165" cy="255" r="54" fill="var(--main, #e6ebf1)" /><circle cx="165" cy="255" r="35" fill="var(--glow, #55d5ef)" stroke-width="8" data-from="48" /><circle cx="165" cy="255" r="31" fill="var(--glow, #55d5ef)" stroke="none" data-below="48" /><circle cx="347" cy="255" r="54" fill="var(--main, #e6ebf1)" /><circle cx="347" cy="255" r="35" fill="var(--glow, #55d5ef)" stroke-width="8" data-from="48" /><circle cx="347" cy="255" r="31" fill="var(--glow, #55d5ef)" stroke="none" data-below="48" />
+    <circle cx="256" cy="222" r="11" fill="var(--glow, #55d5ef)" stroke-width="7" data-from="48" />
+    <path d="M146 262 L171 233 M160 275 L187 244 M328 262 L353 233 M342 275 L369 244" fill="none" stroke="var(--glow-core, #c4f0f9)" stroke-width="8" data-from="48" />
+  </g>
+</svg>

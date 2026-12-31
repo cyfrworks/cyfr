@@ -1,0 +1,35 @@
+# What Dockerfile.locus and scripts/release/enterprise.Dockerfile are given of the
+# checkout: all of it but what no image takes in. The home's image is given what
+# Dockerfile.dockerignore lets through.
+**/_build/
+**/target/
+.git/
+**/*.db
+**/*.db-shm
+**/*.db-wal
+data/
+apps/codex/cyfr
+apps/codex/dist/
+**/cover/
+**/node_modules/
+**/*.tsbuildinfo
+.github/
+# But for the archive key's guard the upgrade layer mounts, the pinned wac's
+# installer, and the retry it fetches through.
+scripts/
+!scripts/apt-key.sh
+!scripts/wac.sh
+!scripts/ci/retry.sh
+_tools/
+Dockerfile*
+docker-compose*.yml
+# A hosting machine's image carries this one, which its operator starts the
+# machine's Locus by.
+!docker-compose.yml
+*.md
+!FAIR_SOURCE.md
+architecture/
+**/tmp/
+.env
+.env.*
+seed/

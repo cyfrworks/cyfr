@@ -1,0 +1,725 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! `system_port.json`: what the system document is told, and what of what it
+//! answers counts.
+
+use std::sync::Arc;
+
+use prima::identity::grammar::Home;
+use prima::testkit::{Vectors, cases, integer, own_vectors, text};
+use prima::{CardId, GateRejection, b64};
+use prism_host::Raw;
+use prism_host::commands::Command;
+use prism_host::keys::{CardFace, Presence as _, PresenceError};
+use prism_host::lock::{DeviceState, Keys};
+use prism_host::outside::{Clock as _, Steady};
+use prism_host::sync::State;
+use prism_host::system::card::Card;
+use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
+use prism_host::system::page::{
+    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
+    SignInAct, SignInPage, Submit,
+};
+use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
+use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::testkit::{
+    FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
+};
+use serde_json::{Value as Json, json};
+use zeroize::Zeroizing;
+
+use crate::{json as read_json, kind_of, spelled, steps, value};
+
+/// Every reason a presentation closes for.
+const WHYS: [Why; 6] = [
+    Why::Answered,
+    Why::SettledElsewhere,
+    Why::Withdrawn,
+    Why::Expired,
+    Why::Revoked,
+    Why::Replaced,
+];
+
+fn vectors() -> Vectors {
+    own_vectors("system_port")
+}
+
+fn string(json: &Json) -> String {
+    text(json).to_owned()
+}
+
+fn account(json: &Json) -> AccountFace {
+    AccountFace {
+        id: string(&json["id"]),
+        name: json.get("name").map(string),
+    }
+}
+
+/// Each of a list that may be empty.
+fn each<T>(list: &Json, read: impl Fn(&Json) -> T) -> Vec<T> {
+    list.as_array().unwrap().iter().map(read).collect()
+}
+
+fn fact(json: &Json) -> Fact {
+    Fact {
+        label: string(&json["label"]),
+        value: string(&json["value"]),
+        untrusted: json["untrusted"].as_bool().unwrap(),
+    }
+}
+
+fn state(json: &Json) -> State {
+    let all = [
+        State::Live,
+        State::Lost,
+        State::Locked,
+        State::KeyLocked,
+        State::Mismatch,
+        State::SignedOut,
+    ];
+    let named = all.into_iter().find(|state| state.name() == text(json));
+    named.expect("a home stands so")
+}
+
+/// What there is to say of a home, which is written as `json`.
+fn note(json: &Json) -> Note {
+    let (name, of) = json.as_object().unwrap().iter().next().unwrap();
+    let says = || string(&of["says"]);
+    match name.as_str() {
+        "waits" => Note::Waits { says: says() },
+        "later" => Note::Later { says: says() },
+        "untrusted" => Note::Untrusted {},
+        "refused" => Note::Refused { says: says() },
+        "ended" => Note::Ended {},
+        "no_home" => Note::NoHome {},
+        "other_directory" => Note::OtherDirectory {},
+        "app_older" => Note::AppOlder {},
+        "home_older" => Note::HomeOlder {},
+        "unlike" => Note::Unlike {},
+        "stopped" => Note::Stopped {},
+        other => panic!("{other}"),
+    }
+}
+
+/// The page the host has, which is written as `json`.
+fn page_of(json: &Json) -> Page {
+    match text(&json["page"]) {
+        "homes" => Page::Homes {
+            homes: each(&json["homes"], |it| HomeRow {
+                home: string(&it["home"]),
+                name: string(&it["name"]),
+                origin: string(&it["origin"]),
+                state: state(&it["state"]),
+                note: it.get("note").map(note),
+                waiting: spelled(&it["waiting"]),
+                shown: it["shown"].as_bool().unwrap(),
+            }),
+        },
+        "sign_in" => Page::SignIn(match text(&json["step"]) {
+            "start" => SignInPage::Start {
+                account: json.get("account").map(account),
+                others: json.get("others").is_some(),
+            },
+            "waiting" => SignInPage::Waiting {
+                name: string(&json["name"]),
+                code: string(&json["code"]),
+            },
+            "confirm_account" => SignInPage::ConfirmAccount {
+                account: account(&json["account"]),
+            },
+            "failed" => SignInPage::Failed {
+                why: string(&json["why"]),
+                account: json.get("account").map(account),
+                others: json.get("others").is_some(),
+            },
+            other => panic!("{other}"),
+        }),
+        "works" => Page::Works,
+        "notice" => Page::Notice(match text(&json["notice"]) {
+            "card" => Notice::Card {
+                title: string(&json["title"]),
+                why: WHYS
+                    .into_iter()
+                    .find(|why| serde_json::to_value(why).unwrap() == json["why"])
+                    .expect("a card ends so"),
+            },
+            "late" => Notice::Late {
+                title: string(&json["title"]),
+                says: string(&json["says"]),
+            },
+            "undone" => Notice::Undone {
+                title: string(&json["title"]),
+                refusal: spelled(&json["refusal"]),
+            },
+            "not_finished" => Notice::NotFinished,
+            "not_kept" => Notice::NotKept,
+            other => panic!("{other}"),
+        }),
+        "form" => Page::Form(Box::new(form::Shown {
+            form: form_of(&json["form"]),
+            accounts: string(&json["accounts"]),
+            entry: json.get("entry").map(spelled),
+            done: json.get("done").map(|it| Done {
+                op: string(&it["op"]),
+                args: raw(&it["args"]),
+                title: string(&it["title"]),
+                came: Came::from(answer_of(it)),
+            }),
+        })),
+        other => panic!("{other}"),
+    }
+}
+
+fn form_of(json: &Json) -> Form {
+    let named = |form: &Form| serde_json::to_value(form).unwrap() == *json;
+    Form::ALL
+        .into_iter()
+        .find(named)
+        .expect("there is such a form")
+}
+
+fn raw(json: &Json) -> Raw {
+    Raw::parse(&json.to_string()).unwrap()
+}
+
+/// What a call came to: `ok`, or `refusal`.
+fn answer_of(json: &Json) -> Result<Raw, GateRejection> {
+    match json.get("refusal") {
+        Some(refusal) => Err(spelled(refusal)),
+        None => Ok(raw(&json["ok"])),
+    }
+}
+
+/// Every member of what `submit` was read of.
+fn submit_json(submit: &Submit) -> Json {
+    match submit {
+        Submit::Homes(act) => json!({"page": "homes", "act": match act {
+            HomesAct::Show { home } => json!({"show": {"home": home.as_str()}}),
+            HomesAct::Add { address } => json!({"add": {"address": address}}),
+            HomesAct::Rename { home, name } => {
+                json!({"rename": {"home": home.as_str(), "name": name}})
+            }
+            HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
+            HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
+        }}),
+        Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
+            SignInAct::Start => json!({"start": {}}),
+            SignInAct::Another => json!({"another": {}}),
+            SignInAct::Forget => json!({"forget": {}}),
+            SignInAct::ForgetOthers => json!({"forget_others": {}}),
+            SignInAct::Cancel => json!({"cancel": {}}),
+            SignInAct::Confirm => json!({"confirm": {}}),
+        }}),
+    }
+}
+
+/// What a case submits, once a text of it is as long as `fill` says.
+fn submitted(case: &Json) -> Json {
+    let mut submit = case["submit"].clone();
+    if let Some(fill) = case.get("fill") {
+        let held = submit.pointer_mut(text(&fill["at"])).unwrap();
+        let chars = usize::try_from(integer(&fill["chars"])).unwrap();
+        let more = chars - text(held).chars().count();
+        *held = (string(held) + &fill.get("of").map_or("a", text).repeat(more)).into();
+    }
+    submit
+}
+
+#[test]
+fn a_page_takes_its_own_submission_and_no_other() {
+    let vectors = vectors();
+    let read = [
+        "limits",
+        "whys",
+        "homes",
+        "key",
+        "forms",
+        "pages",
+        "responses",
+        "unread",
+        "exchanges",
+        "hidden",
+    ];
+    vectors.assert_sections(&read, &[]);
+    let mut pages = std::collections::BTreeSet::new();
+    for group in vectors.cases("pages") {
+        let (why, page) = (&group["why"], page_of(&group["page"]));
+        assert_eq!(serde_json::to_value(&page).unwrap(), group["page"], "{why}");
+        pages.insert(text(&group["page"]["page"]));
+        // A form sends nothing.
+        for case in group.get("taken").map(cases).into_iter().flatten() {
+            let submit = Submit::read(&page, &value(&submitted(case)));
+            let taken = submit.map(|submit| submit_json(&submit));
+            assert_eq!(taken, Ok(submitted(case)), "{why}: {case}");
+        }
+        for case in cases(&group["refused"]) {
+            let refused = Submit::read(&page, &value(&submitted(case))).err();
+            let field = refused.map(|unfit| unfit.0);
+            assert_eq!(field, case["field"].as_str(), "{why}: {case}");
+        }
+    }
+    assert_eq!(pages.len(), 5, "every page there is");
+}
+
+#[test]
+fn a_host_counts_as_the_vector_says() {
+    let vectors = vectors();
+    let limits = vectors.section("limits");
+    let counts = json!({
+        "guard_ms": GUARD_MS,
+        "decision_ms": DECISION_MS,
+        "token_bytes": TOKEN_BYTES,
+        "name_chars": MAX_NAME_CHARS,
+        "address_chars": MAX_ADDRESS_CHARS,
+        "listed": MAX_LISTED,
+        "form_calls": MAX_FORM_CALLS,
+    });
+    assert_eq!(*limits, counts);
+
+    let whys = serde_json::to_value(WHYS).unwrap();
+    assert_eq!(whys, *vectors.section("whys"));
+}
+
+/// The one table of what each form may call.
+#[test]
+fn a_form_calls_what_the_vector_says_and_no_other() {
+    let vectors = vectors();
+    let table: Vec<Json> = Form::ALL
+        .iter()
+        .map(|form| {
+            let mut row = json!({"form": form, "operations": form.operations()});
+            if let Some(stream) = form.follows() {
+                row["follows"] = stream.into();
+            }
+            row
+        })
+        .collect();
+    assert_eq!(table, vectors.cases("forms"));
+}
+
+fn read(message: String) -> Result<FromSystem, prism_host::Unfit> {
+    FromSystem::read(Zeroizing::new(message))
+}
+
+/// The command a response comes by, by its name.
+fn command(name: &str) -> Command {
+    let mut all = Command::ALL.into_iter();
+    all.find(|command| command.name() == name).expect(name)
+}
+
+#[test]
+fn what_a_document_says_is_of_one_command_or_is_none() {
+    let vectors = vectors();
+    for case in vectors.cases("responses") {
+        let said = read(string(&case["text"])).unwrap();
+        // It prints as the command it comes by, and as nothing else.
+        assert_eq!(format!("{said:?}"), case["command"], "{}", case["why"]);
+    }
+    for case in vectors.cases("unread") {
+        let field = read(string(&case["text"])).err().map(|unfit| unfit.0);
+        assert_eq!(field, case["field"].as_str(), "{}", case["why"]);
+    }
+}
+
+/// What nobody may read in a log is in nothing the host prints.
+#[test]
+fn what_was_typed_and_a_token_are_never_printed() {
+    const TOKEN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    for case in vectors().cases("hidden") {
+        let page = page_of(&case["page"]);
+        let mut message = case["says"].clone();
+        message["token"] = TOKEN.into();
+        let said = read(message.to_string()).unwrap();
+        let came = match &said {
+            FromSystem::Submit { submit, .. } => Some(Submit::read(&page, submit)),
+            _ => None,
+        };
+        let showing = Showing {
+            token: TOKEN.to_owned(),
+            seq: 1,
+            home: None,
+        };
+        let mut desk = Desk::new(&vectors());
+        let acts = desk.surface.queue_page(None, page.clone(), desk.now()).1;
+        desk.done(acts);
+        desk.passes(GUARD_MS);
+        message["token"] = desk.tokens[0].as_str().into();
+        let acts = desk.respond(command(by(&message)), &message);
+        let told = ToSystem::Page { showing, page };
+        let printed = format!("{said:?} {said:#?} {came:?} {told:?} {told:#?} {acts:?} {acts:#?}");
+        for token in [TOKEN, desk.tokens[0].as_str()] {
+            assert!(!printed.contains(token), "{}: {printed}", case["why"]);
+        }
+        // What the document is told of it says no more.
+        let told: String = acts
+            .iter()
+            .filter_map(|act| match act {
+                Act::Tell(told) => Some(told.write()),
+                _ => None,
+            })
+            .collect();
+        for typed in cases(&case["typed"]) {
+            let typed = text(typed);
+            assert!(case["says"].to_string().contains(typed));
+            assert!(!printed.contains(typed), "{}: {printed}", case["why"]);
+            assert!(!told.contains(typed), "{}: {told}", case["why"]);
+        }
+        assert_eq!(acts.len(), 1, "it was read, or it was said why not");
+    }
+}
+
+/// The command that `message` comes by.
+fn by(message: &Json) -> &'static str {
+    match text(&message["t"]) {
+        "verdict" => "system_verdict",
+        "submit" => "system_submit",
+        "answer" => "system_answer",
+        "closed" => "system_closed",
+        _ => "system_call",
+    }
+}
+
+/// A surface whose document listens as soon as there is one, with a device
+/// and its person.
+struct Desk {
+    homes: Vec<HomeFace>,
+    surface: Surface,
+    clock: Arc<FakeClock>,
+    watch: Arc<FakeLockWatch>,
+    presence: FakePresence,
+    keys: Keys,
+    instance: u64,
+    /// The token of each presentation, in their order, and the last `seq`.
+    tokens: Vec<String>,
+    seq: u64,
+    /// The last page or question.
+    number: u64,
+    /// The last thing a form asked for.
+    asked: Option<Asked>,
+    /// The last card that was to be settled, and the last prompt.
+    settling: Option<CardId>,
+    prompt: Option<CardFace>,
+}
+
+impl Desk {
+    fn new(vectors: &Vectors) -> Self {
+        let clock = Arc::new(FakeClock::at(1_000));
+        let watch = Arc::new(FakeLockWatch::unlocked());
+        let key = vectors.section("key");
+        let seed = b64::decode_url(text(&key["seed"])).unwrap();
+        let holder = FakeHolder::new(seed.try_into().unwrap(), watch.clone());
+        let holder = Arc::new(holder);
+        assert_eq!(holder.key().kid().to_string(), text(&key["kid"]));
+        let homes = vectors.cases("homes").iter().map(|it| HomeFace {
+            name: string(&it["name"]),
+            origin: string(&it["origin"]),
+            account: account(&it["account"]),
+        });
+        Self {
+            homes: homes.collect(),
+            surface: Surface::new(Arc::new(FakeDraw::default())),
+            presence: FakePresence::new(clock.clone()),
+            keys: signed_in(&holder, &watch),
+            clock,
+            watch,
+            instance: 0,
+            tokens: Vec::new(),
+            seq: 0,
+            number: 0,
+            asked: None,
+            settling: None,
+            prompt: None,
+        }
+    }
+
+    fn now(&self) -> Steady {
+        self.clock.now().steady
+    }
+
+    fn place(&self, origin: &Json) -> Place {
+        let face = self.homes.iter().find(|face| face.origin == text(origin));
+        Place {
+            home: Home::parse(text(origin)).unwrap(),
+            epoch: 1,
+            face: face.unwrap().clone(),
+        }
+    }
+
+    /// What the document is told, with each token by the number of its
+    /// presentation. A new one is another's, and later.
+    fn told(&mut self, told: &ToSystem) -> Json {
+        let mut told = read_json(&told.write());
+        if let Some(showing) = told.get_mut("showing") {
+            let showing = showing.as_object_mut().unwrap();
+            let seq = integer(&showing.remove("seq").unwrap());
+            assert!(seq > self.seq);
+            self.seq = seq;
+            let token = string(&showing["token"]);
+            let bytes = usize::try_from(integer(&vectors().section("limits")["token_bytes"]));
+            assert_eq!(b64::decode_url(&token).unwrap().len(), bytes.unwrap());
+            assert!(!self.tokens.contains(&token));
+            self.tokens.push(token);
+        }
+        let at = if told.get("showing").is_some() {
+            "/showing/token"
+        } else {
+            "/token"
+        };
+        let token = told.pointer_mut(at).unwrap();
+        let nth = self.tokens.iter().position(|it| it == text(token)).unwrap();
+        *token = format!("${}", nth + 1).into();
+        told
+    }
+
+    /// What `acts` are, as the vectors have them. The surface itself comes
+    /// and goes unsaid.
+    fn done(&mut self, acts: Vec<Act>) -> Vec<Json> {
+        let mut gave = Vec::new();
+        let mut windows = Vec::new();
+        for act in acts {
+            gave.push(match act {
+                Act::Create(_) | Act::Destroy(_) => {
+                    windows.push(act);
+                    continue;
+                }
+                Act::Open(_) => continue,
+                Act::Tell(told) => json!({"tell": self.told(&told)}),
+                Act::Settle(settle) => {
+                    self.settling = Some(settle.card);
+                    json!({"settle": settle_json(&settle)})
+                }
+                Act::Prompt(face) => {
+                    let title = face.title.clone();
+                    self.prompt = Some(face);
+                    json!({"prompt": title})
+                }
+                Act::EndPrompt(_) => json!({"end_prompt": true}),
+                Act::Submitted { submit, .. } => json!({"submit": submit_json(&submit)}),
+                Act::Call { asked, op, args } => {
+                    self.asked = Some(asked);
+                    json!({"call": {"op": op, "args": read_json(args.as_str())}})
+                }
+                Act::Copy { asked, text } => {
+                    self.asked = Some(asked);
+                    json!({"copy": text.0})
+                }
+                Act::Visit { asked } => {
+                    self.asked = Some(asked);
+                    json!({"visit": true})
+                }
+                Act::SignOut { asked } => {
+                    self.asked = Some(asked);
+                    json!({"sign_out": true})
+                }
+                Act::Answered { yes, .. } => json!({"answer": yes}),
+                Act::Closed { .. } => json!({"unanswered": true}),
+                Act::Unmade => panic!("the surface is made"),
+            });
+        }
+        for window in windows {
+            let now = self.now();
+            let acts = match window {
+                Act::Create(instance) => {
+                    self.instance = instance;
+                    self.surface.listen(instance, now)
+                }
+                Act::Destroy(instance) => self.surface.gone(instance, now),
+                other => panic!("{other:?}"),
+            };
+            gave.extend(self.done(acts));
+        }
+        gave
+    }
+
+    fn passes(&mut self, ms: u64) -> Vec<Json> {
+        self.clock.pass(ms);
+        let acts = self.surface.tick(self.now());
+        self.done(acts)
+    }
+
+    fn respond(&mut self, command: Command, message: &Json) -> Vec<Act> {
+        let text = Zeroizing::new(message.to_string());
+        let now = self.now();
+        self.surface.respond(self.instance, command, text, now)
+    }
+
+    /// What comes of what the document says in `step`.
+    fn says(&mut self, step: &Json) -> Vec<Act> {
+        let mut message = step["says"].clone();
+        if let Some(nth) = text(&message["token"]).strip_prefix('$') {
+            let nth: usize = nth.parse().unwrap();
+            message["token"] = self.tokens[nth - 1].as_str().into();
+        }
+        let by = command(step.get("command").map_or_else(|| by(&message), text));
+        if step.get("document").is_none() {
+            return self.respond(by, &message);
+        }
+        self.instance += 1;
+        let acts = self.respond(by, &message);
+        self.instance -= 1;
+        acts
+    }
+
+    /// The person's answer to the last prompt there was.
+    fn decided(&mut self, presence: &Json) -> Vec<Act> {
+        let failure = match text(presence) {
+            "given" => None,
+            "cancelled" => Some(PresenceError::Cancelled),
+            "failed" => Some(PresenceError::Failed),
+            "locked_out" => Some(PresenceError::LockedOut),
+            "unavailable" => Some(PresenceError::Unavailable),
+            other => panic!("{other}"),
+        };
+        if let Some(failure) = failure {
+            self.presence.fails(failure);
+        }
+        let face = self.prompt.as_ref().expect("a prompt was out");
+        let came = wait_for(self.presence.confirm(face));
+        let (decision, now) = (face.decision, self.now());
+        self.surface.decided(decision, came, &self.keys, now)
+    }
+
+    fn happens(&mut self, step: &'static Json) -> Vec<Act> {
+        const HAPPENS: [&str; 16] = [
+            "card",
+            "page",
+            "ask",
+            "passes_ms",
+            "disturbed",
+            "says",
+            "settled",
+            "finished",
+            "resumes",
+            "own",
+            "presence",
+            "locks",
+            "over",
+            "answers",
+            "changes",
+            "withdrawn",
+        ];
+        let now = self.now();
+        match kind_of(step, &HAPPENS) {
+            ("card", card) => {
+                let card = Card::read(&value(card)).unwrap();
+                self.surface.card(self.place(&step["home"]), card, now)
+            }
+            ("page", page) => {
+                let place = step.get("home").map(|home| self.place(home));
+                let (number, acts) = self.surface.queue_page(place, page_of(page), now);
+                self.number = number;
+                acts
+            }
+            ("ask", asks) => {
+                let asks = match text(asks) {
+                    "open_link" => Asks::OpenLink,
+                    "download" => Asks::Download,
+                    other => panic!("{other}"),
+                };
+                let (place, facts) = (self.place(&step["home"]), each(&step["facts"], fact));
+                let (number, acts) = self.surface.ask(place, asks, facts, now).unwrap();
+                self.number = number;
+                acts
+            }
+            ("passes_ms", ms) => {
+                self.clock.pass(integer(ms));
+                self.surface.tick(self.now())
+            }
+            ("disturbed", _) => {
+                self.surface.disturbed(now);
+                Vec::new()
+            }
+            ("says", _) => self.says(step),
+            ("settled", with) => {
+                let card = self.settling.expect("a card was to be settled");
+                self.surface.settled(card, came(with), now)
+            }
+            ("finished", with) => match came(with) {
+                Ok(()) => self.surface.close(self.number, now),
+                Err(why) => self.surface.finish(self.number, why, now),
+            },
+            ("answers", call) => {
+                let id = integer(&call["id"]);
+                let asked = self.asked.expect("something was asked for");
+                let told = self.surface.came(Asked { id, ..asked }, answer_of(call));
+                told.into_iter().map(Act::Tell).collect()
+            }
+            ("changes", lost) => {
+                let lost = lost.as_bool().unwrap();
+                let told = self.surface.changes(self.number, lost);
+                told.into_iter().map(Act::Tell).collect()
+            }
+            ("resumes", _) => self.surface.resume(now),
+            ("own", card) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                let card = CardId::parse(text(card)).unwrap();
+                let again = step.get("again").is_some();
+                self.surface.own(&home, card, again, now)
+            }
+            ("presence", presence) => self.decided(presence),
+            ("locks", _) => {
+                self.watch.enter(DeviceState::Locked);
+                assert!(!self.keys.is_unlocked());
+                self.surface.locked(now)
+            }
+            ("over", home) => {
+                let home = Home::parse(text(home)).unwrap();
+                self.surface.over(&home, now)
+            }
+            (_, _) => self.surface.withdraw(self.number, now),
+        }
+    }
+}
+
+/// What a settlement or a page's submission came to: `{}`, or a refusal.
+fn came(with: &Json) -> Result<(), GateRejection> {
+    let is_done = with.as_object().unwrap().is_empty();
+    if is_done { Ok(()) } else { Err(spelled(with)) }
+}
+
+fn settle_json(settle: &Settle) -> Json {
+    assert_eq!(settle.epoch, 1);
+    let mut json = json!({"home": settle.home.as_str(), "card": settle.card.to_string(),
+        "revision": settle.revision, "verdict": settle.verdict});
+    if let Some(signed) = &settle.signed {
+        json["signed"] = signed.as_str().into();
+    }
+    json
+}
+
+/// Takes the host's own words out of a refusal the vectors say by its class
+/// and its reason alone.
+fn reworded(gave: &mut Json, says: &Json) {
+    let own = says.pointer("/tell/refusal").and_then(Json::as_object);
+    if own.is_some_and(|refusal| refusal.len() == 2)
+        && let Some(refusal) = gave.pointer_mut("/tell/refusal")
+    {
+        let refusal = refusal.as_object_mut().unwrap();
+        assert!(!text(&refusal.remove("message").unwrap()).is_empty());
+        assert_eq!(refusal.remove("stage").unwrap(), "surface");
+    }
+}
+
+#[test]
+fn a_presentation_is_answered_once_by_its_person() {
+    let vectors = vectors();
+    let mut signed = 0;
+    for exchange in vectors.cases("exchanges") {
+        let mut desk = Desk::new(&vectors);
+        for (why, step) in steps(exchange) {
+            let acts = desk.happens(step);
+            let mut gave = desk.done(acts);
+            let gives = step["gives"].as_array().unwrap();
+            for (gave, says) in gave.iter_mut().zip(gives) {
+                reworded(gave, says);
+            }
+            assert_eq!(gave, *gives, "{why}");
+            signed += gave
+                .iter()
+                .filter(|it| it.pointer("/settle/signed").is_some())
+                .count();
+        }
+    }
+    assert_eq!(signed, 1, "a presence signs, and nothing else does");
+}

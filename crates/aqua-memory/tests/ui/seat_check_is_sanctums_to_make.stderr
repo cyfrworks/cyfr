@@ -1,0 +1,5 @@
+error[E0616]: field `core` of struct `Sanctum` is private
+  --> tests/ui/seat_check_is_sanctums_to_make.rs:16:27
+   |
+16 |     SeatCheck::mint(&home.core.cap, tx, thread, person, StandingRev(Revision(1)))
+   |                           ^^^^ private field

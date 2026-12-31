@@ -1,0 +1,143 @@
+{
+  "about": "The same event is sent twice because the first envelope was not acknowledged: event_id is the same and unique to the event, while the envelope is another, with retry_attempt counting up. Slack retries up to three times: almost at once, after 1 minute and after 5.",
+  "from_docs": [
+    "https://docs.slack.dev/apis/events-api/using-socket-mode",
+    "https://docs.slack.dev/apis/events-api",
+    "https://github.com/slackapi/node-slack-sdk/blob/main/packages/socket-mode/src/SocketModeClient.ts",
+    "https://github.com/slackapi/python-slack-sdk/blob/main/slack_sdk/socket_mode/request.py"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. Ids, names, times and texts are invented; every token, and the secret end of response_url, is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [
+    "retry_attempt and retry_reason are read by Slack's own Node and Python SDKs from the envelope but are not on the Socket Mode page.",
+    "The value of retry_reason over Socket Mode; \"http_timeout\" is the documented value for HTTP.",
+    "That a retry comes in a new envelope_id.",
+    "That the retry times documented for HTTP are the same over Socket Mode.",
+    "That a direct message carries client_msg_id, team and rich_text blocks: the page for message.im says messages often have more fields than it shows, and these are taken from its pages for other message events."
+  ],
+  "exchange": [
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000004",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "client_msg_id": "6b000000-0000-4000-8000-000000000001",
+            "type": "message",
+            "text": "Remind me to water the plants",
+            "user": "U0MADEUP02",
+            "ts": "1798365730.000100",
+            "team": "T0MADEUP01",
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xq",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "Remind me to water the plants"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "channel": "D0MADEUP03",
+            "event_ts": "1798365730.000100",
+            "channel_type": "im"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP004",
+          "event_time": 1798365730,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false,
+        "retry_attempt": 0,
+        "retry_reason": ""
+      }
+    },
+    {
+      "by": "platform",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000005",
+        "payload": {
+          "token": "{}",
+          "team_id": "T0MADEUP01",
+          "context_team_id": "T0MADEUP01",
+          "context_enterprise_id": null,
+          "api_app_id": "A0MADEUP01",
+          "event": {
+            "client_msg_id": "6b000000-0000-4000-8000-000000000001",
+            "type": "message",
+            "text": "Remind me to water the plants",
+            "user": "U0MADEUP02",
+            "ts": "1798365730.000100",
+            "team": "T0MADEUP01",
+            "blocks": [
+              {
+                "type": "rich_text",
+                "block_id": "b1Xq",
+                "elements": [
+                  {
+                    "type": "rich_text_section",
+                    "elements": [
+                      {
+                        "type": "text",
+                        "text": "Remind me to water the plants"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "channel": "D0MADEUP03",
+            "event_ts": "1798365730.000100",
+            "channel_type": "im"
+          },
+          "type": "event_callback",
+          "event_id": "Ev0MADEUP004",
+          "event_time": 1798365730,
+          "authorizations": [
+            {
+              "enterprise_id": null,
+              "team_id": "T0MADEUP01",
+              "user_id": "U0MADEUP99",
+              "is_bot": true,
+              "is_enterprise_install": false
+            }
+          ],
+          "is_ext_shared_channel": false,
+          "event_context": "EC0MADEUP01"
+        },
+        "type": "events_api",
+        "accepts_response_payload": false,
+        "retry_attempt": 1,
+        "retry_reason": "http_timeout"
+      }
+    },
+    {
+      "by": "bridge",
+      "frame": {
+        "envelope_id": "5f0e0000-0000-4000-8000-000000000005"
+      }
+    }
+  ]
+}

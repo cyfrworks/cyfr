@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/run_ends_in_its_own_athanor.rs:11:22
+   |
+11 |     let _ = runs.end(tx, run);
+   |                  --- ^^ expected `&AthanorTx<'_, '_>`, found `&SharedTx<'_, '_>`
+   |                  |
+   |                  arguments to this method are incorrect
+   |
+   = note: expected reference `&AthanorTx<'_, '_>`
+              found reference `&SharedTx<'_, '_>`
+note: method defined here
+  --> src/runs.rs
+   |
+   |     pub fn end(&self, tx: &AthanorTx<'_, '_>, id: RunId) -> Result<(), Refusal> {
+   |            ^^^

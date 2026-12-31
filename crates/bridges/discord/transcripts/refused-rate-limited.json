@@ -1,0 +1,50 @@
+{
+  "about": "Too many messages were sent in this channel: status 429, and the seconds to wait are in the Retry-After header (whole) and in retry_after (with decimals).",
+  "from_docs": [
+    "https://docs.discord.com/developers/topics/rate-limits#exceeding-a-rate-limit"
+  ],
+  "changed": "Transcribed from the documentation, not captured from a live account. The numbers are the documented ones. Ids, names, times and texts are invented; every token is written {}. The bridge's own requests are the ones this bridge sends, of fields the pages document, and a card's buttons carry its own data.",
+  "unverified": [],
+  "exchange": [
+    {
+      "by": "bridge",
+      "http": {
+        "method": "POST",
+        "url": "https://discord.com/api/v10/channels/1300000000000000004/messages",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bot {}",
+          "user-agent": "DiscordBot (https://cyfr.run, 1)"
+        },
+        "body": {
+          "content": "Third message this second",
+          "allowed_mentions": {
+            "parse": []
+          },
+          "flags": 4
+        }
+      }
+    },
+    {
+      "by": "platform",
+      "http": {
+        "status": 429,
+        "headers": {
+          "content-type": "application/json",
+          "retry-after": "65",
+          "x-ratelimit-limit": "10",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": "1470173023.123",
+          "x-ratelimit-reset-after": "64.57",
+          "x-ratelimit-bucket": "abcd1234",
+          "x-ratelimit-scope": "user"
+        },
+        "body": {
+          "message": "You are being rate limited.",
+          "retry_after": 64.57,
+          "global": false
+        }
+      }
+    }
+  ]
+}

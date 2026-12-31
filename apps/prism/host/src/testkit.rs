@@ -1,0 +1,554 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Stand-ins for the machine and the network, for tests.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
+
+use ed25519_dalek::{Signer as _, SigningKey};
+use prima::confirm::{Preview, Record, Reference};
+use prima::digest::Digest;
+use prima::identity::grammar::{Address, Home};
+use prima::identity::sign_in::{Purpose, Request, fragment};
+use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature, Signer};
+use prima::json::Value;
+use prima::op::OpName;
+use prima::task::BoxFuture;
+use prima::{AthanorId, CardId, PersonId};
+
+use crate::keys::{
+    Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
+    PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
+};
+use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
+use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::realm::Homes;
+use crate::signin::{Account, Attempt, SignIn};
+use crate::system::page::{Note, Page};
+use crate::transport::{Errand, Net, Post, Socket, Transport};
+use crate::wire::Text;
+
+mod home;
+
+#[cfg(test)]
+pub(crate) use home::drawn;
+pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors};
+
+/// Clocks that stand still until they are moved.
+pub struct FakeClock {
+    steady: AtomicU64,
+    wall: AtomicU64,
+}
+
+impl FakeClock {
+    pub const fn at(now: Millis) -> Self {
+        Self {
+            steady: AtomicU64::new(now),
+            wall: AtomicU64::new(now),
+        }
+    }
+
+    pub fn pass(&self, ms: Millis) {
+        self.steady.fetch_add(ms, Ordering::Relaxed);
+        self.wall.fetch_add(ms, Ordering::Relaxed);
+    }
+
+    /// Somebody sets the machine's date. No time passes.
+    pub fn set_wall(&self, wall: Wall) {
+        self.wall.store(wall, Ordering::Relaxed);
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Now {
+        Now {
+            steady: self.steady.load(Ordering::Relaxed),
+            wall: self.wall.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Draws that differ from one another and are the same in every run.
+#[derive(Default)]
+pub struct FakeDraw(AtomicU64);
+
+impl Draw for FakeDraw {
+    fn fill(&self, bytes: &mut [u8]) {
+        for chunk in bytes.chunks_mut(32) {
+            let drawn = self.0.fetch_add(1, Ordering::Relaxed);
+            let digest = Digest::of(&drawn.to_be_bytes());
+            chunk.copy_from_slice(&digest.as_bytes()[..chunk.len()]);
+        }
+    }
+}
+
+/// The digest a home says that is on the host's own catalog.
+pub use crate::generated::catalog::CATALOG_DIGEST;
+
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What `future` comes to, on this thread. One that waits for something
+/// nothing here brings is a fault of its test.
+pub fn wait_for<T>(future: impl Future<Output = T>) -> T {
+    let mut future = pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("nothing here brings what this waits for"),
+    }
+}
+
+/// A network that carries nothing and remembers what it was handed.
+#[derive(Default)]
+pub struct FakeTransport(Mutex<Vec<(Home, Net)>>);
+
+impl FakeTransport {
+    /// What was handed over since the last time this was asked.
+    pub fn taken(&self) -> Vec<(Home, Net)> {
+        std::mem::take(&mut *held(&self.0))
+    }
+
+    fn put(&self, home: &Home, net: Net) {
+        held(&self.0).push((home.clone(), net));
+    }
+}
+
+impl Transport for FakeTransport {
+    fn look(&self, home: &Home) {
+        self.put(home, Net::Look);
+    }
+
+    fn dial(&self, home: &Home, socket: Socket) {
+        self.put(home, Net::Dial(socket));
+    }
+
+    fn send(&self, home: &Home, socket: Socket, text: &str) {
+        self.put(home, Net::Send(socket, Text(text.to_owned())));
+    }
+
+    fn close(&self, home: &Home, socket: Socket) {
+        self.put(home, Net::Close(socket));
+    }
+
+    fn redeem(&self, home: &Home, number: u64, ticket: &str) {
+        let ticket = Text(ticket.to_owned());
+        self.put(home, Net::Redeem { number, ticket });
+    }
+
+    fn post(&self, home: &Home, post: &Post) {
+        self.put(home, Net::Post(post.clone()));
+    }
+
+    fn abort(&self, home: &Home, errand: Errand) {
+        self.put(home, Net::Abort(errand));
+    }
+
+    fn leave(&self, home: &Home) {
+        self.put(home, Net::Leave);
+    }
+}
+
+type Watcher = Box<dyn Fn(DeviceState) + Send + Sync>;
+
+/// A device's lock that is where a test puts it.
+pub struct FakeLockWatch {
+    state: Mutex<DeviceState>,
+    refuses: Option<&'static str>,
+    watchers: Mutex<Vec<Watcher>>,
+}
+
+impl FakeLockWatch {
+    pub fn unlocked() -> Self {
+        Self {
+            state: Mutex::new(DeviceState::Unlocked),
+            refuses: None,
+            watchers: Mutex::default(),
+        }
+    }
+
+    /// One that says its state and takes no watch.
+    pub fn refusing(why: &'static str) -> Self {
+        Self {
+            refuses: Some(why),
+            ..Self::unlocked()
+        }
+    }
+
+    /// Changes the state before anybody is told.
+    pub fn set(&self, state: DeviceState) {
+        *held(&self.state) = state;
+    }
+
+    /// Changes the state and tells whoever watches.
+    pub fn enter(&self, state: DeviceState) {
+        self.set(state);
+        for watcher in held(&self.watchers).iter() {
+            watcher(state);
+        }
+    }
+}
+
+impl LockWatch for FakeLockWatch {
+    fn state(&self) -> DeviceState {
+        *held(&self.state)
+    }
+
+    fn watch(&self, on: Watcher) -> Result<(), WatchError> {
+        if let Some(why) = self.refuses {
+            return Err(WatchError(why.to_owned()));
+        }
+        held(&self.watchers).push(on);
+        Ok(())
+    }
+}
+
+/// What a holder has: the device's own seed, and one that is pending.
+#[derive(Default)]
+struct Seeds {
+    own: Option<[u8; 32]>,
+    pending: Option<[u8; 32]>,
+    /// Whether the device's own is sealed by something that is not here.
+    is_shut: bool,
+}
+
+/// What a holder in memory holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    Nothing,
+    /// A key no account is known to list, whether or not it has its own too.
+    Pending,
+    Own,
+}
+
+/// A holder in memory, which signs only while the device is unlocked. It
+/// takes a presence as it is handed one: holding it to anything is not a
+/// platform's to do.
+pub struct FakeHolder {
+    watch: Arc<dyn LockWatch>,
+    seeds: Mutex<Seeds>,
+    /// Whether what keeps them is locked itself.
+    is_locked: AtomicBool,
+}
+
+fn opened(seed: &[u8; 32]) -> Seed {
+    Seed::new((*seed).into())
+}
+
+fn public(seed: &[u8; 32]) -> PublicKey {
+    opened(seed).key()
+}
+
+impl FakeHolder {
+    /// One that holds the device's own key.
+    pub fn new(seed: [u8; 32], watch: Arc<dyn LockWatch>) -> Self {
+        let holder = Self::empty(watch);
+        *held(&holder.seeds) = Seeds {
+            own: Some(seed),
+            ..Seeds::default()
+        };
+        holder
+    }
+
+    /// One that holds no key yet.
+    pub fn empty(watch: Arc<dyn LockWatch>) -> Self {
+        Self {
+            watch,
+            seeds: Mutex::default(),
+            is_locked: AtomicBool::new(false),
+        }
+    }
+
+    /// One of `seed`, on an unlocked device.
+    pub fn of_seed(seed: [u8; 32]) -> Self {
+        let watch = Arc::new(FakeLockWatch::unlocked());
+        Self::new(seed, watch)
+    }
+
+    /// The device's own key is not to be opened, as on another computer than
+    /// the one it was made on, or is again.
+    pub fn shuts(&self, is_shut: bool) {
+        held(&self.seeds).is_shut = is_shut;
+    }
+
+    /// Locks what keeps the keys, or opens it.
+    pub fn lock(&self, is_locked: bool) {
+        self.is_locked.store(is_locked, Ordering::Release);
+    }
+
+    fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
+        if self.is_locked.load(Ordering::Acquire) {
+            return Err(HolderError::Locked);
+        }
+        Ok(held(&self.seeds))
+    }
+
+    /// The public half of the device's own key.
+    pub fn key(&self) -> PublicKey {
+        public(&held(&self.seeds).own.expect("this holder has a key"))
+    }
+
+    pub fn holds(&self) -> Holds {
+        let seeds = held(&self.seeds);
+        match (seeds.pending, seeds.own) {
+            (Some(_), _) => Holds::Pending,
+            (None, Some(_)) => Holds::Own,
+            (None, None) => Holds::Nothing,
+        }
+    }
+
+    fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
+        if self.watch.state() != DeviceState::Unlocked {
+            return Err(HolderError::Locked);
+        }
+        let seeds = self.open()?;
+        let seed = seeds.own.ok_or(HolderError::Absent)?;
+        if seeds.is_shut {
+            return Err(HolderError::Unavailable);
+        }
+        Ok(opened(&seed).sign(message))
+    }
+}
+
+impl Holder for FakeHolder {
+    fn kind(&self) -> HolderKind {
+        HolderKind::Chip
+    }
+
+    fn key(&self) -> Option<PublicKey> {
+        held(&self.seeds).own.as_ref().map(public)
+    }
+
+    fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
+        let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
+        self.open()?.pending = Some(seed);
+        Ok(public(&seed))
+    }
+
+    fn adopt(&self) -> Result<(), HolderError> {
+        let mut seeds = self.open()?;
+        seeds.own = Some(seeds.pending.take().ok_or(HolderError::Absent)?);
+        seeds.is_shut = false;
+        Ok(())
+    }
+
+    fn destroy_pending(&self) -> Result<(), HolderError> {
+        let gone = self.open()?.pending.take();
+        gone.map(|_| ()).ok_or(HolderError::Absent)
+    }
+
+    fn destroy_device(&self) -> Result<(), HolderError> {
+        let gone = self.open()?.own.take();
+        gone.map(|_| ()).ok_or(HolderError::Absent)
+    }
+
+    /// Its person opens it at once.
+    fn asks_to_open(&self) {
+        self.lock(false);
+    }
+
+    fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
+        self.signs(&what.message())
+    }
+
+    fn sign_confirmation(
+        &self,
+        _: Attended,
+        record: &ConfirmRecord,
+    ) -> Result<Signature, HolderError> {
+        self.signs(&record.message())
+    }
+}
+
+/// How an app stands whose device has `holder`'s key for an account that
+/// lists it, and whose person is signed in or is not.
+pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
+    let log = FakeLog::new(1);
+    let (seq, head) = log.head();
+    let account = Account {
+        identifier: log.account(),
+        handle: Some("alice".to_owned()),
+        seq,
+        head,
+        signed_in,
+    };
+    SignIn::new(holder.clone(), directory(), Some(account))
+}
+
+/// What there is to say of a home, as its person's list has it.
+pub fn note_of(homes: &Homes, home: &Home) -> Option<Note> {
+    let Page::Homes { homes } = homes.switcher() else {
+        return None;
+    };
+    homes.into_iter().find(|it| it.home == home.as_str())?.note
+}
+
+/// `holder`'s key behind `watch`, for a person who is signed in.
+pub fn signed_in(holder: &Arc<FakeHolder>, watch: &Arc<FakeLockWatch>) -> Keys {
+    let mut keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
+    keys.follow(&following(holder, true));
+    keys
+}
+
+/// A person who is there, or whatever a test says of them next.
+pub struct FakePresence {
+    clock: Arc<dyn Clock>,
+    kind: PresenceKind,
+    next: Mutex<VecDeque<PresenceError>>,
+}
+
+impl FakePresence {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            kind: PresenceKind::Biometric,
+            next: Mutex::default(),
+        }
+    }
+
+    /// The next prompt comes to this.
+    pub fn fails(&self, with: PresenceError) {
+        held(&self.next).push_back(with);
+    }
+}
+
+impl Presence for FakePresence {
+    fn available(&self) -> PresenceKind {
+        self.kind
+    }
+
+    fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>> {
+        Box::pin(async move {
+            match held(&self.next).pop_front() {
+                Some(error) => Err(error),
+                None => Ok(Attended::granted(face, self.clock.now().steady)),
+            }
+        })
+    }
+}
+
+/// What the prompt for the decision `number` says it is for: the change that
+/// `record` is of.
+pub fn face_of(record: &ConfirmRecord, number: u64) -> CardFace {
+    let card = (CardId::mint(1, [1; 10]), 0);
+    let standing = Standing::new();
+    CardFace::new(
+        number,
+        "Store this credential",
+        card,
+        record.digest(),
+        &standing,
+    )
+}
+
+/// What a card's `signing` holds for the `nth` change `home` asks a
+/// signature for.
+pub fn confirm_signing(home: &Home, title: &str, nth: u8) -> String {
+    let operation = OpName::declared("vault.put");
+    let record = Record {
+        id: Reference::of(&format!("card {nth}")),
+        home: home.clone(),
+        rp_id: home.host().to_owned(),
+        athanor: AthanorId::mint(1, [1; 10]),
+        person: PersonId::mint(1, [2; 10]),
+        operation: operation.clone(),
+        args_digest: Digest::of(&[nth]),
+        action: "credential_entry".to_owned(),
+        preview: Preview {
+            home: home.clone(),
+            athanor: "Household".to_owned(),
+            operation,
+            resource: None,
+            details: BTreeMap::new(),
+            labels: Vec::new(),
+            known: false,
+        },
+        challenge: [nth; 32],
+        expires_at: 300_000,
+    };
+    let return_to = Address::parse(&format!("{}/confirm/return", home.as_str()));
+    let request = Request {
+        audience: home.clone(),
+        challenge: [nth; 32],
+        expires_at: 300_000,
+        return_to: return_to.expect("a home has addresses"),
+        purpose: Purpose::Confirm {
+            subject: record.digest(),
+            record: Some(Box::new(record)),
+            title: Some(title.to_owned()),
+        },
+    };
+    fragment(&request.to_json())
+}
+
+/// The directory every account here is of.
+pub fn directory() -> Address {
+    Address::parse("https://account.example").expect("an address")
+}
+
+/// An account's log, kept by its recovery key alone.
+pub struct FakeLog {
+    recovery: SigningKey,
+    entries: Vec<Entry>,
+}
+
+impl FakeLog {
+    pub fn new(seed: u8) -> Self {
+        let recovery = SigningKey::from_bytes(&[seed; 32]);
+        let public = recovery.verifying_key().to_bytes();
+        let directory = directory();
+        let mut log = Self {
+            recovery,
+            entries: Vec::new(),
+        };
+        log.append(Change::Genesis {
+            directory,
+            recovery: vec![public],
+        });
+        log
+    }
+
+    fn append(&mut self, change: Change) {
+        let kid = Digest::of(&self.recovery.verifying_key().to_bytes());
+        let mut entry = Entry {
+            prev: self.entries.last().map(Entry::hash),
+            seq: self.entries.len() as u64,
+            at: 1,
+            signer: Signer::Recovery(kid),
+            change,
+            signature: None,
+        };
+        let signature = self.recovery.sign(entry.signing_bytes().as_bytes());
+        entry.signature = Some(LogSignature::Ed25519(signature.to_bytes()));
+        self.entries.push(entry);
+    }
+
+    pub fn account(&self) -> Identifier {
+        let genesis = self.entries[0].hash().hex();
+        Identifier::parse(&format!("per_{genesis}")).expect("a genesis names its account")
+    }
+
+    /// The last entry's number and hash.
+    pub fn head(&self) -> (u64, Digest) {
+        let last = self.entries.last().expect("a log begins with its genesis");
+        (last.seq, last.hash())
+    }
+
+    pub fn add(&mut self, key: PublicKey) {
+        let key = Key::Device { public: key.0 };
+        self.append(Change::AddKey { key, aaguid: None });
+    }
+
+    pub fn remove(&mut self, kid: Digest) {
+        self.append(Change::RemoveKey { kid });
+    }
+
+    pub fn values(&self) -> Vec<Value> {
+        self.entries.iter().map(Entry::to_json).collect()
+    }
+}

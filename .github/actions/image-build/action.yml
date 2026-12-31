@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# Build the home's image (Dockerfile) or the Locus image (Dockerfile.locus)
+# on the runner's own platform. This is the one definition of each build: every
+# suite builds through it to load an image, and layer-cache.yml to write the
+# Locus image's layer cache, which is in the public package
+# ghcr.io/cyfrworks/cyfr-buildcache, so the cache holds the layers of the
+# very build the suites run. The home's image keeps none: it is compiled in
+# one step each change to a crate repeats. The caller checks the repository
+# out first; a writer logs in to ghcr.io first.
+#
+# The read is anonymous. A cache that cannot be read (missing, private, the
+# registry down) is a warning from BuildKit and a cold build. One of whose
+# layers the registry does not answer for is a warning from here, and the build
+# goes on without the cache, once. A write that fails fails the step.
+name: Build an image
+description: Build the home's or the Locus image, loading it under its tag, or writing the Locus image's layer cache
+inputs:
+  image:
+    description: "'cyfr' (Dockerfile, loaded as cyfr:ci, never written) or 'locus' (Dockerfile.locus, loaded as cyfr-locus:ci)"
+    required: true
+  write:
+    description: "'false' loads the image and writes no cache; 'true' writes the cache and keeps no image"
+    required: true
+outputs:
+  apt-key:
+    description: The archive's key the Locus build's upgrade layer was built on (scripts/apt-key.sh), and nothing for the home's image
+    value: ${{ steps.apt-key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        WRITE: ${{ inputs.write }}
+      run: |
+        case "$IMAGE $WRITE" in
+          'cyfr false'|'locus false'|'locus true') ;;
+          'cyfr true') echo "::error::image-build keeps no layer cache of cyfr: its write must be 'false'"; exit 1 ;;
+          *' true'|*' false') echo "::error::image-build image must be 'cyfr' or 'locus', got '$IMAGE'"; exit 1 ;;
+          *) echo "::error::image-build write must be 'true' or 'false', got '$WRITE'"; exit 1 ;;
+        esac
+    # The Locus image's upgrade layer is keyed on what Debian's archive holds
+    # (Dockerfile.locus's APT_REFRESH, scripts/apt-key.sh): reused while the
+    # archive is unchanged, built again on it as soon as a package moves.
+    # An archive that cannot be read fails this step, after the script's
+    # tries, with no other key to build on. The home's image holds no package
+    # of Debian's.
+    - name: The archive's key the upgrade layer is built on
+      id: apt-key
+      if: inputs.image == 'locus'
+      shell: bash
+      run: |
+        apt_key=$(scripts/apt-key.sh)
+        echo "key=$apt_key" >> "$GITHUB_OUTPUT"
+    - name: The BuildKit that builds it
+      id: buildkit
+      shell: bash
+      run: |
+        buildkit=$(scripts/ci/buildkit.sh)
+        echo "image=$buildkit" >> "$GITHUB_OUTPUT"
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        driver-opts: image=${{ steps.buildkit.outputs.image }}
+    - name: Build the image
+      id: build
+      # What failed it is asked next.
+      continue-on-error: true
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: ${{ inputs.image == 'locus' && 'Dockerfile.locus' || 'Dockerfile' }}
+        build-args: ${{ inputs.image == 'locus' && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}
+        load: ${{ inputs.write == 'false' }}
+        tags: ${{ inputs.write == 'false' && (inputs.image == 'locus' && 'cyfr-locus:ci' || 'cyfr:ci') || '' }}
+        outputs: ${{ inputs.write == 'true' && 'type=cacheonly' || '' }}
+        cache-from: ${{ inputs.image == 'locus' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus' || '' }}
+        cache-to: ${{ inputs.write == 'true' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
+    # A registry answers "not found" now and then for a layer it has. BuildKit
+    # takes such an answer for one of its cache's layers as the end of the
+    # build. Its words do not tell the cache's layer from a base image's, so
+    # that one has the image built again too. After any other failure it is
+    # not.
+    - name: Whether a layer that could not be read failed it
+      if: steps.build.outcome == 'failure'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        unread=$(docker buildx history logs 2>&1 | grep 'httpReadSeeker: failed open' | tail -n 1) || exit 1
+        [ "$IMAGE" = locus ] || exit 1
+        echo "::warning::a layer could not be read, so the image is built once more, without the layer cache: ${unread#*ERROR: }"
+    - name: Build it without the layer cache
+      if: steps.build.outcome == 'failure'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: ${{ inputs.image == 'locus' && 'Dockerfile.locus' || 'Dockerfile' }}
+        build-args: ${{ inputs.image == 'locus' && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}
+        load: ${{ inputs.write == 'false' }}
+        tags: ${{ inputs.write == 'false' && (inputs.image == 'locus' && 'cyfr-locus:ci' || 'cyfr:ci') || '' }}
+        outputs: ${{ inputs.write == 'true' && 'type=cacheonly' || '' }}
+        cache-to: ${{ inputs.write == 'true' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
