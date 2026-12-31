@@ -6,7 +6,7 @@ use serde_json::{Value as Json, json};
 use super::page::{HomeRow, SignInPage};
 use super::port::AccountFace;
 use super::*;
-use crate::keys::{HolderError, Presence as _};
+use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::lock::DeviceState;
 use crate::outside::Clock as _;
 use crate::sync::State;
@@ -28,7 +28,7 @@ fn place(name: &str) -> Place {
             origin: format!("https://{name}.example"),
             account: AccountFace {
                 id: "per_1".to_owned(),
-                name: "alice".to_owned(),
+                name: Some("alice".to_owned()),
             },
         },
     }
@@ -67,6 +67,7 @@ struct Desk {
     surface: Surface,
     clock: Arc<FakeClock>,
     watch: Arc<FakeLockWatch>,
+    holder: Arc<FakeHolder>,
     presence: FakePresence,
     keys: Keys,
     instance: u64,
@@ -89,6 +90,7 @@ impl Desk {
             presence: FakePresence::new(clock.clone()),
             clock,
             watch,
+            holder,
             keys,
             instance: 0,
             token: String::new(),
@@ -473,25 +475,35 @@ fn a_sign_is_made_once_with_its_person_there() {
 }
 
 #[test]
-fn a_prompt_that_fails_shows_the_card_anew() {
-    for error in [
-        PresenceError::Cancelled,
-        PresenceError::Failed,
-        PresenceError::LockedOut,
-        PresenceError::Unavailable,
+fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
+    for (error, says) in [
+        (PresenceError::Cancelled, None),
+        (PresenceError::Failed, Some("say: not_recognized")),
+        (PresenceError::LockedOut, Some("say: locked_out")),
+        (PresenceError::Unavailable, Some("say: no_presence")),
     ] {
         let mut desk = Desk::showing(confirmation(1));
         desk.arm();
         desk.verdict("sign");
         let spent = desk.token.clone();
         desk.presence.fails(error);
-        assert_eq!(desk.attends(), ["shown"], "{error:?}");
+        let shown = ["shown"].into_iter().chain(says).collect::<Vec<_>>();
+        assert_eq!(desk.attends(), shown, "{error:?}");
         assert_ne!(desk.token, spent);
         assert!(desk.verdict("sign").is_empty(), "it is guarded again");
         desk.arm();
         assert_eq!(desk.verdict("sign"), ["wait", "prompt"]);
         assert_eq!(desk.attends(), ["settle Sign signed"]);
     }
+}
+
+#[test]
+fn a_key_that_does_not_open_shows_the_card_anew_and_says_so() {
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.holder.destroy_device().unwrap();
+    assert_eq!(desk.attends(), ["shown", "say: key_not_opened"]);
 }
 
 /// Whatever ends a decision, a presence that comes after signs nothing.

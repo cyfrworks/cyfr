@@ -122,6 +122,7 @@ pub enum Act {
         page: Address,
     },
     /// Posts a provider's code to its home, under its session.
+    /// `Homes::handed_in` is told whether the home took it.
     Redeem(Redeem),
     /// No window is left and none is to come: the person closed the last one,
     /// or none can be made, which `failed` says. The program ends.
@@ -562,10 +563,13 @@ impl Homes {
     /// How a home stands, as its person is told it.
     fn state_of(&self, at: usize) -> State {
         let state = self.homes[at].sync.state();
-        if state == State::Live || self.keys.is_unlocked() {
-            state
-        } else {
-            State::Locked
+        if state == State::Live {
+            return state;
+        }
+        match self.keys.state() {
+            DeviceState::Unlocked => state,
+            DeviceState::KeyLocked => State::KeyLocked,
+            DeviceState::Locked | DeviceState::Suspended | DeviceState::Unknown => State::Locked,
         }
     }
 
