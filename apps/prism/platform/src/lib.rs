@@ -18,9 +18,7 @@ use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
 
-#[cfg(not(target_os = "macos"))]
-mod absent;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 mod sealed;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 #[cfg_attr(target_os = "macos", path = "macos/mod.rs")]

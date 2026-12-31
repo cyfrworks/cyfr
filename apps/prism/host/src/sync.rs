@@ -61,6 +61,8 @@ pub enum State {
     Live,
     Lost,
     Locked,
+    /// What keeps the device's key is locked, and the device is not.
+    KeyLocked,
     Mismatch,
     SignedOut,
 }
@@ -71,6 +73,7 @@ impl State {
             Self::Live => "live",
             Self::Lost => "lost",
             Self::Locked => "locked",
+            Self::KeyLocked => "key_locked",
             Self::Mismatch => "mismatch",
             Self::SignedOut => "signed_out",
         }

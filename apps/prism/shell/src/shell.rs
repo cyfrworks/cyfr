@@ -132,6 +132,9 @@ impl Shell {
             told.tell(Box::new(|homes, now| homes.device(state, now)));
         });
         let keys = Keys::new(holder.clone(), watch, on);
+        if let Some(why) = keys.fault() {
+            eprintln!("{why}");
+        }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);
@@ -259,6 +262,10 @@ impl Shell {
     /// The person quits, or there is no window to be had.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        if code == 0 {
+            self.app.state::<crate::sandbox::Sandbox>().is_well();
+        }
         self.app.exit(code);
     }
 

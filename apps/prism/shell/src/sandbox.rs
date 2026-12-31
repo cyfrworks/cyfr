@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! Linux: each page's process is shut in by the engine, or no page is given
+//! anything.
+//!
+//! WebKitGTK builds that wall only where it is asked to before it starts. So
+//! the program first becomes itself once more, with the asking in its
+//! environment. Whether the wall stands is then read from outside of it: as a
+//! page first calls, its process has to be in namespaces of its own and under a
+//! filter of system calls. The engine leaves the wall out without a word where
+//! it takes the system for one that cannot have it.
+//!
+//! Where the wall cannot be built at all, the engine ends the whole program. So
+//! until a page was seen to be shut in there is a witness: the program a second
+//! time, which waits for that word, and says why there is no window where the
+//! first is gone without it.
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::{self, Read as _, Write as _};
+use std::os::unix::process::CommandExt as _;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
+use std::{env, fs, process};
+
+use gtk::prelude::{DialogExt as _, GtkWindowExt as _, MessageDialogExt as _};
+use prism_host::refusals::Fault;
+use tauri::{Manager as _, Webview};
+
+use crate::Shell;
+
+/// What the engine reads as it starts. The one has it build the wall, and the
+/// other has it build none, whatever else it is told.
+const FORCED: &str = "WEBKIT_FORCE_SANDBOX";
+const FORBIDDEN: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
+
+/// The program's one argument where it is the witness. What a desktop starts it
+/// with is a link.
+const WITNESS: &str = "--witness";
+
+/// What the witness is told. Where it is told nothing, the program is gone.
+const WELL: &[u8] = b"well";
+const OPEN: &[u8] = b"open";
+
+/// Before there is an engine, or a window: the program goes on from here with
+/// the wall asked for.
+pub(crate) fn begin() {
+    if env::args_os().nth(1).as_deref() == Some(OsStr::new(WITNESS)) {
+        witness();
+    }
+    let is_forced = env::var_os(FORCED).is_some_and(|it| it == "1");
+    if is_forced && env::var_os(FORBIDDEN).is_none() {
+        return;
+    }
+    let again = env::current_exe().map(|program| {
+        let mut program = Command::new(program);
+        let program = program.args(env::args_os().skip(1));
+        program.env(FORCED, "1").env_remove(FORBIDDEN).exec()
+    });
+    let (Ok(why) | Err(why)) = again;
+    eprintln!("the program could not start itself again: {why}");
+    process::exit(1);
+}
+
+/// Who says why there is no window, for as long as that may be needed.
+pub(crate) struct Sandbox(Mutex<Option<Child>>);
+
+impl Sandbox {
+    /// From before the first page.
+    pub(crate) fn watched() -> Self {
+        let witness = summon();
+        if let Err(why) = &witness {
+            eprintln!("nobody watches whether a page opens: {why}");
+        }
+        Self(Mutex::new(witness.ok()))
+    }
+
+    fn witness(&self) -> Option<Child> {
+        let mut witness = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        witness.take()
+    }
+
+    /// There is a page, or its person wants none.
+    pub(crate) fn is_well(&self) {
+        if let Some(mut witness) = self.witness() {
+            tell(&mut witness, WELL);
+            let _ = witness.wait();
+        }
+    }
+
+    /// A page is not shut in. The witness says so, and goes on by itself.
+    fn is_open(&self) {
+        match self.witness().map_or_else(summon, Ok) {
+            Ok(mut witness) => tell(&mut witness, OPEN),
+            Err(why) => eprintln!("nobody can say that no page opens: {why}"),
+        }
+    }
+}
+
+/// Lets a page be given something, once every page's process is shut in. Where
+/// one is not, the program ends.
+pub(crate) fn admit(page: &Webview) -> Result<(), Fault> {
+    let sandbox = page.state::<Sandbox>();
+    match open_pages() {
+        Ok(open) if open.is_empty() => {
+            sandbox.is_well();
+            Ok(())
+        }
+        found => {
+            eprintln!("a page's process is not shut in: {found:?}");
+            sandbox.is_open();
+            page.state::<Shell>().quit(1);
+            Err(Fault::NotGranted)
+        }
+    }
+}
+
+/// What `/proc` says of a process.
+struct Process {
+    name: String,
+    parent: u32,
+    is_filtered: bool,
+}
+
+impl Process {
+    fn read(status: &str) -> Option<Self> {
+        let of = |field: &str| {
+            let line = status.lines().find_map(|line| line.strip_prefix(field));
+            line.map(str::trim)
+        };
+        Some(Self {
+            name: of("Name:")?.to_owned(),
+            parent: of("PPid:")?.parse().ok()?,
+            is_filtered: of("Seccomp:")? == "2",
+        })
+    }
+}
+
+/// The processes of this program's pages that are not shut in. That there is
+/// none at all is a fault: a page calls from one.
+fn open_pages() -> io::Result<Vec<u32>> {
+    let mut all = HashMap::new();
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        let Some(id) = entry.file_name().to_str().and_then(|it| it.parse().ok()) else {
+            continue;
+        };
+        // One that ended meanwhile is nobody's.
+        let status = fs::read_to_string(entry.path().join("status"));
+        if let Some(process) = status.ok().as_deref().and_then(Process::read) {
+            all.insert(id, process);
+        }
+    }
+    let pages = pages_of(process::id(), &all);
+    if pages.is_empty() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let mut open = Vec::new();
+    for id in pages {
+        if !all[&id].is_filtered || !is_apart(id)? {
+            open.push(id);
+        }
+    }
+    Ok(open)
+}
+
+/// The engine's processes for pages, among `all`, that `program` has started.
+fn pages_of(program: u32, all: &HashMap<u32, Process>) -> Vec<u32> {
+    // The system keeps 15 characters of a name.
+    const PAGE: &str = "WebKitWebProces";
+    let is_its = |id: &u32| {
+        let mut parents = std::iter::successors(Some(*id), |id| Some(all.get(id)?.parent));
+        parents.any(|id| id == program)
+    };
+    let pages = all.iter().filter(|(_, process)| process.name == PAGE);
+    pages.map(|(id, _)| *id).filter(is_its).collect()
+}
+
+/// Whether the process sees other files, processes and networks than this one.
+fn is_apart(id: u32) -> io::Result<bool> {
+    let of =
+        |id: &str, space: &str| fs::read_link(Path::new("/proc").join(id).join("ns").join(space));
+    for space in ["mnt", "net", "pid"] {
+        if of(&id.to_string(), space)? == of("self", space)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn summon() -> io::Result<Child> {
+    let mut program = Command::new(env::current_exe()?);
+    program.arg(WITNESS).stdin(Stdio::piped()).spawn()
+}
+
+fn tell(witness: &mut Child, word: &[u8]) {
+    if let Some(mut hears) = witness.stdin.take() {
+        // One that is gone needs no telling.
+        let _ = hears.write_all(word);
+    }
+}
+
+/// Waits for the word that all is well, and says why there is no window where
+/// another came, or none.
+fn witness() -> ! {
+    let mut heard = Vec::new();
+    let _ = io::stdin().read_to_end(&mut heard);
+    if heard != WELL && gtk::init().is_ok() {
+        let why = kept_from().or_else(|| {
+            let is_open = heard == OPEN;
+            is_open.then(|| "The web engine does not use one here.".to_owned())
+        });
+        let says = match why {
+            Some(why) => format!(
+                "It runs each page in a sandbox, so that a broken page cannot reach your \
+                 files, and opens none without it.\n\n{why}\n\n\
+                 You can use your CYFR in a browser meanwhile."
+            ),
+            None => "It ended before its window was there. The system's log says more: \
+                     journalctl --user"
+                .to_owned(),
+        };
+        eprintln!("CYFR did not open. {says}");
+        // GTK may load an icon by the very program that is missing, and ends
+        // with it: there is none here, and no title bar with its own.
+        let dialog = gtk::MessageDialog::new(
+            None::<&gtk::Window>,
+            gtk::DialogFlags::empty(),
+            gtk::MessageType::Other,
+            gtk::ButtonsType::Close,
+            "CYFR did not open",
+        );
+        dialog.set_title("CYFR");
+        dialog.set_decorated(false);
+        dialog.set_secondary_text(Some(&says));
+        dialog.run();
+    }
+    process::exit(0);
+}
+
+/// What keeps the engine from having a sandbox, as far as the system says it.
+fn kept_from() -> Option<String> {
+    const WALLS: &str = "bwrap";
+    const PROXY: &str = "xdg-dbus-proxy";
+    let all_apart = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--unshare-all",
+    ];
+    let Ok(tried) = Command::new(WALLS).args(all_apart).arg("true").output() else {
+        return Some("The package bubblewrap is missing.".to_owned());
+    };
+    if Command::new(PROXY).arg("--version").output().is_err() {
+        return Some(format!("The package {PROXY} is missing."));
+    }
+    let said = String::from_utf8_lossy(&tried.stderr);
+    let refused = said.trim().trim_start_matches("bwrap: ");
+    (!tried.status.success()).then(|| format!("This system does not allow one: {refused}."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process(name: &str, parent: u32) -> Process {
+        let status = format!("Name:\t{name}\nState:\tS\nPPid:\t{parent}\nSeccomp:\t2\n");
+        Process::read(&status).unwrap()
+    }
+
+    #[test]
+    fn a_page_is_found_below_what_the_engine_starts() {
+        let all = HashMap::from([
+            (1, process("systemd", 0)),
+            (10, process("prism", 1)),
+            (11, process("bwrap", 10)),
+            (12, process("bwrap", 11)),
+            (13, process("WebKitWebProces", 12)),
+            (14, process("WebKitNetworkPr", 10)),
+            // Another program's, and one whose parent is gone.
+            (20, process("epiphany", 1)),
+            (21, process("WebKitWebProces", 20)),
+            (22, process("WebKitWebProces", 99)),
+        ]);
+        assert_eq!(pages_of(10, &all), [13]);
+        assert!(pages_of(14, &all).is_empty());
+        assert!(all[&13].is_filtered);
+        assert!(Process::read("Name:\tprism\n").is_none());
+    }
+
+    #[test]
+    fn this_process_is_not_apart_from_itself() {
+        assert!(!is_apart(process::id()).unwrap());
+        // No page is a fault, and not all of them shut in.
+        assert!(open_pages().is_err());
+    }
+}

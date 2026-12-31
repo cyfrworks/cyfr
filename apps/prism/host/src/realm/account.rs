@@ -43,6 +43,8 @@ fn page_of(step: Step, account: Option<&Account>) -> SignInPage {
                 Failure::OtherAccount => "other_account",
                 Failure::KeyUnopened => "key_unopened",
                 Failure::Unread => "unread",
+                Failure::KeyLocked => "key_locked",
+                Failure::LockUnwatched => "lock_unwatched",
             }
             .to_owned(),
             account,
@@ -133,17 +135,24 @@ impl Homes {
     }
 
     /// Presents the page of the sign-in, where there is none and nobody is
-    /// signed in.
+    /// signed in, or whoever is would wait for what never comes.
     pub(super) fn ask_to_sign_in(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self.is_signed_in() || self.sign_in_page.is_some() {
+        let is_well = self.is_signed_in() && self.keys.fault().is_none();
+        if is_well || self.sign_in_page.is_some() {
             return;
         }
         self.sign_in_page = Some(self.present(self.sign_in_step(), now, acts));
     }
 
-    /// The page of the step that the sign-in is at.
+    /// The page of the step that the sign-in is at. Where the device's lock
+    /// cannot be watched nothing is ever signed, and the page says that and no
+    /// more.
     fn sign_in_step(&self) -> Page {
-        Page::SignIn(page_of(self.step.clone(), self.sign_in.account()))
+        let step = match self.keys.fault() {
+            Some(_) => Step::Failed(Failure::LockUnwatched),
+            None => self.step.clone(),
+        };
+        Page::SignIn(page_of(step, self.sign_in.account()))
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -200,6 +209,8 @@ impl Homes {
             }
         }
         let done = match act {
+            // An account would list a key that signs nothing.
+            SignInAct::Start if self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Another => self
                 .sign_in

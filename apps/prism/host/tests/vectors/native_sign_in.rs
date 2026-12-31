@@ -147,6 +147,8 @@ fn step_json(step: &Step) -> Json {
             Failure::OtherAccount => "other_account",
             Failure::KeyUnopened => "key_unopened",
             Failure::Unread => "unread",
+            Failure::KeyLocked => "key_locked",
+            Failure::LockUnwatched => "lock_unwatched",
         }}),
     }
 }
