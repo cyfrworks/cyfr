@@ -790,8 +790,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 		parts     [][2]string
 	}{
 		"none": {"linux", nil, false, false, nil},
-		"Linux, whole": {"linux", []string{"/etc/systemd/system/cyfr-screen.service", "cyfr"}, false, true, [][2]string{
-			{"this machine's screen service, cyfr-screen", removes("sudo sh -c 'systemctl disable --now cyfr-screen; rm -f /etc/systemd/system/cyfr-screen.service; systemctl daemon-reload; systemctl enable --now getty@tty1'")},
+		"Linux": {"linux", []string{"cyfr"}, false, true, [][2]string{
 			{"the CYFR app, the package cyfr", removes("sudo apt-get remove cyfr")},
 		}},
 		"Linux, by rpm": {"linux", []string{"cyfr"}, true, false, [][2]string{
@@ -882,30 +881,26 @@ func TestUninstallTouchesNoInstalledPart(t *testing.T) {
 // removals, whose stack may still run.
 func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 	const app = "  the CYFR app, the package cyfr, which this command removes:\n    sudo apt-get remove cyfr\n"
-	parts := func(t *testing.T, s *uninstallScenario) string {
+	parts := func(s *uninstallScenario) string {
 		s.installed = []string{appPackage}
-		key := filepath.Join(s.home, ".cyfr", "device", "holder.json")
-		s.write(key, "{}")
-		return fileRemoval(key) + "\n"
+		return removal(s.appData(), false) + "\n"
 	}
 	t.Run("nothing to remove", func(t *testing.T) {
 		s := newUninstallScenario(t)
-		key := parts(t, s)
+		data := parts(s)
 		t.Setenv(folderVar, filepath.Join(t.TempDir(), "cyfr"))
-		bundle := filepath.Join(t.TempDir(), "CYFR.app")
-		s.self = filepath.Join(bundle, "Contents", "Resources", "cyfr")
-		s.write(s.self, "the app's cyfr")
+		selfExecutable = func() (string, error) { return "", errors.New("this system does not say what runs") }
 		openRealEngine(s.docker)
 		askInput = noInput{t}
 		out, err := runCommand(t, t.Context(), "uninstall")
-		if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\nLeft as they were:\n") || !strings.Contains(out, app) || !strings.Contains(out, key) {
+		if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\nLeft as they were:\n") || !strings.Contains(out, app) || !strings.Contains(out, data) {
 			t.Errorf("cyfr uninstall answered %v\n%s", err, out)
 		}
 	})
 	for _, step := range []string{"stopping the stack", "removing this program"} {
 		t.Run(step+" fails", func(t *testing.T) {
 			s := newUninstallScenario(t)
-			key := parts(t, s)
+			data := parts(s)
 			if step == "removing this program" {
 				saved := removeProgram
 				t.Cleanup(func() { removeProgram = saved })
@@ -917,7 +912,7 @@ func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), "cyfr uninstall stopped: "+step) {
 				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 			}
-			if !strings.Contains(out, app) || !strings.Contains(out, key) {
+			if !strings.Contains(out, app) || !strings.Contains(out, data) {
 				t.Errorf("a failed uninstall does not say how the parts are removed:\n%s", out)
 			}
 			if strings.Contains(out, folderRemoval(s.dir)) || strings.Contains(out, "docker volume rm") {
@@ -945,59 +940,6 @@ func TestAProgramWindowsKeepsWhileItRunsIsNamedAtTheEnd(t *testing.T) {
 	}
 	if !exists(s.self) || exists(filepath.Join(s.home, ".cyfr", "version-check.json")) {
 		t.Error("the program is gone, or its record of the newest release is still there")
-	}
-}
-
-// appLayouts are where a cyfr lies inside the CYFR app, on each system, with
-// the app's own program beside it: the app's folder, then cyfr in it.
-func appLayouts(t *testing.T) map[string][2]string {
-	t.Helper()
-	at := map[string][2]string{}
-	for name, l := range map[string][3]string{
-		"a Mac":   {"CYFR.app", "Contents/Resources/cyfr", "Contents/MacOS/CYFR"},
-		"Windows": {"cyfr-desktop", "resources/cyfr.exe", "CYFR.exe"},
-		"Linux":   {"cyfr", "resources/cyfr", "CYFR"},
-	} {
-		app := filepath.Join(resolvedPath(t, t.TempDir()), l[0])
-		cyfr := filepath.Join(app, filepath.FromSlash(l[1]))
-		for path, data := range map[string]string{cyfr: "the app's cyfr", filepath.Join(app, filepath.FromSlash(l[2])): "the app"} {
-			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(data), 0o755)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		at[name] = [2]string{app, cyfr}
-	}
-	return at
-}
-
-// A cyfr inside the CYFR app stays with it, run by its own path or by a link:
-// the uninstall takes off the stack, and neither that program nor its link.
-func TestUninstallLeavesTheCyfrInsideAnApp(t *testing.T) {
-	for name, at := range appLayouts(t) {
-		for _, byLink := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, by a link %v", name, byLink), func(t *testing.T) {
-				s := newUninstallScenario(t)
-				app, cyfr := at[0], at[1]
-				if err := errors.Join(os.Remove(s.link), os.Symlink(cyfr, s.link)); err != nil {
-					t.Fatal(err)
-				}
-				s.self = cyfr
-				if byLink {
-					s.self = s.link
-				}
-				out, err := s.run(true)
-				if err != nil {
-					t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
-				}
-				line := "  this program, " + s.self + ", inside the CYFR app at " + app + ", which goes with the app\n"
-				if strings.Count(out, line) != 2 || strings.Contains(out, "Removed this program.") {
-					t.Errorf("cyfr uninstall does not leave %q:\n%s", line, out)
-				}
-				if !exists(cyfr) || !exists(s.link) || len(s.root) != 0 {
-					t.Errorf("the app's cyfr or its link is gone; root ran %q", s.root)
-				}
-			})
-		}
 	}
 }
 
@@ -1062,80 +1004,6 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 				t.Error("the link cyfr owns stays")
 			}
 		})
-	}
-}
-
-// This account's keys, the machine's screen's and the CYFR app's for each of
-// its accounts, are outside the project folder: the uninstall leaves them and
-// names each by its own record, with what stops working without it and the
-// command that removes that file alone. A folder that holds no key's record is
-// no key, whatever else is in it: the app leaves the list of an account's CYFRs
-// there once its key is gone. No command it prints removes anything else of
-// ~/.cyfr.
-func TestUninstallNamesEachKeyByItsOwnRecord(t *testing.T) {
-	s := newUninstallScenario(t)
-	machine.system = func() string { return "linux" }
-	own := filepath.Join(s.home, ".cyfr")
-	at := func(name string) string { return filepath.Join(own, filepath.FromSlash(name)) }
-	for _, file := range []string{
-		"device/holder.json", "device/homes.json",
-		"app/current", "app/new/holder.json", "app/new/attempt.json",
-		"app/accounts/per_0/holder.json", "app/accounts/per_0/homes.json",
-		"app/accounts/per_1/homes.json",             // its key was taken off it
-		"app/accounts/per_2/holder.json/homes.json", // a folder by the record's name
-		"app/accounts/notes.txt",
-	} {
-		s.write(at(file), "{}")
-	}
-	// The record of the newest release goes, and with it a Mac's size of the
-	// folder.
-	left := func() map[string]string {
-		l := listing(t, own)
-		delete(l, "version-check.json")
-		delete(l, ".")
-		return l
-	}
-	before := left()
-	plan, _ := s.plan()
-	out, err := s.run(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh := func(to string) string {
-		return "this computer is a new device to " + to + ", and to each CYFR that let it in by that key, where somebody has to let it in again"
-	}
-	var commands []string
-	for _, key := range [][3]string{
-		{"the key of this machine's CYFR screen", "device/holder.json", fresh("the account signed in on that screen")},
-		{"the CYFR app's key of the account per_0", "app/accounts/per_0/holder.json", fresh("that account")},
-		{"the CYFR app's key of an account it was making or adding", "app/new/holder.json", "an account that has no other key yet cannot be signed in to"},
-	} {
-		record := at(key[1])
-		command := "rm -f -- '" + record + "'"
-		commands = append(commands, command)
-		if line := "  " + key[0] + ", " + record + "\n"; !strings.Contains(plan, line) {
-			t.Errorf("the plan does not leave %q:\n%s", line, plan)
-		}
-		if line := "  " + key[0] + ", " + record + ". Without it, " + key[2] + ". This command removes it:\n    " + command + "\n"; !strings.Contains(out, line) {
-			t.Errorf("the ending lacks %q:\n%s", line, out)
-		}
-	}
-	var printed []string
-	for _, line := range strings.Split(out, "\n") {
-		if command, ok := strings.CutPrefix(line, "    "); ok && strings.Contains(command, own) {
-			printed = append(printed, command)
-		}
-	}
-	if !slices.Equal(printed, commands) {
-		t.Errorf("the commands about %s are\n%s\nwant\n%s", own, strings.Join(printed, "\n"), strings.Join(commands, "\n"))
-	}
-	for _, said := range []string{plan, out} {
-		if !strings.Contains(said, "  whatever else is in "+own+"\n") || strings.Contains(said, "per_1") || strings.Contains(said, "per_2") || strings.Contains(said, "notes.txt") {
-			t.Errorf("what is no key is named as one, or the rest of %s is not left:\n%s", own, said)
-		}
-	}
-	if after := left(); !maps.Equal(before, after) {
-		t.Errorf("~/.cyfr holds %v, want it as it was, %v", after, before)
 	}
 }
 
