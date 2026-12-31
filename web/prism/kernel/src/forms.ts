@@ -189,6 +189,8 @@ export interface Host {
   changed(): void;
   /** Signs its person out of their account on this computer, where the account is the app's own. */
   signOut?(): void;
+  /** Its person is done with the form that stands there, which stands until `goes`. Where there is none to hear it, a form goes by itself. */
+  leaves?(): void;
 }
 
 export class Forms extends FormDialog {
@@ -203,7 +205,7 @@ export class Forms extends FormDialog {
   readonly #host: Host;
 
   constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
-    super(guard, () => host.shown());
+    super(guard, () => host.shown(), host.leaves?.bind(host));
     [this.home, this.asked, this.#host, this.changed, this.signOut] = [home, asked, host, () => host.changed(), host.signOut];
   }
 

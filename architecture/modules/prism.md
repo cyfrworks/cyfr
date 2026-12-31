@@ -252,6 +252,7 @@ A `submit` that is not its page's shape, names another page than the one present
 - **The home is Rust's to say.** A call names none. It goes to the home the form was opened for, in the session it was opened in, with an idempotency key the host draws. A number is used once, each higher than the last.
 - **A call that has to be signed for** ends the form: the host keeps the call as it was made and shows its card next. Once it is signed the host makes the call again, shows `works` meanwhile, which nothing closes, and then the same form with `done`: what was asked, what its card was called, and what it came to. The kernel's words for that are the browser's.
 - **A provider's page** is opened by `visit`. The host has its address from the home's answer to `vault.authorize`, which has to say `returns: "native"`, and takes none from the document (§4.8).
+- **Each form is of one presentation.** What it began is asked under that token alone and answered to nobody once the form is gone. While it reads its home it says so and can be called off, and where nothing could be read it says that. The Security page has *Sign out of this app* there, which in a browser stands in the bar.
 - **Closing** a form answers whoever asked for it: `done` where something was changed in it, `closed` where nothing was, and `signing` where it ended in a card. Where something was changed, or what was signed for is done, the application's next `home` message says `signed`.
 
 The browser host needs no such port: its kernel document renders the same card and form modules in its own realm.
