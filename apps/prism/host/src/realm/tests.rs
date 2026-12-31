@@ -102,8 +102,6 @@ struct App {
     kept: Option<Kept>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
-    /// The words of what the surface was last told is refused.
-    said: String,
     /// Who asked last for text on the clipboard.
     copies: Option<Asker>,
 }
@@ -141,7 +139,6 @@ impl App {
             heard: Vec::new(),
             kept: None,
             did: Vec::new(),
-            said: String::new(),
             copies: None,
         }
     }
@@ -218,7 +215,6 @@ impl App {
                         self.shown = told;
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
-                        self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
                     } else if told["t"] == "ret" || told["t"] == "changes" {
                         assert_eq!(told["token"], self.shown["showing"]["token"]);
                         self.heard.push(told);
@@ -703,6 +699,41 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
     assert!(told[1..].iter().all(|it| it.get("page").is_none()));
 }
 
+/// A home that lets this computer in no more leaves nothing of what was
+/// being written at the host. The application cannot have the host let go of
+/// it then: nothing but what is the host's own is taken once the session is
+/// over.
+#[test]
+fn a_draft_is_let_go_of_as_the_home_lets_nobody_in() {
+    let mut app = App::live();
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    let (home, now) = (origin("alice"), app.now());
+    let at = app.homes.at(&home).unwrap();
+    let socket = app.homes.homes[at].socket(Line::Device);
+    let why = Closed {
+        code: Close::StandingEnded.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "signed_out");
+    let (generation, epoch) = (
+        app.homes.generation,
+        app.homes.realm().unwrap().bridge.epoch(),
+    );
+    let lets_go = json!({"t": "draft", "draft": ""});
+    assert_eq!(
+        app.posts_as(generation, epoch, &lets_go),
+        Err(Fault::EpochOver)
+    );
+    app.listens();
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert!(told[0].get("draft").is_none(), "{}", told[0]);
+}
+
 #[test]
 fn a_document_listens_before_it_posts() {
     let mut app = App::live();
@@ -1066,7 +1097,7 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     assert!(!app.homes.is_signed_in());
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        json!({"page": "sign_in", "step": "start",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     // With no home shown there is no page of one.
@@ -1880,7 +1911,7 @@ fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
     app.done(acts);
     let acts = app.homes.open_switcher(now);
     app.done(acts);
-    assert_eq!(app.shown["page"]["homes"], json!([]));
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
     assert_eq!(app.holder.asked(), 0, "nothing asks without a press");
     for presses in 1..=2 {
         app.did.clear();
@@ -1890,7 +1921,7 @@ fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
         assert_eq!(app.did(), ["say \"key_locked\""]);
         assert_eq!(app.holder.asked(), presses);
     }
-    assert_eq!(app.shown["page"]["homes"], json!([]));
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
 }
 
 /// Whoever has no CYFR yet can have the page opened that says how one of
@@ -1911,8 +1942,8 @@ fn an_empty_list_opens_the_hosts_own_guide() {
     }
     let acts = app.homes.open_switcher(now);
     app.done(acts);
-    let empty = app.shown["page"].clone();
-    assert_eq!(empty["homes"], json!([]));
+    let empty = json!({"page": "homes", "homes": []});
+    assert_eq!(app.shown["page"], empty);
     app.did.clear();
     for chosen in [
         json!({"address": "https://elsewhere.example"}),
@@ -1924,36 +1955,6 @@ fn an_empty_list_opens_the_hosts_own_guide() {
     app.submits(&json!({"page": "homes", "act": {"guide": {}}}));
     assert_eq!(app.did(), ["guide"]);
     assert_eq!(app.shown["page"], empty, "the list stands");
-}
-
-/// The list says who is signed in, and signs them out as the menu does: with
-/// no CYFR yet no window has that menu. Whoever signs in again is told where
-/// the browser opens.
-#[test]
-fn the_list_says_who_is_signed_in_and_signs_them_out() {
-    let mut app = App::live();
-    let now = app.now();
-    for name in ["bob", "alice"] {
-        let acts = app.homes.remove(&origin(name), now);
-        app.done(acts);
-    }
-    let acts = app.homes.open_switcher(now);
-    app.done(acts);
-    assert_eq!(app.shown["page"]["homes"], json!([]));
-    assert_eq!(app.shown["page"]["account"]["name"], "alice");
-    app.did.clear();
-    app.submits(&json!({"page": "homes", "act": {"sign_out": {"account": "per_1"}}}));
-    assert_eq!(app.did(), ["say \"malformed\""]);
-    assert!(app.homes.is_signed_in());
-    app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
-    assert!(!app.homes.is_signed_in());
-    let page = &app.shown["page"];
-    assert_eq!(
-        (&page["page"], &page["step"]),
-        (&json!("sign_in"), &json!("start"))
-    );
-    assert_eq!(page["accounts"], "account.example");
-    assert_eq!(page["account"]["name"], "alice");
 }
 
 /// The device is open, and its keyring is not: a home says so by a word of its
@@ -2581,7 +2582,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.done(acts);
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        json!({"page": "sign_in", "step": "start",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
@@ -2687,7 +2688,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     );
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
+        json!({"page": "sign_in", "step": "start",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     assert_eq!(app.homes.keys().key(), None);
@@ -2947,7 +2948,7 @@ fn removing_the_last_home_leaves_the_switcher() {
         let acts = app.homes.remove(&origin(name), now);
         app.done(acts);
     }
-    assert_eq!(app.shown["page"]["homes"], json!([]));
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
 }
 
 /// Cards wait as the app starts, and another home's card is up as it
