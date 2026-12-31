@@ -46,6 +46,8 @@ export type ToHost =
   | { t: "unread"; unread: boolean }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
+  /** To ask again the cards that were set aside. */
+  | { t: "host"; id: number; act: "cards" }
   /** An address, or plain text. */
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
@@ -76,8 +78,8 @@ export type Refused = { op: string; args: Record<string, unknown>; why: string }
 /** The host to the application. */
 export type FromHost =
   | { epoch: number; msg: ToApp }
-  /** Whenever anything of the home changes. A draft it held comes with the first alone, and so does the page its person was on. */
-  | { t: "home"; home: Home; draft?: string; page?: Page; entry?: string; signed?: true; refused?: Refused }
+  /** Whenever anything of the home changes. A draft it held comes with the first alone, and so do the page its person was on and that this host has a bar of its own. */
+  | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; entry?: string; signed?: true; refused?: Refused }
   /** That the host is asking, and how many cards wait: never what one says. */
   | { t: "sys_state"; open: boolean; waiting: number };
 
@@ -213,6 +215,7 @@ function isAct(act: unknown, arg: unknown): boolean {
     case "share_form":
     case "security":
     case "homes":
+    case "cards":
       return arg === undefined;
     case "open_link":
       return isPage(arg);

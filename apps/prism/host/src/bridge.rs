@@ -128,10 +128,15 @@ impl PageName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
     Form(Form),
+    /// To ask again the cards that were set aside.
+    Cards,
     OpenLink(Page),
     Copy(Text),
     Download(Saved),
-    Pick { accept: Vec<String>, many: bool },
+    Pick {
+        accept: Vec<String>,
+        many: bool,
+    },
 }
 
 /// What the application says, once it is held to the bridge.
@@ -231,6 +236,8 @@ pub enum FormEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     Form(FormEnd),
+    /// The cards that were set aside are asked again.
+    Shown,
     Opened,
     Copied,
     Saved,
@@ -418,6 +425,7 @@ impl Bridge {
                 FormEnd::Signing => "signing",
                 FormEnd::Closed => "closed",
             }}),
+            Reply::Shown => json!({"shown": {}}),
             Reply::Opened => json!({"opened": {}}),
             Reply::Copied => json!({"copied": {}}),
             Reply::Saved => json!({"saved": {}}),
@@ -756,12 +764,12 @@ impl HostAct {
             "homes" => Some(Form::Homes),
             _ => None,
         };
-        if let Some(form) = form {
-            return if arg.is_none() {
-                Ok(Self::Form(form))
-            } else {
-                Err(unfit)
-            };
+        let bare = match act {
+            "cards" => Some(Self::Cards),
+            _ => form.map(Self::Form),
+        };
+        if let Some(bare) = bare {
+            return arg.is_none().then_some(bare).ok_or(unfit);
         }
         let arg = arg.ok_or(unfit)?;
         let read = match act {
