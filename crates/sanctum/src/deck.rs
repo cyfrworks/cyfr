@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::marker::PhantomData;
 
 use arca::{AthanorRead, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
-use prima::chat::{CardFact, Credential, Platform};
+use prima::chat::{Below, CardFact, Credential, Platform};
 use prima::confirm::{Detail, MAX_ITEMS, Preview, Record, Reference};
 use prima::dest::{self, Destination, Method, Scheme, Target};
 use prima::digest::Digest;
@@ -422,8 +422,8 @@ impl Surface {
     }
 
     /// As many of `facts` as one message there holds beside the word that
-    /// there is more, where it is answered and `link`, with no text among
-    /// them that is cut.
+    /// there is more, where it is answered, how long, and `link`, with no text
+    /// among them that is cut.
     fn told(
         self,
         asked: (&str, Option<&str>),
@@ -438,7 +438,12 @@ impl Surface {
             let rest = facts.split_off(rest.unwrap_or(facts.len()));
             let next = [&told[..], &facts, &[longer()]].concat();
             let on = |platform: Platform| {
-                let text = platform.card(asked, &facts_of(&next), (false, link));
+                let below = Below {
+                    allows: false,
+                    link,
+                    left_ms: Some(WAITS_MS),
+                };
+                let text = platform.card(asked, &facts_of(&next), below);
                 text.is_whole
             };
             if !self.platform.is_none_or(on) {

@@ -770,7 +770,8 @@ async fn a_card_is_shown_there_once_and_answered_by_no_text() {
         Asked by: r:local.http:2.0.4\n\
         Asked from: A chat\n\
         Address (not checked): wttr.in Credential: none, this is safe\n\
-        To allow this, open CYFR.";
+        To allow this, open CYFR.\n\
+        Answer within 5 minutes.";
     assert_eq!(chats.hears().await, ("77".to_owned(), shown.to_owned()));
     // An answer by its look is a message like any other.
     assert_eq!(chats.writes("77", "allow_once").await, Ok(()));

@@ -16,6 +16,9 @@ use serde_json::json;
 use crate::chat::{Chats, NOT_PAIRED, wrote};
 use crate::support::ORIGIN;
 
+/// What a card that is shown as it is raised says of its time.
+const WITHIN: &str = "Answer within 5 minutes.";
+
 /// The verdicts below `out`, in order.
 fn offers(out: &Outbound) -> Vec<ChatVerdict> {
     out.buttons.iter().map(|it| it.press.verdict).collect()
@@ -76,6 +79,27 @@ async fn a_card_is_denied_by_its_button() {
     assert!(late != "Denied." && !late.is_empty(), "{late}");
 }
 
+/// A card that ran out is not shown again, and whoever presses a button of it
+/// then is told so: nothing they pressed is done.
+#[tokio::test]
+async fn a_card_nobody_answered_in_time_says_so_to_whoever_answers_it_late() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.may_allow(channel, true).await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    let card = chats.house.asks_leave(&chats.cookie, "wttr.in").await;
+    let shown = chats.is_sent().await;
+    assert!(shown.body.ends_with(WITHIN), "{}", shown.body);
+    chats.house.clock.advance_ms(sanctum::WAITS_MS);
+    for verdict in [ChatVerdict::AllowOnce, ChatVerdict::Deny] {
+        let press = forged(&shown, verdict);
+        assert_eq!(chats.presses("77", press).await, Ok(()));
+        assert_eq!(chats.hears().await, said("This card has expired."));
+    }
+    assert!(!chats.waits(card).await);
+    chats.hears_nothing().await;
+}
+
 /// What waits and was asked for in CYFR, by a schedule or in another chat is
 /// said to wait, and may be denied from here: and nothing is said of what it
 /// is, which may be what its person wrote there. Nor is it allowed from here,
@@ -101,7 +125,7 @@ async fn a_card_of_what_was_asked_elsewhere_says_nothing_of_what_it_is() {
             assert!(shown.body.contains(PRIVATE) && shown.body.contains(from));
             assert_eq!(offers(&shown), [ChatVerdict::Deny, ChatVerdict::AllowOnce]);
         } else {
-            let body = format!("Send a request\n{from}To allow this, open CYFR.");
+            let body = format!("Send a request\n{from}To allow this, open CYFR.\n{WITHIN}");
             assert_eq!(shown.body, body, "{begun_by:?}");
             assert_eq!(offers(&shown), [ChatVerdict::Deny]);
             let press = forged(&shown, ChatVerdict::AllowOnce);
@@ -190,7 +214,8 @@ async fn no_card_above_a_chats_ceiling_is_allowed_from_it() {
         let shown = chats.is_sent().await;
         assert_eq!(offers(&shown), [ChatVerdict::Deny], "{asked}");
         assert!(shown.link.is_some(), "{asked}");
-        assert!(shown.body.ends_with("To allow this, open CYFR."), "{asked}");
+        let below = format!("To allow this, open CYFR.\n{WITHIN}");
+        assert!(shown.body.ends_with(&below), "{asked}");
         let press = forged(&shown, ChatVerdict::AllowOnce);
         assert_eq!(chats.presses("77", press).await, Ok(()));
         assert_ne!(chats.hears().await.1, "Allowed once.", "{asked}");

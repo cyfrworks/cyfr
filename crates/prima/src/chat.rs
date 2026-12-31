@@ -157,6 +157,32 @@ pub struct CardText<'l> {
     pub is_whole: bool,
 }
 
+/// What stands below what a card asks, where its message has room for it.
+#[derive(Clone, Copy)]
+pub struct Below<'l> {
+    /// Whether the chat may allow it.
+    pub allows: bool,
+    /// Where else it is answered.
+    pub link: Option<&'l str>,
+    /// How long it may be answered from now on, of one that ends.
+    pub left_ms: Option<u64>,
+}
+
+/// How long a message may be on its way: a card that is sent as it is raised
+/// says all of its time.
+const ON_ITS_WAY_MS: u64 = 5_000;
+
+/// How long a card may be answered that has `left_ms`: in whole minutes, and
+/// but for those seconds never more than there are. It is the longest for the
+/// whole time of a card.
+fn answer_within(left_ms: u64) -> String {
+    match (left_ms + ON_ITS_WAY_MS) / 60_000 {
+        0 => "Answer right now.".to_owned(),
+        1 => "Answer within 1 minute.".to_owned(),
+        minutes => format!("Answer within {minutes} minutes."),
+    }
+}
+
 impl Platform {
     /// Whether one message of it holds what a card asks, with nothing below
     /// that. It is of the card alone, whatever its chat may answer.
@@ -164,20 +190,30 @@ impl Platform {
         self.shows_whole(&card_body(asked, facts, None), None)
     }
 
-    /// A card as it is sent to a chat that `allows` it or does not. What is
-    /// asked goes before what stands below it: `link`, and the line that says
-    /// what it is for, are left out where they would take another message.
+    /// A card as it is sent to a chat. What is asked goes before what stands
+    /// `below` it: the link with the line that says what it is for, how long the
+    /// card may be answered, and where it is allowed are left out, in that
+    /// order, where they would take another message.
     pub fn card<'l>(
         self,
         asked: (&str, Option<&str>),
         facts: &[CardFact<'_>],
-        (allows, link): (bool, Option<&'l str>),
+        below: Below<'l>,
     ) -> CardText<'l> {
-        let elsewhere = (!allows).then_some("To allow this, open CYFR.");
-        let more = link.map(|_| "There is more you can answer in CYFR.");
-        let below = [(elsewhere.or(more), link, true), (elsewhere, None, false)];
-        for (below, link, is_whole) in below {
-            let body = card_body(asked, facts, below);
+        let elsewhere = (!below.allows).then_some("To allow this, open CYFR.");
+        let more = below.link.map(|_| "There is more you can answer in CYFR.");
+        let within = below.left_ms.map(answer_within);
+        let lines = |line: Option<&str>, within: Option<&str>| {
+            let lines: Vec<_> = line.into_iter().chain(within).collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        };
+        let within = within.as_deref();
+        for (below, link, is_whole) in [
+            (lines(elsewhere.or(more), within), below.link, true),
+            (lines(elsewhere, within), None, false),
+            (lines(elsewhere, None), None, false),
+        ] {
+            let body = card_body(asked, facts, below.as_deref());
             if self.shows_whole(&body, link) {
                 return CardText {
                     body,

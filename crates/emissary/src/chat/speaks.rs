@@ -541,7 +541,8 @@ impl Round {
             } else {
                 let chat = self.chat.paired.chat.clone();
                 let platform = self.voice.bridge.platform();
-                let out = card.shown(platform, self.voice.channel, chat);
+                let now = self.voice.home.sanctum.store().now();
+                let out = card.shown(platform, self.voice.channel, chat, now);
                 let said = What::Card(card.card);
                 self.tells(&self.voice, said, &out, owed).await
             };

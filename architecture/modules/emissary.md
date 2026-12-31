@@ -289,6 +289,8 @@ All of this is written down and nothing of it is remembered, so the next opening
 
 Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above the ceiling. Pressing a button submits `system.settle` naming the card, whereas typed text that looks like an approval is treated strictly as ordinary message text.
 
+A card that ends says how long it may be answered, by its own deadline and the home's clock as it is sent, so one that an outage held up says what is left of its time. No bridge changes a message it has sent: a card that ran out keeps its buttons, and whoever presses one is told in Sanctum's words that it has expired.
+
 - **Where it listens.** **Default:** direct chats only. **Override:** a paired person may address their own Aqua inside a platform group, where only their own messages invoke it.
 - **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `RestoreChecklist` in Prism after signing back in and pairs again from there.
 - **Third-party bridges.** Any third-party bridge connects as an ordinary API client presenting a channel token.

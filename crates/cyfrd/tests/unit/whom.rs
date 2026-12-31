@@ -234,7 +234,7 @@ async fn what_is_asked_on_a_page_reaches_no_chat_and_what_is_asked_in_one_does()
     let card = chat.is_shown().await;
     assert_eq!(
         card.body,
-        "Delete a file\nWhat is deleted is gone for good.\nAsked from: CYFR\nTo allow this, open CYFR."
+        "Delete a file\nWhat is deleted is gone for good.\nAsked from: CYFR\nTo allow this, open CYFR.\nAnswer within 5 minutes."
     );
     assert!(card.link.is_some());
     assert!(!format!("{card:?}").contains(PRIVATE), "{card:?}");
