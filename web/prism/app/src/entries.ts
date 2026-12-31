@@ -56,10 +56,10 @@ const signs = (digest: string): string =>
   `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --use-signing-config=false --tlog-upload=false --yes`;
 
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
-const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly, and what starts it by itself is paused. Every approval to activate it is forgotten for good, and so is what you always allowed it. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly, and what starts it by itself is paused. What you always allowed it is forgotten for good, and so is every OK to choose a version of it. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
-const REMOVED = "Removes every stored version of this entry, its source, its builds and every approval you gave for it. What starts it by itself is paused.";
-const REMOVED_UNBUILT = "Removes its source, its builds and every approval you gave for it.";
+const REMOVED = "Removes every stored version of this entry, its source, its builds and everything you allowed it. What starts it by itself is paused.";
+const REMOVED_UNBUILT = "Removes its source, its builds and everything you allowed it.";
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
 /** What changing the defaults of an entry comes to beside that, where a release still chooses its version. */

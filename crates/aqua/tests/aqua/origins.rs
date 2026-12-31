@@ -6,8 +6,8 @@
 //! thread or in a chat; and a chat's app reads all that is said to the chat.
 
 use aqua::ops::{
-    CardHandlers, CardList, CardListAnswer, MessageSendAnswer, ThreadHandlers, ThreadStop,
-    ThreadStopAnswer,
+    MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer, TileHandlers, TileList,
+    TileListAnswer,
 };
 use opus::RunState;
 use opus::testkit::Scripted;
@@ -22,7 +22,7 @@ use sanctum::{Caller, TurnClaim};
 use serde_json::json;
 
 use super::assistant::{fires, hears, owes, schedule, workspace};
-use super::cards::{acts, puts_by};
+use super::tiles::{acts, puts_by};
 use super::turns::{
     Home, Named, calls, ended, home, me, raw, says, turn, turns_of, until_it_waits, waiting,
 };
@@ -339,12 +339,12 @@ async fn whoever_ordered_a_build_is_told_that_it_ended() {
     }
 }
 
-/// The cards a turn puts are told where the turn was asked for.
+/// The tiles a turn puts are told where the turn was asked for.
 #[tokio::test]
-async fn a_chat_is_told_of_the_cards_its_own_turns_put() {
+async fn a_chat_is_told_of_the_tiles_its_own_turns_put() {
     let puts = |title: &str| {
-        let cards = json!({ "cards": [{ "card_kind": "note", "title": title }] });
-        ended(&calls("put_cards", &cards.to_string()))
+        let tiles = json!({ "tiles": [{ "tile_kind": "note", "title": title }] });
+        ended(&calls("put_tiles", &tiles.to_string()))
     };
     let script = Scripted::default()
         .then(puts(PRIVATE))
@@ -358,18 +358,18 @@ async fn a_chat_is_told_of_the_cards_its_own_turns_put() {
     asks(&home, &chat, "Note milk").await;
     home.carry().await;
     let told = reads(&home, &chat, thread).await;
-    let cards: Vec<_> = told.iter().filter(|said| said.contains("Milk")).collect();
-    assert_eq!(cards.len(), 1, "{told:?}");
+    let tiles: Vec<_> = told.iter().filter(|said| said.contains("Milk")).collect();
+    assert_eq!(tiles.len(), 1, "{told:?}");
     assert!(!told.iter().any(|said| said.contains(PRIVATE)), "{told:?}");
 }
 
-/// A card a chat's turn put is told there for as long as nothing else wrote of
+/// A tile a chat's turn put is told there for as long as nothing else wrote of
 /// it. What a page or another chat made of it since is not the chat's to read,
-/// nor is a card that one of its turns changed and another place began.
+/// nor is a tile that one of its turns changed and another place began.
 #[tokio::test]
-async fn a_chat_is_told_nothing_that_was_written_elsewhere_on_its_card() {
+async fn a_chat_is_told_nothing_that_was_written_elsewhere_on_its_tile() {
     let ((id, chat), (another, _)) = (a_chat(1), a_chat(2));
-    let title = |of: &str| json!({ "card_kind": "note", "title": of });
+    let title = |of: &str| json!({ "tile_kind": "note", "title": of });
     for (put, changed, is_told) in [
         (Some(id), Some(id), true),
         (Some(id), None, false),
@@ -379,17 +379,17 @@ async fn a_chat_is_told_nothing_that_was_written_elsewhere_on_its_card() {
         let home = home(Scripted::default());
         let thread = asks(&home, &chat, "Hi").await;
         let read = ScopeSet::new;
-        let cards = json!([title("First")]);
-        let cards = puts_by(&home, put, (thread, cards, read())).await.unwrap();
+        let tiles = json!([title("First")]);
+        let tiles = puts_by(&home, put, (thread, tiles, read())).await.unwrap();
         let on = format!("{put:?}, {changed:?}");
         assert_eq!(
             reads(&home, &chat, thread)
                 .await
-                .contains(&"card: note: First".to_owned()),
+                .contains(&"tile: note: First".to_owned()),
             put == Some(id),
             "{on}"
         );
-        let edit = json!([{ "card": cards[0].0, "base": 1, "title": "Second" }]);
+        let edit = json!([{ "tile": tiles[0].0, "base": 1, "title": "Second" }]);
         puts_by(&home, changed, (thread, edit, read()))
             .await
             .unwrap();
@@ -397,15 +397,15 @@ async fn a_chat_is_told_nothing_that_was_written_elsewhere_on_its_card() {
         let says = told.iter().any(|it| it.contains("Second"));
         assert_eq!(says, is_told, "{on}: {told:?}");
         let page = reads(&home, &person(me()), thread).await;
-        assert!(page.contains(&"card: note: Second".to_owned()), "{page:?}");
+        assert!(page.contains(&"tile: note: Second".to_owned()), "{page:?}");
     }
 
-    // What its person writes on the card themselves is written in CYFR.
+    // What its person writes on the tile themselves is written in CYFR.
     let home = home(Scripted::default());
     let thread = asks(&home, &chat, "Hi").await;
-    let cards = (thread, json!([title("Milk")]), ScopeSet::new());
-    let card = puts_by(&home, Some(id), cards).await.unwrap()[0].0;
-    let change = json!([{ "change": { "card": card, "base": 1, "set": { "title": PRIVATE } } }]);
+    let tiles = (thread, json!([title("Milk")]), ScopeSet::new());
+    let tile = puts_by(&home, Some(id), tiles).await.unwrap()[0].0;
+    let change = json!([{ "change": { "tile": tile, "base": 1, "set": { "title": PRIVATE } } }]);
     acts(&home, me(), thread, change).await.unwrap();
     let told = reads(&home, &chat, thread).await;
     assert!(!told.iter().any(|it| it.contains(PRIVATE)), "{told:?}");
@@ -445,8 +445,8 @@ async fn a_chat_reads_of_a_shared_thread_what_was_said_from_it_alone() {
         home.carry().await;
     }
     for (by, title) in [(None, PRIVATE), (Some(id), "From the chat")] {
-        let cards = json!([{ "card_kind": "note", "title": title }]);
-        puts_by(&home, by, (shared, cards, ScopeSet::new()))
+        let tiles = json!([{ "tile_kind": "note", "title": title }]);
+        puts_by(&home, by, (shared, tiles, ScopeSet::new()))
             .await
             .unwrap();
     }
@@ -456,7 +456,7 @@ async fn a_chat_reads_of_a_shared_thread_what_was_said_from_it_alone() {
         [
             "person: From the chat.",
             "aqua: Asked in the chat.",
-            "card: note: From the chat"
+            "tile: note: From the chat"
         ]
     );
     // Whoever sits there reads all of it on their own page.
@@ -470,7 +470,7 @@ async fn step_of(home: &Home, turn: TurnId) -> Caller {
     Caller::Turn(TurnClaim::new(turn, fence, me(), None))
 }
 
-/// How many cards of `thread` `caller` is told of.
+/// How many tiles of `thread` `caller` is told of.
 async fn lists(
     home: &Home,
     caller: &Caller,
@@ -478,17 +478,17 @@ async fn lists(
 ) -> Result<usize, Refusal> {
     let thread = json!({ "thread": thread });
     let gate = home.sanctum.gate();
-    let call = gate.admit::<CardList>(caller, raw(&thread, "l")).await;
-    let CardListAnswer::Cards { cards, .. } =
-        CardHandlers::list(&*home.aqua, call.unwrap()).await?;
-    Ok(cards.len())
+    let call = gate.admit::<TileList>(caller, raw(&thread, "l")).await;
+    let TileListAnswer::Tiles { tiles, .. } =
+        TileHandlers::list(&*home.aqua, call.unwrap()).await?;
+    Ok(tiles.len())
 }
 
-/// The cards of a shared thread are what is said there. A turn asked elsewhere
+/// The tiles of a shared thread are what is said there. A turn asked elsewhere
 /// reads them where its person has their Aqua listen, and one they asked beside
 /// the thread reads them whatever they have it do; a person reads them always.
 #[tokio::test]
-async fn an_aqua_reads_the_cards_of_a_thread_it_listens_to_or_was_asked_about() {
+async fn an_aqua_reads_the_tiles_of_a_thread_it_listens_to_or_was_asked_about() {
     let script = Scripted::default()
         .then(Ok(RunState::Running))
         .then(Ok(RunState::Running));
@@ -517,16 +517,16 @@ async fn an_aqua_reads_the_cards_of_a_thread_it_listens_to_or_was_asked_about() 
     assert_eq!(lists(&home, &beside, shared).await, Ok(0));
 }
 
-/// A turn reads the cards of its own thread. Another thread of its person's is
+/// A turn reads the tiles of its own thread. Another thread of its person's is
 /// to it as one that was never there, and its person reads either.
 #[tokio::test]
-async fn a_turn_is_told_of_no_cards_in_another_thread_of_its_persons() {
+async fn a_turn_is_told_of_no_tiles_in_another_thread_of_its_persons() {
     let home = home(Scripted::default().then(Ok(RunState::Running)));
     let elsewhere = workspace(&home).await;
     let thread = asks(&home, &person(me()), "What is new?").await;
     for at in [elsewhere, thread] {
-        let card = json!([{ "card_kind": "note", "title": "A" }]);
-        let put = puts_by(&home, None, (at, card, ScopeSet::new())).await;
+        let tile = json!([{ "tile_kind": "note", "title": "A" }]);
+        let put = puts_by(&home, None, (at, tile, ScopeSet::new())).await;
         put.unwrap();
     }
     let mut going = home.carried().unwrap();

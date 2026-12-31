@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! One approval is one call: what uses it takes it.
+//! One yes is one call: what uses it takes it.
 
 use sanctum::cards::Allowed;
 use sanctum::{Attach, Custody};

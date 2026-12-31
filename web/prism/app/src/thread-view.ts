@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// A thread on a screen: what was said, the cards placed in it, what is
+// A thread on a screen: what was said, the tiles placed in it, what is
 // said next, its canvas beside all that, and how the thread itself is kept.
-// A card of a thread is its Aqua's content: what a person does with one is
+// A tile of a thread is its Aqua's content: what a person does with one is
 // an ordinary call, and a look-alike of the kernel's own cards settles
 // nothing. What a person picks out on the canvas goes with their next words.
 
@@ -11,14 +11,14 @@ import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
-import { Cards, cardView } from "./cards.ts";
+import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { apart, givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Attached, Author, PlacedCard, Unanswered } from "./gen/thread.ts";
+import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
@@ -143,8 +143,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let shown = new Map<number, Shown>();
   /** The time zone that the times are shown in. */
   let zone = zoneNow();
-  /** The thread's cards, once it is known which thread this is: the thread and its canvas draw the same ones. */
-  let cards: Cards | undefined;
+  /** The thread's tiles, once it is known which thread this is: the thread and its canvas draw the same ones. */
+  let tiles: Tiles | undefined;
   let known = named;
   /** Nobody looks at it any more: a picture that comes now would be let go by nobody. */
   let over = false;
@@ -217,14 +217,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Whether the messages are out of sight, with the canvas in their place. */
   const isAway = () => (ground.posture() === "hand" ? panes.getAttribute("data-shows") === "board" : panes.hasAttribute("data-canvas-wide"));
-  /** That the thread's cards are followed no more is said over the messages, and over the canvas while those are out of sight. */
+  /** That the thread's tiles are followed no more is said over the messages, and over the canvas while those are out of sight. */
   function tellStopped(): void {
-    if (!cards) return;
+    if (!tiles) return;
     const pane = isAway() ? canvas?.element.querySelector(".cv-banner") : talk;
     // Where it stands already it is left: put there anew it would be read out again, and lose the keyboard.
-    if (cards.stopped.parentElement === pane) return;
-    if (pane === talk) talk.prepend(cards.stopped);
-    else pane?.append(cards.stopped);
+    if (tiles.stopped.parentElement === pane) return;
+    if (pane === talk) talk.prepend(tiles.stopped);
+    else pane?.append(tiles.stopped);
   }
 
   /** The newest that was drawn while the messages were in sight. */
@@ -354,7 +354,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>
-    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.card.author), says: item.card.title, at: item.card.at }));
+    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.tile.author), says: item.tile.title, at: item.tile.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -369,10 +369,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
   function draws(of: string): void {
-    cards = new Cards(kernel, of, live);
+    tiles = new Tiles(kernel, of, live);
     canvas = canvasView({
       port: canvasPort(kernel),
-      cards,
+      tiles,
       thread: of,
       live,
       shared: isShared(of),
@@ -501,7 +501,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** No browser says that its time zone is another: it is looked at as its person comes back to the page, and with whatever is drawn. */
   const moved = () => void (zone !== zoneNow() && draw(thread.state));
 
-  const drawItem = (item: Item): Shown => ({ item, ...("said" in item ? drawSaid(item.said, item) : "card" in item ? drawCard(item.card, item) : drawStopped(item)) });
+  const drawItem = (item: Item): Shown => ({ item, ...("said" in item ? drawSaid(item.said, item) : "tile" in item ? drawTile(item.tile, item) : drawStopped(item)) });
 
   /** That a turn was stopped stands with what it was asked, whatever is asked after it. */
   const drawStopped = ({ member }: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${member ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
@@ -582,11 +582,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   }
 
-  /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
-  function drawCard(card: PlacedCard, item: Item): Omit<Shown, "item"> {
-    const view = cardView(cards as Cards, card.id, { aqua: (person) => signs(item, { aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: () => signs(item, card.author) } });
-    const element = el("li", { class: "card", "aria-label": `Card: ${card.title}` }, view.element);
-    const dated = () => element.setAttribute("title", when(card.at));
+  /** A tile where it was put, as the home has it now. A tile is heard of in a thread that is known. */
+  function drawTile(tile: PlacedTile, item: Item): Omit<Shown, "item"> {
+    const element = el("li", { class: "tile" });
+    const called = (name: string) => element.setAttribute("aria-label", name);
+    const view = tileView(tiles as Tiles, tile.id, { aqua: (person) => signs(item, { aqua: person }), called, placed: { title: tile.title, tile_kind: tile.tile_kind, by: () => signs(item, tile.author) } });
+    element.append(view.element);
+    const dated = () => element.setAttribute("title", when(tile.at));
     dated();
     people.says(element, view.named);
     return { element, named: view.named, dated, end: () => view.end?.() };
@@ -741,7 +743,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       live = reached;
       tools?.reach(reached, restarted);
       canvas?.reach(live, restarted);
-      cards?.reach(live, restarted);
+      tiles?.reach(live, restarted);
       thread.reach(live, restarted);
       elsewhere?.thread.reach(live, restarted);
       showHistory(thread.state);
@@ -757,7 +759,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       tools?.reach(false, false);
       thread.end();
       elsewhere?.thread.end();
-      cards?.end();
+      tiles?.end();
       pictures.end();
       canvas?.end?.();
     },

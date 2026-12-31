@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// What an Aqua, a card or a file says in Markdown, drawn. It is read into
+// What an Aqua, a tile or a file says in Markdown, drawn. It is read into
 // a tree of the few things there are here, and each is made as an element:
 // no HTML is read at all, so markup in a message is shown as its letters.
 // A link is a button that asks the kernel: nothing here has an address a

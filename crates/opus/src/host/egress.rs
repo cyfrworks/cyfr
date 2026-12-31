@@ -443,7 +443,7 @@ impl Opus {
             let live = of.live(tx, false)?;
             let line = rows::line(&live.rows, of.run, ask_no)?;
             let standing = core::standing(line.as_ref(), digest);
-            // No pin was approved for it, or the one that was has run out:
+            // No pin was allowed for it, or the one that was has run out:
             // there is nothing to connect to.
             let nothing = Answer::refused("denied");
             let pin = match standing {

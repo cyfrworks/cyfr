@@ -104,7 +104,7 @@ async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor()
     });
     let used = used.await.unwrap().into_iter();
     let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
-    assert_eq!(used, [("s:local.cyfr:1.2.1".to_owned(), "cyfr".to_owned())]);
+    assert_eq!(used, [("s:local.cyfr:1.2.2".to_owned(), "cyfr".to_owned())]);
 }
 
 #[tokio::test]

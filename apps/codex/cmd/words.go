@@ -37,7 +37,7 @@ What is put back is this folder's stack: it keeps its own name in Docker (COMPOS
 
 A DAMAGED DATABASE is restored over too. It cannot say whether another server has it open, so the restore asks whether to go on without that, or takes --force for the answer; one that another process on this machine has is refused all the same. The damaged files are moved to data/home.damaged-<UTC timestamp>, and never deleted. A database that cannot be checked for any other reason is left as it is, and the restore is refused.
 
-A declared restore keeps the snapshot's people and what is theirs, and signs everyone out: every session, device, share, standing approval and paired chat it held is taken away. Someone removed since the snapshot was taken is admitted again until an administrator removes them anew, since nothing outside the snapshot says so.
+A declared restore keeps the snapshot's people and what is theirs, and signs everyone out: every session, device, share, answer given for good and paired chat it held is taken away. Someone removed since the snapshot was taken is admitted again until an administrator removes them anew, since nothing outside the snapshot says so.
 
 A refusal undoes what the restore had changed in CYFR's folder, and leaves a file that somebody saved meanwhile as it is. A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start; until it has, no other snapshot is put back.
 

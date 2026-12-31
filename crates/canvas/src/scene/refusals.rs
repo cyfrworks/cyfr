@@ -46,15 +46,15 @@ pub(crate) const ADDED_TWICE: Refusal =
 pub(crate) const UNDO_ALONE: Refusal = no("undo_not_alone", "An undo is alone in its batch.");
 pub(crate) const INCOMPLETE: Refusal = no(
     "node_incomplete",
-    "This lacks something a node of its kind needs.",
+    "This lacks something an item of its kind needs.",
 );
 pub(crate) const INCONSISTENT: Refusal = no(
     "node_inconsistent",
-    "What this says of the node does not go together.",
+    "What this says of the item does not go together.",
 );
 pub(crate) const WITHOUT: Refusal = no(
     "property_unknown",
-    "A node of this kind has nothing of that name to be without.",
+    "An item of this kind has nothing of that name to be without.",
 );
 pub(crate) const PART: Refusal = no(
     "part_unreadable",
@@ -80,7 +80,7 @@ pub(crate) const COMES_BACK: Refusal = no(
 );
 pub(crate) const APART: Refusal = no(
     "not_side_by_side",
-    "Nodes are aligned to one beside them, in the same container.",
+    "Items are aligned to one beside them, in the same container.",
 );
 pub(crate) const NAMES_NOTHING: Refusal = no(
     "names_nothing",
@@ -123,16 +123,16 @@ macro_rules! bounds {
 }
 
 bounds! {
-    WRITES, "batch_does_too_much", "One batch changes at most 20,000 nodes, properties and entries of lists.";
+    WRITES, "batch_does_too_much", "One batch changes at most 20,000 items, properties and entries of lists.";
     FILLS, "fills_too_much", "The fills of one batch go over at most 20,000,000 rows of blocks together. Draw fewer or smaller ones at a time.";
-    NODES, "too_many_nodes", "A canvas holds at most 5,000 nodes.";
+    NODES, "too_many_nodes", "A canvas holds at most 5,000 items.";
     BYTES, "canvas_too_large", "A canvas holds at most 4 MiB.";
-    NODE, "node_too_large", "A node, with the facts of every asset it names, is at most 24 KiB.";
+    NODE, "node_too_large", "An item, with the facts of every asset it names, is at most 24 KiB.";
     DEPTH, "too_deep", "Containers are at most 8 deep.";
-    CHILDREN, "too_many_inside", "A container holds at most 500 nodes.";
+    CHILDREN, "too_many_inside", "A container holds at most 500 items.";
     ENTRIES, "too_many_entries", "This list holds no more entries.";
     SCENES, "too_many_scenes", "A canvas holds at most 8 scenes.";
-    SCENE_NODES, "scene_too_many_nodes", "A scene holds at most 1,000 nodes.";
+    SCENE_NODES, "scene_too_many_nodes", "A scene holds at most 1,000 items.";
     LIGHTS, "scene_too_many_lights", "A scene holds at most 8 lights.";
     VOXEL_BLOCKS, "voxels_too_many_blocks", "At most 262,144 blocks are left standing.";
     COPIES, "too_many_copies", "One solid is copied at most 10,000 times.";

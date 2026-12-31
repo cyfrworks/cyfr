@@ -125,7 +125,7 @@ fn every_operation_admits_whom_the_tables_say() {
                 &["external"]
             };
             assert_eq!(op.planes, planes, "{}", op.name);
-            let each_time = op.turn_approval.as_deref() == Some("once_only");
+            let each_time = op.turn_card.as_deref() == Some("once_only");
             assert_eq!(each_time, of_turns, "{}", op.name);
         }
     }
@@ -461,19 +461,19 @@ fn a_turns_person_is_asked_as_each_operation_says() {
     for (family, op, _) in suite.operations() {
         let written = &suite.written[&family.name]["operations"][&op.name];
         let on_turns = words(&written["planes"]).contains(&"turn");
-        let approval = written["turn_approval"].as_str();
-        assert_eq!(approval.is_some(), on_turns, "{}", op.name);
+        let turn_card = written["turn_card"].as_str();
+        assert_eq!(turn_card.is_some(), on_turns, "{}", op.name);
         // What anything of it may be answered with, a type of its own or not.
         let answers = written["answers"]["asked"].as_object();
-        let Some(approval) = approval else {
+        let Some(turn_card) = turn_card else {
             assert!(answers.is_none(), "{}: nobody's turn asks", op.name);
             continue;
         };
         if written["effect"] == "destructive" {
-            assert_eq!(approval, "once_only", "{}", op.name);
+            assert_eq!(turn_card, "once_only", "{}", op.name);
         }
-        assert_eq!(answers.is_some(), approval != "none", "{}", op.name);
-        of.entry(approval).or_default().push(&op.name);
+        assert_eq!(answers.is_some(), turn_card != "none", "{}", op.name);
+        of.entry(turn_card).or_default().push(&op.name);
     }
     assert_eq!(
         of["once_only"],
@@ -583,7 +583,7 @@ fn each_card_is_raised_by_its_owner_and_each_line_asked_on_its_card() {
     }
     let never = json!([]);
     let of_some = json!({
-        "declared": "turn_approval",
+        "declared": "turn_card",
         "entries": [
             { "operation": "entry.activate", "kind": "s" },
             { "operation": "entry.activate", "elsewhere": "sends" },

@@ -134,7 +134,7 @@ Every catalog entry must explicitly declare the fields that govern admission, ho
 | `caller` | Caller class accepted (`anonymous`, `person`, `channel`, `any`); `channel` covers paired and external chat channels, and `any` admits either a person or a channel | None (required) |
 | `scope` | Target tenancy scope: `athanor` (the caller's own), `shared` (a shared thread the caller sits in), `thread` (either, based on the named thread), `home` (administrator scope), or `none` | None (required) |
 | `kernel_only` | When `true`, only a trusted host's own code may invoke it: each of Prism's hosts refuses it from the application ([prism.md](prism.md) §3.1, §4.7); applies to both operations and streams | None (required on every `external` operation and stream) |
-| `turn_approval` | Guard policy when invoked on the `turn` plane (`none`, `scoped`, `once_only`): `none` executes directly, `scoped` checks/raises a standing-approvable `Line`, and `once_only` raises a `Line` restricted to once (`allow_once` or `deny` only, never `allow_always`, and allowed on Prism's system surface alone) | Required on every operation with the `turn` plane; forbidden without `turn` |
+| `turn_card` | Guard policy when invoked on the `turn` plane (`none`, `scoped`, `once_only`): `none` executes directly, `scoped` checks or raises a `Line` that can be allowed for good, and `once_only` raises a `Line` restricted to once (`allow_once` or `deny` only, never `allow_always`, and allowed on Prism's system surface alone) | Required on every operation with the `turn` plane; forbidden without `turn` |
 | `fresh` | Confirmation-table row required for step-up verification | Absent |
 | `refuses` | The reasons of its family's own that it is refused for and that its caller can do something about, a closed set. The generator writes them as a type of Prism's application, which has one table of words with an entry for each (`refusals.ts`) | Absent |
 | `reduces_authority` | When `true`, the operation only removes or restricts authority and stays admitted when storage is depleted; `by_card` is reserved for `system.settle`, where the verdict and card decide; `by_arguments` is reserved for `channel.update`, `vault.update`, and `pairing.settle`, where the arguments decide ([arca.md](arca.md) §4.6) | `false` |
@@ -146,7 +146,7 @@ No operation accepts an athanor ID as an argument: `scope: athanor` always targe
 
 These fields are the **authority fields**: changing any of them runs the fortress CI lane regardless of which catalog file changed ([VERIFICATION.md](../VERIFICATION.md) §6.3).
 
-**The `door` field.** An operation may also declare `door: http`. It is then carried by the HTTP door alone, `POST /api/v2/call/<op>`: the generator writes the name into both of Prism's hosts' routing, a host refuses it from the application as an ordinary `op`, and Emissary refuses it on `/sync` ([emissary.md](emissary.md) §4.4). `canvas.asset` declares it, so asset pieces never stand on lane 0 ahead of a system card ([canvas.md](canvas.md) §4.11). An operation without `door` is served by both doors. The field has nothing to do with Sanctum's `door` family (§4.6). `door` is part of the wire: it stays in the catalog digest (§4.2), and widening the `door: http` list or the `kernel_only` list is a stated decision recorded in [SECURITY.md](../SECURITY.md) first ([prism.md](prism.md) §5.5).
+**The `door` field.** An operation may also declare `door: http`. It is then carried by the HTTP door alone, `POST /api/v2/call/<op>`: the generator writes the name into both of Prism's hosts' routing, a host refuses it from the application as an ordinary `op`, and Emissary refuses it on `/sync` ([emissary.md](emissary.md) §4.4). `canvas.asset` declares it, so asset pieces never stand on lane 0 ahead of a card ([canvas.md](canvas.md) §4.11). An operation without `door` is served by both doors. The field has nothing to do with Sanctum's `door` family (§4.6). `door` is part of the wire: it stays in the catalog digest (§4.2), and widening the `door: http` list or the `kernel_only` list is a stated decision recorded in [SECURITY.md](../SECURITY.md) first ([prism.md](prism.md) §5.5).
 
 **Host-only operations and streams.** Because a trusted host holds the session, every operation or stream that settles or reads cards, carries secrets, manages share audiences, or handles pairings is marked `kernel_only`:
 
@@ -161,12 +161,12 @@ These fields are the **authority fields**: changing any of them runs the fortres
 
 `vault.put` and `share.create` are what a host's own secret and share pages submit from the system surface. The application may ask its host to open a page, but it never fills in or submits one ([prism.md](prism.md) §4.7).
 
-### 3.3 Turn-plane approval policy
+### 3.3 What a turn is asked about
 
-Every operation exposed on the `turn` plane declares `turn_approval`:
+Every operation exposed on the `turn` plane declares `turn_card`:
 
 - `none`: read-only or turn-safe operations that need no per-call user card.
-- `scoped`: workspace mutations (`file.write`, `file.move`, `source.write`, `entry.fork`, `entry.activate`, `entry.deactivate`, `entry.pull`, `build.compile`, `schedule.set`, `schedule.pause`, `schedule.resume`, `feed.set`, `feed.pause`, `feed.resume`) guarded by a standing-approvable `Line`. `entry.activate` of a scroll is the exception: `contracts/authority.json` restricts that `Line` to once, by the operation and the entry's kind.
+- `scoped`: workspace mutations (`file.write`, `file.move`, `source.write`, `entry.fork`, `entry.activate`, `entry.deactivate`, `entry.pull`, `build.compile`, `schedule.set`, `schedule.pause`, `schedule.resume`, `feed.set`, `feed.pause`, `feed.resume`) guarded by a `Line` that can be allowed for good. `entry.activate` of a scroll is the exception: `contracts/authority.json` restricts that `Line` to once, by the operation and the entry's kind.
 - `once_only`: irreversible or outward-publishing mutations (`file.delete`, `entry.remove`, `entry.publish`, `schedule.delete`, `webhook.delete`, `feed.delete`) guarded by a `Line` restricted to once: `allow_once` or `deny` only, never `allow_always`, and allowed on Prism's system surface alone. The restriction is a property of that `Line`, not another card kind ([sanctum.md](sanctum.md) §4.10).
 
 ### 3.4 What the generator refuses
@@ -177,8 +177,8 @@ Every operation exposed on the `turn` plane declares `turn_approval`:
 |---|---|
 | A required field without a default is missing | Omitted metadata is never interpreted as permission |
 | `kernel_only` is omitted on an operation or stream with the `external` plane | The generated host lists must never guess |
-| `turn_approval` is omitted on an operation with the `turn` plane, or set without `turn` | Every turn-callable operation must declare its guard explicitly |
-| `turn_approval` is `none` on a `destructive` turn operation, or non-`none` on a `read` | Destructive turn actions must always ask (`once_only`), and reads never ask |
+| `turn_card` is omitted on an operation with the `turn` plane, or set without `turn` | Every turn-callable operation must declare its guard explicitly |
+| `turn_card` is `none` on a `destructive` turn operation, or non-`none` on a `read` | Destructive turn actions must always ask (`once_only`), and reads never ask |
 | `caller: channel` or `caller: any` on `scope: home` or outside the Aqua channel ceiling | No standing reaches `scope: home`, and channels stay strictly within Aqua's ceiling |
 | `kernel_only: true` without the `external` plane | A host invokes external-plane entries alone |
 | `caller: channel` or `caller: any` on an operation that accepts a sealed secret (found by walking all object properties, array items, `oneOf`/`anyOf`/`allOf`, and `$defs` recursively) | Secrets are entered and sealed only inside a trusted host |
@@ -207,7 +207,7 @@ Every catalog file enforces eight structural invariants:
 3. Every object schema is closed (`additionalProperties: false`), and every string, list, and number declares explicit bounds.
 4. An omitted optional argument leaves the current value unchanged, unless the operation replaces a whole definition. There it means what it means for a new one, and the family has a read, `<family>.inspect`, on the `external` plane alone. It answers the definition in the `$defs` the change takes, with the `revision` that goes back as `seen` and that nothing else of its person's ever had, and names a credential by its entry. `null` is rejected unless the schema explicitly defines what clearing it means.
 5. An operation returns one of its declared answer variants. Refusals are never modeled as answer variants.
-6. `words` holds every user-facing sentence for the operation, both inside and outside system cards. Surfaces add no copy of their own. `labels` names each argument a person is shown, and what one holds by its path (`destination.paths`): a card calls a part without a label of its own by its name on the wire, after the argument that holds it. A document (`x-document`) is its caller's own, and a card says every member of it as JSON writes that. So it does a text that may be empty, which reads apart from two quote marks. `whether` is for an argument too long to read, where that it is there is what its person agrees to: under a name that is no argument's, it names the argument, which may be left out and has no label, and what the card calls it, and the card says yes or no by whether it came.
+6. `words` holds every user-facing sentence for the operation, both inside and outside cards. Surfaces add no copy of their own. `labels` names each argument a person is shown, and what one holds by its path (`destination.paths`): a card calls a part without a label of its own by its name on the wire, after the argument that holds it. A document (`x-document`) is its caller's own, and a card says every member of it as JSON writes that. So it does a text that may be empty, which reads apart from two quote marks. `whether` is for an argument too long to read, where that it is there is what its person agrees to: under a name that is no argument's, it names the argument, which may be left out and has no label, and what the card calls it, and the card says yes or no by whether it came.
 7. Any destructive operation names its target: it declares a `resource`, and the argument that holds it is required.
 8. A stream carries either discrete ordered facts (`journal`) or bounded, droppable payload chunks (`delta`, `bytes`). Streams never grant rights.
 
@@ -219,7 +219,7 @@ The generator emits isolated fragments per family and two outputs shared by all 
 |---|---|---|---|
 | Rust types and declarations | `crates/<owner>/src/gen/<family>.rs` | Crate's `build.rs`, sorting `src/gen/*.rs` into `OUT_DIR` (included by a static `src/gen.rs`; no checked-in index) | Argument and answer types (object-only JSON decoding, rejecting positional arrays), `Bounded`, `Operation` and `Stream` impls, and runtime bound checks (including `x-rust` fields) |
 | Dispatch roster | `crates/cyfrd/src/gen/roster/<family>.rs` | `build.rs`, including every fragment in sorted order | Operation-name-to-handler dispatch table (one entry per operation, with its `door`; a missing handler fails compilation) |
-| Prism client | `web/prism/app/src/gen/<family>.ts` | Application build, via sorted glob | Typed calls, stream subscriptions, `turn_approval` metadata, and `words` copy |
+| Prism client | `web/prism/app/src/gen/<family>.ts` | Application build, via sorted glob | Typed calls, stream subscriptions, `turn_card` metadata, and `words` copy |
 | Browser host lists | `web/prism/kernel/src/gen/allow/<family>.ts` | Kernel build, via sorted glob | The names the application may send (every family entry with `kernel_only: false`), and those among them that declare `door: http` |
 | Native host lists | `apps/prism/host/src/gen/<family>.rs` | `prism-host`'s build | The `kernel_only` list and the `door: http` list, which `bridge_post` refuses from ([prism.md](prism.md) §5.2) |
 | Catalog digest | One constant in `cyfrd`, in `apps/prism/host/src/gen/`, in `web/prism/kernel/src/gen/`, and in `web/prism/app/src/gen/` | Each build | `catalog_digest` (below) |
@@ -239,7 +239,7 @@ The generator emits isolated fragments per family and two outputs shared by all 
 - **The projection** is the family's file as JSON, changed in two ways and no other:
   1. **Defaults are written out.** Every member of an operation or a stream that `catalog.schema.json` gives a default—`reduces_authority`, `recorded`, and any other the schema names—is set to that default where the file leaves it out. Saying a default and leaving it out are then one catalog. A member the schema gives no default is never added.
   2. **Documentation is removed at these positions, named by path:** `operations.<name>.summary`, `operations.<name>.words` (the operation's own title, sentence, and labels), `operations.<name>.cases`, `operations.<name>.comes_to` (what a home writes down of an answer, which it sends to nobody), `streams.<name>.summary`, `streams.<name>.cases`, and the `examples` keyword where it stands as a keyword of a schema.
-- **Everything else is the wire and stays.** A payload property that happens to be called `words`, `summary`, `examples`, or `cases` is a member of some `properties` and is kept with its schema. So is every type, bound, `required` list, and `$ref`; `x-rust`, `x-document`, and `x-sealed`; `kernel_only`, `fresh`, `replay`, `turn_approval`, and every other authority member; `door`; and each stream's lane, kind, and replay window.
+- **Everything else is the wire and stays.** A payload property that happens to be called `words`, `summary`, `examples`, or `cases` is a member of some `properties` and is kept with its schema. So is every type, bound, `required` list, and `$ref`; `x-rust`, `x-document`, and `x-sealed`; `kernel_only`, `fresh`, `replay`, `turn_card`, and every other authority member; `door`; and each stream's lane, kind, and replay window.
 - **Pinned in pairs.** `catalog_digest.json` holds a base catalog, its projection, and its digest, with two sets of edits. Edits that keep the digest: an operation's `summary`, its `words`, its `cases`, its `comes_to`, a stream's `summary` and `cases`, a schema's `examples`, a default written out, and reordered members. Edits that change it: the type of a payload property named `words`, an `x-document` limit, `x-sealed`, `x-rust`, `door`, `kernel_only`, a `maxLength`, and a `required` entry.
 
 Developers and CI drive `contracts-gen` with three subcommands:
@@ -328,7 +328,7 @@ CYFR keeps a compact, clear operation catalog designed around what users and pro
 | `compendium` | `entry`, `build`, `source`, `registry` |
 | `opus` | `run`, `schedule`, `webhook`, `feed`, `program`, `toolserver`, `file`, `usage` |
 | `canvas` | `canvas` |
-| `aqua` | `thread`, `message`, `crew`, `note`, `card` |
+| `aqua` | `thread`, `message`, `crew`, `note`, `tile` |
 | `aqua-memory` | `memory` |
 
 Opus owns the entire `file` family: a person's file tree (`list`, `read`, `write`, `move`, `delete`), `file.look`, by which a turn looks at one bounded picture, and cross-person file offers (`offer`, `offers`, `accept`, `decline`, `withdraw`), as specified in [opus.md](opus.md) §4.13. `file.look` is on the `turn` plane alone, so no person, channel, or command calls it ([canvas.md](canvas.md) §4.12).

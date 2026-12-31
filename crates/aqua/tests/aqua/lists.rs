@@ -337,12 +337,12 @@ async fn what_ones_aqua_answers_is_unread_once_it_stands_and_an_answer_that_fail
     assert_eq!(unread(&home, &me, &of).await, [0]);
 }
 
-/// A card that a turn puts down is no news before that turn is done.
+/// A tile that a turn puts down is no news before that turn is done.
 #[tokio::test]
 async fn what_a_turn_puts_down_is_unread_once_the_turn_ended() {
     let script = Scripted::default().then(ended(&calls(
-        "put_cards",
-        r#"{"cards":[{"card_kind":"task","title":"Water them"}]}"#,
+        "put_tiles",
+        r#"{"tiles":[{"tile_kind":"task","title":"Water them"}]}"#,
     )));
     let home = home(script.then(Ok(RunState::Running)));
     let me = person(me());
@@ -355,7 +355,7 @@ async fn what_a_turn_puts_down_is_unread_once_the_turn_ended() {
     };
     let so_far = home.read(me.person().unwrap(), own).await;
     assert!(
-        so_far.iter().any(|(_, said)| said.starts_with("card")),
+        so_far.iter().any(|(_, said)| said.starts_with("tile")),
         "{so_far:?}"
     );
     assert_eq!(unread(&home, &me, &[thread]).await, NONE);

@@ -346,7 +346,7 @@ export const streams = {
 /** What your Aqua may do of `program`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "program.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "Your programs, and the sessions they have open.",
     "title": "Your programs"

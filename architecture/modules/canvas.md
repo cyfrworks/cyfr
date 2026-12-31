@@ -6,7 +6,7 @@
 
 ## 1. Purpose and non-goals
 
-Every thread has one canvas: a persistent document of addressable things that people and their Aquas read, point at, and change together. A person drags a note and an Aqua redraws a diagram through the same operation, and both name the same node by the same ID. The document is data. It holds structured controls, a 2D board, and 3D scenes, and nothing in it runs, loads an address, or carries authority.
+Every thread has one canvas: a persistent document of addressable things that people and their Aquas read, point at, and change together. A person drags a note and an Aqua redraws a diagram through the same operation, and both name the same node by the same ID. The document is data. It holds structured controls, a 2D board, and 3D scenes, and nothing in it runs, loads an address, or carries authority. This document, the contract, and the code call such a thing a **node**; on screen, and in what an Aqua is told and says, it is an **item**. What a person's Aqua puts into the thread itself is a **tile**, and a **card** is the home's own question: neither is a thing of the canvas.
 
 **Owns**
 
@@ -21,8 +21,8 @@ Every thread has one canvas: a persistent document of addressable things that pe
 
 - **Rendering, gestures, and picking math.** [Prism](prism.md) draws the document and casts the ray.
 - **Execution.** Canvas starts no run. A generator is a reagent that a person or their Aqua runs through [Opus](opus.md), and Canvas receives its files.
-- **Messages, turns, and thread cards.** They belong to [Aqua](aqua.md).
-- **System cards.** Canvas asks `sanctum::cards` for the one `aloud` line a turn's write may need, and holds no card, wording, or verdict.
+- **Messages, turns, and tiles.** They belong to [Aqua](aqua.md).
+- **Cards.** Canvas asks `sanctum::cards` for the one `aloud` line a turn's write may need, and holds no card, wording, or verdict.
 - **Seats, flow decisions, and thread metadata.** They belong to [Sanctum](sanctum.md).
 
 **CYFR runs no page that an entry ships.** There is no tincture frame, in a thread or on its own, and no `FrameRequest` card. What a thread shows is this document, and what a person does with it is `canvas.act`. Reagents on Locus are unaffected. Publishing a canvas as a static file is out of scope; such a file would hold no CYFR session, credential, or authority.
@@ -131,7 +131,7 @@ enum Passage<'x> { Hand(ByHand), Cleared(sanctum::Cleared<'x>) }   // no third w
 
 One family, `contracts/catalog/canvas.yaml`, owned by `canvas`. Every entry has `caller: person`, `scope: thread`, `kernel_only: false`, and `reduces_authority: false`:
 
-| Operation | Effect | Planes | `turn_approval` | Replay | Recorded |
+| Operation | Effect | Planes | `turn_card` | Replay | Recorded |
 |---|---|---|---|---|---|
 | `canvas.read` | `read` | `external`, `turn` | `none` | `safe` | no |
 | `canvas.apply` | `write` | `external`, `turn` | `scoped` | `keyed` | yes |
@@ -166,7 +166,7 @@ Op:                                     # oneOf, one member each
   bring:  { asset: AssetId, file: Path, seen: Revision }   # a file of the caller's own, as it was at `seen`
   undo:   Revision                      # alone in its batch
 Kind:                                   # oneOf, one member each: the closed catalog of §4.2
-  card | table | form | chart | inspector | slider | toggle | button | markdown
+  box | table | form | chart | inspector | slider | toggle | button | markdown
   | group | shape | note | connector | stroke | image | annotation
   | scene | solid | voxels | model | light | camera | measure
 ```
@@ -326,7 +326,7 @@ A canvas is a flat set of nodes. Each has:
 - **An ID its writer chose** (`a-z0-9_-`, up to 64), so a model can say `bracket` and mean it. An ID that is on the canvas cannot be added again, and one batch adds an ID at most once.
 - **An incarnation.** `made` is the revision that added the node. A removed ID may be used again, and `made` tells the two nodes apart. Undoing a removal brings back the same node, with the `made` it had.
 - **One kind**, which never changes.
-- **A container and an order**: the board itself, or a `card`, `group`, or `scene`. A container is a relation between two flat nodes, never a nested value.
+- **A container and an order**: the board itself, or a `box`, `group`, or `scene`. A container is a relation between two flat nodes, never a nested value.
 - **A typed bag of properties**, each carrying the revision and writer of its last write.
 
 **Every number is an integer.** The catalog has no floating-point type, so one batch has one canonical form and one digest in every language:
@@ -356,7 +356,7 @@ The catalog is closed: an unknown kind or property is refused at decoding. A kin
 
 | Kind | Properties | Needs | Made w × h |
 |---|---|---|---|
-| `card` | `title`, `text`, `tone`, `shows` (a thread card), `layout` | `title` or `shows` | 320 × content |
+| `box` | `title`, `text`, `tone`, `shows` (a tile), `layout` | `title` or `shows` | 320 × content |
 | `table` | `columns` (`words`, `figure`, `date`), `rows` (`cells`, `about`: the thing a row describes), `sort_by`, `falling` | `columns` | 480 × 320 |
 | `form` | `title`, `fields` (`words`, `figure`, `date`, `one`, `many`, `yes_or_no`), `send` | `fields`, `send` | 360 × content |
 | `chart` | `title`, `drawn_as` (`line`, `bar`, `area`, `scatter`, `pie`), `along`, `series`, `decimals`, `unit` | `drawn_as`, `series` | 480 × 320 |
@@ -368,7 +368,7 @@ The catalog is closed: an unknown kind or property is refused at decoding. A kin
 
 The shape follows A2UI: a flat list of components from a closed host catalog, bound to data, with no code. Two of its features have no counterpart here. Nothing like `sendDataModel` exists: only what a person sends leaves their screen. No renderer `functions` exist: a control names no function, operation, or address. **No kind takes a secret**, and `form` has no masked field.
 
-**`card.shows` is an ID and nothing more.** The thread card stays Aqua's. Whoever draws the node reads it with `card.list {thread, card}` for the same thread and under their own right, and answers it with `card.act`. Prism reads it again whenever `cards.changes` says that the thread's cards changed, and says whose Aqua put it there. Where the home stops that stream, the thread says why, with the way to read it again: over the messages, or over the canvas while those are out of sight, and it moves as the window is made narrower or wider. In a node it is read and no more: its person opens it whole, over the board, to answer or dismiss it, since a node may leave less room than the card says. Before a dismissal is pressed a second time it names every card inside that one that goes with it, read with `card.list {thread, inside}`. One that is not in this thread, or is gone, is drawn as a placeholder, and one that could not be read as a failure with the way to read it again. Canvas neither reads nor checks it.
+**`box.shows` is an ID and nothing more.** The tile stays Aqua's. Whoever draws the node reads it with `tile.list {thread, tile}` for the same thread and under their own right, and answers it with `tile.act`. Prism reads it again whenever `tiles.changes` says that the thread's tiles changed, and says whose Aqua put it there. Where the home stops that stream, the thread says why, with the way to read it again: over the messages, or over the canvas while those are out of sight, and it moves as the window is made narrower or wider. In a node it is read and no more: its person opens it whole, over the board, to answer or dismiss it, since a node may leave less room than the tile says. Before a dismissal is pressed a second time it names every tile inside that one that goes with it, read with `tile.list {thread, inside}`. One that is not in this thread, or is gone, is drawn as a placeholder, and one that could not be read as a failure with the way to read it again. Canvas neither reads nor checks it.
 
 **2D board:**
 
@@ -397,7 +397,7 @@ The shape follows A2UI: a flat list of components from a closed host catalog, bo
 - **A `Hold` is a place on a node**: the node, and a part of its model, a point in its own space, or both. An `annotation` holds a 2D note to a place in a scene, and a `connector` can join a table to a part.
 - **A material** is colour, metalness, roughness, opacity, glow, and a texture asset, with `blocky` for hard-edged pixels. No property carries a shader.
 - **A colour** is `#rrggbb` or a theme colour's name, which stays legible in light and dark.
-- **What holds what.** A `card`, or a `group` on the board, holds any board kind. A `scene`, or a `group` inside one, holds `solid`, `voxels`, `model`, `light`, `camera`, `measure`, `annotation`, and `group`. Nothing moves between the board and a scene.
+- **What holds what.** A `box`, or a `group` on the board, holds any board kind. A `scene`, or a `group` inside one, holds `solid`, `voxels`, `model`, `light`, `camera`, `measure`, `annotation`, and `group`. Nothing moves between the board and a scene.
 
 ### 4.3 Layout: relations before coordinates
 
@@ -413,7 +413,7 @@ A model is poor at coordinates and good at relations, so it states relations and
 
 | Kind | Its parts, from the top |
 |---|---|
-| `card` | `title` 28 · `text` 20 a line · `shows` 160 · what is inside, as its layout leaves it |
+| `box` | `title` 28 · `text` 20 a line · `shows` 160 · what is inside, as its layout leaves it |
 | `form` | `title` 28 · each field: 20 for its label, and 36, or 28 for each choice of `one` and `many` · `send` 36 |
 | `inspector` | 28 for the node's name · 28 for each property in `shows`, or for eight without it |
 | `markdown`, `annotation` | `text` 20 a line |
@@ -434,7 +434,7 @@ A content height is held to 40–1,200, and a container's to 40–20,000. `pad` 
 3. **Heights, from the inside out**, at the settled widths, by the tables above. A `row` and each line of a `grid` are as high as their tallest child, and `stretch` in a `row` then gives a child without a written height that much.
 4. **Places.** A `stack` puts children one below the other and a `row` one beside the other, in order. `center` puts a child at half the space left over, `end` at all of it, and where none is left over both put it at the start.
 
-Every division rounds down. No side is under 1 or over 20,000. What is wider or higher than its container keeps its size and reaches past the edge, where a `card` and a `scene` clip it and a `group` does not; it never makes a written size larger. A child at a negative place counts for nothing in its container's size. A `connector` takes no place in a `stack`, `row`, or `grid`, sizes nothing, and is laid last.
+Every division rounds down. No side is under 1 or over 20,000. What is wider or higher than its container keeps its size and reaches past the edge, where a `box` and a `scene` clip it and a `group` does not; it never makes a written size larger. A child at a negative place counts for nothing in its container's size. A `connector` takes no place in a `stack`, `row`, or `grid`, sizes nothing, and is laid last.
 
 **What is worked out again.** A change of a node's size, place, or order lays out its container, then the container above that, and stops at the first whose rectangle comes out as it was. A changed target moves the nodes aligned to it, in the order of their chain, and the connectors that end on any of them. `canvas_layout.json` pins all of it: text in three scripts, a `group` that takes its width from a `grid`, stretched children, a column with no room left, and content past an edge.
 
@@ -490,7 +490,7 @@ A triangle costs two. Each drawn index of a point or line primitive costs one, a
 
 - **Where a turn may act is Aqua's fact, read under its fence.** `sanctum::ExecutionFences` answers `place(rows, execution)` with the turn's own thread and its `beside`, from the same row that holds the live fence, as it already answers `read_scopes`. `Admitted::acts_in(tx, thread)` compares it with a thread inside the transaction; a person's call has none.
 - **`open` is the one door.** It asks that of `thread`, then takes the `AthanorGrant` or the `SeatCheck`. A turn that names any other thread is answered `not_found`, whatever seats its person has. A turn that ended, or whose step was taken over, fails its fence first. A seat lost since admission fails the last check. Reads and writes go through the same door.
-- **Nothing is left out on the wire.** `thread` is required, so the Gate decides and records the scope the call really has. A brain never writes a thread ID: its form of both operations has `beside: true` in place of `thread`, as its cards do. Without it, Aqua's core fills in the turn's own thread, also when the turn was asked beside another. With it and no thread beside, the call is refused before the Gate.
+- **Nothing is left out on the wire.** `thread` is required, so the Gate decides and records the scope the call really has. A brain never writes a thread ID: its form of both operations has `beside: true` in place of `thread`, as its tiles do. Without it, Aqua's core fills in the turn's own thread, also when the turn was asked beside another. With it and no thread beside, the call is refused before the Gate.
 
 **Which revisions a batch may name.** `base` is a revision this canvas has reached, or 0. A higher one is refused as `revision_unknown`, and the caller reads again. Every container, target, part, parameter, and asset a batch names must be there, and every node among them must have been `made` at or before `base`, or in the batch; otherwise the answer is `changed`.
 
@@ -747,7 +747,7 @@ The host checks the whole against the hash it asked for before it hands over any
 
 **Everything else of the family fits a frame.** A batch is at most 128 KiB and an answer at most 240 KiB, so each is one `/sync` frame of at most 256 KiB in either direction and needs no other framing. An asset's piece is under 176 KiB, inside one HTTP answer.
 
-**What that says of system cards, and what it does not.** Lane 0 is first in, first out. Every call's answer and every system card wait in it in the order they came, and a card has no way past an answer that is already there. The lane holds 32 waiting frames, and a 33rd closes the socket ([emissary.md](emissary.md) §4.2, §4.11; `crates/emissary/src/outbox.rs`). Keeping assets off it, and reading a canvas one page at a time, leaves at most one canvas page of 240 KiB for each open canvas ahead of a card. How long a card then takes is the connection's to say.
+**What that says of cards, and what it does not.** Lane 0 is first in, first out. Every call's answer and every card wait in it in the order they came, and a card has no way past an answer that is already there. The lane holds 32 waiting frames, and a 33rd closes the socket ([emissary.md](emissary.md) §4.2, §4.11; `crates/emissary/src/outbox.rs`). Keeping assets off it, and reading a canvas one page at a time, leaves at most one canvas page of 240 KiB for each open canvas ahead of a card. How long a card then takes is the connection's to say.
 
 ### 4.12 Making 3D
 
@@ -822,7 +822,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 | Step | Rule |
 |---|---|
-| Asking | `file.look {path, seen?}`, an operation of Opus's `file` family: `read`, on the `turn` plane alone, `turn_approval: none` |
+| Asking | `file.look {path, seen?}`, an operation of Opus's `file` family: `read`, on the `turn` plane alone, `turn_card: none` |
 | What may be looked at | PNG, JPEG, or WebP of at most 128 KiB and 2,048 pixels an edge, decided from its header. The home decodes nothing |
 | The answer | `{revision, blob, media_type, size, width, height}`. The athanor and all the file drew on join the turn's `read_scopes` before it is given |
 | What the turn keeps | A reference: path, revision, and hash. Never the bytes. At most one picture a result, and only the newest of a turn is sent; an older one is named in words |
@@ -863,7 +863,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - **A turn's write into a shared thread needs `Cleared<'x>`** from its own transaction, for exactly the batch being written, and a person is asked only about what the card shows in full.
 - **Sources only accumulate.** No edit, undo, or trim takes a scope off a value that is still there.
 - **The document is inert.** No kind has code, a shader, an expression, an address that is fetched, or the name of an operation. A link in text is text; following one is the host's, after a person's own click.
-- **No kind asks for a secret, and none looks like authority to the home.** Pressing anything on a canvas can only make a `canvas.act`. `system.settle` takes a system card's ID, which no node holds.
+- **No kind asks for a secret, and none looks like authority to the home.** Pressing anything on a canvas can only make a `canvas.act`. `system.settle` takes a card's ID, which no node holds.
 - **Who drew it is never in the drawing.** `by` comes from the admitted caller. Prism shows it, and who will read an answer, outside anything a node draws.
 - **Untrusted bytes are parsed, never run.** The inspector refuses what it cannot bound, and `cyfrd` holds no decoder of pictures, textures, or geometry.
 - **Outsiders get `not_found`**, the same for a thread, a node, an asset, and a blob.
@@ -876,7 +876,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 ### 5.2 Stated limits
 
-1. **A canvas can draw a look-alike.** A board or a scene can picture an approval card pixel for pixel. No rule on content prevents that. It authorizes nothing, and Prism keeps system cards outside the canvas's region ([prism.md](prism.md)).
+1. **A canvas can draw a look-alike.** A board or a scene can picture a card pixel for pixel. No rule on content prevents that. It authorizes nothing, and Prism keeps cards outside the canvas's region ([prism.md](prism.md)).
 2. **A card names a file; it does not show what the file looks like.** Every word, number, and coordinate of a batch is on its `aloud` card. A picture or a model is there by path, hash, size, and the names inside it. What its pixels or its shape say, the person sees by opening their own file before they answer.
 3. **What was read stays read.** A person who loses their seat gets no further piece or change. What their device already holds is theirs.
 4. **People can write anything.** A form can ask for a password in plain words. No field masks it, every answer is attributed and visible to all who can read the thread, and Prism says so beside the form.
@@ -887,7 +887,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 
 | Threat | Defence | Verified by |
 |---|---|---|
-| A prompt injection draws a fake approval | Drawing carries no authority; a press is a `canvas.act`; the trusted surface is elsewhere | Rule tests; `web/prism/test/isolation.mjs` and `web/prism/test/proof.mjs` (browser host); Prism's `trusted-path-proof` *(Not built yet)* |
+| A prompt injection draws a fake card | Drawing carries no authority; a press is a `canvas.act`; the trusted surface is elsewhere | Rule tests; `web/prism/test/isolation.mjs` and `web/prism/test/proof.mjs` (browser host); Prism's `trusted-path-proof` *(Not built yet)* |
 | A turn acts in, or reads an old answer from, another thread its person sits in | Its place, read under its fence in the transaction, for a first call and a repeat alike | The destination cases of §6 |
 | A button's label hides what it does | A button has nothing but its label, and `seen` is a digest of all the person was shown | `canvas_ops.json` |
 | A model reaches out through a drawing | No address is fetched; assets are inspected copies; no `uri` in glTF | Inspector tests |

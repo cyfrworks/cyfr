@@ -139,14 +139,6 @@ export interface Camera {
   looks_at?: Vector;
 }
 
-export interface Card {
-  layout?: Layout;
-  shows?: ThreadCardId;
-  text?: Words;
-  title?: Line;
-  tone?: Tone;
-}
-
 export type CardId = string;
 
 export interface Cell {
@@ -191,6 +183,14 @@ export interface Direction {
   z: Millionths;
 }
 
+export interface DrawnBox {
+  layout?: Layout;
+  shows?: TileId;
+  text?: Words;
+  title?: Line;
+  tone?: Tone;
+}
+
 export type Extent = number;
 
 export interface Filled {
@@ -231,7 +231,7 @@ export interface Inspector {
 
 export type Key = string;
 
-export type Kind = { card: Card } | { table: Table } | { form: Form } | { chart: Chart } | { inspector: Inspector } | { slider: Slider } | { toggle: Toggle } | { button: Button } | { markdown: Markdown } | { group: Group } | { shape: Shape } | { note: Note } | { connector: Connector } | { stroke: Stroke } | { image: Picture } | { annotation: Annotation } | { scene: Scene } | { solid: Solid } | { voxels: Voxels } | { model: Model } | { light: Light } | { camera: Camera } | { measure: Measure };
+export type Kind = { box: DrawnBox } | { table: Table } | { form: Form } | { chart: Chart } | { inspector: Inspector } | { slider: Slider } | { toggle: Toggle } | { button: Button } | { markdown: Markdown } | { group: Group } | { shape: Shape } | { note: Note } | { connector: Connector } | { stroke: Stroke } | { image: Picture } | { annotation: Annotation } | { scene: Scene } | { solid: Solid } | { voxels: Voxels } | { model: Model } | { light: Light } | { camera: Camera } | { measure: Measure };
 
 export interface Layout {
   columns?: number;
@@ -350,7 +350,7 @@ export type Op = { add: Add } | { set: Set } | { place: Place } | { remove: Node
 export interface Outlined {
   changed: Revision;
   inside?: NodeId;
-  kind: "card" | "table" | "form" | "chart" | "inspector" | "slider" | "toggle" | "button" | "markdown" | "group" | "shape" | "note" | "connector" | "stroke" | "image" | "annotation" | "scene" | "solid" | "voxels" | "model" | "light" | "camera" | "measure";
+  kind: "box" | "table" | "form" | "chart" | "inspector" | "slider" | "toggle" | "button" | "markdown" | "group" | "shape" | "note" | "connector" | "stroke" | "image" | "annotation" | "scene" | "solid" | "voxels" | "model" | "light" | "camera" | "measure";
   name?: Line;
   node: NodeId;
   rect?: Placed;
@@ -526,9 +526,9 @@ export interface Table {
   sort_by?: Key;
 }
 
-export type ThreadCardId = string;
-
 export type ThreadRef = string;
+
+export type TileId = string;
 
 export type Time = number;
 
@@ -660,13 +660,13 @@ export const streams = {
 /** What your Aqua may do of `canvas`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "canvas.apply": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Draw on a thread's canvas.",
     "title": "Draw this"
   },
   "canvas.read": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.",
     "title": "Canvas"

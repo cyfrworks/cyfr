@@ -14,7 +14,7 @@ import { keep } from "./asked.mjs";
 const held = new Set();
 /** What a message begins with that asks for a tool: which, and what the rest of the message has it called with. */
 const TOOLS = [
-  ["Ask me: ", "put_cards", (title) => ({ cards: [{ card_kind: "question", title, asks: "one", choices: ["Monday", "Tuesday"] }] })],
+  ["Ask me: ", "put_tiles", (title) => ({ tiles: [{ tile_kind: "question", title, asks: "one", choices: ["Monday", "Tuesday"] }] })],
   ["Look up the weather in ", "run-start", (city) => ({
     entry: "r:local.http:2.0.4", function: "api#fetch", input: { url: `https://wttr.in/${encodeURIComponent(city)}?format=j1` },
   })],

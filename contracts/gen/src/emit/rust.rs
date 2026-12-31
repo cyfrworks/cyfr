@@ -421,9 +421,9 @@ impl Writer<'_> {
             None => "None".to_owned(),
             Some(row) => format!("Some(::prima::op::Fresh::{})", pascal(row)),
         };
-        let turn_approval = match &op.turn_approval {
+        let turn_card = match &op.turn_card {
             None => "None".to_owned(),
-            Some(asked) => format!("Some(::prima::op::TurnApproval::{})", pascal(asked)),
+            Some(asked) => format!("Some(::prima::op::TurnCard::{})", pascal(asked)),
         };
         let labels: Vec<String> = op
             .words
@@ -460,7 +460,7 @@ impl Writer<'_> {
                      owner: {owner:?},\n\
                      effect: ::prima::op::Effect::{effect},\n\
                      planes: {planes},\n\
-                     turn_approval: {turn_approval},\n\
+                     turn_card: {turn_card},\n\
                      caller: ::prima::op::CallerClass::{caller},\n\
                      scope: ::prima::op::ScopeClass::{scope},\n\
                      kernel_only: {kernel_only},\n\

@@ -4,7 +4,7 @@
 //! How a person is asked about something an operation is about to do for them:
 //! under which number, and in whose name.
 //!
-//! An operation whose catalog file has a turn's person asked (`turn_approval`)
+//! An operation whose catalog file has a turn's person asked (`turn_card`)
 //! asks through `Cards::asks` and `Cards::turn`. The first looks before
 //! anything is spent on what is asked for, and uses no answer up. The second
 //! is asked in the very transaction that does it, or before the first thing
@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use arca::{Lane, ScopedRead, StoreError, WriteTx};
 use prima::digest::Digest;
-use prima::op::TurnApproval;
+use prima::op::TurnCard;
 use prima::{CardId, Class, EntryRef, OpName, Operation, Reason, Refusal, ScopeId};
 
 use crate::Admitted;
@@ -196,7 +196,7 @@ impl Cards {
             what,
             facts,
         } = about;
-        if !is_asked_so(O::DECL.turn_approval, &what) {
+        if !is_asked_so(O::DECL.turn_card, &what) {
             return Err(NOT_ASKED_ABOUT);
         }
         let digest = question(&O::NAME, &what, digest);
@@ -233,14 +233,14 @@ impl Cards {
 /// Whether an operation of this declaration has its person asked, and `what`
 /// is a way to ask that: what is asked each time is not asked about as
 /// something that could be allowed for good.
-fn is_asked_so(approval: Option<TurnApproval>, what: &Doing) -> bool {
-    match (approval, what) {
-        (None | Some(TurnApproval::None), _) => false,
-        (Some(TurnApproval::Scoped), _) | (_, Doing::Operation { .. }) => true,
-        (Some(TurnApproval::OnceOnly), Doing::Storage { action, .. }) => {
+fn is_asked_so(turn_card: Option<TurnCard>, what: &Doing) -> bool {
+    match (turn_card, what) {
+        (None | Some(TurnCard::None), _) => false,
+        (Some(TurnCard::Scoped), _) | (_, Doing::Operation { .. }) => true,
+        (Some(TurnCard::OnceOnly), Doing::Storage { action, .. }) => {
             *action == StorageAction::Delete
         }
-        (Some(TurnApproval::OnceOnly), Doing::Move { .. }) => false,
+        (Some(TurnCard::OnceOnly), Doing::Move { .. }) => false,
     }
 }
 

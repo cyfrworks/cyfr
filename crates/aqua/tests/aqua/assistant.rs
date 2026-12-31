@@ -2,17 +2,17 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person keeps with their Aqua besides what is said: threads of
-//! their own, their crew, notes, thread cards and what they attach; and
+//! their own, their crew, notes, tiles and what they attach; and
 //! what Aqua does about what happens elsewhere in the home.
 
 use std::sync::{Arc, Mutex};
 
 use aqua::ops::{
-    CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
-    CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSendAnswer,
-    NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadUpdate,
-    ThreadUpdateAnswer,
+    CrewHandlers, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
+    MessageAttachmentAnswer, MessageHandlers, MessageSendAnswer, NoteAdd, NoteAddAnswer,
+    NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate,
+    ThreadCreateAnswer, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadUpdate,
+    ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers,
 };
 use aqua::ports::{Capture, Fences};
 use aqua::testkit::{delivers, recovers};
@@ -1564,16 +1564,16 @@ async fn that_a_call_is_unsure_is_written_from_what_it_comes_from() {
     }
 }
 
-/// A card that was written from what another lent is answered. What the home
+/// A tile that was written from what another lent is answered. What the home
 /// says of that was written from the same, and whoever answers it has read
-/// it: nothing of it is left behind with the card.
+/// it: nothing of it is left behind with the tile.
 #[tokio::test]
-async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_with_it() {
+async fn what_a_tile_was_written_from_is_read_by_whoever_answers_what_is_done_with_it() {
     let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
-    let poll = json!({ "cards": [{ "card_kind": "question", "title": "Tea?", "asks": "words" }] });
+    let poll = json!({ "tiles": [{ "tile_kind": "question", "title": "Tea?", "asks": "words" }] });
     let script = Scripted::default()
         .then(ended(&calls("note-list", "{}")))
-        .then(ended(&calls("put_cards", &poll.to_string())))
+        .then(ended(&calls("put_tiles", &poll.to_string())))
         .then(ended(&says("Asked.")))
         .then(Ok(RunState::Running));
     let home = home(script);
@@ -1585,10 +1585,10 @@ async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_wi
     let asks = json!({ "body": "Ask me", "thread": thread });
     home.send(&person(me()), "k1", asks).await.unwrap();
     home.carry().await;
-    let card = super::cards::list(&home, thread, json!({})).await.remove(0);
-    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card, "seen": card.revision, "holds": card.holds } }] });
-    let acted = op!(&home, CardHandlers::act, CardAct, "a1", drops);
-    assert!(matches!(acted, CardActAnswer::Acted { .. }));
+    let tile = super::tiles::list(&home, thread, json!({})).await.remove(0);
+    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "tile": tile.tile, "seen": tile.revision, "holds": tile.holds } }] });
+    let acted = op!(&home, TileHandlers::act, TileAct, "a1", drops);
+    assert!(matches!(acted, TileActAnswer::Acted { .. }));
     let sources = written_from(&home, thread).await;
     assert!(sources.last().unwrap().contains(&lent), "{sources:?}");
     // The turn that answers it has read that by the note itself, whatever

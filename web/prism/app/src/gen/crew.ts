@@ -132,7 +132,7 @@ export const streams = {} as const;
 /** What your Aqua may do of `crew`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "crew.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "Your crew, and what each is told and may use.",
     "title": "Crew"

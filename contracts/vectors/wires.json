@@ -27,7 +27,7 @@
     }},
     {"pins": "Entries, reagents and pages", "awaited_by": ["crates/aqua", "crates/aqua-core", "crates/compendium", "crates/prima"], "files": {
       "canvas_shape": ["crates/compendium", "crates/opus"],
-      "cards_stream": ["crates/aqua"],
+      "tiles_stream": ["crates/aqua"],
       "entry_refs": ["contracts/gen", "crates/prima"],
       "feed": ["crates/opus"],
       "json_form": ["crates/compendium", "crates/prima", "web/prism/app"],

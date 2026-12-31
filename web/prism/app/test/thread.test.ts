@@ -15,7 +15,7 @@ const sent = (thread = OWN, seq = 4) => ({ "message.send": { sent: { message: "m
 /** Words as a person writes them, for everyone in the thread, with nothing else. */
 const words = (text: string, more: object = {}) => ({ text, aside: false, files: [], ...more });
 const message = (id: string, body: string, author: object) => ({ message: { id, body, author, at: 1 } });
-const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : "card" in item ? [item.place, item.card.title] : [item.place, "stopped"]));
+const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : "tile" in item ? [item.place, item.tile.title] : [item.place, "stopped"]));
 
 test("the first message says which thread is today's, whose history stands before it", async () => {
   const kernel = new FakeKernel(sent());
@@ -83,13 +83,13 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   }
 });
 
-test("what others say in a shared thread is theirs, and a card stands where it was put", () => {
+test("what others say in a shared thread is theirs, and a tile stands where it was put", () => {
   const kernel = new FakeKernel();
   const thread = new Thread(kernel.as, () => {}, SHARED, ME);
   kernel.says(SHARED, message("m1", "mine", { person: ME }), 1);
   kernel.says(SHARED, message("m2", "theirs", { person: "usr_2" }), 2);
-  const card = { id: "tcd_1", card_kind: "task", title: "Move", at: 1, author: { aqua: ME } };
-  kernel.says(SHARED, { card }, 3);
+  const tile = { id: "til_1", tile_kind: "task", title: "Move", at: 1, author: { aqua: ME } };
+  kernel.says(SHARED, { tile }, 3);
   kernel.says(SHARED, message("m3", "after", { person: ME }), 4);
   assert.deepEqual(bodies(thread.state), [[1, true, "mine"], [2, false, "theirs"], [3, "Move"], [4, true, "after"]]);
 });

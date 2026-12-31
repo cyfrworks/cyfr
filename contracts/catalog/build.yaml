@@ -11,7 +11,7 @@ operations:
     summary: Build a version of an entry from its source.
     effect: execute
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -52,7 +52,7 @@ operations:
     summary: Whether an entry's source can be built.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -90,7 +90,7 @@ operations:
     summary: What this CYFR can build with, where that is known yet. A build waits for no such word.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false

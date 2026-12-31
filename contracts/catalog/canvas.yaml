@@ -11,7 +11,7 @@ operations:
     summary: What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: thread
     kernel_only: false
@@ -113,7 +113,7 @@ operations:
     summary: Draw on a thread's canvas.
     effect: write
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: thread
     kernel_only: false
@@ -348,12 +348,12 @@ $defs:
     maxLength: 41
     x-rust: prima::CardId
     examples: [card_01a09fee-07cc-791f-a598-e7f90608c9e2]
-  ThreadCardId:
+  TileId:
     type: string
     minLength: 40
     maxLength: 40
-    x-rust: prima::ThreadCardId
-    examples: [tcd_01a09fee-045b-770b-b745-a62792bb8798]
+    x-rust: prima::TileId
+    examples: [til_01a09fee-045b-770b-b745-a62792bb8798]
   # Of its writer's choosing: `a-z0-9_-`.
   NodeId: { type: string, minLength: 1, maxLength: 64 }
   AssetId: { type: string, minLength: 1, maxLength: 64 }
@@ -572,7 +572,7 @@ $defs:
   # --- the kinds there are ---
   Kind:
     oneOf:
-      - { type: object, additionalProperties: false, required: [card], properties: { card: { $ref: "#/$defs/Card" } } }
+      - { type: object, additionalProperties: false, required: [box], properties: { box: { $ref: "#/$defs/DrawnBox" } } }
       - { type: object, additionalProperties: false, required: [table], properties: { table: { $ref: "#/$defs/Table" } } }
       - { type: object, additionalProperties: false, required: [form], properties: { form: { $ref: "#/$defs/Form" } } }
       - { type: object, additionalProperties: false, required: [chart], properties: { chart: { $ref: "#/$defs/Chart" } } }
@@ -598,15 +598,15 @@ $defs:
 
   # Every property may be left out here, as a change does. What a new node
   # needs is the owner's to hold it to.
-  Card:
+  DrawnBox:
     type: object
     additionalProperties: false
     properties:
       title: { $ref: "#/$defs/Line" }
       text: { $ref: "#/$defs/Words" }
       tone: { $ref: "#/$defs/Tone" }
-      # A card of the thread, drawn here as it stands.
-      shows: { $ref: "#/$defs/ThreadCardId" }
+      # A tile of the thread, drawn here as it stands.
+      shows: { $ref: "#/$defs/TileId" }
       layout: { $ref: "#/$defs/Layout" }
   Table:
     type: object
@@ -1041,7 +1041,7 @@ $defs:
       node: { $ref: "#/$defs/NodeId" }
       kind:
         type: string
-        enum: [card, table, form, chart, inspector, slider, toggle, button, markdown, group, shape, note, connector, stroke, image, annotation, scene, solid, voxels, model, light, camera, measure]
+        enum: [box, table, form, chart, inspector, slider, toggle, button, markdown, group, shape, note, connector, stroke, image, annotation, scene, solid, voxels, model, light, camera, measure]
       inside: { $ref: "#/$defs/NodeId" }
       name: { $ref: "#/$defs/Line" }
       rect: { $ref: "#/$defs/Placed" }

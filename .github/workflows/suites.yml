@@ -41,7 +41,7 @@ name: Suites
 #   prism-rings   what each ring of Prism is kept from, in three browsers
 #   locus       Locus's image, scanned: its runtime's suite, and beside a home
 #   teller      signed reagent, custody and disclosure across a restart
-#   shared-thread  seats, approvals, publication and memory
+#   shared-thread  seats, cards, publication and memory
 #   chat        four paired chat transports and their channel ceilings
 #   card        card verdicts and a declared restore
 #   slice       the slice's proof: a person, a home and its Locus, whole
@@ -1507,7 +1507,7 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   card:
-    name: System cards and restore
+    name: Cards and restore
     needs: [home-image, locus-bins]
     if: contains(format(' {0} ', inputs.suites), ' card ')
     runs-on: ${{ inputs.runner }}
@@ -1522,7 +1522,7 @@ jobs:
       - *home-candidate
       - *locus-bins-here
 
-      - name: Test system cards and restore
+      - name: Test cards and restore
         run: tests/card-proof/run.sh
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci

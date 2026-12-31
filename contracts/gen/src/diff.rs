@@ -29,7 +29,7 @@ const STREAM_FIELDS: [&str; 1] = ["lane"];
 fn operation_fields() -> [(&'static str, Value); 8] {
     [
         ("door", json!("sync")),
-        ("turn_approval", Value::Null),
+        ("turn_card", Value::Null),
         ("fresh", Value::Null),
         ("reduces_authority", json!(false)),
         ("effect", Value::Null),
@@ -410,20 +410,20 @@ $defs:
     /// turn may.
     #[test]
     fn what_a_turn_asks_first_is_authority() {
-        let by_a_turn = |approval: &str| {
-            let said = format!("planes: [turn]\n    turn_approval: {approval}");
+        let by_a_turn = |turn_card: &str| {
+            let said = format!("planes: [turn]\n    turn_card: {turn_card}");
             THREAD.replace("caller: any", &format!("caller: any\n    {said}"))
         };
         let since = |then: &str, now: &str| since(&of(then, TABLE), &of(now, TABLE));
         assert_eq!(
             since(&by_a_turn("once_only"), &by_a_turn("scoped")),
-            ["authority  changed  operation thread.stop  turn_approval: once_only -> scoped"]
+            ["authority  changed  operation thread.stop  turn_card: once_only -> scoped"]
         );
         let first = "authority  changed  operation thread.stop  planes: unset -> turn  \
-                     turn_approval: unset -> none";
+                     turn_card: unset -> none";
         assert_eq!(since(THREAD, &by_a_turn("none")), [first]);
         let added = report(&Entries::new(), &of(&by_a_turn("scoped"), TABLE));
-        assert!(added.contains(" turn_approval=scoped "), "{added}");
+        assert!(added.contains(" turn_card=scoped "), "{added}");
     }
 
     /// A stream's lane decides, whichever it was and whichever it is, and

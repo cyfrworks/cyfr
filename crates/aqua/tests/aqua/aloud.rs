@@ -5,16 +5,14 @@
 //! Sanctum's own rows: it is judged in the transaction that writes it,
 //! against whoever sits there then.
 
-use aqua::ops::MessageSendAnswer;
 use aqua::ops::thread::ThreadEvent;
+use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer};
 use aqua::ports::Capture;
 use aqua::testkit::delivers;
 use arca::{Delivery, Lane};
 use opus::RunState;
 use opus::testkit::Scripted;
-use prima::{
-    CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadCardId, ThreadId, ThreadRef,
-};
+use prima::{CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef, TileId};
 use sanctum::ops::system::Card;
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{self, alice, bob, numbered};
@@ -22,7 +20,7 @@ use sanctum::{Caller, Place, RawCall, RawSubject};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use super::live::{live, signs_in};
+use super::live::{live, live_in_a_file, opened, signs_in, up_to};
 use super::turns::{Home, calls, ended, says};
 
 /// Two people in a shared thread, and a home that decides by its rows.
@@ -169,6 +167,11 @@ pub(super) async fn drew_on(home: &Home, who: &Caller, thread: ThreadId) -> Scop
 
 async fn seated(script: Scripted) -> Seated {
     let (home, _teller) = live(script);
+    seats(home).await
+}
+
+/// Alice and Bob in the shared thread of `home`.
+async fn seats(home: Home) -> Seated {
     let (alice, _) = signs_in(&home, &alice()).await;
     testing::let_in(&home.sanctum, &bob()).await;
     let (bob, _) = signs_in(&home, &bob()).await;
@@ -256,22 +259,22 @@ async fn she_is_shown_all_that_would_be_said_aloud_or_is_not_asked() {
     assert_eq!(seated.read().await, [format!("aqua: {whole}")]);
 }
 
-/// Two layouts of the same cards are two questions, and read as two: a card
+/// Two layouts of the same tiles are two questions, and read as two: a tile
 /// that is named by another is told by its number, and one that is taken out of
-/// what it was inside is not told as one that is put into a card of some name.
+/// what it was inside is not told as one that is put into a tile of some name.
 #[tokio::test]
-async fn she_is_shown_which_card_goes_where() {
+async fn she_is_shown_which_tile_goes_where() {
     let puts = |monday: &str, tuesday: &str, inside: &str| {
         let group =
-            |name: &str, title: &str| json!({ "as": name, "card_kind": "group", "title": title });
+            |name: &str, title: &str| json!({ "as": name, "tile_kind": "group", "title": title });
         let task = json!({
-            "card_kind": "task", "title": "Wash up",
-            "text": "By four.\nInside: card 2 here", "inside": inside,
+            "tile_kind": "task", "title": "Wash up",
+            "text": "By four.\nInside: tile 2 here", "inside": inside,
         });
-        let cards = [group(monday, "Monday"), group(tuesday, "Tuesday"), task];
+        let tiles = [group(monday, "Monday"), group(tuesday, "Tuesday"), task];
         calls(
-            "put_cards",
-            &json!({ "beside": true, "cards": cards }).to_string(),
+            "put_tiles",
+            &json!({ "beside": true, "tiles": tiles }).to_string(),
         )
     };
     let mut seen = Vec::new();
@@ -283,31 +286,31 @@ async fn she_is_shown_which_card_goes_where() {
         let seated = seated(Scripted::default().then(ended(&script))).await;
         seated.asks("Put them there").await;
         assert_eq!(
-            seated.shown("Card").await,
+            seated.shown("Tile").await,
             "1, a new one2, a new one3, a new one"
         );
         seen.push(seated.shown("Shows").await);
     }
-    assert!(seen[0].contains("; Inside: card 1 here"), "{}", seen[0]);
-    assert!(seen[1].contains("; Inside: card 2 here"), "{}", seen[1]);
+    assert!(seen[0].contains("; Inside: tile 1 here"), "{}", seen[0]);
+    assert!(seen[1].contains("; Inside: tile 2 here"), "{}", seen[1]);
     assert_eq!(
         seen[1], seen[2],
         "the same layout by other names is the same"
     );
     // What it wrote itself is told from what is said of it.
-    let text = r#"Text: "By four.\nInside: card 2 here""#;
+    let text = r#"Text: "By four.\nInside: tile 2 here""#;
     assert!(seen[0].contains(text), "{}", seen[0]);
 
     // Of one there is already every part that is set is told, and which it is.
-    let there = ThreadCardId::mint(1, numbered(3));
-    let changes = json!({ "card": there, "base": 7, "choices": ["Yes", "No"], "inside": "" });
-    let changes = json!({ "beside": true, "cards": [changes] }).to_string();
-    let script = Scripted::default().then(ended(&calls("put_cards", &changes)));
+    let there = TileId::mint(1, numbered(3));
+    let changes = json!({ "tile": there, "base": 7, "choices": ["Yes", "No"], "inside": "" });
+    let changes = json!({ "beside": true, "tiles": [changes] }).to_string();
+    let script = Scripted::default().then(ended(&calls("put_tiles", &changes)));
     let seated = seated(script).await;
     seated.asks("Change it there").await;
-    let card = format!("1, {there} as it was at 7");
-    assert_eq!(seated.shown("Card").await, card);
-    let shows = r#"Choices: ["Yes","No"]; Inside: no card any more"#;
+    let tile = format!("1, {there} as it was at 7");
+    assert_eq!(seated.shown("Tile").await, tile);
+    let shows = r#"Choices: ["Yes","No"]; Inside: no tile any more"#;
     assert_eq!(seated.shown("Shows").await, shows);
 }
 
@@ -428,36 +431,36 @@ async fn whoever_left_only_narrows_who_reads_and_she_is_not_asked_again() {
 }
 
 #[tokio::test]
-async fn cards_beside_are_held_as_words_are_each_by_itself() {
+async fn tiles_beside_are_held_as_words_are_each_by_itself() {
     let puts = |kind: &str, title: &str| {
-        let card = json!({ "card_kind": kind, "title": title, "text": "Bring a cup." });
-        let cards = json!({ "beside": true, "cards": [card] });
-        calls("put_cards", &cards.to_string())
+        let tile = json!({ "tile_kind": kind, "title": title, "text": "Bring a cup." });
+        let tiles = json!({ "beside": true, "tiles": [tile] });
+        calls("put_tiles", &tiles.to_string())
     };
     let script = Scripted::default()
         .then(ended(&puts("note", "Tea at four")))
         .then(ended(&puts("task", "Wash up")))
         .then(ended(&says("Done.")));
     let seated = seated(script).await;
-    let own = seated.asks("Put a card there").await;
+    let own = seated.asks("Put a tile there").await;
     assert_eq!(seated.read().await, Vec::<String>::new());
     seated.answers("allow_once").await;
     seated.home.carry().await;
-    // The card is there, and the next one is asked about by itself: it is
+    // The tile is there, and the next one is asked about by itself: it is
     // other words.
-    assert_eq!(seated.read().await, ["card: note: Tea at four"]);
+    assert_eq!(seated.read().await, ["tile: note: Tea at four"]);
     // It is the thread's from then on, as what is said there is.
     let (thread, bob) = (seated.thread, seated.bob.person().unwrap());
     let placed = seated.home.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.shared(&arca::testkit::seated(tx, thread, bob));
-        aqua::testkit::card_sources(&rows, ThreadRef::Shared(thread))
+        aqua::testkit::tile_sources(&rows, ThreadRef::Shared(thread))
     });
     let here = ScopeSet::from_iter([ScopeId::Shared(thread)]);
     assert_eq!(placed.await.unwrap(), [here]);
     assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
     seated.answers("allow_once").await;
     seated.home.carry().await;
-    let both = ["card: note: Tea at four", "card: task: Wash up"];
+    let both = ["tile: note: Tea at four", "tile: task: Wash up"];
     assert_eq!(seated.read().await, both);
     assert_eq!(seated.own(own).await.last().unwrap(), "Answered");
 }
@@ -657,16 +660,16 @@ async fn nothing_said_beside_reads_as_another_s_line() {
 }
 
 /// What her turn puts in the thread beside is the thread's too. Whoever is
-/// told where a card there stands has read the thread, and nothing her turn
+/// told where a tile there stands has read the thread, and nothing her turn
 /// drew on.
 #[tokio::test]
-async fn where_a_card_beside_stands_is_read_as_the_threads() {
-    let puts = |card: Value| {
-        let cards = json!({ "beside": true, "cards": [card] });
-        calls("put_cards", &cards.to_string())
+async fn where_a_tile_beside_stands_is_read_as_the_threads() {
+    let puts = |tile: Value| {
+        let tiles = json!({ "beside": true, "tiles": [tile] });
+        calls("put_tiles", &tiles.to_string())
     };
     let script = Scripted::default()
-        .then(ended(&puts(json!({ "card_kind": "note", "title": "One" }))))
+        .then(ended(&puts(json!({ "tile_kind": "note", "title": "One" }))))
         .then(ended(&says("Done.")));
     let seated = seated(script).await;
     seated.asks("Put it there").await;
@@ -674,12 +677,12 @@ async fn where_a_card_beside_stands_is_read_as_the_threads() {
     seated.home.carry().await;
     let there = ThreadRef::Shared(seated.thread);
     let events = seated.home.events(&seated.bob, there, None).await;
-    let ThreadEvent::Card(card) = events.unwrap().next().await.unwrap().data else {
-        panic!("her card is all there is")
+    let ThreadEvent::Tile(tile) = events.unwrap().next().await.unwrap().data else {
+        panic!("her tile is all there is")
     };
 
     // He changes it as it was not, and is told where it stands.
-    let changes = json!({ "card": card.id, "base": 7, "title": "Two" });
+    let changes = json!({ "tile": tile.id, "base": 7, "title": "Two" });
     let script = seated.home.runs.clone();
     drop(
         script
@@ -698,7 +701,7 @@ async fn where_a_card_beside_stands_is_read_as_the_threads() {
     seated.home.carry().await;
     seated.answers_as(&seated.bob, "allow_once").await;
     seated.home.carry().await;
-    let stands = json!({ "stale": { "at": 0, "card": card.id, "revision": 1 } });
+    let stands = json!({ "stale": { "at": 0, "tile": tile.id, "revision": 1 } });
     let stands = json!(stands.to_string()).to_string();
     assert!(
         seated.told().contains(stands.trim_matches('"')),
@@ -730,4 +733,111 @@ async fn a_turn_of_somebody_who_is_back_goes_on_once_their_leaving_is_tried_agai
     sanctum.store().retry(left).await.unwrap();
     super::assistant::hears(&seated.home, "aqua.seat").await;
     assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+}
+
+/// A home is updated while a turn goes on that is of the words of before: it
+/// waits at a card to put a tile where others read, or its brain has not
+/// answered yet. It was cut short, and is over: its thread says so and is
+/// free, whether the home takes it up first or its person does, and what they
+/// were asked on is asked no more.
+#[tokio::test]
+async fn a_turn_that_went_on_as_its_home_was_updated_is_over_and_its_thread_free() {
+    let new = json!({ "tile_kind": "note", "title": "Tea at four" });
+    let known = json!({ "tile": TileId::mint(1, numbered(3)), "base": 1, "title": "Tea at five" });
+    for (puts, is_taken_up) in [
+        (Some(&new), true),
+        (Some(&known), true),
+        (Some(&known), false),
+        (None, true),
+        (None, false),
+    ] {
+        let script = match puts {
+            Some(tile) => {
+                let tiles = json!({ "beside": true, "tiles": [tile] }).to_string();
+                Scripted::default().then(ended(&calls("put_tiles", &tiles)))
+            }
+            None => Scripted::default(),
+        };
+        let script = script.then(ended(&says("Here again.")));
+        let (home, mut kept) = live_in_a_file(script.clone());
+        let seated = seats(home).await;
+        seated.home.before([None, None]);
+        let (own, thread) = if puts.is_some() {
+            let own = seated.asks("Put it there").await;
+            up_to(&seated.home, &seated.alice, own, "Waiting").await;
+            (own, seated.thread)
+        } else {
+            let args = json!({ "body": "Hi", "thread": seated.thread, "aside": true });
+            let sent = seated.home.send(&seated.alice, "hi", args).await.unwrap();
+            let MessageSendAnswer::Sent {
+                thread: ThreadRef::Own(own),
+                ..
+            } = sent
+            else {
+                panic!("it is said to her own Aqua")
+            };
+            drop(seated.home.begun().expect("her turn has begun"));
+            (own, seated.thread)
+        };
+        kept.closes().await;
+        drop(seated);
+        let asked = "SELECT card_id, revision, state FROM sanctum_cards";
+        let stands = || {
+            let rows = arca::testkit::read_by_hand(&kept.folder, asked).into_iter();
+            let row = |row: Vec<(String, String)>| row.into_iter().map(|(_, value)| value);
+            rows.map(|it| row(it).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let open = stands();
+        assert_eq!(open.len(), usize::from(puts.is_some()));
+        arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
+
+        let (home, lease) = opened(&kept.folder, script.clone());
+        kept.lease = Some(lease);
+        let (alice, _) = signs_in(&home, &alice()).await;
+        let (bob, _) = signs_in(&home, &bob()).await;
+        let seated = Seated {
+            home,
+            alice,
+            bob,
+            thread,
+        };
+        if is_taken_up {
+            aqua::testkit::recovers(&seated.home.aqua).await;
+            assert!(seated.home.begun().is_none());
+            up_to(&seated.home, &seated.alice, own, "Stopped").await;
+            let args = RawCall::new(to_raw_value(&json!({ "thread": own })).unwrap().into());
+            let gate = seated.home.sanctum.gate();
+            let stops = gate.admit::<ThreadStop>(&seated.alice, args).await.unwrap();
+            let stopped = ThreadHandlers::stop(&*seated.home.aqua, stops).await;
+            assert_eq!(stopped.unwrap(), ThreadStopAnswer::Idle {});
+        }
+        let again = json!({ "body": "Are you there?", "thread": own });
+        let sent = seated.home.send(&seated.alice, "again", again).await;
+        sent.unwrap();
+        seated.home.carry().await;
+        let said = up_to(&seated.home, &seated.alice, own, "Answered").await;
+        let since = said
+            .iter()
+            .position(|it| it == "Stopped")
+            .expect("it says so");
+        assert!(
+            said[since..].contains(&"aqua: Here again.".to_owned()),
+            "{said:?}"
+        );
+
+        // What she was asked on is withdrawn with it, and a late yes is told so.
+        while testing::work_ended(&seated.home.sanctum).await.unwrap() != Delivery::Idle {}
+        let withdrawn = stands();
+        for (open, over) in open.iter().zip(&withdrawn) {
+            assert_eq!((&*open[2], &*over[2]), ("open", "withdrawn"));
+            let revision: u64 = open[1].parse().unwrap();
+            let yes = json!({ "card": open[0], "revision": revision, "verdict": "allow_once" });
+            let yes = RawCall::new(to_raw_value(&yes).unwrap().into());
+            let gate = seated.home.sanctum.gate();
+            let late = gate.admit::<SystemSettle>(&seated.alice, yes).await;
+            let late = SystemHandlers::settle(&*seated.home.sanctum, late.unwrap()).await;
+            assert_eq!(late.unwrap_err().reason.as_str(), "card_settled");
+        }
+    }
 }

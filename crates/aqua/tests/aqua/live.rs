@@ -109,6 +109,22 @@ pub(crate) fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
     (home, kept.unwrap())
 }
 
+/// What comes of `work`, which a home in a file does in its own time.
+pub(crate) async fn in_time<T>(work: impl Future<Output = T>) -> T {
+    let most = Duration::from_secs(30);
+    tokio::time::timeout(most, work).await.expect("it comes")
+}
+
+/// All that `thread` has up to the first that is `said`.
+pub(crate) async fn up_to(home: &Home, me: &Caller, thread: ThreadId, said: &str) -> Vec<String> {
+    let mut events = home.events(me, thread, None).await.unwrap();
+    let mut read = Vec::new();
+    while read.last().is_none_or(|last| last != said) {
+        read.push(in_a_word(in_time(events.next()).await.unwrap()).1);
+    }
+    read
+}
+
 pub(crate) async fn signs_in(home: &Home, account: &Account) -> (Caller, SessionToken) {
     let session = sanctum::testing::signs_in(&home.sanctum, account, ORIGIN);
     let (people, token) = (home.sanctum.people(), session.await.unwrap().token);

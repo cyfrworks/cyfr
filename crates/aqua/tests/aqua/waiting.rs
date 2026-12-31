@@ -911,8 +911,8 @@ mod of_the_homes_own {
     use serde_json::value::to_raw_value;
 
     use super::super::assistant::hears;
-    use super::super::live::{closes, live, live_in_a_file, opened, say, signs_in};
-    use super::super::turns::{Home, calls, ended, in_a_word, raw, says, until_it_waits, waiting};
+    use super::super::live::{closes, in_time, live, live_in_a_file, opened, say, signs_in, up_to};
+    use super::super::turns::{Home, calls, ended, raw, says, until_it_waits, waiting};
 
     fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
         let file = json!({ "path": path, "content": { "text": "Milk" } });
@@ -946,12 +946,6 @@ mod of_the_homes_own {
         SystemHandlers::cards(sanctum, cards, None).await.unwrap()
     }
 
-    /// What comes of `work`, which a home in a file does in its own time.
-    async fn in_time<T>(work: impl Future<Output = T>) -> T {
-        let most = Duration::from_secs(30);
-        tokio::time::timeout(most, work).await.expect("it comes")
-    }
-
     /// `who` allows once what they are asked on, and whoever asked hears.
     async fn allows(sanctum: &Sanctum, aqua: &Aqua, who: &Caller) {
         settles_as(sanctum, aqua, who, "allow_once").await;
@@ -974,16 +968,6 @@ mod of_the_homes_own {
     async fn last(home: &Home, me: &Caller, thread: ThreadId) -> String {
         let mut events = home.events(me, thread, None).await.unwrap();
         waiting(&mut events).await.pop().unwrap().1
-    }
-
-    /// All that `thread` has up to the first that is `said`.
-    async fn up_to(home: &Home, me: &Caller, thread: ThreadId, said: &str) -> Vec<String> {
-        let mut events = home.events(me, thread, None).await.unwrap();
-        let mut read = Vec::new();
-        while read.last().is_none_or(|last| last != said) {
-            read.push(in_a_word(in_time(events.next()).await.unwrap()).1);
-        }
-        read
     }
 
     #[tokio::test]
@@ -1055,10 +1039,10 @@ mod of_the_homes_own {
     }
 
     /// A home that is updated had a turn of a schedule's going on, a note that
-    /// waited behind it, and a turn that waited for its person at a card. All of
-    /// it goes on where its schedule was never stopped, and none of it where
-    /// that was paused and given back since, though nobody had heard of that
-    /// either.
+    /// waited behind it, and a turn that had ended at a card for its person to
+    /// answer. The first was cut short and is over. The others go on where
+    /// their schedule was never stopped, and none does where that was paused
+    /// and given back since, though nobody had heard of that either.
     #[tokio::test]
     async fn what_an_older_home_had_waiting_goes_on_by_the_right_it_has_still() {
         for is_lost in [false, true] {
@@ -1105,6 +1089,7 @@ mod of_the_homes_own {
             drop(carried);
             kept.closes().await;
             drop(home);
+            arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
             arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_RIGHTS);
             arca::testkit::by_hand(&kept.folder, opus::testkit::BEFORE_RIGHTS);
 
@@ -1113,11 +1098,6 @@ mod of_the_homes_own {
             home.judges();
             let (me, _) = signs_in(&home, &alice()).await;
             aqua::testkit::recovers(&home.aqua).await;
-            if !is_lost {
-                let carried = home.carried().expect("its turn goes on");
-                home.answers(1, &says("Good morning to you.")).await;
-                assert_eq!(carried.await, Exit::Done);
-            }
             home.carry().await;
             hears(&home, "aqua.wake").await;
             home.carry().await;
@@ -1149,17 +1129,82 @@ mod of_the_homes_own {
                 assert_eq!(
                     said,
                     [
-                        [
-                            "aqua: Good morning to you.".to_owned(),
-                            "aqua: Behind it.".to_owned()
-                        ]
-                        .to_vec(),
+                        ["aqua: Behind it.".to_owned()].to_vec(),
                         ["aqua: Heard now.".to_owned()].to_vec(),
                         ["aqua: Written.".to_owned()].to_vec(),
                     ]
                 );
             }
         }
+    }
+
+    /// What she wrote on tiles, while another turn went on in their thread, was
+    /// too much to tell her Aqua whole, and her home was updated before it was
+    /// told. The turn that is told it now has the tiles by the keys they have,
+    /// and what reads them by its name.
+    #[tokio::test]
+    async fn a_note_of_her_tiles_that_waited_as_her_home_was_updated_says_what_reads_them() {
+        use aqua::ops::{TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer};
+
+        let tasks: Vec<_> = (0..5)
+            .map(|nth| json!({ "tile_kind": "task", "title": format!("Task {nth}") }))
+            .collect();
+        let puts = calls("put_tiles", &json!({ "tiles": tasks }).to_string());
+        let script = Scripted::default()
+            .then(ended(&puts))
+            .then(ended(&says("There they are.")))
+            .then(ended(&says("Read.")));
+        let (home, mut kept) = live_in_a_file(script.clone());
+        let (me, _) = signs_in(&home, &alice()).await;
+        let thread = say(&home, &me, "Plan it").await;
+        home.carry().await;
+        up_to(&home, &me, thread, "Answered").await;
+        let gate = home.sanctum.gate();
+        let lists = gate.admit::<TileList>(&me, raw(&json!({ "thread": thread }), "l"));
+        let listed = TileHandlers::list(&*home.aqua, lists.await.unwrap()).await;
+        let TileListAnswer::Tiles { tiles, .. } = listed.unwrap();
+        let before = aqua::testkit::TILES_READ_BEFORE;
+        let hers = format!("And read with {before}. C1");
+        let again = json!({ "body": hers, "thread": thread });
+        home.send(&me, "again", again).await.unwrap();
+        drop(home.begun().expect("her turn has begun"));
+        let set = json!({ "text": "a".repeat(3_600) });
+        let acts: Vec<_> = tiles
+            .iter()
+            .map(|it| json!({ "change": { "tile": it.tile, "base": it.revision, "set": set } }))
+            .collect();
+        let acts = raw(&json!({ "thread": thread, "acts": acts }), "a");
+        let acts = gate.admit::<TileAct>(&me, acts).await.unwrap();
+        let acted = TileHandlers::act(&*home.aqua, acts).await;
+        assert!(matches!(acted, Ok(TileActAnswer::Acted { .. })));
+        kept.closes().await;
+        drop(home);
+        arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
+        let older = "SELECT body FROM aqua_messages WHERE surface = 'card'";
+        let older = arca::testkit::read_by_hand(&kept.folder, older);
+        assert!(
+            older[0][0].1.ends_with(&format!("with {before}.")),
+            "{older:?}"
+        );
+        assert!(older[0][0].1.starts_with("Changed C1\n"), "{older:?}");
+
+        let (home, lease) = opened(&kept.folder, script.clone());
+        kept.lease = Some(lease);
+        let (me, _) = signs_in(&home, &alice()).await;
+        aqua::testkit::recovers(&home.aqua).await;
+        home.carry().await;
+        let said = "home: Changed T1\nChanged T2\nChanged T3\nChanged T4\nChanged T5\n\
+            Read what they say with tile.list.";
+        up_to(&home, &me, thread, said).await;
+        let read = up_to(&home, &me, thread, "aqua: Read.").await;
+        // What she said herself is as she said it.
+        assert!(read.contains(&format!("person: {hers}")), "{read:?}");
+        let told = prima::json::write(&script.started().last().unwrap().input);
+        assert!(
+            told.contains("Read what they say with tile.list."),
+            "{told}"
+        );
+        assert!(!told.contains(&format!("say with {before}")), "{told}");
     }
 
     /// A turn nobody watches writes two files, and she is asked about each.

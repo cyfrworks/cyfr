@@ -10,7 +10,7 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
-import { type CardView, type Cards, cardView } from "../cards.ts";
+import { type TileView, type Tiles, tileView } from "../tiles.ts";
 import { type View, button, el, floating, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import { symbol } from "../icons.ts";
@@ -39,8 +39,8 @@ import { type WorldLoad, WorldView } from "./world.ts";
 
 export interface CanvasOptions {
   port: CanvasPort;
-  /** The cards of the thread this is the canvas of. */
-  cards: Cards;
+  /** The tiles of the thread this is the canvas of. */
+  tiles: Tiles;
   thread: string;
   live?: boolean;
   /** Whether others are seated in this thread. */
@@ -175,7 +175,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const stack = el("div", { class: "cv-stack", hidden: "" });
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
-  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "A card of this thread", hidden: "" });
+  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "What Aqua put in this thread", hidden: "" });
   const body = el("div", { class: "cv-body" }, stage, stack, alone, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
   const lens = () => options.appearance?.get().lens ?? "studio";
@@ -282,7 +282,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   const drawing: Drawing = {
     store,
-    cards: options.cards,
+    tiles: options.tiles,
     palette,
     ledger: viewports.ledger,
     name,
@@ -296,7 +296,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       options.askAqua(view.pointing() ?? about);
     },
     showActs,
-    showCard,
+    showTile,
     lastAct,
     readLastAct: (node) => {
       lastActs.delete(node);
@@ -549,21 +549,21 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return undefined;
   }
 
-  /** The card of the thread that is open over the board, and what ends its drawing. */
-  let openCard: CardView | undefined;
-  function closeCard(): void {
-    openCard?.end?.();
-    openCard = undefined;
+  /** The tile of the thread that is open over the board, and what ends its drawing. */
+  let openTile: TileView | undefined;
+  function closeTile(): void {
+    openTile?.end?.();
+    openTile = undefined;
     opened.hidden = true;
     opened.replaceChildren();
   }
-  /** Opens a card of the thread whole, where all of it is read and it is answered or dismissed. */
-  function showCard(card: string): void {
-    closeCard();
+  /** Opens a tile of the thread whole, where all of it is read and it is answered or dismissed. */
+  function showTile(tile: string): void {
+    closeTile();
     acts.hidden = true;
-    openCard = cardView(options.cards, card, { aqua: (person) => aquaOf(drawing, person) });
-    const close = button("Close", closeCard);
-    opened.replaceChildren(openCard.element, close);
+    openTile = tileView(options.tiles, tile, { aqua: (person) => aquaOf(drawing, person) });
+    const close = button("Close", closeTile);
+    opened.replaceChildren(openTile.element, close);
     opened.hidden = false;
     focuses(close);
   }
@@ -667,7 +667,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * Works out which pictures are looked at, and has each of them: those on
    * the screen before those that are only near it. A group is looked into
    * wherever its own frame is, since what it holds may reach past it, and a
-   * card shows no more than itself. While the board is hidden or has no size
+   * box shows no more than itself. While the board is hidden or has no size
    * yet, and below a legible size, where a picture is drawn as a proxy, no
    * picture is read, and what was read is kept. The list of a hand says a
    * picture in words, and needs none.
@@ -688,13 +688,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if (of.hidden || !of.rect) continue;
         const kind = kindOf(of);
         const rect = { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
-        const card = kind === "card" ? common(rect, near) : undefined;
+        const box = kind === "box" ? common(rect, near) : undefined;
         if (kind === "image" && meets(rect, near)) looksAt(of, screen !== undefined && meets(rect, screen));
         else if (kind === "group") within(of.node, rect, near, screen);
-        else if (card) within(of.node, rect, card, screen && common(rect, screen));
+        else if (box) within(of.node, rect, box, screen && common(rect, screen));
       }
     };
-    // A world shows each picture on what stands for it, and the one its card is open on before the others.
+    // A world shows each picture on what stands for it, and the one its panel is open on before the others.
     if (walks) for (const of of itemsOf(store).items) kindOf(of) === "image" && looksAt(of, of.node === world.node);
     else if (!column) within(undefined, { x: 0, y: 0 }, camera.seen(size, NEAR), isDrawn ? camera.seen(size) : undefined);
 
@@ -779,7 +779,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   }
 
   /**
-   * Puts a node at its rectangle. `seen` is what the cards around it leave
+   * Puts a node at its rectangle. `seen` is what the boxes around it leave
    * to be seen, in its container's space: what the node says is cut to
    * that. Only that is ever cut: the strip beside a node has no part that
    * clips it, however deep the node lies.
@@ -795,7 +795,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     made.element.classList.toggle("cv-cut", !!rect && cut.length > 0 && ((cut[0] as number) + (cut[2] as number) >= rect.h || (cut[1] as number) + (cut[3] as number) >= rect.w));
   }
 
-  /** A mounting of a node is over, and all it holds is let go of: the place of its scene, the surface of its chart, and what its card hears of the home. */
+  /** A mounting of a node is over, and all it holds is let go of: the place of its scene, the surface of its chart, and what its box hears of the home. */
   function unmount(node: NodeId): void {
     const held = mounted.get(node);
     mounted.delete(node);
@@ -848,10 +848,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
     look(walks, column);
     /** What is shown one under another, at the size its words need. */
     const flows = column || walks;
-    /** What is left to be seen inside a container, in its own space: a card shows no more than itself, and a group whatever the cards around it do. */
-    const inner = (card: boolean, rect: Placed, seen?: Placed): Placed | undefined => {
+    /** What is left to be seen inside a container, in its own space: a box shows no more than itself, and a group whatever the boxes around it do. */
+    const inner = (box: boolean, rect: Placed, seen?: Placed): Placed | undefined => {
       const moved = seen && { x: seen.x - rect.x, y: seen.y - rect.y, w: seen.w, h: seen.h };
-      if (!card) return moved;
+      if (!box) return moved;
       if (!moved) return { x: 0, y: 0, w: rect.w, h: rect.h };
       const [x, y] = [Math.max(0, moved.x), Math.max(0, moved.y)];
       return { x, y, w: Math.max(0, Math.min(rect.w, moved.x + moved.w) - x), h: Math.max(0, Math.min(rect.h, moved.y + moved.h) - y) };
@@ -864,7 +864,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if (of.hidden) continue;
         const kind = kindOf(of);
         const rect = of.rect && { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
-        // In the column every node has a line, and so has what a world's card is open on. On the board only the kinds that are elements do, and a picture that is not drawn.
+        // In the column every node has a line, and so has what a world's panel is open on. On the board only the kinds that are elements do, and a picture that is not drawn.
         if (!flows && !ELEMENTS.includes(kind) && refusal(of) === undefined) continue;
         // A scene that fills the stage is drawn wherever the board is looked at.
         const lone = of.node === inspected && !walks;
@@ -878,12 +878,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
         place(made, of.rect, flows, seen);
         row.push(made.element);
         if (kind === "scene") !walks && viewports.show(of.node, made.body);
-        else if (kind === "card" || kind === "group") walk(of.node, made.inside, rect ?? origin, of.rect && inner(kind === "card", of.rect, seen));
+        else if (kind === "box" || kind === "group") walk(of.node, made.inside, rect ?? origin, of.rect && inner(kind === "box", of.rect, seen));
       }
       if (row.length !== into.children.length || row.some((one, nth) => into.children[nth] !== one)) into.replaceChildren(...row);
     };
     if (walks) {
-      // Of a world, only the one node its card is open on is shown as itself.
+      // Of a world, only the one node its panel is open on is shown as itself.
       if (world.node !== undefined && store.view(world.node)) walk(undefined, world.slot, { x: 0, y: 0 }, undefined, world.node);
       else world.slot.replaceChildren();
     } else walk(undefined, column ? stack : plane, { x: 0, y: 0 });
@@ -1021,7 +1021,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
           if (path && nearPath(path, point) < 8 / camera.zoom) found = of.node;
         } else if (rect && holds(rect, point)) {
           found = of.node;
-          if (kind === "card" || kind === "group") walk(of.node);
+          if (kind === "box" || kind === "group") walk(of.node);
         }
       }
     };
@@ -1225,7 +1225,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       // A canvas nobody looks at draws nothing anew, and reads nothing for it.
       if (ended) return;
       for (const { made } of mounted.values()) made.attributed();
-      openCard?.named();
+      openTile?.named();
       if (!acts.hidden && actsOf !== undefined) void showActs(actsOf);
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
       world.changed();
@@ -1256,7 +1256,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       presence.end();
       viewports.end();
       for (const node of [...mounted.keys()]) unmount(node);
-      closeCard();
+      closeTile();
       for (const of of [...pictures.keys()]) dropPicture(of);
     },
   };
@@ -1271,7 +1271,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   document.addEventListener?.("visibilitychange", seen);
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => view.resize());
   observer?.observe(body);
-  // What scrolls in the list, or in a card of a world, brings other scenes and charts onto the screen.
+  // What scrolls in the list, or in a panel of a world, brings other scenes and charts onto the screen.
   body.addEventListener("scroll", redraw, { capture: true, passive: true });
 
   const unwatch = options.appearance?.subscribe(() => {

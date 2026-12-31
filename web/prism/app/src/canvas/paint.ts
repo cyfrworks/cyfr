@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The board's first layer, painted on one 2D canvas: the grid, the plates of
-// cards and groups, shapes, connectors, ink and pictures, each at the
+// boxes and groups, shapes, connectors, ink and pictures, each at the
 // rectangle its home resolved. Below a legible zoom a node is a proxy of
 // itself. What is selected, the marquee, and where other people are lie
 // over every layer, on a canvas of their own.
@@ -254,7 +254,7 @@ function grid(ink: Ink, painted: Painted): void {
   }
 }
 
-/** The plate of a card, framed as the theme frames one. */
+/** The plate of a box, framed as the theme frames one. */
 function plate(ink: Ink, { palette }: Painted, { x, y, w, h }: Placed): void {
   const { frame } = palette;
   const round = frame === "plain" ? 10 : frame === "double" ? 4 : 2;
@@ -309,9 +309,9 @@ function inside(ink: Ink, painted: Painted, container: NodeId | undefined, origi
     if (painted.camera.zoom < LEGIBLE) proxy(ink, painted, view, rect);
     else one(ink, painted, view, rect);
     const kind = kindOf(view);
-    if (kind !== "card" && kind !== "group") continue;
+    if (kind !== "box" && kind !== "group") continue;
     ink.save();
-    if (kind === "card") {
+    if (kind === "box") {
       ink.beginPath();
       ink.rect(rect.x, rect.y, rect.w, rect.h);
       ink.clip();
@@ -342,11 +342,11 @@ function one(ink: Ink, painted: Painted, view: NodeView, rect: Placed): void {
   ink.setLineDash([]);
   ink.lineWidth = 1;
   switch (kindOf(view)) {
-    case "card": {
-      const card = propsOf(view, "card") ?? {};
+    case "box": {
+      const box = propsOf(view, "box") ?? {};
       plate(ink, painted, rect);
-      if (card.tone && card.tone !== "plain") {
-        ink.fillStyle = palette.tone(card.tone);
+      if (box.tone && box.tone !== "plain") {
+        ink.fillStyle = palette.tone(box.tone);
         ink.beginPath();
         ink.roundRect(rect.x, rect.y, 4, rect.h, palette.frame === "plain" ? [10, 0, 0, 10] : 0);
         ink.fill();

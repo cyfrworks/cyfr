@@ -68,7 +68,7 @@ struct Owners {
     looks: AtomicBool,
     /// Those calls, as they came.
     asked: Mutex<Vec<Asked>>,
-    /// The Aqua that answers for its own cards, where a test wants it to.
+    /// The Aqua that answers for its own tiles, where a test wants it to.
     aqua: OnceLock<std::sync::Weak<Aqua>>,
 }
 
@@ -98,7 +98,7 @@ impl Handlers for Owners {
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
-            if let ("card.list", Some(aqua)) = (call.name.as_str(), aqua) {
+            if let ("tile.list", Some(aqua)) = (call.name.as_str(), aqua) {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move { lists(&sanctum, &aqua, call).await });
             }
@@ -181,15 +181,15 @@ impl Handlers for Owners {
     }
 }
 
-/// The cards a turn lists, as its Aqua answers.
+/// The tiles a turn lists, as its Aqua answers.
 async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
-    use aqua::ops::{CardHandlers, CardList};
+    use aqua::ops::{TileHandlers, TileList};
     let aqua = aqua.clone();
     let lists = |call| -> BoxFuture<'static, _> {
-        Box::pin(async move { CardHandlers::list(&*aqua, call).await })
+        Box::pin(async move { TileHandlers::list(&*aqua, call).await })
     };
     let gate = sanctum.gate();
-    let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
+    let listed = gate.answer::<TileList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
     listed.await
 }
 
@@ -634,7 +634,7 @@ impl Home {
         self.owners.looks.store(true, Ordering::Relaxed);
     }
 
-    /// Has what a turn lists of its cards be what is there.
+    /// Has what a turn lists of its tiles be what is there.
     pub(crate) fn answers_itself(&self) {
         assert!(self.owners.aqua.set(Arc::downgrade(&self.aqua)).is_ok());
     }
@@ -835,7 +835,7 @@ pub(crate) fn in_a_word(event: Event<ThreadEvent>) -> (u64, String) {
             Author::Home(_) => format!("home: {}", it.body),
         },
         ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
-        ThreadEvent::Card(card) => format!("card: {}: {}", card.card_kind, card.title),
+        ThreadEvent::Tile(tile) => format!("tile: {}: {}", tile.tile_kind, tile.title),
     };
     (event.seq.0, said)
 }

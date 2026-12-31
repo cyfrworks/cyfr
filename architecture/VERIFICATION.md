@@ -95,7 +95,7 @@ Compile-fail tests are consolidated into one test target per crate and execute w
 One generated suite runs every catalog example across all callers ([contracts.md](modules/contracts.md) §4.5), paired with the **authority plane** driven by `contracts/authority.json`. Two exhaustive matrices guarantee zero coverage gaps:
 
 - **`callers × operations`:** Owner, another user, seated member, unseated member, administrator, each standing kind, reagent run, and Aqua turn.
-- **`cards × verdicts × surfaces`:** All four system card kinds—`Line`, `Ask`, `FreshConfirmation`, and `RestoreChecklist`, with `secret` lines and `once_only` lines each separated from other lines—crossed against every verdict and every surface (Prism's system surface, on each of its two hosts; chat channel with and without `allow_once`; and API key). Every listed triple must settle; every unlisted triple must be rejected. A `once_only` `Line` is exercised as its own row: `allow_once` settles from Prism alone, `allow_always` is rejected from every surface and leaves no standing answer, and a chat channel settles only `deny`, with `allow_once` enabled for it or not.
+- **`cards × verdicts × surfaces`:** All four card kinds—`Line`, `Ask`, `FreshConfirmation`, and `RestoreChecklist`, with `secret` lines and `once_only` lines each separated from other lines—crossed against every verdict and every surface (Prism's system surface, on each of its two hosts; chat channel with and without `allow_once`; and API key). Every listed triple must settle; every unlisted triple must be rejected. A `once_only` `Line` is exercised as its own row: `allow_once` settles from Prism alone, `allow_always` is rejected from every surface and leaves no standing answer, and a chat channel settles only `deny`, with `allow_once` enabled for it or not.
 
 ### 4.5 Vectors
 
@@ -116,7 +116,7 @@ Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-
 | `shared-thread-proof` | Administrators cannot read athanors; only seated members access shared threads; after a seat is revoked, each open stream, one that waits for credit among them, ends as `revoked` within 5 seconds and says nothing after, resubscription is refused, subsequent writes and `memory.list` on that thread fail `not_found`, personal `memory.list` and `memory.recall` succeed while omitting items derived from the shared thread, and a message sent as the seat goes is not delivered to the removed member; `aloud` cards re-prompt on join and not on leave |
 | `chat-proof` | Pairing, channel ceilings, and revocation verified against Telegram, Discord, WhatsApp, and real TLS Slack Socket Mode stand-ins |
 | `card-proof` | Backend system-card verification across `/api/v2/call/system.settle`, `/sync`, and chat bridges: live `Line` (ordinary, secret, once-only), `Ask`, `FreshConfirmation`, and `RestoreChecklist` (which never reaches suspended chat channels after declared restore) |
-| `slice-proof` | A person in Chrome against `cyfrd`, `cyfr-teller`, and Prism of the home's image, and Locus, mounted into `node:22-slim` containers: setup, vault intake, Aqua turns, approvals, a live canvas form and `canvas.act`, chat bridges, custody scan, and restart |
+| `slice-proof` | A person in Chrome against `cyfrd`, `cyfr-teller`, and Prism of the home's image, and Locus, mounted into `node:22-slim` containers: setup, vault intake, Aqua turns, cards, a live canvas form and `canvas.act`, chat bridges, custody scan, and restart |
 | Multi-user canvas proof *(Not built yet)* | Two seated people and an Aqua on one canvas, with a generated model, a pick, and a seat removed mid-run ([canvas.md](modules/canvas.md) §6) |
 | `trusted-path-proof` *(Not built yet)* | With a hostile application bundle and a hostile canvas payload planted against a stub home, and a positive control that the real surface settles: no command settles, seals, or signs, and a dead or foreign token is dropped; nothing draws over, scripts, or sends input to the system surface, and assistive focus cannot enter the application while it is open; a press begun before arming, a held key, a repeating key, and a press spanning a transition each settle nothing; a card settled elsewhere, withdrawn, or expired closes with its reason, and the next card starts guarded; no window, navigation, pointer lock, or element fullscreen opens; the emitted content policies and each engine-egress row equal [prism.md](modules/prism.md) §5.3 and §5.4 |
 | `engine-proof` *(Not built yet)* | The renderer holds on each engine: a 200,000-triangle `.glb` beside a 500-node board, forced context loss, keyboard and inset changes, and touch gestures |
@@ -147,7 +147,7 @@ Replication is proven in the fortress lane: Arca's own replication and crash sui
 - **`cyfr-fixture` (`crates/cyfr-fixture`):** A workspace-only tool linking the same crates as `cyfrd` (permitted by name in `workspace-check`, forbidden as a dependency of any shipped crate; [ARCHITECTURE.md](ARCHITECTURE.md) §2.2). It initializes an empty home folder through the exact same Gate and facades as `cyfrd`, closes cleanly, and exits—never writing rows a facade would reject.
 - **Zero fixture secrets:** Teller initializes its own folder when booted; proofs inject credentials afterward through the sealed public intake API just like real users.
 - **Real sign-in:** `tests/lib/accounts.mjs` registers test users on the account stand-in and passes their keys to `cyfr-fixture` (which stays strictly offline on the home folder) and the proof; the proof signs in via `POST /auth/sign-in` on every run.
-- **Public API only once booted:** After `cyfrd` starts, proofs interact exclusively through public endpoints (including second-user actions and card approvals).
+- **Public API only once booted:** After `cyfrd` starts, proofs interact exclusively through public endpoints (including second-user actions and answers to cards).
 - **No clock manipulation:** Time-dependent proofs use real short configuration intervals (such as short key-freshness windows).
 - **Compile-time `testkit` exclusion:** Release builds fail if any `testkit` feature is enabled, and the release check scans every shipped binary for testkit markers.
 
@@ -209,7 +209,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 
 **Fast lane:** Formatting and lints on modified crates, `workspace-check`, Layers 0–2 for modified crates, conformance for modified catalog families, `seed-guard`, and a single live smoke test booting `cyfrd` to run one Aqua turn against a scripted model. A change to `web/prism/app` also runs `scripts/prism.sh` (type check, unit tests, build checks for bundle budgets, inventory, and network scan, and ring integration tests) and triggers `scripts/rings.sh` across Chromium, Firefox, and WebKit via `suites.yml` ([prism.md](modules/prism.md) §6.1).
 
-**Why Fast is safe:** Nothing in fast-lane paths can mint authority. A bug in Aqua can generate poor assistant replies, and a bug in Canvas or the application can draw the wrong thing, but none can bypass Gate admission, reach another athanor, access an unseated thread, read secrets, or reach an unapproved host through the home—all enforced by fortress-protected crates and, on the device, by Prism's trusted hosts. **One exception is documented and no lane closes it:** where an engine leaves peer connections outside content policy, a compromised application package can send out what its session reads ([SECURITY.md](SECURITY.md) §1.3 item 13). The build's network scan is defense in depth there, not a boundary.
+**Why Fast is safe:** Nothing in fast-lane paths can mint authority. A bug in Aqua can generate poor assistant replies, and a bug in Canvas or the application can draw the wrong thing, but none can bypass Gate admission, reach another athanor, access an unseated thread, read secrets, or reach a host that was not allowed through the home—all enforced by fortress-protected crates and, on the device, by Prism's trusted hosts. **One exception is documented and no lane closes it:** where an engine leaves peer connections outside content policy, a compromised application package can send out what its session reads ([SECURITY.md](SECURITY.md) §1.3 item 13). The build's network scan is defense in depth there, not a boundary.
 
 **Fortress lane:** Everything in Fast, plus full Layer 3, Layer 4, and path-gated stack suites:
 
@@ -217,7 +217,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 |---|---|
 | `prima`, `contracts/`, `wit/` | All vector readers (Rust, Go, TypeScript); Locus runner and keeper suites, and its runtime image's for `prima` and `wit/`; the `apps/prism/` workspace's tests |
 | `arca` | Statement checks across all domains; crash suites |
-| `sanctum` | Full authority plane; `card-proof`; approval, identity, share, and pairing proofs |
+| `sanctum` | Full authority plane; `card-proof`; `approval-proof`; identity, share, and pairing proofs |
 | `teller` | Secret canary; two-user `teller-proof`; short fuzz run |
 | `compendium` | Builder image suite; reagent pull/activation proofs |
 | `opus` | All three Locus image suites |
@@ -279,7 +279,7 @@ Every CYFR release requires all six gates:
 3. The native platform gate (§8.1) holds for every platform the release ships the native client on.
 4. A stranger walk sized to user-visible changes completes with all discovered defects fixed (`.claude/skills/stranger-walk/SKILL.md`).
 5. The release verification check passes: zero `testkit` markers in binaries, zero `cyfr-fixture` in images, all images signed and digest-pinned, the schema archived for the releases after it (`cyfr-schema.tar.gz`: every migration's digest, and the empty database this release makes with them; `scripts/release/schema-archive.py`), `release.json` verified directly by `cyfr` (exact four fields and five images), and the browser kernel's digest and every desktop artifact's digest listed in the signed `checksums.txt`.
-6. Explicit user approval to tag and release.
+6. The owner's explicit word to tag and release.
 
 ### 8.1 The native platform gate
 

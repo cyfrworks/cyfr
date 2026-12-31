@@ -60,7 +60,7 @@ pub(super) fn said(told: &Told) -> String {
         false => "You drew it",
     };
     let mut said = format!(
-        "Your person {did} on this thread's canvas. {drew}, as the node {}.",
+        "Your person {did} on this thread's canvas. {drew}, as the item {}.",
         quoted(told.node.as_str())
     );
     if let Said::Sent(answers) = &told.said {

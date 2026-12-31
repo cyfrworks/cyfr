@@ -2,11 +2,11 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a turn's person is asked before one of the home's own operations is
-//! done for them, as each says of itself (`turn_approval`): nothing, a card
+//! done for them, as each says of itself (`turn_card`): nothing, a card
 //! that may be allowed for good within what it says, or one that is asked
 //! every time.
 
-use prima::op::TurnApproval;
+use prima::op::TurnCard;
 use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::{Registry, StorageAction};
 use sanctum::ops::system::CardLine;
@@ -40,7 +40,7 @@ impl Bounded for EntryArgs {
 }
 
 macro_rules! of_turns {
-    ($($op:ident = $name:literal, $effect:ident, $approval:ident, $title:literal;)+) => {$(
+    ($($op:ident = $name:literal, $effect:ident, $card:ident, $title:literal;)+) => {$(
         impl Operation for $op {
             const NAME: OpName = OpName::declared($name);
             const DECL: &'static OpDecl = &{
@@ -48,7 +48,7 @@ macro_rules! of_turns {
                 let of = Resource { arg: "entry", kind: "entry" };
                 let mut decl = declared(Self::NAME, Effect::$effect, planes, Some(of));
                 decl.caller = CallerClass::Person;
-                decl.turn_approval = Some(TurnApproval::$approval);
+                decl.turn_card = Some(TurnCard::$card);
                 decl.title = $title;
                 decl.sentence = Some("What it was cannot be had again.");
                 decl.labels = &[("entry", "Entry")];

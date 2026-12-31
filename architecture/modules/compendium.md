@@ -21,7 +21,7 @@ Compendium owns entries: what a reagent, a tincture, or a scroll is, which versi
 
 - **Execution.** Reagents run in [Opus](opus.md).
 - **Authorization.** Admission, seats, and lines belong to [Sanctum](sanctum.md). Compendium supplies facts through a port and accepts `Admitted<Op>`.
-- **System cards.** Compendium raises none, holds no card row, and formats no card text.
+- **Cards.** Compendium raises none, holds no card row, and formats no card text.
 - **Credentials.** Registry tokens are attached by [Teller](teller.md), reached through `sanctum::Custody`. A registry asked without one is asked by `cyfrd`, behind `sanctum::OutwardHttp`.
 - **Locus wire protocols.** The builds wire belongs to Opus, behind the `BuildRunner` port.
 - **What a thread shows.** That is a document of [Canvas](canvas.md), drawn by [Prism](prism.md). A tincture is an entry that is a page, and CYFR runs none.
@@ -258,7 +258,7 @@ An order keeps the place of what ordered it among the home's outbox records (`co
 
 ### 4.9 Seed loading
 
-The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.4, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.2.1), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
+The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.4, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.2.2), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
 
 - When a new athanor is created, the `compendium.fill` consumer of `sanctum.athanor.made` has it follow the release (`Seed::follow`) as any other does: it has met none of the entries, so each seed version is copied into it (about 2 MB total) and activated with `follows = release`, in the same transaction that advances its cursor. Heard of late, it brings back nothing that its person removed since.
 - On startup under a newer release, `sanctum::follow` emits `sanctum.athanor.follow` for existing live athanors; `compendium.fill` stores the newer seed versions (recording `compendium_seeded`) and advances activations that still follow the release, skipping cleanly on quota or low-disk pressure without parking. Bytes are charged until they are collected, so the first athanor of an opening with no room has the store collect what nobody holds, and is staged for once more: what the home let go of as it opened makes room for what the release brings.

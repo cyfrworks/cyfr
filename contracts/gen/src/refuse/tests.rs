@@ -156,10 +156,10 @@ fn title(value: Value) -> Change {
 }
 
 /// The operation on the turn plane too, with what its person is asked first.
-fn on_turns(approval: &str) -> Vec<Change> {
+fn on_turns(turn_card: &str) -> Vec<Change> {
     vec![
         op("planes", json!(["external", "turn"])),
-        op("turn_approval", json!(approval)),
+        op("turn_card", json!(turn_card)),
     ]
 }
 
@@ -186,12 +186,11 @@ fn asked_on(card: Value) -> Change {
 }
 
 const DESTROYS: &str =
-    "what a turn destroys its person allows each time: it needs turn_approval: once_only";
-const PUBLISHES: &str =
-    "what a turn publishes nobody takes back: it needs turn_approval: once_only";
+    "what a turn destroys its person allows each time: it needs turn_card: once_only";
+const PUBLISHES: &str = "what a turn publishes nobody takes back: it needs turn_card: once_only";
 const UNTOLD: &str =
     "a turn whose person is asked is told so: it needs the answer asked, with the card";
-const UNASKED: &str = "it answers asked, and turn_approval: none asks nobody";
+const UNASKED: &str = "it answers asked, and turn_card: none asks nobody";
 const UNPLACED: &str = "a thread's scope needs an argument that names the thread, \
      and a shared one's a required one";
 const SHOWN: &str = "a sealed secret is labelled or the resource: either is shown to a person";
@@ -345,7 +344,7 @@ fn of_operations() -> Vec<Planted> {
             "a turn alone that does",
             vec![
                 op("planes", json!(["turn"])),
-                op("turn_approval", json!("scoped")),
+                op("turn_card", json!("scoped")),
                 op("effect", json!("destructive")),
                 asked(),
             ],
@@ -577,7 +576,7 @@ fn of_operations() -> Vec<Planted> {
             "fresh on the turn plane",
             vec![
                 op("planes", json!(["turn"])),
-                op("turn_approval", json!("none")),
+                op("turn_card", json!("none")),
                 op("fresh", fresh.clone()),
             ],
             "fresh needs the external plane: nobody else can sign",
@@ -586,11 +585,11 @@ fn of_operations() -> Vec<Planted> {
             "signed for, and a turn's without its person asked each time",
             vec![
                 op("planes", json!(["external", "turn"])),
-                op("turn_approval", json!("scoped")),
+                op("turn_card", json!("scoped")),
                 op("fresh", fresh.clone()),
             ],
             "what is signed for and open to a turn has its person asked each time: it needs \
-             turn_approval: once_only",
+             turn_card: once_only",
         ),
         (
             "signed for, and open to a run",
@@ -1296,15 +1295,15 @@ fn what_is_signed_for_names_its_row() {
 }
 
 const EACH_TIME_OF_SOME: &str = "it is asked each time of a kind of entry, and may be allowed for \
-    good of the others: it needs turn_approval: scoped";
+    good of the others: it needs turn_card: scoped";
 
 /// What the tables have asked about each time of a scroll is one that a turn's
 /// person is asked about at all, and may allow for good of anything else.
 #[test]
 fn what_is_asked_each_time_of_a_scroll_is_asked_of_every_entry() {
-    let activates = |approval: &str| {
-        let mut changes = on_turns(approval);
-        if approval != "none" {
+    let activates = |turn_card: &str| {
+        let mut changes = on_turns(turn_card);
+        if turn_card != "none" {
             changes.push(asked());
         }
         let refused = named("entry", "compendium", "entry.activate", changes);
@@ -1312,8 +1311,8 @@ fn what_is_asked_each_time_of_a_scroll_is_asked_of_every_entry() {
         said.map(str::to_owned).collect::<Vec<_>>()
     };
     assert_eq!(activates("scoped"), [] as [&str; 0]);
-    for approval in ["none", "once_only"] {
-        assert_eq!(activates(approval), [EACH_TIME_OF_SOME], "{approval}");
+    for turn_card in ["none", "once_only"] {
+        assert_eq!(activates(turn_card), [EACH_TIME_OF_SOME], "{turn_card}");
     }
 }
 
@@ -1473,14 +1472,14 @@ fn tables_that_contradict_themselves_are_refused() {
         |tables| tables["callers"][0]["trusted"] = json!(true),
         |tables| tables["ceilings"][0]["operations"] = json!("any"),
         |tables| tables["lines"][0]["once_only"] = json!("always"),
-        |tables| tables["lines"][0]["once_only"] = json!("turn_approval"),
+        |tables| tables["lines"][0]["once_only"] = json!("turn_card"),
         |tables| {
             let of = json!([{ "operation": "entry.activate", "kind": "x" }]);
-            tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
+            tables["lines"][0]["once_only"] = json!({ "declared": "turn_card", "entries": of });
         },
         |tables| {
             let of = json!([{ "operation": "entry.activate", "elsewhere": "sometimes" }]);
-            tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
+            tables["lines"][0]["once_only"] = json!({ "declared": "turn_card", "entries": of });
         },
         |tables| {
             let line = tables["lines"][0].as_object_mut().unwrap();
@@ -1644,7 +1643,7 @@ fn what_does_not_contradict_itself_is_not_refused() {
     ];
     let of_a_turn = vec![
         op("planes", json!(["turn"])),
-        op("turn_approval", json!("none")),
+        op("turn_card", json!("none")),
         op("kernel_only", Value::Null),
     ];
     // A turn's person is asked for what they may allow for good, and each
@@ -1776,15 +1775,15 @@ fn every_rule_has_a_violation_planted() {
 }
 
 const SIGNED_EACH_TIME: &str = "what is signed for and open to a turn has its person asked each \
-                                time: it needs turn_approval: once_only";
+                                time: it needs turn_card: once_only";
 
 /// What a turn is to publish is its person's to allow each time, whatever
 /// they allowed before. It is so of the one name, and of no other write.
 #[test]
 fn what_a_turn_publishes_is_asked_about_each_time() {
-    let publishes = |name: &str, approval: &str| {
-        let mut changes = on_turns(approval);
-        if approval != "none" {
+    let publishes = |name: &str, turn_card: &str| {
+        let mut changes = on_turns(turn_card);
+        if turn_card != "none" {
             changes.push(asked());
         }
         // Its person signs for it too, where they publish it themselves.
@@ -1795,12 +1794,12 @@ fn what_a_turn_publishes_is_asked_about_each_time() {
         let said = said_of(&refused, name);
         said.into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
-    for approval in ["none", "scoped"] {
+    for turn_card in ["none", "scoped"] {
         assert_eq!(
-            publishes("entry.publish", approval),
+            publishes("entry.publish", turn_card),
             [PUBLISHES, SIGNED_EACH_TIME]
         );
-        assert_eq!(publishes("entry.pull", approval), [] as [&str; 0]);
+        assert_eq!(publishes("entry.pull", turn_card), [] as [&str; 0]);
     }
     assert_eq!(publishes("entry.publish", "once_only"), [] as [&str; 0]);
     // Nobody's turn does it, so there is nobody to ask: its person signs.
@@ -1863,12 +1862,12 @@ fn what_a_turn_asks_first_is_said_where_a_turn_may_call() {
         let refused = problems(planted(changes));
         refused.lines().skip(1).map(str::to_owned).collect()
     };
-    let place = format!("thread.yaml at {OP}/turn_approval: ");
+    let place = format!("thread.yaml at {OP}/turn_card: ");
     for planes in [json!(["turn"]), json!(["external", "turn"])] {
         let unsaid = refused(vec![op("planes", planes.clone())]);
-        let said = format!("thread.yaml at {OP}: \"turn_approval\" is a required property");
+        let said = format!("thread.yaml at {OP}: \"turn_card\" is a required property");
         assert_eq!(unsaid, [said], "{planes}");
-        let another = vec![op("planes", planes), op("turn_approval", json!("always"))];
+        let another = vec![op("planes", planes), op("turn_card", json!("always"))];
         let another = refused(another);
         assert!(
             another.len() == 1 && another[0].starts_with(&place),
@@ -1880,10 +1879,10 @@ fn what_a_turn_asks_first_is_said_where_a_turn_may_call() {
         json!(["run"]),
         json!(["external", "run"]),
     ] {
-        for approval in ["none", "scoped", "once_only"] {
+        for turn_card in ["none", "scoped", "once_only"] {
             let of_nobody = refused(vec![
                 op("planes", planes.clone()),
-                op("turn_approval", json!(approval)),
+                op("turn_card", json!(turn_card)),
             ]);
             assert!(
                 of_nobody.len() == 1 && of_nobody[0].starts_with(&place),
@@ -1892,9 +1891,9 @@ fn what_a_turn_asks_first_is_said_where_a_turn_may_call() {
         }
     }
     // A stream is read, and asks nobody.
-    let of_a_stream = refused(vec![stream("turn_approval", json!("none"))]);
+    let of_a_stream = refused(vec![stream("turn_card", json!("none"))]);
     assert!(
-        of_a_stream.len() == 1 && of_a_stream[0].contains("'turn_approval' was unexpected"),
+        of_a_stream.len() == 1 && of_a_stream[0].contains("'turn_card' was unexpected"),
         "{of_a_stream:?}"
     );
 }
@@ -2421,7 +2420,7 @@ operations:
     summary: What you share, and what is shared with you.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false

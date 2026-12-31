@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-family: cards
+family: tiles
 owner: aqua
 
 streams:
-  # The cards a canvas of the thread draws, whole. A change is said by a
+  # The tiles a canvas of the thread draws, whole. A change is said by a
   # `reset` and no more: whoever reads them reads them again. Of a Daily thread they are of every day, and with them how each
-  # workspace stands. Of a shared one it is its cards and its own item, and
+  # workspace stands. Of a shared one it is its tiles and its own item, and
   # nothing of who is at work.
-  cards.changes:
-    summary: The cards of a thread, as a canvas draws them.
+  tiles.changes:
+    summary: The tiles of a thread, as a canvas draws them.
     subject:
       type: object
       additionalProperties: false
@@ -32,5 +32,5 @@ streams:
     kernel_only: false
 
 $defs:
-  # A card or a thread, as contracts/vectors/cards_stream.json has each.
+  # A tile or a thread, as contracts/vectors/tiles_stream.json has each.
   Drawn: { x-document: { maxBytes: 65536 } }

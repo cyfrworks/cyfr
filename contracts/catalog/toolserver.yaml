@@ -105,7 +105,7 @@ operations:
     summary: The tool servers you connected, what one of them offers, or one of its tools.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -236,7 +236,7 @@ operations:
     summary: Use a tool of a server you connected.
     effect: external
     planes: [external, run, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false

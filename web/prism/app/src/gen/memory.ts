@@ -86,7 +86,7 @@ export const streams = {} as const;
 /** What your Aqua may do of `memory`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "memory.recall": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "Find what you and your Aqua remember, by what it is about.",
     "title": "Remember"

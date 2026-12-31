@@ -2019,7 +2019,7 @@ async function called(kernel: Awaited<ReturnType<typeof document_>>, op: string,
   return calls().at(-1) as Json;
 }
 
-/** An application's call and the system card its answer may ask for. */
+/** An application's call and the card its answer may ask for. */
 async function asked(before: (kernel: Awaited<ReturnType<typeof document_>>) => void = () => {}) {
   const kernel = await document_();
   kernel.home.greet();

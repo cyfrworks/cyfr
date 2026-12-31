@@ -44,6 +44,16 @@ use crate::scene::{act, digests};
 use crate::tables::{ADD_ASSET, ActRow, CanvasTables, TRIM_ANSWERS, TRIM_HISTORY, integer};
 use crate::{Canvas, FileAt, Files, OwnThread, OwnThreadKind, OwnThreads};
 
+/// What makes the file of a closed home one that was left before the plain
+/// frame of a canvas was called a box.
+pub const BEFORE_BOXES: &str = r#"
+    UPDATE canvas_nodes SET kind = 'card', props = replace(props, '"til_', '"tcd_')
+    WHERE kind = 'box';
+    UPDATE canvas_history
+    SET pieces = replace(replace(pieces, '"kind":"box"', '"kind":"card"'), '"til_', '"tcd_');
+    DELETE FROM migrations WHERE domain = 'canvas_' AND number >= 4;
+"#;
+
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }

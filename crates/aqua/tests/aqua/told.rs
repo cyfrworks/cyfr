@@ -43,7 +43,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 /// What a person's Aqua itself is told, from `seed/`.
 const SOUL: &str = "aqua/aqua.md";
 /// The scroll that ships, from there.
-const SCROLL: &str = "entries/local/s/cyfr/1.2.1/";
+const SCROLL: &str = "entries/local/s/cyfr/1.2.2/";
 /// What of it is for people as well, who have operations no turn does.
 const GUIDE: &str = "skills/builder/references/reagent-guide.md";
 
@@ -269,8 +269,8 @@ fn every_tool_it_names_is_one_a_turn_has() {
         "run.start",
         "note.add",
         "schedule.set",
-        "put_cards",
-        "card.list",
+        "put_tiles",
+        "tile.list",
     ] {
         assert!(told[SOUL].contains(&format!("`{named}`")), "{named}");
     }
@@ -562,8 +562,8 @@ fn a_call_there_is_not_is_found_however_it_is_written() {
     assert_eq!(read[1].1["body"], "x");
 
     let puts = |kind: &str| {
-        let args = serde_json::json!({ "cards": [{ "card_kind": kind, "title": "One file?" }] });
-        refused("put_cards", args.as_object().unwrap())
+        let args = serde_json::json!({ "tiles": [{ "tile_kind": kind, "title": "One file?" }] });
+        refused("put_tiles", args.as_object().unwrap())
     };
     assert_eq!(puts("question"), None);
     assert_eq!(puts("A question").as_deref(), Some("arguments_malformed"));

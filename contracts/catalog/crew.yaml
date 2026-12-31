@@ -9,7 +9,7 @@ operations:
     summary: Your crew, and what each is told and may use.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false

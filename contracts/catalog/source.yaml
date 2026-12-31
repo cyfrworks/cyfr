@@ -11,7 +11,7 @@ operations:
     summary: Write or remove a file an entry of yours is built from.
     effect: write
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false

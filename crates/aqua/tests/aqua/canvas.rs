@@ -9,7 +9,7 @@ use aqua::ops::MessageSendAnswer;
 use aqua::ops::thread::{PostedMessage, ThreadEvent};
 use opus::RunState;
 use opus::testkit::Scripted;
-use prima::op::{CallerClass, Door, Effect, Reduces, Replay, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Door, Effect, Reduces, Replay, ScopeClass, TurnCard};
 use prima::task::{BoxFuture, Exit};
 use prima::{
     CardId, Catalog, Class, OpDecl, OpName, Plane, ScopeId, ScopeSet, ThreadId, ThreadRef,
@@ -31,7 +31,7 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         owner: "canvas",
         effect,
         planes: &[Plane::External, Plane::Turn],
-        turn_approval: Some(TurnApproval::Scoped),
+        turn_card: Some(TurnCard::Scoped),
         caller: CallerClass::Person,
         scope: ScopeClass::Thread,
         kernel_only: false,

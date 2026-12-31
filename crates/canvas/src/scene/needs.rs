@@ -74,7 +74,7 @@ fn picks(field: &FormFieldsItem) -> bool {
 /// Holds a node of `is` to what its kind needs.
 fn has_all(is: &Kind) -> Result<(), Refusal> {
     match is {
-        Kind::Card(it) => needs(it.title.is_some() || it.shows.is_some()),
+        Kind::Box(it) => needs(it.title.is_some() || it.shows.is_some()),
         Kind::Table(it) => needs(some(it.columns.as_ref())),
         Kind::Form(it) => {
             needs(some(it.fields.as_ref()) && it.send.is_some())?;

@@ -10,32 +10,33 @@
 
 mod brain;
 mod capture;
-mod cards;
 mod links;
 mod parse;
 mod records;
+mod tiles;
 mod turn;
 mod words;
 
 pub use brain::{NO_KEY, Seen, asked, from_model, heard, to_model};
 pub use capture::{CapturedMessage, CapturedTurn, MessageKind};
-pub use cards::{
-    Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICES, MAX_KIND_CHARS,
-    MAX_PARAMS_BYTES, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Mark, Question, is_line, is_text, params,
-};
 pub use links::links;
 pub use parse::{
-    CANVAS_APPLY, CANVAS_READ, MAX_ARGS_BYTES, MAX_CALL_ID_BYTES, PUT_CARDS, Parsed, SAY_ALOUD,
+    CANVAS_APPLY, CANVAS_READ, MAX_ARGS_BYTES, MAX_CALL_ID_BYTES, PUT_TILES, Parsed, SAY_ALOUD,
     form, parse, tools,
 };
 /// Whose rows something is in: a person's athanor or a shared thread.
 pub use prima::ScopeId as Scope;
 pub use prima::flow::Widening;
 pub use records::{MESSAGE_POSTED, MessagePosted, TURN_ENDED, TurnEnded};
+pub use tiles::{
+    Asks, Inside, MAX_AFTER, MAX_CHOICES, MAX_KIND_CHARS, MAX_PARAMS_BYTES, MAX_TEXT_CHARS,
+    MAX_TILES, MAX_TITLE_CHARS, Mark, Question, TileEdit, TileLink, TileOf, is_line, is_text,
+    params,
+};
 pub use turn::{
-    BrainEnd, BrainRequest, CallId, CardsSpec, Decision, Delta, EndReason, HeldWrite,
-    MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PendingCall, Phase,
-    Place, ScheduleNote, Settlement, StepRecord, StopReason, TimerId, ToolCall, ToolList,
-    ToolOutcome, Transcript, TurnBudget, TurnEvent, TurnState, WaitFor, step,
+    BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, HeldWrite, MAX_MESSAGE_CHARS,
+    MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PendingCall, Phase, Place, ScheduleNote,
+    Settlement, StepRecord, StopReason, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome,
+    Transcript, TurnBudget, TurnEvent, TurnState, WaitFor, step,
 };
 pub use words::{Board, Picture, Pointed, Sight};

@@ -18,7 +18,7 @@ use sanctum::{Event, Grant, Items, SEAT_CHANGED, SHARED_THREADS, Source};
 use crate::ops::ThreadChanges;
 use crate::ops::thread::Lists;
 use crate::tables::{
-    ADD_SEEN, CardRow, LISTED, MessageRow, NEWER_CARD, NEWER_MESSAGE, SEEN, SET_SEEN, SeenRow,
+    ADD_SEEN, LISTED, MessageRow, NEWER_MESSAGE, NEWER_TILE, SEEN, SET_SEEN, SeenRow, TileRow,
     UNSEEN, UnseenRow, integer,
 };
 
@@ -87,7 +87,7 @@ pub(crate) fn unread<'t, 'x: 't>(
             ("person", Value::Text(&person)),
         ];
         let said: Option<MessageRow> = rows.one(NEWER_MESSAGE, of)?;
-        let put: Option<CardRow> = rows.one(NEWER_CARD, of)?;
+        let put: Option<TileRow> = rows.one(NEWER_TILE, of)?;
         let last = said.map(|it| it.seq).max(put.map(|it| it.seq));
         unread.extend(last.map(|seq| News { thread, seq }));
     }
