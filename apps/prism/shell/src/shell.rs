@@ -15,8 +15,9 @@ use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
 use prism_host::kept::Unread;
 use prism_host::keys::Presence;
+use prism_host::links::Sessions;
 use prism_host::lock::Keys;
-use prism_host::outside::{Alarm, Clock as _, Millis, Now, SystemClock, SystemDraw};
+use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::realm::{Act, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, Pending, SignIn};
@@ -24,6 +25,7 @@ use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
 use semver::Version;
+use tauri::async_runtime::JoinHandle;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
@@ -75,9 +77,15 @@ impl Program for Told {
 pub struct Shell {
     app: AppHandle,
     presence: Arc<dyn Presence>,
+    /// The prompt of each decision that is still to be made. Ended, it takes
+    /// its prompt away.
+    prompts: Mutex<BTreeMap<u64, JoinHandle<()>>>,
+    sessions: Option<Arc<dyn Sessions>>,
+    /// The page that is open in the system's own window for it.
+    session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
     store: Store,
-    clock: SystemClock,
+    clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
     alarm: Mutex<Alarm>,
@@ -100,6 +108,7 @@ pub struct Shell {
 impl Shell {
     pub(crate) fn new(
         app: AppHandle,
+        clock: Arc<dyn Clock>,
         platform: Platform,
         store: Store,
         account: Option<Account>,
@@ -108,6 +117,7 @@ impl Shell {
             holder,
             watch,
             presence,
+            sessions,
         } = platform;
         let told = Told(app.clone());
         // The key is held to the state itself, read at each signature.
@@ -116,7 +126,7 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, account::PAGES, account, None);
+        let sign_in = SignIn::new(holder, account::PAGES, account);
         let network = Network::new(Arc::new(Told(app.clone())));
         let homes = Homes::new(
             Catalog::GENERATED,
@@ -130,9 +140,12 @@ impl Shell {
         Self {
             app,
             presence,
+            prompts: Mutex::default(),
+            sessions,
+            session: Mutex::default(),
             network,
             store,
-            clock: SystemClock::start(),
+            clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
             acts: Mutex::default(),
@@ -151,6 +164,26 @@ impl Shell {
 
     pub(crate) fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Opens an address of the host's own in the system's own window for it,
+    /// where there is one. The one before is taken away: its return is waited
+    /// for no more.
+    pub(crate) fn opens(&self, address: &str) {
+        let Some(sessions) = self.sessions.clone() else {
+            return;
+        };
+        let (app, address) = (self.app.clone(), address.to_owned());
+        let opened = tauri::async_runtime::spawn(async move {
+            let link = sessions.open(&address).await;
+            app.state::<Self>().with(|homes, now| match link {
+                Some(link) => homes.returned(&link, now),
+                None => homes.not_returned(now),
+            });
+        });
+        if let Some(before) = held(&self.session).replace(opened) {
+            before.abort();
+        }
     }
 
     pub(crate) fn begin(&self, pending: Result<Option<Pending>, Unread>) {
@@ -252,13 +285,23 @@ impl Shell {
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
-                tauri::async_runtime::spawn(async move {
+                let decision = face.decision;
+                // The list is held until the prompt is on it, which takes
+                // itself off as it ends.
+                let mut prompts = held(&self.prompts);
+                let prompt = tauri::async_runtime::spawn(async move {
                     let came = presence.confirm(&face).await;
                     let shell = app.state::<Self>();
-                    shell.with(|homes, now| homes.decided(face.decision, came, now));
+                    held(&shell.prompts).remove(&decision);
+                    shell.with(|homes, now| homes.decided(decision, came, now));
                 });
+                prompts.insert(decision, prompt);
             }
-            Act::EndPrompt(decision) => self.presence.end(decision),
+            Act::EndPrompt(decision) => {
+                if let Some(prompt) = held(&self.prompts).remove(&decision) {
+                    prompt.abort();
+                }
+            }
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider(page) => grants::provider(self, &page),

@@ -1352,10 +1352,7 @@ fn whoever_is_signed_out_since_nothing_kept_reads_is_told_so() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    app.homes = homes_of(
-        keys,
-        SignIn::new(holder, "https://account.example", None, None),
-    );
+    app.homes = homes_of(keys, SignIn::new(holder, "https://account.example", None));
     let now = app.now();
     let acts = app.homes.begin(Err(Unread), None, now);
     app.done(acts);
@@ -1517,7 +1514,7 @@ fn an_attempt_expires_by_the_date() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    let sign_in = SignIn::new(holder, "https://account.example", None, None);
+    let sign_in = SignIn::new(holder, "https://account.example", None);
     app.homes = homes_of(keys, sign_in);
     let now = app.now();
     let acts = app.homes.begin(Ok(None), None, now);
@@ -1770,7 +1767,7 @@ fn a_program_that_shows_nothing_ends() {
         let holder = Arc::new(FakeHolder::empty(watch.clone()));
         let mut app = App::new();
         let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, "https://account.example", None, None);
+        let sign_in = SignIn::new(holder, "https://account.example", None);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
         let acts = app.homes.begin(Ok(None), None, now);
@@ -1894,4 +1891,56 @@ fn a_program_that_can_show_nothing_ends() {
         }
         assert!(!last.is_empty());
     }
+}
+
+#[test]
+fn a_piece_of_a_file_is_the_page_s_that_asked_for_it() {
+    let bytes = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
+    let blob = |of: &str| Digest::of(&bytes(of)).to_string();
+    let asks = |app: &mut App, of: &str| {
+        app.app(&sub(1, "canvas.changes"));
+        let stream = app.frame("alice", "sub")["id"].clone();
+        let item = json!({"t": "ev", "id": stream, "seq": 1, "data": {}});
+        app.says("alice", &item);
+        app.app(&json!({"t": "asset", "id": 2, "thread": THREAD, "blob": blob(of)}));
+        app.told();
+        app.posts.pop_front().unwrap()
+    };
+    let one = bytes("one");
+    let piece = json!({"piece": {"media": "png", "size": one.len(),
+        "base64": prima::b64::encode(&one)}});
+    let answer = Raw::parse(&piece.to_string()).unwrap();
+    // Its page is loaded anew, or its WebView dies and is made again, while
+    // the answer is on its way.
+    for dies in [false, true] {
+        let mut app = App::live();
+        let (home, before) = asks(&mut app, "one");
+        let now = app.now();
+        if dies {
+            let acts = app.homes.main_gone(app.homes.generation, now);
+            app.done(acts);
+        }
+        app.listens();
+        let (_, after) = asks(&mut app, "two");
+        assert_ne!(before.errand, after.errand);
+        let came = Some(Ok(answer.clone()));
+        let acts = app.homes.posted(&home, before.errand, came, now);
+        app.done(acts);
+        assert_eq!(app.told(), Vec::<Json>::new());
+    }
+}
+
+#[test]
+fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    assert_eq!(app.did(), ["unread true"]);
+    app.says("alice", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(app.did().contains(&"unread false".to_owned()));
+    // Another home's end is none of this window's.
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.did();
+    app.says("bob", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(!app.did().contains(&"unread false".to_owned()));
 }

@@ -29,7 +29,7 @@ unsafe_code = "forbid"
 # `name.workspace = true`. What the home workspace also has is of its
 # version there.
 [workspace.dependencies]
-ed25519-dalek = { version = "3.0.0", default-features = false }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
 getrandom = { version = "0.4.4", default-features = false }
 # Of the version Tauri has it in: what a window there says of being covered.
 gtk = { version = "0.19.0", default-features = false }
@@ -39,6 +39,10 @@ prima = { path = "../../crates/prima" }
 prism-host = { path = "host" }
 prism-net = { path = "net" }
 prism-platform = { path = "platform" }
+# The updater's own client, of the version it has it in. It is named for its
+# TLS, which is by whatever library the process provides (`prism_net::provide`):
+# the updater's own feature for that brings a second one.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 semver = { version = "1.0.28", default-features = false, features = ["std"] }
@@ -54,14 +58,19 @@ tauri-build = { version = "=2.8.1", default-features = false }
 tauri-plugin-dialog = { version = "=2.9.0", default-features = false, features = ["gtk3"] }
 tauri-plugin-opener = { version = "=2.7.3", default-features = false }
 tauri-plugin-single-instance = { version = "=2.5.5", default-features = false }
-tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls"] }
+tauri-plugin-updater = { version = "=2.14.1", default-features = false }
 tokio = { version = "1.55.0", default-features = false, features = ["sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 # Of the version Tauri has it in.
-windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
-zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_TpmBaseServices", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging", "std"] }
+zbus = { version = "5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+# What a person installs carries no symbols. Nor does it name a path of the
+# machine it was compiled on, which is package/tauri.sh's to see to.
+[profile.release]
+strip = "symbols"
 
 [profile.dev]
 debug = "line-tables-only"

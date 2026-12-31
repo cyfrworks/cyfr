@@ -22,6 +22,9 @@ mod store;
 mod update;
 mod windows;
 
+use std::sync::Arc;
+
+use prism_host::outside::{Clock, SystemClock};
 use tauri::{Manager as _, RunEvent, WindowEvent};
 
 use shell::Shell;
@@ -29,6 +32,7 @@ use store::Store;
 
 /// Runs the program until it is quit.
 pub fn run() {
+    prism_net::provide();
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
@@ -41,11 +45,18 @@ pub fn run() {
             commands::system_call,
         ])
         .setup(|app| {
+            let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
-            let platform = prism_platform::open(&folder);
+            let platform = prism_platform::open(&folder, clock.clone());
             let (store, kept) = Store::open(folder);
             let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
-            app.manage(Shell::new(app.handle().clone(), platform, store, account));
+            app.manage(Shell::new(
+                app.handle().clone(),
+                clock,
+                platform,
+                store,
+                account,
+            ));
             app.state::<Shell>().begin(kept.map(|kept| kept.pending));
             Ok(())
         })

@@ -241,8 +241,6 @@ pub struct SignIn {
     /// Where the account pages are.
     origin: String,
     account: Option<Account>,
-    /// The key this device already has.
-    known: Option<PublicKey>,
     phase: Phase,
 }
 
@@ -273,19 +271,12 @@ pub fn device_name(written: &str) -> String {
 }
 
 impl SignIn {
-    /// `origin` is the account pages' own, and `known` the key the holder has
-    /// as the device's own.
-    pub fn new(
-        holder: Arc<dyn Holder>,
-        origin: &str,
-        account: Option<Account>,
-        known: Option<PublicKey>,
-    ) -> Self {
+    /// `origin` is the account pages' own.
+    pub fn new(holder: Arc<dyn Holder>, origin: &str, account: Option<Account>) -> Self {
         Self {
             holder,
             origin: origin.to_owned(),
             account,
-            known,
             phase: Phase::Idle,
         }
     }
@@ -326,11 +317,11 @@ impl SignIn {
 
     /// The device's own key.
     pub fn known(&self) -> Option<PublicKey> {
-        self.known
+        self.holder.key()
     }
 
     fn known_kid(&self) -> Option<Digest> {
-        self.known.map(|key| key.kid())
+        self.known().map(|key| key.kid())
     }
 
     /// The process started, with the record `kept` of a pending key and the
@@ -566,22 +557,15 @@ impl SignIn {
                 return acts;
             }
             Reconciled::Listed(state) => {
-                let adopted = match state.key(&pending.kid) {
-                    // A process that ended between adopting the key and
-                    // forgetting its record finds it the device's already.
-                    _ if self.known_kid() == Some(pending.kid) => self.known,
-                    Some(Key::Device { public }) if self.holder.adopt().is_ok() => {
-                        Some(PublicKey(*public))
-                    }
-                    Some(_) | None => None,
-                };
-                if adopted.is_none() {
+                // A process that ended between adopting the key and forgetting
+                // its record finds it the device's already.
+                let has_it = |it: &Self| it.known_kid() == Some(pending.kid);
+                if !has_it(self) && (self.holder.adopt().is_err() || !has_it(self)) {
                     self.phase = Phase::Idle;
                     let mut acts = self.destroys();
                     acts.push(Act::Show(Step::Failed(Failure::NoKey)));
                     return acts;
                 }
-                self.known = adopted;
                 state
             }
             Reconciled::ListedAsKnown(state) => {
@@ -691,7 +675,6 @@ impl SignIn {
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;
-        self.known = None;
         // Neither is of use any more, and either may be there alone.
         let _ = self.holder.destroy_pending();
         let _ = self.holder.destroy_device();
