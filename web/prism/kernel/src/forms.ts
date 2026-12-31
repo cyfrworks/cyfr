@@ -672,11 +672,14 @@ export class Forms {
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
-    const send = async () => (invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() }));
+    const send = async () => {
+      invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() });
+      // It is there though its form was closed before the home had said so.
+      if (!("refusal" in invited)) this.changed();
+      return invited;
+    };
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label)], send);
-    if (state !== "done" || !invited) return;
-    this.changed();
-    this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
+    if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 
   /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. `next` is what there is to do after it. Where whoever asked for it calls it off (`called`), it closes. */

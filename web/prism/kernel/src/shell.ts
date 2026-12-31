@@ -270,7 +270,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // The line is as high as its window is narrow.
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text), changed: () => void (changed = true) });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text), changed: () => void ((changed = true), renews()) });
   const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
   /** Shows what the guard holds back, and decides nothing of it. */
   const waits = () => {
@@ -394,7 +394,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (shown.spoke()) handed = undefined;
   }
 
-  /** Tells the application, once nothing of the kernel's own is open over it, that something was done there: what it shows may be of before. */
+  /** Tells the application, once nothing of the kernel's own is open over it, that something was done there: what it shows may be of before. What was still on its way as the last page closed is told as it is done. */
   function renews(): void {
     if (!changed || !shown || asked()) return;
     changed = false;

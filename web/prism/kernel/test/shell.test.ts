@@ -2454,12 +2454,15 @@ test("a tab with no room for what was written keeps nothing older in its place, 
   app.send({ t: "draft", draft: "older" });
   await until(() => store.getItem("cyfr.draft") !== null);
   const { setItem } = store;
-  store.setItem = () => {
-    throw new DOMException("No room.", "QuotaExceededError");
+  store.setItem = (key, value) => {
+    if (key === "cyfr.draft") throw new DOMException("No room.", "QuotaExceededError");
+    setItem(key, value);
   };
+  // Nothing else that the tab keeps goes with it.
+  app.send({ t: "page", page: "files" });
   app.send({ t: "draft", draft: "newer" });
   await until(() => store.getItem("cyfr.draft") === null);
-  store.setItem = setItem;
+  assert.equal(store.getItem("cyfr.page"), "files");
   app.send({ t: "host", id: 1, act: "secret_form" });
   await until(() => kernel.form.open);
   for (const field of kernel.form.querySelectorAll("input")) {
@@ -2534,6 +2537,18 @@ test("what a press does nothing to yet is marked so, by what it waits for, and n
   // Whatever moves the page holds all back again, and says so in that step.
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 2, data: { ...line, revision: 2 } });
   assert.equal(held(), "guard all");
+  // What only takes back what was not sent waits for nothing, and is never marked as waiting: Cancel of a form, and of a question.
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 3, data: { ...line, state: "withdrawn", revision: 3 } });
+  const app = application(kernel);
+  const cancel = (within: FakeElement) => within.querySelectorAll("button").find((made) => made.textContent === "Cancel")?.getAttribute("data-waits");
+  const bar = kernel.header.querySelectorAll("aside")[0] as FakeElement;
+  app.send({ t: "host", id: 1, act: "copy", arg: "Example" });
+  await until(() => !bar.hidden);
+  assert.deepEqual([held(), cancel(bar)], ["guard all", "nothing"]);
+  app.send({ t: "cancel", id: 1 });
+  app.send({ t: "host", id: 2, act: "secret_form" });
+  await until(() => kernel.form.open);
+  assert.deepEqual([held(), cancel(kernel.form)], ["guard all", "nothing"]);
   kernel.end();
   // The styles dim what the mark holds back, and nothing else.
   const css = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
@@ -2650,5 +2665,26 @@ test("the application is told once, as the last of the kernel's pages closes, th
   await press("Invite someone");
   await press("Cancel");
   assert.equal(await told(), 2);
+  // What is still on its way as the page closes is told once it is done, and not before; what the home refuses then is not told.
+  for (const [label, op, closes] of [["Pause", "channel.update", "Close"], ["Continue", "invitation.create", "Cancel"]] as const) {
+    for (const isDone of [true, false]) {
+      await opens();
+      if (label === "Continue") {
+        await press("Invite someone");
+        (kernel.form.querySelectorAll("input")[0] as FakeElement).value = "Sam";
+      }
+      const { [op]: answer } = READS;
+      delete READS[op];
+      await press(label);
+      await press(closes);
+      const before = await told();
+      assert.equal(kernel.form.open, false);
+      const { id } = kernel.home.sent.findLast((frame) => frame.op === op) as Json;
+      kernel.home.say({ t: "ret", id, ...(isDone ? { ok: answer } : { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } }) });
+      await settle();
+      assert.equal(await told(), before + (isDone ? 1 : 0), `${label}, ${isDone ? "done" : "refused"}`);
+      READS[op] = answer as Json;
+    }
+  }
   kernel.end();
 });
