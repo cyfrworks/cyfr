@@ -1,6 +1,6 @@
 {
   "identifier": "system",
-  "description": "What the system document may call: its registration, and its four responses.",
+  "description": "What the system document may call: its registration, its four responses, and what a form calls.",
   "local": true,
   "windows": [],
   "webviews": ["system"],
@@ -9,6 +9,7 @@
     "allow-system-verdict",
     "allow-system-submit",
     "allow-system-answer",
-    "allow-system-closed"
+    "allow-system-closed",
+    "allow-system-call"
   ]
 }

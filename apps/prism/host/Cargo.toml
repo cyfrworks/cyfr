@@ -20,9 +20,8 @@ testkit = []
 [dependencies]
 ed25519-dalek.workspace = true
 getrandom.workspace = true
-hpke.workspace = true
 p256.workspace = true
-prima.workspace = true
+prima = { workspace = true, features = ["websocket"] }
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

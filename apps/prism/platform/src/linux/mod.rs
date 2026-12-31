@@ -11,6 +11,10 @@ use prism_host::outside::Clock;
 
 use crate::Platform;
 
+mod publish;
+
+pub use publish::{NO_LINKS, move_new};
+
 pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
     crate::absent::open()
 }

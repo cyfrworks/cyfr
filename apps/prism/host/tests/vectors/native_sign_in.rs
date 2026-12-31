@@ -11,6 +11,7 @@ use prima::b64;
 use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::identity::grammar::Address;
 use prima::identity::sign_in::parse_fragment;
 use prima::testkit::{Vectors, integer, own_vectors, text};
 use prism_host::keys::{
@@ -22,6 +23,7 @@ use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, Directory, Failure, KEPT_MS, Pending, Reconciled, SignIn,
     Step, code_of, device_name, reconcile,
 };
+use prism_host::testkit;
 use serde_json::{Value as Json, json};
 
 use crate::{json as read_json, kind_of, steps, value};
@@ -134,7 +136,7 @@ fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
         Step::Waiting { name, code } => json!({"waiting": {"name": name, "code": code}}),
-        Step::ConfirmAccount(account) => json!({"confirm_account": account.name}),
+        Step::ConfirmAccount(account) => json!({"confirm_account": account.handle}),
         Step::Failed(why) => json!({"failed": match why {
             Failure::NotAnswered => "not_answered",
             Failure::Expired => "expired",
@@ -142,6 +144,9 @@ fn step_json(step: &Step) -> Json {
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
+            Failure::OtherAccount => "other_account",
+            Failure::KeyUnopened => "key_unopened",
+            Failure::Unread => "unread",
         }}),
     }
 }
@@ -221,14 +226,20 @@ fn the_account_pages_are_opened_with_one_request() {
         let holder = Scripted::new(kind, known, vec![PublicKey(bytes(&request["key"]))]);
         let account = case["signed_out_of"].as_str().map(|account| Account {
             identifier: Identifier::parse(account).unwrap(),
-            name: "alice".to_owned(),
+            handle: "alice".to_owned(),
             seq: 0,
             head: Digest::of(b"seen"),
             signed_in: false,
         });
-        let mut sign_in = SignIn::new(holder, text(&case["origin"]), account);
+        let directory = Address::parse(text(&case["origin"])).unwrap();
+        let mut sign_in = SignIn::new(holder, directory, account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
-        let acts = sign_in.start(text(&request["name"]), &draw, integer(&case["at"]));
+        let (written, at) = (text(&request["name"]), integer(&case["at"]));
+        let acts = if case["another"] == true {
+            sign_in.start_another(written, &draw, at)
+        } else {
+            sign_in.start(written, &draw, at)
+        };
         let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
             panic!("{why}: {acts:?}");
         };
@@ -284,6 +295,7 @@ fn a_log_settles_which_key_the_device_holds() {
             Reconciled::Listed(_) => "listed",
             Reconciled::ListedAsKnown(_) => "listed_as_known",
             Reconciled::Absent => "absent",
+            Reconciled::Closed => "closed",
             Reconciled::NotTrusted => "not_trusted",
             Reconciled::Unreachable => "unreachable",
         };
@@ -302,9 +314,9 @@ struct Device {
     draw: Drawn,
     sign_in: SignIn,
     kept: Option<Pending>,
+    /// Whose log is read.
+    asked: Option<Identifier>,
 }
-
-const ORIGIN: &str = "https://account.example";
 
 impl Device {
     fn new(vectors: &Vectors, device: &Json) -> Self {
@@ -324,7 +336,7 @@ impl Device {
             Account {
                 identifier: Identifier::parse(text(&vectors.section("account")["identifier"]))
                     .unwrap(),
-                name: text(&vectors.section("account")["handle"]).to_owned(),
+                handle: text(&vectors.section("account")["handle"]).to_owned(),
                 seq: last.seq,
                 head: last.hash(),
                 signed_in: false,
@@ -334,16 +346,17 @@ impl Device {
         let attempts = prima::testkit::cases(&device["attempts"]).iter().map(bytes);
         Self {
             draw: Drawn::new(attempts),
-            sign_in: SignIn::new(holder.clone(), ORIGIN, account),
+            sign_in: SignIn::new(holder.clone(), testkit::directory(), account),
             holder,
             kept: None,
+            asked: None,
         }
     }
 
     /// Another process of the app, started with `link`.
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account);
+        self.sign_in = SignIn::new(self.holder.clone(), testkit::directory(), account);
         self.sign_in.started(self.kept.clone(), link, at)
     }
 
@@ -356,8 +369,9 @@ impl Device {
     }
 }
 
-const HAPPENS: [&str; 8] = [
+const HAPPENS: [&str; 9] = [
     "starts",
+    "starts_another",
     "link",
     "directory",
     "confirms",
@@ -380,8 +394,12 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
             let sign_in = &mut device.sign_in;
             let acts = match happens {
                 "starts" => sign_in.start(text(held), &device.draw, at),
+                "starts_another" => sign_in.start_another(text(held), &device.draw, at),
                 "link" => sign_in.returned(&Return::parse(text(held)).expect(&why), at),
-                "directory" => sign_in.read(&directory(&vectors, held), at),
+                "directory" => {
+                    let of = device.asked.expect(&why);
+                    sign_in.read(&of, &directory(&vectors, held), at)
+                }
                 "confirms" => sign_in.confirm(at),
                 "cancels" => sign_in.cancel(at),
                 "signs_out" => sign_in.sign_out(),
@@ -392,6 +410,7 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
                 match act {
                     Act::Keep(pending) => device.kept = Some(pending.clone()),
                     Act::Forget => device.kept = None,
+                    Act::Read(account) => device.asked = Some(*account),
                     _ => {}
                 }
             }
