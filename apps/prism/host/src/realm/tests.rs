@@ -1669,7 +1669,20 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     };
     let mut app = begun();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
-    assert_eq!(returns(&mut app), ["not finished"]);
+    // The button on its page was pressed twice.
+    assert_eq!(returns(&mut app), Vec::<String>::new());
+    // The home took it, and the application reads its accounts again.
+    app.told();
+    let acts = app.homes.handed_in(&origin("alice"), true);
+    app.done(acts);
+    let told = app.told();
+    assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
+    let acts = app.homes.handed_in(&origin("alice"), false);
+    app.done(acts);
+    assert_eq!(
+        (app.did(), app.told()),
+        (vec!["not finished".to_owned()], vec![])
+    );
     let mut app = begun();
     app.reconnects("alice", ACT, 2);
     assert_eq!(

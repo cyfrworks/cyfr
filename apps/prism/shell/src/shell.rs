@@ -31,9 +31,10 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
+use crate::links::Early;
 use crate::rest::{account, copy, grants, homes, open, pick, save};
 use crate::store::Kept;
-use crate::{links, windows};
+use crate::windows;
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -198,8 +199,12 @@ impl Shell {
                 shell.with(Homes::tick);
             }
         });
-        let link = links::first();
-        self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
+        let mut early = self.app.state::<Early>().begin().into_iter();
+        let first = early.next();
+        self.with(|homes, now| homes.begin(pending, first.as_deref(), now));
+        for link in early {
+            self.with(|homes, now| homes.returned(&link, now));
+        }
     }
 
     /// How long the ticking sleeps, which is told to the alarm while nothing
