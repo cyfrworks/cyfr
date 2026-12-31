@@ -13,7 +13,7 @@ import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { written } from "./written.ts";
-import { type Choice, apart } from "../../shared/src/names.ts";
+import { type Choice, apart, quoted } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
 const PROVIDERS: Record<string, { url: string; placement: string }> = {
@@ -268,7 +268,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     close();
     terminal.replaceChildren(el("h3", {}, `The folder of ${program}`), panel);
   }
-  /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
+  /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands between marks, as its own, and all of it. */
   const installs = (program: string, seen: number, again: () => unknown) => {
     const label = "Install or update";
     const made = button(label, async () => {
@@ -282,7 +282,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if ("done" in answer) page.feedback(`${DID[answer.done.did]}${answer.done.version ? `: ${answer.done.version}` : ""}.`);
       else {
         const { why, says, version } = answer.not_done;
-        page.say([NOT_DONE[why], version && `Version ${version} is there now.`, says && `It said: “${says}”`].filter(Boolean).join(" "));
+        page.say([NOT_DONE[why], version && `Version ${version} is there now.`, says && `It said: ${quoted(says, says.length)}`].filter(Boolean).join(" "));
       }
     });
     return made;

@@ -108,7 +108,7 @@ async function slice() {
   // ── a home ──────────────────────────────────────────────────
   await desk.sees("Your CYFRs");
   await desk.picture("your-cyfrs");
-  await desk.types("entry", "Its address, or a link you were given to it", home.setup);
+  await desk.types("entry", "A link to it, or its address", home.setup);
   await desk.presses("button", "Add");
   await desk.sees("Live · home.test");
   await desk.sees("Today is your thread with your Aqua");
@@ -137,7 +137,7 @@ async function slice() {
   // ── another home, and what is of each ───────────────────────
   await desk.types("entry", "Message", HELD);
   await desk.presses("button", "Your CYFRs");
-  await desk.types("entry", "Its address, or a link you were given to it", work.setup);
+  await desk.types("entry", "A link to it, or its address", work.setup);
   await desk.presses("button", "Add");
   await desk.sees("Live · work.test");
   await desk.sees("Today is your thread with your Aqua");

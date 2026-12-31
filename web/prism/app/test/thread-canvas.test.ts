@@ -74,14 +74,14 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
 
   const aside = made.tagged("input").find((input) => input.getAttribute("type") === "checkbox" && input.parentElement?.classList.contains("aside")) as Page;
   const readers = () => made.classed("readers")[0]?.textContent;
-  assert.equal(readers(), "Everyone here reads this");
+  assert.equal(readers(), "Everyone in this thread reads this");
   assert.match(aside.parentElement?.textContent ?? "", /Ask my Aqua alone/);
   aside.checked = true;
   aside.dispatch("change");
   assert.equal(readers(), "Only you and your Aqua read this");
   aside.checked = false;
   aside.dispatch("change");
-  assert.equal(readers(), "Everyone here reads this");
+  assert.equal(readers(), "Everyone in this thread reads this");
   const points = made.classed("pointing")[0] as Page;
   const panes = made.classed("panes")[0] as Page;
   assert.deepEqual([aside.checked, points.hidden], [false, true]);
@@ -102,7 +102,7 @@ test("a shared thread draws its canvas beside what is said, and asking one's own
   assert.deepEqual(kernel.asked("message.send"), [{ body: "Should I approve this?", thread: SHARED, aside: true, pointing: { revision: 3, nodes: ["approve"] } }]);
   // What is said next is said to everyone again.
   assert.equal(aside.checked, false);
-  assert.equal(readers(), "Everyone here reads this");
+  assert.equal(readers(), "Everyone in this thread reads this");
 });
 
 test("the canvas has the whole of the room while its messages are hidden, and the way back to them stands in its bar and tells what they say", async () => {

@@ -20,6 +20,10 @@ use crate::outside::Draw;
 /// The private-use scheme every package registers (RFC 8252 §7.1).
 pub const SCHEME: &str = "run.cyfr.app";
 
+/// The page that says how a CYFR of one's own is installed and started. It is
+/// the one address a key of the host's own pages opens, and no page says it.
+pub const GUIDE: &str = "https://github.com/cyfrworks/cyfr#quick-start";
+
 /// The system's own window for a page that a person signs in at, where it has
 /// one. The link that ends it is handed to whoever opened it, and no other
 /// program hears of that.
@@ -373,6 +377,17 @@ mod tests {
     const ATTEMPT: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     const ACCOUNT: &str = "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5";
     const KID: &str = "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4";
+
+    /// The guide is a page a browser opens, and the part of the README it
+    /// points at is there under that name.
+    #[test]
+    fn the_guide_is_a_page_that_is_there() {
+        let page = Page::parse(GUIDE).unwrap();
+        assert_eq!((page.as_str(), page.site()), (GUIDE, "github.com"));
+        let readme = include_str!("../../../../README.md");
+        assert!(GUIDE.ends_with("/cyfrworks/cyfr#quick-start"));
+        assert!(readme.lines().any(|line| line == "## Quick start"));
+    }
 
     #[test]
     fn a_page_is_https_or_this_computers_own() {

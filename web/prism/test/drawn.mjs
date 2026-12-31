@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What a person sees of a drawing as it comes, in this machine's Chrome: the
+// first one on an empty canvas stands whole in sight with nothing pressed,
+// and so does the next. A room is lit whatever its light leaves unsaid.
+//
+//   node build.mjs && node test/drawn.mjs [folder for pictures]
+
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { stubHome } from "../kernel/test/stub-home.ts";
+import { ME } from "../kernel/test/stub-roster.ts";
+import { browser, click, proof, until } from "./browser.mjs";
+import { APP, person } from "./person.mjs";
+
+const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
+const folder = process.argv[2];
+let passed = 0;
+const step = (what) => console.log(`ok  ${++passed}  ${what}`);
+
+const node = (node, is, more) => ({ node, is, order: 0, by: { person: ME, through: "aqua" }, ...more });
+/** A room at `x` by `y` on the board, whose one light says no more than its `form`, as a model may leave it. */
+const room = (form, x, y) => {
+  const solid = (name, form, [x, y, z], [w, h, d], color) => node(`${id}_${name}`, { solid: { form, size: { x: w, y: h, z: d }, pose: { at: { x, y, z } }, material: { color } } }, { inside: id });
+  const id = `room_${form}`;
+  return [
+    node(id, { scene: {} }, { rect: { x, y, w: 480, h: 300 } }),
+    solid("floor", "cuboid", [0, -50_000, 0], [5_000_000, 100_000, 4_000_000], "#c8b08a"),
+    solid("table", "cuboid", [0, 700_000, 0], [1_600_000, 100_000, 900_000], "#8a5a3a"),
+    solid("lamp", "cone", [200_000, 1_000_000, 0], [400_000, 500_000, 400_000], "#d8a020"),
+    node(`${id}_light`, { light: { form } }, { inside: id }),
+  ];
+};
+/** In the application: what the picture of the scene `node` has on its floor, before the table: red, green and blue. Nothing until it is drawn. */
+const floorOf = (node) => {
+  const poster = document.querySelector(`[data-node="${node}"] canvas.cv-poster`);
+  if (!poster?.width || !poster.height) return undefined;
+  const ink = poster.getContext("2d");
+  if (ink.getImageData(4, 4, 1, 1).data[3] !== 255) return undefined;
+  return [...ink.getImageData(Math.round(poster.width * 0.5), Math.round(poster.height * 0.72), 1, 1).data.subarray(0, 3)];
+};
+/** In the application: how far each scene stands within what of the stage nothing lies over. */
+const standing = () => {
+  const [stage, bar] = [".cv-stage", ".cv-bar"].map((one) => document.querySelector(one).getBoundingClientRect());
+  return [...document.querySelectorAll('[data-node^="room_"]')].map((made) => {
+    const { left, top, right, bottom } = made.getBoundingClientRect();
+    return Math.min(left - bar.left, top - bar.bottom, stage.right - right, stage.bottom - bottom);
+  });
+};
+
+await proof(async (keep) => {
+  const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
+  home.canvas = { revision: 1, nodes: [], assets: [] };
+  const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
+  // The kernel's sockets are kept, for what a home says over one that the stub does not.
+  await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.sockets = []; globalThis.WebSocket = class extends WebSocket { constructor(...given) { super(...given); sockets.push(this); } };" });
+  await page.resize(1280, 860);
+  await page.goto(`${home.origin}/login`);
+  await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+  await page.call(KERNEL, click, "button", "Sign in");
+  await person(page, KERNEL).sign();
+  const { id } = JSON.parse(await until("the canvas being followed", async () => home.heard.findLast((text) => text.includes('"canvas.changes"'))));
+  await page.waitFor(APP, "the empty canvas", () => document.querySelector(".cv-stage")?.checkVisibility());
+
+  let revision = 1;
+  /** Their Aqua draws `nodes`, which come in one batch. */
+  const draws = async (nodes) => {
+    revision++;
+    const batch = { revision, by: { person: ME, through: "aqua" }, at: Date.now(), nodes: nodes.map((one) => ({ ...one, made: revision, changed: revision })), gone: [], assets: [] };
+    await page.call(KERNEL, (text) => void sockets.at(-1).dispatchEvent(new MessageEvent("message", { data: text })), JSON.stringify({ t: "ev", id, seq: revision, data: { batch } }));
+  };
+  const shoot = async (name) => folder && writeFile(join(folder, `${name}.png`), await page.screenshot());
+  const isLit = async (form) => {
+    const [r, g, b] = await until(`the room lit by a ${form}`, () => page.call(APP, floorOf, `room_${form}`));
+    // The floor is of the colour of wood, with nothing of the sky's behind it.
+    assert.ok(r > 90 && r > g && g > b, `the floor under a ${form} that says nothing more is seen: ${[r, g, b]}`);
+  };
+
+  await draws(room("sun", 0, 0));
+  await until("the room", () => page.call(APP, floorOf, "room_sun"));
+  await shoot("first");
+  const [first] = await page.call(APP, standing);
+  assert.ok(first >= 0, `the first drawing hangs out of sight by ${-first} pixels`);
+  step("the first drawing on an empty canvas stands whole in sight, with nothing pressed");
+  await isLit("sun");
+  step("a room is lit by a sun that says no more than that it is one");
+
+  await draws([...room("sky", 520, 0), ...room("point", 0, 340), ...room("spot", 520, 340)]);
+  for (const form of ["sky", "point", "spot"]) await isLit(form);
+  await shoot("four");
+  const all = await page.call(APP, standing);
+  assert.ok(all.length === 4 && all.every((within) => within >= 0), `what comes after it hangs out of sight: ${all}`);
+  step("what is drawn beside it is in sight too, lit by a sky, a point and a spot that say as little");
+
+  assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
+  console.log(`\n${passed} steps passed`);
+}, 60_000);

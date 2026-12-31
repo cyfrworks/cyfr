@@ -937,7 +937,7 @@ def check_desktop(desktop, workflows):
             if (its.get("name") if isinstance(its, dict) else its) is not None and "signing" in str(its):
                 return f"{name}'s {job_name} has the environment that holds the signing keys"
             if "desktop.yml" in str(job.get("uses")) and job.get("secrets") != HANDED:
-                return f"{name}'s {job_name} hands desktop.yml {job.get('secrets')!r}, not {sorted(HANDED)} by their names"
+                return f"{name}'s {job_name} hands desktop.yml something else than {sorted(HANDED)} by their names"
             if job.get("secrets") == "inherit":
                 return f"{name}'s {job_name} hands on every secret"
         for path, _, read in reads_in(workflow):
