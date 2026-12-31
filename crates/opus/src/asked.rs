@@ -19,6 +19,7 @@ use serde_json::value::to_raw_value;
 
 use crate::files::home::{Home, live_home, shipped_home};
 use crate::ops::{ScheduleHandlers, ScheduleSet};
+use crate::ports::Called;
 use crate::tables::{ADD_TOOL, ADD_TOOL_SERVER, FEEDS, SCHEDULES};
 use crate::triggers::tests::{counts, every_minute, noting, places, shipped};
 use crate::{feeds, schedules};
@@ -1084,12 +1085,12 @@ impl crate::ports::RunReaders for Calls {
         Ok(false)
     }
 
-    fn called(&self, _: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<String>, Refusal> {
+    fn called(&self, _: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<Called>, Refusal> {
         if thread == ThreadId::mint(1, [4; 10]) {
             return Err(crate::rows::CORRUPT.into());
         }
         let known = self.0.iter().find(|(it, _)| *it == thread);
-        Ok(known.map(|(_, called)| called.clone()))
+        Ok(known.map(|(_, called)| Called::Titled(called.clone())))
     }
 }
 

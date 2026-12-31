@@ -16,7 +16,7 @@ use super::pressed;
 use crate::engine::Engine;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
-use crate::threads;
+use crate::threads::{self, Threads};
 
 pub(crate) struct Wake(pub(crate) Engine);
 
@@ -60,8 +60,14 @@ impl Consumer for Wake {
             Some((note, _)) => threads::find(&rows, note.thread)?,
             None => None,
         };
-        let (Some((note, drew_on)), Some(_)) = (note, thread) else {
+        let (Some((note, drew_on)), Some(thread)) = (note, thread) else {
             return Ok(Reaction::Done);
+        };
+        // A day's thread is of its day alone, and what goes on is said in that
+        // of the day it comes.
+        let thread = match thread.day {
+            Some(_) => Threads::daily(&rows)?,
+            None => thread.id,
         };
         let key = format!(
             "home:{surface}:{}:{}",
@@ -79,8 +85,8 @@ impl Consumer for Wake {
             zone,
             asked: Some(record.seq()),
         };
-        messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
-        let next = engine.turns(tx, &rows).begins_next(note.thread)?;
+        messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
+        let next = engine.turns(tx, &rows).begins_next(thread)?;
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }

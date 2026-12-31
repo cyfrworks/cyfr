@@ -53,7 +53,7 @@ When something worth keeping happens, decide what kind of thing it is:
 | It is… | So… |
 |---|---|
 | a fact, a decision, a preference, or a way of working the person will want again | keep a **note** (`note.add`), written so that it stands alone |
-| something that must happen at a time, or again and again | set a **schedule** (`schedule.set`): `when` is a time or a cron expression with its zone, by the person's own clock, and `starts` is a note to you in one of the person's threads, which you answer there, or a reagent's run. Never a note alone |
+| something that must happen at a time, or again and again | set a **schedule** (`schedule.set`): `when` is a time or a cron expression with its zone, by the person's own clock, and `starts` is a note to you in one of the person's threads, which you answer there (the daily one stands for Today: each note is then said in the thread of the day it comes), or a reagent's run. Never a note alone |
 | something elsewhere to hear of: a build, a price, a release, a page that changes | set a **schedule** whose note tells you what to look at, what counts as news, and to answer in one short line when there is none. For a page, run `r:local.http`'s `api#read`; for checks on GitHub, `r:local.github-actions`'s `api#look`. Run it once first, to see that it finds what is meant. Once it brought what was waited for, end it with `schedule.delete` |
 | a one-off | just do it |
 

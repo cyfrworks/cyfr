@@ -234,6 +234,15 @@ impl Fences {
     }
 }
 
+/// What a thread is called where a note in it is asked about.
+pub enum Called {
+    /// A day's, whichever day that is: a note is said in the thread of the day
+    /// it comes.
+    Today,
+    /// What its person titled it.
+    Titled(String),
+}
+
 /// Who waits for how a run ended, beside whoever hears of ends from the outbox:
 /// what it returned is kept until they have it. Their threads have names, which
 /// it says as well. `aqua` implements it.
@@ -247,7 +256,7 @@ pub trait RunReaders: Send + Sync {
         &self,
         rows: &AthanorRead<'_, '_>,
         thread: ThreadId,
-    ) -> Result<Option<String>, Refusal>;
+    ) -> Result<Option<Called>, Refusal>;
 }
 
 /// The tools outside servers offer, as each last declared them.

@@ -1395,6 +1395,10 @@ mod tests {
             says("Where does Ada live?").await;
             let (session, unheard, (goes_on, new)) = begun!(thread, |_, _| Ok(()));
             assert_eq!((session, unheard), (None, Some(0)));
+            let [goes_on, new] = [goes_on, new].map(|told| -> Vec<_> {
+                let said = told.iter().map(|it| it.split("\n\nSent on ").next());
+                said.map(|it| it.unwrap().to_owned()).collect()
+            });
             let all = [
                 "Your person said:\nOne.",
                 "You said:\nOne.",

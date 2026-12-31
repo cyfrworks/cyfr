@@ -979,6 +979,7 @@ pub(super) async fn workspace(home: &Home) -> prima::ThreadId {
 /// A card about a note names the thread it goes to by what its person calls it.
 #[tokio::test]
 async fn a_thread_is_called_what_its_person_knows_it_by() {
+    use opus::ports::Called;
     let home = home(Scripted::default());
     let called = async |thread: prima::ThreadId| {
         let read = home.sanctum.store().read(move |tx| {
@@ -987,14 +988,18 @@ async fn a_thread_is_called_what_its_person_knows_it_by() {
         });
         read.await.unwrap()
     };
-    let daily = called(home.say("k1", "Hi").await).await.unwrap();
-    let day = daily.strip_prefix("Daily, ").expect("it says its day");
-    assert_eq!(day.split('-').map(str::len).collect::<Vec<_>>(), [4, 2, 2]);
-    let titled = called(workspace(&home).await).await;
-    assert_eq!(titled.as_deref(), Some("Mornings"));
-    let with_ada = called(super::unreadable::with_ada(&home).await).await;
+    // A day's is today's, whichever day it is.
+    let daily = called(home.say("k1", "Hi").await).await;
+    assert!(matches!(daily, Some(Called::Today)));
+    let titled = async |thread| match called(thread).await {
+        Some(Called::Titled(title)) => Some(title),
+        Some(Called::Today) | None => None,
+    };
+    let mornings = titled(workspace(&home).await).await;
+    assert_eq!(mornings.as_deref(), Some("Mornings"));
+    let with_ada = titled(super::unreadable::with_ada(&home).await).await;
     assert_eq!(with_ada.as_deref(), Some("Sums, with ada"));
-    assert_eq!(called(prima::ThreadId::mint(1, [9; 10])).await, None);
+    assert!(called(prima::ThreadId::mint(1, [9; 10])).await.is_none());
 }
 
 /// A schedule of `me`'s that says `note` in `thread` when it fires.

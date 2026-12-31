@@ -6,10 +6,10 @@
 
 use aqua_core::{CapturedMessage, CapturedTurn, MessageKind};
 use arca::{AthanorGrant, AthanorRead, ScopedRead, SeatCheck, Value, WriteTx};
+use opus::ports::Called;
 use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
-use crate::cards::dated;
 use crate::messages;
 use crate::tables::{
     Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
@@ -48,25 +48,27 @@ impl opus::ports::RunReaders for Readers {
         Ok(step.is_some())
     }
 
-    /// By its title, a Daily one by its day, and one with somebody of the crew by
+    /// A Daily one as today's, any other by its title, and one with somebody of the crew by
     /// them as well.
     fn called(
         &self,
         rows: &AthanorRead<'_, '_>,
         thread: ThreadId,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<Called>, Refusal> {
         let Some(row) = crate::threads::find(rows, thread)? else {
             return Ok(None);
         };
-        let title = match (row.day, row.title.trim()) {
-            (Some(day), _) => format!("Daily, {}", dated(day)),
-            (None, "") => "No title".to_owned(),
-            (None, title) => title.to_owned(),
+        if row.day.is_some() {
+            return Ok(Some(Called::Today));
+        }
+        let title = match row.title.trim() {
+            "" => "No title",
+            title => title,
         };
-        Ok(Some(match row.member {
+        Ok(Some(Called::Titled(match row.member {
             Some(member) => format!("{title}, with {member}"),
-            None => title,
-        }))
+            None => title.to_owned(),
+        })))
     }
 }
 

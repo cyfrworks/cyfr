@@ -16,7 +16,7 @@ use sanctum::testing::{people, work_ended};
 
 use super::*;
 use crate::ops::{RunGet, RunGetAnswer, RunHandlers};
-use crate::ports::RunReaders;
+use crate::ports::{Called, RunReaders};
 use crate::runs::{CLAIM_MS, NewRun, Origin, RunState};
 use crate::schedules;
 use crate::triggers::tests::{Folder, Home, fetching};
@@ -406,7 +406,7 @@ impl RunReaders for Waits {
         Ok(self.0.load(Ordering::SeqCst))
     }
 
-    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<Called>, Refusal> {
         Ok(None)
     }
 }
@@ -643,7 +643,7 @@ impl RunReaders for WaitsFor {
         Ok(self.0.lock().unwrap().contains(&run))
     }
 
-    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<Called>, Refusal> {
         Ok(None)
     }
 }
@@ -1012,7 +1012,7 @@ impl RunReaders for Unsure {
         Err(StoreError::Timeout.into())
     }
 
-    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<Called>, Refusal> {
         Ok(None)
     }
 }

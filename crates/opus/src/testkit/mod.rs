@@ -319,7 +319,7 @@ impl crate::ports::RunReaders for NobodyWaits {
         &self,
         _rows: &arca::AthanorRead<'_, '_>,
         _thread: ThreadId,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<crate::ports::Called>, Refusal> {
         Ok(None)
     }
 }

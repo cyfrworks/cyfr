@@ -32,6 +32,7 @@ use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
+use crate::ports::Called;
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
@@ -635,7 +636,8 @@ pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) ->
 /// The same of `thread` alone.
 pub(crate) fn place(opus: &Opus, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> String {
     match opus.readers.called(rows, thread) {
-        Ok(Some(called)) => titled(&called, thread),
+        Ok(Some(Called::Today)) => "Today".to_owned(),
+        Ok(Some(Called::Titled(title))) => titled(&title, thread),
         Ok(None) | Err(_) => thread.to_string(),
     }
 }

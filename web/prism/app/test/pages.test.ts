@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
 import { automation } from "../src/automation.ts";
 import { type Operation, families, words } from "../src/catalog.ts";
+import { ownChoices } from "../src/threads.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
@@ -1179,7 +1180,7 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   const secret = (n: number, name: string, more: Json = {}): Json => ({ entry: entry(n), name, kind: "signing", state: "live", hosts: ["a.example"], ...more });
   const { ground: on, kernel } = await ground({
     // Each comes a page at a time, and all of it is there to choose from.
-    "thread.list": ({ before }: Json) => ({ threads: before ? { threads: [own(1, { title: "Garden" }), own(2, { kind: "crew", title: "Sums", member: "ada" })] } : { threads: [own(5, { kind: "daily", title: "Today" }), own(4, {}), own(3, {})], next: thread(3) } }),
+    "thread.list": ({ before }: Json) => ({ threads: before ? { threads: [own(1, { title: "Garden" }), own(2, { kind: "crew", title: "Sums", member: "ada" })] } : { threads: [own(6, { kind: "daily", title: "", day: 2 }), own(5, { kind: "daily", title: "", day: 1 }), own(4, {}), own(3, {})], next: thread(3) } }),
     "vault.list": ({ after }: Json) => ({ entries: after ? { entries: [secret(4, "gitlab")], more: false } : { entries: [secret(1, "github"), secret(2, "old", { state: "revoked" }), secret(3, "weather", { kind: "api_key" })], more: true } }),
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
@@ -1190,12 +1191,13 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   const choice = (label: string, words: string) => options("New webhook", label).find((option) => option.textContent === words)?.getAttribute("value") as string;
   assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "“github”", "“gitlab”"]);
   for (const title of ["New webhook", "New schedule"]) {
-    const [none, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string];
-    assert.deepEqual([none, ...rest], ["None", "Garden", "Sums, with ada"]);
+    const [none, today, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string, string];
+    // The days' threads are one place: what goes on is said in that of the day it comes.
+    assert.deepEqual([none, today, ...rest], ["None", "Today", "Garden", "Sums, with ada"]);
     // Two of one title are told apart.
     assert.ok(one.startsWith("Workshop, begun ") && other.startsWith("Workshop") && one !== other, `${one} / ${other}`);
   }
-  const [first, second] = offered("New webhook", WHERE).slice(1, 3) as [string, string];
+  const [first, second] = offered("New webhook", WHERE).slice(2, 4) as [string, string];
   const sent = [];
   for (const [secret, words] of [["“gitlab”", "Garden"], ["“github”", first], ["“github”", second]] as const) {
     await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", secret), [WHERE]: choice(WHERE, words), "Which says": "Look" });
@@ -1204,6 +1206,12 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   }
   const note = (n: number) => ({ thread: { thread: thread(n), note: "Look" } });
   assert.deepEqual(sent[0], [entry(4), note(1)]);
+  // The newest day's is what is sent for Today, and one that was set on a day before is Today by its own.
+  assert.equal(choice(WHERE, "Today"), thread(6));
+  for (const [stood, today] of [[thread(5), thread(5)], [thread(4), thread(6)], [undefined, thread(6)]]) {
+    const choices = await ownChoices(on, stood);
+    assert.deepEqual([choices[0], choices.filter(([, words]) => words === "Today").length], [[today, "Today"], 1]);
+  }
   assert.deepEqual(new Set(sent.slice(1).map((one) => JSON.stringify(one))), new Set([3, 4].map((n) => JSON.stringify([entry(1), note(n)]))));
 });
 
@@ -1241,7 +1249,7 @@ test("what there is none of to choose says how to come by one", async () => {
   const made = await shown(automation(on));
   const said = (label: string) => form(made, "New webhook").tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("option")[0]?.textContent;
   assert.match(said("Signed with") ?? "", /Add one under Settings, Credentials/);
-  assert.match(said("Or a note in this thread of yours") ?? "", /Begin one first/);
+  assert.match(said("Or a note in this thread of yours") ?? "", /Write to your Aqua under Today first/);
 });
 
 const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";

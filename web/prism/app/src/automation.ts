@@ -43,15 +43,19 @@ export function automation(ground: Ground): View {
   const ran = runs(ground, page, () => void schedules?.again());
 
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
-  const threads = new Choices("You have no thread of your own but the days'. Begin one first.");
+  /** The threads a note may be said in, with the one that `stood` there as what it was. */
+  const places = (stood?: string) => {
+    const choices = new Choices("You have no thread of your own yet. Write to your Aqua under Today first.");
+    return { choices, read: choices.offer(() => ownChoices(ground, stood)) };
+  };
+  const threads = places().choices;
   const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
-  void threads.offer(() => ownChoices(ground));
   void secrets.offer(() => credentialChoices(ground, "signing"));
   const used = usedReagents(ground);
-  /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. A webhook's function is given what was sent. */
-  const starting = (is?: Reagent, more: Partial<Starting> = {}): Field[] => [
+  /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in one of the threads there `are`. A webhook's function is given what was sent. */
+  const starting = (is?: Reagent, more: Partial<Starting> = {}, are = threads): Field[] => [
     target(ground, { used, optional: true, ...more }, is),
-    { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: threads },
+    { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: are },
     { name: "note", label: "Which says", optional: true, kind: "long" },
   ];
   /** What it is to start, which is one of the two and all of it. */
@@ -86,7 +90,7 @@ export function automation(ground: Ground): View {
         const { shows, says } = changing.chooses();
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
-        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(), { ...is.starts.thread }))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
+        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(undefined, {}, places(is.starts.thread.thread).choices), { ...is.starts.thread }))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -182,15 +186,15 @@ export function automation(ground: Ground): View {
     ({ webhook, title }) => [webhook, title],
   );
   const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }];
-  /** The form of a new webhook, begun empty or filled in with what was `sent` before and handed back. */
-  const receiving = (sent?: WebhookCreateArgs) => {
+  /** The form of a new webhook, begun empty or filled in with what was `sent` before and handed back, for a note in one of the threads there `are`. */
+  const receiving = (sent?: WebhookCreateArgs, are = threads) => {
     /** The reagent the form shows, by the digest of what was read of it for that. */
     let shownAs: string | undefined;
     const receives = { receives: true, shown: true, seen: (digest: string | undefined) => void (shownAs = digest) } as const;
     return page.form(
       "webhook.create",
       sent
-        ? [...filledIn(signed, { title: sent.title, signed_with: sent.signed_with, ...sent.sent }), ...("reagent" in sent.starts ? starting(sent.starts.reagent, receives) : filledIn(starting(undefined, receives), { ...sent.starts.thread }))]
+        ? [...filledIn(signed, { title: sent.title, signed_with: sent.signed_with, ...sent.sent }), ...("reagent" in sent.starts ? starting(sent.starts.reagent, receives) : filledIn(starting(undefined, receives, are), { ...sent.starts.thread }))]
         : [...signed, ...starting(undefined, receives)],
       async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
         const starts = started(rest);
@@ -214,23 +218,23 @@ export function automation(ground: Ground): View {
    */
   async function reopens(sent: WebhookCreateArgs, isWanted: () => boolean): Promise<string | undefined> {
     const { starts } = sent;
-    const [all, own, looked] = await Promise.all([
+    const own = "thread" in starts ? places(starts.thread.thread) : undefined;
+    const [all, looked] = await Promise.all([
       listed(ground),
-      "thread" in starts ? ownChoices(ground) : undefined,
       // A function the home would start no webhook with any more is another than the one this was sent for.
       "reagent" in starts ? hears(kernel, starts.reagent).catch((error: unknown): Promise<undefined> | undefined => (error instanceof Missing ? undefined : Promise.reject(error))) : ({} as { digest?: string }),
       // A secret and a thread are chosen in the form by what they are called, so the form's own lists are read too.
       secrets.again(),
-      "thread" in starts ? threads.again() : undefined,
+      own?.read,
     ]);
     if (!isWanted()) return undefined;
-    if (secrets.state !== "whole" || ("thread" in starts && threads.state !== "whole")) return "What there is to choose from could not be read just now.";
+    if (secrets.state !== "whole" || (own && own.choices.state !== "whole")) return "What there is to choose from could not be read just now.";
     // What was typed while that was read stays as it is.
     if (webhook.hasAttribute("open")) return "New webhook is open, and what you filled in there is still there. Send or close it, and then open this again.";
     const secret = all.find((one) => one.entry === sent.signed_with)?.name;
-    const thread = "thread" in starts ? own?.find(([id]) => id === starts.thread.thread)?.[1] : undefined;
+    const thread = "thread" in starts ? own?.choices.now.find(([id]) => id === starts.thread.thread)?.[1] : undefined;
     const isAsSent = secret !== undefined && ("thread" in starts ? thread !== undefined : looked !== undefined && looked.digest === sent.digest);
-    webhook = isAsSent ? receiving(sent) : receiving();
+    webhook = isAsSent ? receiving(sent, own?.choices) : receiving();
     receiver.replaceChildren(webhook);
     const was = facts({
       title: sent.title,

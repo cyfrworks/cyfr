@@ -203,6 +203,8 @@ $defs:
     additionalProperties: false
     required: [thread, note]
     properties:
+      # A day's stands for today's, whichever day that is: each note is said in
+      # the thread of the day it comes.
       thread: { $ref: "#/$defs/ThreadId" }
       note: { type: string, minLength: 1, maxLength: 512 }
   Webhook:
