@@ -302,6 +302,43 @@ func TestTheKeysStayWhereNobodySaysThatItHasTheHome(t *testing.T) {
 	}
 }
 
+// The dismissal was there already as this node was put back: it may be from before what is here, and
+// does not count. The home's own node is asked. It is off, and all stays. Or it is there, and had the
+// home removed since: it says so, and what is here goes.
+func TestADismissalFromBeforeARestoreDoesNotCount(t *testing.T) {
+	t.Parallel()
+	for name, removed := range map[string]bool{"nobody answers": false, "the home was removed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			back := b.backup()
+			dismissed(t, &sides{bucket, a, b, home})
+			if removed {
+				if err := a.Node.Remove(t.Context(), home); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				a.stops()
+			}
+			back()
+			has := b.keyring(home)
+			b.says(home, "hostd.db was put back", "standby clear "+home)
+			if !removed {
+				b.Standbys.Answers = 100 * time.Millisecond
+			}
+			told, err := b.Standbys.Clear(t.Context(), home)
+			if err != nil || strings.Contains(told, "nothing of it is deleted") == removed {
+				t.Errorf("it is told %q, %v", told, err)
+			}
+			if removed {
+				b.gone(home)
+				return
+			}
+			b.has(home, store.Barred, has)
+		})
+	}
+}
+
 // cannot has nothing of a home be taken away for as long as it is to: that ends before the first
 // file goes.
 type cannot struct {
