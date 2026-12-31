@@ -8,6 +8,10 @@ use std::path::Path;
 
 use crate::Platform;
 
+mod clipboard;
+
+pub use clipboard::copy;
+
 pub fn open(_folder: &Path) -> Platform {
     crate::absent::open()
 }

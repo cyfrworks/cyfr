@@ -35,3 +35,37 @@ pub struct Platform {
 pub fn open(folder: &Path) -> Platform {
     system::open(folder)
 }
+
+/// Puts plain text on the clipboard. On Linux that is the window toolkit's,
+/// which the program has.
+#[cfg(not(target_os = "linux"))]
+pub fn copy(text: &str) -> std::io::Result<()> {
+    system::copy(text)
+}
+
+#[cfg(all(test, not(target_os = "linux")))]
+mod tests {
+    use std::process::Command;
+
+    /// Read back by the system's own program, as the next one to paste has it.
+    #[test]
+    #[ignore = "it takes the place of what is on this computer's clipboard"]
+    fn what_is_copied_is_there_for_the_next_program() {
+        let (program, args): (&str, &[&str]) = if cfg!(windows) {
+            let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+                          [Console]::Write((Get-Clipboard -Raw))";
+            ("powershell", &["-NoProfile", "-Command", script])
+        } else {
+            ("/usr/bin/pbpaste", &[])
+        };
+        let long = "é".repeat(65_536);
+        for text in ["one", "zwei \"Zeilen\"\nund 三 👩‍🚀 $HOME %PATH%\n", &long] {
+            super::copy(text).unwrap();
+            let mut paste = Command::new(program);
+            paste.args(args).env("LC_ALL", "en_US.UTF-8");
+            let pasted = paste.output().unwrap().stdout;
+            let pasted = String::from_utf8(pasted).unwrap().replace("\r\n", "\n");
+            assert_eq!(pasted, text);
+        }
+    }
+}
