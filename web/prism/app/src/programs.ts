@@ -8,7 +8,7 @@ import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilClosed, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
@@ -386,6 +386,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     if (to && open?.revision === to.of) return void adds(to.host);
     if (to && open && open.revision < to.of) return `${program} was changed since you opened Change, and was refused this as it is now. What you filled in is still there. Cancel it and press Change again to add this host.`;
     const isMine = chosen();
+    const from = document.activeElement;
     const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
     if (!inspected || !isMine()) return;
     const is = inspected.program;
@@ -399,6 +400,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
     changing.replaceChildren(form);
+    untilClosed(form, from, () => changing.replaceChildren());
     changes = { program, revision: is.revision, form, reaches };
     if (to) adds(to.host);
   }

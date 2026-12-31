@@ -7,7 +7,7 @@
 
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
-import { type Child, type View, button, el, focuses, sure } from "./dom.ts";
+import { type Child, type View, button, el, focused, focuses, sure } from "./dom.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -240,7 +240,7 @@ export interface Listing {
 /** A place on a page for what is chosen there. */
 export interface Detail {
   element: HTMLElement;
-  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. */
+  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. A form that is shown takes all of it with it as it is closed. */
   chooses(of?: string): { shows(...what: Node[]): void; says(sentence: string): void };
   /** The thing `of` is there no more: what stands there of it goes, and what still comes for it is not shown. What is of another stays. */
   ended(of: string): void;
@@ -637,23 +637,27 @@ export class Page implements View {
     const turn = turns();
     /** What was asked for last, and what stands there: another may be asked for and not come. */
     let [asked, shown]: (string | undefined)[] = [];
+    const empties = () => {
+      element.replaceChildren();
+      shown = undefined;
+    };
     const chooses = (of?: string) => {
       asked = of;
       const isMine = turn();
+      const from = document.activeElement;
       return {
         shows: (...what: Node[]) => {
           if (!isMine()) return;
           element.replaceChildren(...what);
           shown = what.length > 0 ? of : undefined;
+          for (const form of what) if ("send" in form) untilClosed(form as Form, from, empties);
         },
         says: (sentence: string) => void (isMine() && this.say(sentence)),
       };
     };
     const ended = (of: string) => {
       if (asked === of) turn();
-      if (shown !== of) return;
-      element.replaceChildren();
-      shown = undefined;
+      if (shown === of) empties();
     };
     return { element, chooses, ended };
   }
@@ -792,6 +796,19 @@ export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>,
   if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
   if (filled?.state === "done") await then();
   return filled?.state;
+}
+
+/**
+ * Has `form` be there for as long as it stands open, where something else than itself opened it: closed, it would only be
+ * a second way to that. `empties` takes it away. Whoever closed it is back at what they opened it `from`.
+ */
+export function untilClosed(form: Form, from: Element | null, empties: () => void): void {
+  form.addEventListener("toggle", () => {
+    if (form.hasAttribute("open") || !form.isConnected) return;
+    const isAtIt = form.contains(focused());
+    empties();
+    if (isAtIt && from?.isConnected) focuses(from as HTMLElement);
+  });
 }
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */

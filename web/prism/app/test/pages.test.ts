@@ -296,6 +296,8 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. Replace changes both."));
   assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another may ask about this one next."));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "https://api.openai.com" });
+  assert.deepEqual([kernel.asked("vault.update"), form(made, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "“Hosts it may be sent to”: write api.openai.com, without https://."]);
   await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("End this credential").click();
@@ -1322,6 +1324,52 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   await twice(made, "End this feed");
   assert.deepEqual(kernel.asked("feed.delete"), [{ name: "weather", seen: 7 }]);
   assert.equal(values(), "");
+});
+
+test("a change that is given up leaves no second way to it, and whoever gave it up is back where they were", async () => {
+  const starts = { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } };
+  const schedule = { schedule: STD, revision: 7, title: "Tick", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts };
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 };
+  for (const [is, title] of [[{ schedule }, "Change Tick"], [{ feed }, "Change Weather"]] as const) {
+    const { made } = await automated(is);
+    for (const closes of ["Cancel", "summary"]) {
+      const change = made.button("Change");
+      change.focus();
+      change.click();
+      for (let turn = 0; turn < 3; turn++) await settle();
+      const open = form(made, title);
+      if (closes === "Cancel") open.button("Cancel").click();
+      else open.tagged("summary")[0]?.click();
+      await settle();
+      assert.equal(form(made, title), undefined, `${title} by ${closes}`);
+      if (closes === "Cancel") assert.equal(document.activeElement, change);
+    }
+  }
+});
+
+test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
+  const says = async (more: Json) => {
+    const { made } = await automated({ feed: { ...feed, ...more } });
+    const row = rowOf(made, "Weather");
+    return { row, pill: row.classed("pill")[0]?.textContent, why: row.classed("metadata-detail")[0]?.textContent };
+  };
+  const last = (came_to: string) => ({ at: 2_000, run: RUN, came_to });
+  for (const came_to of ["kept", "running"]) assert.deepEqual([(await says({ last: last(came_to) })).pill, (await says({ last: last(came_to) })).why], ["Active", undefined]);
+  const since = `Nothing new since ${when(1_000)}: `;
+  for (const [came_to, pill, why] of [
+    ["lapsed", "Not working", "its last run asked you on a card, and nobody answered in time."],
+    ["failed", "Not working", "its last run failed."],
+    ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
+    ["waits", "Waits for you", "it waits for your answer on a card."],
+  ] as const) {
+    const said = await says({ last: last(came_to) });
+    assert.deepEqual([said.pill, said.why], [pill, since + why]);
+    said.row.button("Last run");
+  }
+  assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "It returned nothing yet: its last run could not begin.");
+  // One that is paused is that, whatever its last run came to.
+  assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
 });
 
 test("a form that is older than what it changes stays open with what was typed, and says so", async () => {
@@ -6830,7 +6878,7 @@ test("what comes of a press is brought into sight, and what a page reads by itse
   watched(mine);
   mine.button("Check this source").click();
   await turns();
-  assert.deepEqual(seen, ["It can be built as r:local.mine:0.1.0. The version is what cyfr-manifest.json says."]);
+  assert.deepEqual(seen, ["cyfr-manifest.json and the names in it are in order, for r:local.mine:0.1.0. Only a build shows whether the code is right."]);
 });
 
 test("what opens once an answer has come takes the keyboard from no card that came meanwhile", async () => {
@@ -7322,7 +7370,7 @@ test("a source is built as the version its manifest names, and the page says how
   const made = await shown(view);
   made.button("Check this source").click();
   await turns();
-  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
+  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /in order, for r:local\.mine:0\.1\.0\. Only a build/);
   await buildsIn(made);
   await fill(made, "Build this", {});
   assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);

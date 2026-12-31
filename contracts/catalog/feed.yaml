@@ -359,15 +359,22 @@ $defs:
       function: { $ref: "#/$defs/Function" }
       every_minutes: { $ref: "#/$defs/Minutes" }
       next: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      # When it last kept a result, which is what its pages have.
+      kept_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       last: { $ref: "#/$defs/Last" }
-  # The last time it ran, and its run.
+  # The last time it ran, its run, and what came of that.
   Last:
     type: object
     additionalProperties: false
-    required: [at]
+    required: [at, came_to]
     properties:
       at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       run: { $ref: "#/$defs/RunId" }
+      came_to: { $ref: "#/$defs/CameTo" }
+  # `waits` is at a card, for its person. `unfit` is that it returned what the
+  # feed's shape does not hold, and `unstarted` that no run of it began. With
+  # any but `kept`, the result before it stays.
+  CameTo: { type: string, enum: [running, waits, kept, unfit, failed, stopped, lapsed, uncertain, unstarted] }
   RunId:
     type: string
     minLength: 41

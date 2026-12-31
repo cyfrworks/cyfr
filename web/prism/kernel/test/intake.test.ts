@@ -11,6 +11,7 @@ import { Confirmations, ELSEWHERE_DONE } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
+import { misdirected } from "../../shared/src/destinations.ts";
 import { canonical } from "../src/jcs.ts";
 import { refused } from "../src/wire/rejection.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
@@ -1019,8 +1020,42 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   field("Where it trades").value = "http://id.example/token";
   submit();
   await settle();
-  assert.equal(said(), "Say where it trades a code for tokens as an https address.");
+  assert.equal(said(), "“Where it trades a code for tokens”: write the whole address, such as https://id.example.com/token.");
+  field("Its sign-in page").value = "id.example/in";
+  submit();
+  await settle();
+  assert.equal(said(), "“Its sign-in page”: write the whole address, such as https://id.example.com/authorize.");
+  // Where a key may be sent is told by the name each field has here, with what to write in it.
+  choose("api_key");
+  for (const [label, wrong, right, why] of [
+    ["Hosts it may be sent to", "https://api.example.com", "api.example.com", "“Hosts it may be sent to”: write api.example.com, without https://."],
+    ["Methods", "SEND", "POST", "“Methods” takes one or more of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS."],
+    ["Paths, one on each line", "v1", "/v1", "“Paths”: write what stands behind the host, such as /v1. It begins with / and has no ?, #, % or space."],
+  ] as const) {
+    for (const [other, value] of [["Secret", SECRET], ["Hosts it may be sent to", "api.example.com"], [label, wrong]] as const) field(other).value = value;
+    submit();
+    await settle();
+    assert.deepEqual([said(), field(label).value, field("Secret").value], [why, wrong, SECRET]);
+    field(label).value = right;
+  }
   assert.equal(ops().length, asked);
+});
+
+test("a host, a method or a path the home would not take is told as such, and one it takes is not", () => {
+  const to = { hosts: ["api.example.com"], methods: ["POST"], paths: [] as string[] };
+  for (const host of ["localhost", "a", "10.0.0.1", "*.example.com", "a-b.example.com", `${"a".repeat(63)}.com`]) assert.equal(misdirected({ ...to, hosts: [host] }), undefined, host);
+  for (const path of ["/", "/v1", "/v1/", "/bot123:abc/~a", "/v1/...", `/${"a".repeat(254)}`]) assert.equal(misdirected({ ...to, paths: [path] }), undefined, path);
+  const why = "write a name such as api.example.com, or *.example.com for every name under it.";
+  for (const [host, says] of [
+    ["https://api.example.com/", "write api.example.com, without https:// and what stands behind the name."],
+    ["http://api.example.com:8080", "write api.example.com, without http:// and the port."],
+    ["api.example.com/v1", "write api.example.com, without what stands behind the name."],
+    ["*.com", why], ["*", why], ["a..b", why], ["-a.com", why], ["a_b.com", why], ["a.com.", why], [`${"a".repeat(64)}.com`, why], ["https://", why],
+  ]) assert.equal(misdirected({ ...to, hosts: ["ok.example", host as string] }), `“Hosts it may be sent to”: ${says}`, host);
+  for (const path of ["v1", "//", "/a//b", "/a/../b", "/.", "/a?b", "/a#b", "/a%20b", "/a b", "https://api.example.com/v1"]) assert.match(misdirected({ ...to, paths: [path] }) ?? "", /^“Paths”: write what stands behind the host/, path);
+  assert.match(misdirected({ ...to, paths: [`/${"a".repeat(255)}`] }) ?? "", /longer than 255/);
+  assert.equal(misdirected({ ...to, hosts: Array(17).fill("a.example") }), "“Hosts it may be sent to” takes 16 at most, and has 17.");
+  for (const none of [{ hosts: [] }, { methods: [] }]) assert.ok(misdirected({ ...to, ...none }));
 });
 
 test("the form says what becomes of each kind, and of a key as its person marks it", () => {

@@ -121,11 +121,12 @@ test("a cron line that says no more than a person can choose reads in words, and
 const found = (entry: string, more: Json = {}): Json => ({ entry, active: "2.0.0", description: "", origin: "seed", ...more });
 const FETCH = { name: "api#fetch", json: true, params: [{ name: "url", type: "string" }, { name: "headers", type: { option: { list: "string" } } }] };
 const READ = { name: "api#read", json: true, params: [{ name: "path", type: "string" }] };
-/** Two reagents with a function of one name, one of them at two versions that take something else. */
+/** Two reagents with a function of one name, one of them at three versions, of which the first takes something else. */
 const HELD: Record<string, Json> = {
-  "r:local.http": { versions: ["2.0.0", "1.0.0"], functions: [FETCH, READ, { name: "api#raw", json: false, params: [] }] },
-  "r:local.http:2.0.0": { versions: ["2.0.0", "1.0.0"], functions: [FETCH, READ] },
-  "r:local.http:1.0.0": { versions: ["2.0.0", "1.0.0"], functions: [{ name: "api#fetch", json: true, params: [{ name: "address", type: "string" }] }] },
+  "r:local.http": { versions: ["2.0.0", "1.5.0", "1.0.0"], functions: [FETCH, READ, { name: "api#raw", json: false, params: [] }] },
+  "r:local.http:2.0.0": { versions: ["2.0.0", "1.5.0", "1.0.0"], functions: [FETCH, READ] },
+  "r:local.http:1.5.0": { versions: ["2.0.0", "1.5.0", "1.0.0"], functions: [FETCH] },
+  "r:local.http:1.0.0": { versions: ["2.0.0", "1.5.0", "1.0.0"], functions: [{ name: "api#fetch", json: true, params: [{ name: "address", type: "string" }] }] },
   "r:local.files": { versions: ["2.0.0"], functions: [{ name: "api#read", json: true, params: [{ name: "file", type: "string" }] }, { name: "api#push", json: true, params: [{ name: "webhook", type: { record: { name: "webhook-request", fields: [] } } }, { name: "branch", type: "string" }] }] },
 };
 const inspects = ({ entry, functions, webhook }: Json): Json => {
@@ -165,7 +166,7 @@ test("a reagent, its version and its function are chosen among those there are, 
   assert.deepEqual(offers("Function"), ["Choose a reagent first"]);
   assert.equal(read(), undefined);
   await set("Reagent", "r:local.http");
-  assert.deepEqual(offers("Version"), ["Whichever is in use", "2.0.0", "1.0.0"]);
+  assert.deepEqual(offers("Version"), ["Whichever is in use", "2.0.0", "1.5.0", "1.0.0"]);
   assert.deepEqual(offers("Function"), ["Choose one", "api#fetch", "api#read"]);
   assert.throws(read, refused(/Which function/));
   await set("Function", "api#fetch");
@@ -179,12 +180,41 @@ test("a reagent, its version and its function are chosen among those there are, 
   assert.throws(read, refused(/^header is nothing it takes/));
   await set("And with", '{"headers": ["a"]}');
   assert.deepEqual(read()?.input, { headers: ["a"], url: " https://a.example/ " });
-  // Another version may take something else.
+  // Another version may take something else of the same function.
   await set("Version", "1.0.0");
-  assert.deepEqual([field("Function").value, labels()], ["", ["Reagent", "Version", "Function"]]);
-  await set("Function", "api#fetch");
+  assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address"]]);
   await set("address", "a.example");
   assert.deepEqual(read(), { entry: "r:local.http:1.0.0", function: "api#fetch", input: { address: "a.example" } });
+});
+
+test("another version keeps the function and what was typed, and one that has neither keeps them for the next", async () => {
+  const is: Reagent = { entry: "r:local.http:2.0.0", function: "api#fetch", input: { url: "https://a.example/", headers: ["a"] } };
+  const { field, set, offers, read } = chosen({ pins: true }, is);
+  await rest();
+  assert.deepEqual(offers("Version"), ["2.0.0, in use now", "1.5.0", "1.0.0"]);
+  await set("url", "https://b.example/");
+  await set("Version", "1.5.0");
+  assert.deepEqual([field("Function").value, field("url").value], ["api#fetch", "https://b.example/"]);
+  assert.deepEqual(read(), { entry: "r:local.http:1.5.0", function: "api#fetch", input: { url: "https://b.example/", headers: ["a"] } });
+  // The oldest has the function, and calls what it takes by another name.
+  await set("Version", "1.0.0");
+  assert.equal(field("Function").value, "api#fetch");
+  assert.throws(read, refused(/^address is missing/));
+  await set("Version", "2.0.0");
+  assert.deepEqual(read(), { ...is, input: { url: "https://b.example/", headers: ["a"] } });
+  // One without the function says so, and it is there again with one that has it.
+  await set("Function", "api#read");
+  await set("path", "a.txt");
+  await set("Version", "1.0.0");
+  assert.equal(offers("Function")[1], "api#read, which this version does not have");
+  assert.throws(read, refused(/^This version has no api#read\./));
+  await set("Version", "2.0.0");
+  assert.deepEqual(read(), { entry: "r:local.http:2.0.0", function: "api#read", input: { path: "a.txt" } });
+  // Another reagent is given none of it.
+  await set("Reagent", "r:local.files");
+  assert.equal(field("Function").value, "");
+  await set("Function", "api#read");
+  assert.equal(field("file").value, "");
 });
 
 test("a function of one reagent is chosen of no other, while that is read and after", async () => {

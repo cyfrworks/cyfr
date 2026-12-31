@@ -464,17 +464,17 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at,
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at,
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at,
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.defined, f.last_at, f.result_at,
             (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
                 WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id

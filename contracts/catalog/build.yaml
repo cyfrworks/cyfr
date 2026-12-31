@@ -49,7 +49,7 @@ operations:
       labels: { entry: Entry, libraries: Built in }
 
   build.validate:
-    summary: Whether an entry's source can be built.
+    summary: Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.
     effect: read
     planes: [external, turn]
     turn_card: none

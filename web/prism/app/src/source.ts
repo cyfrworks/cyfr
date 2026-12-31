@@ -349,7 +349,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (!answer) return;
     if ("invalid" in answer) return page.say(answer.invalid.message);
     const unsaved = edited && isUnsaved() ? ` What you typed in ${edited.called} is not saved, and is not in it.` : "";
-    page.feedback(`It can be built as ${answer.valid.entry}. The version is what cyfr-manifest.json says.${unsaved}`);
+    page.feedback(`cyfr-manifest.json and the names in it are in order, for ${answer.valid.entry}. Only a build shows whether the code is right.${unsaved}`);
   });
 
   /** Its files, and what can be done with them. */

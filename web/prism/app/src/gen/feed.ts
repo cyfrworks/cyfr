@@ -55,6 +55,8 @@ export interface FeedValuesSubject {
   name?: Name;
 }
 
+export type CameTo = "running" | "waits" | "kept" | "unfit" | "failed" | "stopped" | "lapsed" | "uncertain" | "unstarted";
+
 export type CardId = string;
 
 export type Entry = string;
@@ -66,6 +68,7 @@ export interface Feed {
   every_minutes: Minutes;
   feed: StandingId;
   function: Function;
+  kept_at?: number;
   label: Label;
   last?: Last;
   name: Name;
@@ -84,6 +87,7 @@ export type Label = string;
 
 export interface Last {
   at: number;
+  came_to: CameTo;
   run?: RunId;
 }
 

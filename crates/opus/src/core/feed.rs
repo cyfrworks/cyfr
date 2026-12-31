@@ -60,6 +60,10 @@ enum Does {
     },
 }
 
+/// The same as whoever types one is told it.
+pub(crate) const NAMES: &str =
+    "small letters, digits and hyphens, such as page-title: 48 at most, and no hyphen first.";
+
 /// A lowercase letter or a digit, and then those and hyphens.
 fn is_name(name: &str) -> bool {
     let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();

@@ -6,10 +6,10 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import type { Value } from "./gen/feed.ts";
+import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, row, statePill, when } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
@@ -19,6 +19,23 @@ import { TODAY, ownChoices } from "./threads.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
 const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nullable": true} takes anything. {"type": "object", "fields": {"n": {"type": "integer"}}} takes {"n": 1} and no other field. There are string, number, integer, boolean, time, enum, list, object and json.';
+
+/** Why the last run of a feed brought nothing new, by what it came to. */
+const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
+  waits: "it waits for your answer on a card",
+  unfit: "what it returned is not what “Holds to” takes",
+  failed: "its last run failed",
+  stopped: "its last run was stopped",
+  lapsed: "its last run asked you on a card, and nobody answered in time",
+  uncertain: "how its last run ended is not known",
+  unstarted: "its last run could not begin",
+};
+/** How a feed stands: one that goes on and brings nothing new says since when, and why. */
+function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
+  if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
+  const why = BROUGHT_NOTHING[last.came_to];
+  return [last.came_to === "waits" ? pill("Waits for you", "warn") : pill("Not working", "bad"), kept_at === undefined ? `It returned nothing yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
+}
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
 async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ digest?: string }> {
@@ -126,7 +143,9 @@ export function automation(ground: Ground): View {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
       return { items: feeds.feeds, next: feeds.next };
     },
-    ({ name, revision, label, state, entry, function: starts, every_minutes, last }, again, called) => {
+    (is, again, called) => {
+      const { name, revision, label, state, entry, function: starts, every_minutes, last } = is;
+      const [stands, why] = brings(is);
       const change = async () => {
         const { shows, says } = refreshing.chooses(name);
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
@@ -138,7 +157,8 @@ export function automation(ground: Ground): View {
       };
       return row(
         called,
-        metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
+        metadata(stands, label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`, why !== undefined && el("span", { class: "metadata-detail" }, why)),
+        last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),
         page.act("feed.delete", { name, seen: revision }, () => (refreshing.ended(name), again(), results.again())),
@@ -165,7 +185,7 @@ export function automation(ground: Ground): View {
   ends.push(() => results.end());
   const feed = page.form(
     "feed.set",
-    [{ name: "name", like: "weather", names: true }, ...kept()],
+    [{ name: "name", like: "weather", names: true, about: "What a page reads it by: small letters, digits and hyphens." }, ...kept()],
     fed,
     () => feeds.again(),
     "New feed",

@@ -149,9 +149,18 @@ function begun(type: Type): unknown {
   }
 }
 
+/** What stands in the fields of a function's arguments, as it was typed: by the name of each, and what the rest is given as JSON. */
+export interface Typed {
+  own: Map<string, string>;
+  rest?: string | undefined;
+}
+
 /** What is filled in of what a function is given. */
 export interface Arguments {
   elements: HTMLElement[];
+  typed(): Typed;
+  /** Has the fields say what was `typed` of the same function before, as far as it has them. */
+  takes(typed: Typed): void;
   /** Whether nobody changed any of it: what was there before is no worse for that. */
   isUntouched(): boolean;
   /** Fails, and says why, where the function would take it for none of its arguments. */
@@ -160,7 +169,7 @@ export interface Arguments {
 export const labelled = (label: string, control: HTMLElement, ...more: Child[]) => el("label", {}, el("span", {}, label), control, ...more);
 
 /** An argument's own field, where it has to be there and is as plain as that. What is there already and nobody touches is read as it was. */
-function plain(name: string, type: Type, was: unknown, example: unknown): { element: HTMLElement; isUntouched(): boolean; read(): unknown } | undefined {
+function plain(name: string, type: Type, was: unknown, example: unknown): { element: HTMLElement; control: { value: string }; isUntouched(): boolean; read(): unknown } | undefined {
   const [kind] = kindOf(type);
   const isNumber = INTEGER.test(kind) || kind === "f32" || kind === "f64";
   const options = kind === "bool" ? [["true", "Yes"], ["false", "No"]] : few(type)?.map((one) => [one, one]);
@@ -177,6 +186,7 @@ function plain(name: string, type: Type, was: unknown, example: unknown): { elem
   const began = control.value;
   return {
     element: labelled(name, control),
+    control,
     isUntouched: () => control.value === began,
     read() {
       const { value } = control;
@@ -211,6 +221,12 @@ export function given(called: Described, is: Given | undefined, example: Given =
   if (elements.length === 0) elements.push(el("p", { class: "quiet" }, `${called.name} is given ${fills === undefined ? "nothing" : "the delivery, and nothing else"}.`));
   return {
     elements,
+    // What nobody wrote says nothing of another function.
+    typed: () => ({ own: new Map([...own].map(([name, { control }]) => [name, control.value])), rest: isShown && (is || text.value !== began) ? text.value : undefined }),
+    takes(typed) {
+      for (const [name, { control }] of own) control.value = typed.own.get(name) ?? control.value;
+      text.value = typed.rest ?? text.value;
+    },
     isUntouched: () => text.value === began && [...own.values()].every((field) => field.isUntouched()),
     read() {
       const read = Object.fromEntries([...own].map(([name, field]) => [name, field.read()]));

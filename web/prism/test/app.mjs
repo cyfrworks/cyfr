@@ -333,6 +333,25 @@ await proof(async (keep) => {
   assert.match(await page.call(APP, () => document.querySelector(".file img").src), /^blob:null\//);
   step("a picture of the person's own is shown from its bytes, at an address of the page's own");
 
+  // Whoever pressed far down a page is brought to what came of it, and the head of the page lies over none of that.
+  const covered = await page.call(APP, () => {
+    const [sheet, scrolled] = [document.querySelector(".sheet"), document.querySelector(".page")];
+    const long = sheet.appendChild(Object.assign(document.createElement("div"), { style: "height: 3000px" }));
+    const found = [".trouble", ".feedback"].filter((line) => {
+      const says = sheet.querySelector(`:scope > ${line}`);
+      scrolled.scrollTop = 1500;
+      says.textContent = "This is what came of it.";
+      says.scrollIntoView({ block: "nearest" });
+      const isCovered = says.getBoundingClientRect().top < sheet.querySelector(".page-head").getBoundingClientRect().bottom;
+      says.textContent = "";
+      return isCovered;
+    });
+    long.remove();
+    return found;
+  });
+  assert.deepEqual(covered, []);
+  step("what came of a press stands below the head of the page, whether it went well or not");
+
   // ── the canvas, in the thread itself ────────────────────
   const { files } = JSON.parse(await readFile(join(FIXTURES, "index.json"), "utf8"));
   const shared = await Promise.all(["orange.png", "textured.glb", "uastc.ktx2", "uastc_zstd.ktx2", "basis.ktx2"].map(async (file) => {

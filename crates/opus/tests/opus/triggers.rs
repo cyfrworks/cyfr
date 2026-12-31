@@ -7,16 +7,16 @@
 use std::time::Duration;
 
 use arca::{Head, Lane};
-use opus::ops::feed::{Feed, FeedState};
+use opus::ops::feed::{CameTo, Feed, FeedState};
 use opus::ops::schedule::{Schedule, ScheduleState, Started};
 use opus::ops::webhook::{Webhook, WebhookState};
 use opus::ops::{
     FeedDelete, FeedHandlers, FeedInspect, FeedList, FeedListAnswer, FeedPause, FeedPauseAnswer,
-    FeedResume, FeedResumeAnswer, FeedSet, FeedSetAnswer, FeedValues, ScheduleDelete,
-    ScheduleHandlers, ScheduleInspect, ScheduleList, ScheduleListAnswer, SchedulePause,
-    SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer, ScheduleSet, ScheduleSetAnswer,
-    WebhookCreate, WebhookCreateAnswer, WebhookDelete, WebhookHandlers, WebhookList,
-    WebhookListAnswer,
+    FeedResume, FeedResumeAnswer, FeedSet, FeedSetAnswer, FeedValues, RunHandlers, RunStop,
+    RunStopAnswer, ScheduleDelete, ScheduleHandlers, ScheduleInspect, ScheduleList,
+    ScheduleListAnswer, SchedulePause, SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer,
+    ScheduleSet, ScheduleSetAnswer, WebhookCreate, WebhookCreateAnswer, WebhookDelete,
+    WebhookHandlers, WebhookList, WebhookListAnswer,
 };
 use opus::testkit::Hosts;
 use opus::{Origin, Received, RunEnd, RunState, SCHEDULE_FIRED};
@@ -968,26 +968,26 @@ async fn a_feed_that_is_not_one_is_refused_where_it_is_wrong() {
     for (args, said) in [
         (
             with("name", json!("Many")),
-            "At name, it is not a name it can have (name)",
+            "“Called” takes small letters, digits and hyphens, such as page-title: 48 at most, and no hyphen first",
         ),
         (
             with("every_minutes", json!(7)),
-            "At every_minutes, it is none of those there are (enum)",
+            "“Every so many minutes”: it is none of those there are",
         ),
         (
             with("entry", json!("t:local.weather-lookup")),
-            "At entry, it names no reagent, or one at a version (reference)",
+            "“Reagent”: it names no reagent, or one at a version",
         ),
         (
             with(
                 "shape",
                 json!({ "type": "object", "fields": { "n": { "type": "count" } } }),
             ),
-            "At shape/fields/n/type, there is no such type (unknown_type)",
+            "“Holds to”, at fields/n/type: there is no such type",
         ),
         (
             with("shape", json!({ "type": "list" })),
-            "At shape/of, it is missing (required)",
+            "“Holds to”, at of: it is missing",
         ),
     ] {
         let refused = feeds(&home, args).await.unwrap_err();
@@ -1067,6 +1067,64 @@ async fn a_page_is_sent_each_result_a_feed_keeps() {
     assert_eq!(it.entry, "r:local.http:2.0.4".parse_entry());
     assert_eq!((it.function.as_str(), it.every_minutes), ("api#fetch", 15));
     assert!(it.last.as_ref().is_some_and(|last| last.run.is_some()));
+    driver.abort();
+}
+
+/// Whoever looks at a feed is told what came of its last run, and since when
+/// there is nothing newer: one that keeps nothing any more is told by it.
+#[tokio::test]
+async fn a_feed_says_what_its_last_run_came_to_and_when_it_last_kept_a_result() {
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
+    resident(&home.sanctum, home.me).await;
+    feeds(&home, counts("many")).await.unwrap();
+    let driver = drives(&home).await;
+    let looks = async || {
+        let (listed, _) = feeds_of(&home, json!({})).await;
+        let [it] = &listed[..] else {
+            panic!("there is one");
+        };
+        let last = it.last.clone().unwrap();
+        (last.came_to, last.run.unwrap(), it.kept_at)
+    };
+    let mut kept_at = None;
+    for (output, came_to) in [
+        (Some(r#"{"n":7}"#), CameTo::Kept),
+        // It is no whole number, which the feed was set to hold to.
+        (Some(r#"{"n":"seven"}"#), CameTo::Unfit),
+        (None, CameTo::Stopped),
+    ] {
+        let started = loop {
+            home.tasks.settle().await;
+            tokio::select! {
+                biased;
+                started = worker.started.recv() => break started.unwrap(),
+                () = tokio::task::yield_now() => {}
+            }
+        };
+        let (goes, run, kept) = looks().await;
+        assert_eq!((goes, kept), (CameTo::Running, kept_at));
+        if let Some(output) = output {
+            let mut runner = Runner::of(&home.opus, &started, "run_one");
+            assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+            let outcome = format!(
+                r#"{{"outcome":{{"attempt":"{}","execution_id":"{}","fence":1,"output":{output},
+                "status":"completed","uncertain":[]}}}}"#,
+                runner.attempt.attempt, runner.attempt.execution_id
+            );
+            let closed = runner.call(Callback::Complete, &outcome).await;
+            assert_eq!(closed.ok(), value(output));
+        } else {
+            let args = json!({ "run": run });
+            let stopped = asks!(&home, &me(&home), RunStop, args, RunHandlers::stop);
+            assert_eq!(stopped.unwrap(), RunStopAnswer::Stopped { run });
+        }
+        if came_to == CameTo::Kept {
+            kept_at = Some(home.clock.now().0);
+        }
+        assert_eq!(looks().await, (came_to, run, kept_at));
+        home.clock.advance_ms(15 * MINUTE);
+    }
     driver.abort();
 }
 

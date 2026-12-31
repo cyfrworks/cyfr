@@ -9,6 +9,7 @@ import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
+import { misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
@@ -232,6 +233,8 @@ export function credentials(ground: Ground, page: Page): void {
       (filled) => {
         const narrowed = destination && { ...destination, hosts: byWords.read(filled.hosts, destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths) };
         if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay: with none named it could go anywhere on those servers.");
+        const wrong = narrowed && misdirected(narrowed);
+        if (wrong) throw new Missing(wrong);
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
         return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === undefined || filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }), ...(filled.disclosable === false ? { disclosable: false } : {}) };
       },

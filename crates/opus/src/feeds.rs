@@ -12,24 +12,23 @@ use std::sync::Arc;
 use arca::{AthanorTx, Head, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::json::{self, Document};
 use prima::task::BoxFuture;
-use prima::{Class, EntryRef, Reason, Refusal, RunId, ScopeSet, Seq, StandingId};
+use prima::{Class, EntryRef, Operation, Reason, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
 use sanctum::cards::Fact;
 use sanctum::{Admitted, Event, Grant, Source};
 
-use crate::core::feed::Binding;
+use crate::core::feed::{Binding, NAMES};
 use crate::core::fire::Due;
 use crate::core::shape::{Why, Wrong};
 use crate::files::has_read;
-use crate::ops::feed::{self, FeedState};
+use crate::ops::feed::{self, CameTo, FeedState};
 use crate::ops::schedule::{self, When};
 use crate::ops::{
     FeedDelete, FeedDeleteAnswer, FeedInspect, FeedInspectAnswer, FeedList, FeedListAnswer,
-    FeedPause, FeedPauseAnswer, FeedResume, FeedResumeAnswer, FeedSet, FeedSetAnswer, FeedSetArgs,
-    FeedValues,
+    FeedPause, FeedPauseAnswer, FeedResume, FeedResumeAnswer, FeedSet, FeedSetAnswer, FeedValues,
 };
-use crate::runs::{Begun, Origin, RunEnd};
+use crate::runs::{Begun, Origin, RunEnd, RunState};
 use crate::tables::{
     ADD_FEED, ADD_RESULT, FEED, FEED_NAMED, FEED_STARTED, FEED_TURNED, FEEDS, FORGET_RESULTS,
     KEEP_RESULT, LAST_RESULT, RESULTS, SET_FEED,
@@ -85,6 +84,8 @@ pub(crate) struct Feed {
     pub(crate) due: Due,
     /// The last time it ran as it is set now, and its run.
     last: Option<Last>,
+    /// When it last kept a result, as it is set now.
+    kept_at: Option<u64>,
     /// What it was written from: every scope that a turn which set it had
     /// read. What it keeps of a run, that run says for itself.
     drew_on: ScopeSet,
@@ -107,6 +108,7 @@ impl Record for Feed {
             due: triggers::due(&when).ok_or(triggers::CORRUPT)?,
             when,
             last: triggers::last(row)?,
+            kept_at: triggers::number(row, "result_at")?,
             binding,
             version: EntryRef::parse(row.text("version")?).map_err(|_| triggers::CORRUPT)?,
             revision: triggers::number(row, "defined")?.ok_or(triggers::CORRUPT)?,
@@ -122,6 +124,36 @@ impl Feed {
             Stands::Paused => FeedState::Paused,
             Stands::GivenBack | Stands::Decided => FeedState::Active,
         }
+    }
+
+    /// The last time it ran and what came of that, for whoever `op` tells of
+    /// it: they have read what the run had.
+    fn ran(
+        &self,
+        rows: &impl ScopedRead,
+        op: &Admitted<FeedList>,
+    ) -> Result<Option<feed::Last>, Refusal> {
+        let Some(Last { at, run }) = self.last else {
+            return Ok(None);
+        };
+        let ran = run.map(|run| rows::view(rows, run)).transpose()?.flatten();
+        if let Some(ran) = &ran {
+            has_read(op, &ran.read_scopes);
+        }
+        let is_kept = self.kept_at.is_some_and(|kept| kept >= at);
+        let came_to = match ran.map(|ran| ran.state) {
+            Some(RunState::Admitted | RunState::Running) => CameTo::Running,
+            Some(RunState::Parked(_)) => CameTo::Waits,
+            // A run is kept only for so long, and what it returned for longer.
+            Some(RunState::Ended(RunEnd::Completed(_))) | None if is_kept => CameTo::Kept,
+            Some(RunState::Ended(RunEnd::Completed(_))) => CameTo::Unfit,
+            Some(RunState::Ended(RunEnd::Failed(_))) => CameTo::Failed,
+            Some(RunState::Ended(RunEnd::Stopped)) => CameTo::Stopped,
+            Some(RunState::Ended(RunEnd::Lapsed)) => CameTo::Lapsed,
+            Some(RunState::Ended(RunEnd::Uncertain)) => CameTo::Uncertain,
+            None => CameTo::Unstarted,
+        };
+        Ok(Some(feed::Last { at, run, came_to }))
     }
 
     /// What a turn's person is asked before it is ended.
@@ -319,9 +351,10 @@ pub(crate) fn ended(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd) -> Resul
     }
 }
 
-/// What `args` bind, or where they do not and why, by the names the caller
-/// gave them under.
-fn bound(args: &FeedSetArgs) -> Result<Binding, Refusal> {
+/// What the arguments of `op` bind, or where they do not and why, by the names
+/// the caller gave them under.
+fn bound(op: &Admitted<FeedSet>) -> Result<Binding, Refusal> {
+    let args = op.args();
     let binding = json::object([
         ("name", args.name.as_str().into()),
         ("label", args.label.as_str().into()),
@@ -342,10 +375,17 @@ fn bound(args: &FeedSetArgs) -> Result<Binding, Refusal> {
         }
         Ok(bound)
     });
-    bound.map_err(|wrong| unbound(&wrong))
+    // A turn wrote the names themselves, and a person filled in a form.
+    let labels: &[(&str, &str)] = match op.execution() {
+        Some(_) => &[],
+        None => FeedSet::DECL.labels,
+    };
+    bound.map_err(|wrong| unbound(&wrong, labels))
 }
 
-fn unbound(wrong: &Wrong) -> Refusal {
+/// Why nothing was set: what is `wrong`, and what may be there instead. An
+/// argument is called by its label among `labels`, or else by its name.
+fn unbound(wrong: &Wrong, labels: &[(&str, &str)]) -> Refusal {
     const NOT_SET: Refusal = Refusal::new(
         Class::InvalidArgument,
         Reason::new("feed_invalid"),
@@ -360,15 +400,17 @@ fn unbound(wrong: &Wrong) -> Refusal {
         "result_shape" => "shape",
         other => other,
     };
-    let place = [argument, rest].join("/");
-    let shown = place.trim_end_matches('/').chars();
-    let place: String = shown
-        .filter(|c| !c.is_control())
-        .take(PLACE_CHARS)
-        .collect();
-    let (word, why) = wrong.why.said();
+    let label = labels.iter().find(|(name, _)| *name == argument);
+    let called = label.map_or(argument, |(_, label)| label);
+    let shown = rest.chars().filter(|c| !c.is_control());
+    let inside: String = shown.take(PLACE_CHARS).collect();
+    let says = match (argument, wrong.why) {
+        ("name", Why::Name) => format!("“{called}” takes {NAMES}"),
+        (_, why) if inside.is_empty() => format!("“{called}”: {}.", why.said().1),
+        (_, why) => format!("“{called}”, at {inside}: {}.", why.said().1),
+    };
     Refusal {
-        message: format!("The feed was not set. At {place}, {why} ({word}).").into(),
+        message: format!("The feed was not set. {says}").into(),
         ..NOT_SET
     }
 }
@@ -386,7 +428,7 @@ impl Feeds<'_> {
     /// paused. The person of a turn is asked first, wherever something would
     /// change.
     pub(crate) async fn set(&self, op: Admitted<FeedSet>) -> Result<FeedSetAnswer, Refusal> {
-        let binding = bound(op.args())?;
+        let binding = bound(&op)?;
         let opus = self.opus.clone();
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
@@ -560,6 +602,8 @@ impl Feeds<'_> {
             let shown = |it: Feed| {
                 let stands = triggers::stands(&opus, tx, &rows, it.id)?;
                 Ok(feed::Feed {
+                    last: it.ran(&rows, &op)?,
+                    kept_at: it.kept_at,
                     feed: it.id,
                     revision: it.revision,
                     state: Feed::state(stands),
@@ -569,7 +613,6 @@ impl Feeds<'_> {
                     function: it.binding.function,
                     every_minutes: it.binding.minutes,
                     next: it.next.filter(|_| stands == Stands::Decided),
-                    last: it.last.map(|Last { at, run }| feed::Last { at, run }),
                 })
             };
             let feeds: Vec<_> = found

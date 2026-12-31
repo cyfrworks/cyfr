@@ -13,6 +13,7 @@ import { el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
+import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { type Choice, type Names, type Sits, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
@@ -155,6 +156,9 @@ const TELLS = {
   page: "Where people are sent to sign in and to allow it. The provider names the address.",
   exchange: "The provider names this address too. The secret is sent there and nowhere else.",
 };
+/** What the two addresses of a client are called, and whether what was typed for one is an address over TLS, with its path. */
+const [PAGE, EXCHANGE] = ["Its sign-in page", "Where it trades a code for tokens"];
+const isAddress = (typed: string) => URL.canParse(typed) && /^https:\/\/[^/?#]+\//.test(typed);
 /** A field for one line of text, which nothing but its person fills in. */
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
@@ -346,7 +350,7 @@ export class Forms {
         signing: () => [field("Secret", secret)],
         registry: () => [field("Secret", secret), ...goes(knows), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
         oauth: () => [field("Provider", at), ...goes(), told("What to ask it for (scopes, with a space between)", scopes, TELLS.scopes)],
-        oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told("Its sign-in page", page, TELLS.page), told("Where it trades a code for tokens", exchange, TELLS.exchange)],
+        oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told(PAGE, page, TELLS.page), told(EXCHANGE, exchange, TELLS.exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
@@ -411,20 +415,22 @@ export class Forms {
         const of = chosen();
         const named = kept(name, held?.name);
         // Said before anything is sealed or signed. What is read here is what is sent: the form stands still until it is answered.
-        const wrong = noPlace();
-        if (wrong) return { refusal: refused("invalid_argument", "placement_unread", wrong) };
+        const sent = isPlaced(of) ? said() : undefined;
+        const wrong = sent && (misdirected(sent.destination) ?? misplaced(sent.placement, of));
+        if (wrong) return { refusal: refused("invalid_argument", "destination_unread", wrong) };
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = bySpaces.read(scopes.value, held?.scopes);
-          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
-        if (client && !trades) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
+        const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
+        if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `“${PAGE}”: write the whole address, such as https://id.example.com/authorize.` : `“${EXCHANGE}”: write the whole address, such as https://id.example.com/token.`) };
         const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
         const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
-        const to = trades ? { destination: trades } : KINDS[of][1] ? said() : {};
+        const to = trades ? { destination: trades } : (sent ?? {});
         const why = unfit(of, document);
         if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
         const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };

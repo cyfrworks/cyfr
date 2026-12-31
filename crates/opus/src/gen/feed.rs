@@ -591,6 +591,37 @@ pub mod feed {
             None
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum CameTo {
+        #[serde(rename = "running")]
+        Running,
+        #[serde(rename = "waits")]
+        Waits,
+        #[serde(rename = "kept")]
+        Kept,
+        #[serde(rename = "unfit")]
+        Unfit,
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "stopped")]
+        Stopped,
+        #[serde(rename = "lapsed")]
+        Lapsed,
+        #[serde(rename = "uncertain")]
+        Uncertain,
+        #[serde(rename = "unstarted")]
+        Unstarted,
+    }
+    ::prima::name_only!(CameTo);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Feed {
@@ -598,6 +629,12 @@ pub mod feed {
         pub every_minutes: u64,
         pub feed: ::prima::StandingId,
         pub function: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub kept_at: Option<u64>,
         pub label: String,
         #[serde(
             default,
@@ -632,6 +669,14 @@ pub mod feed {
             )?;
             ::prima::op::check_written("feed", &self.feed, 40, 40)?;
             ::prima::op::check_text("function", &self.function, 1, 200)?;
+            if let Some(value) = &self.kept_at {
+                ::prima::op::check_integer(
+                    "kept_at",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             ::prima::op::check_text("label", &self.label, 1, 80)?;
             if let Some(value) = &self.last {
                 ::prima::op::check_within("last", value)?;
@@ -675,6 +720,7 @@ pub mod feed {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Last {
         pub at: u64,
+        pub came_to: CameTo,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",

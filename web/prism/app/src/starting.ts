@@ -8,7 +8,7 @@
 import { button, el } from "./dom.ts";
 import type { Found } from "./gen/entry.ts";
 import type { Reagent, When } from "./gen/schedule.ts";
-import { type Arguments, type Described, given, labelled } from "./given.ts";
+import { type Arguments, type Described, type Typed, fault, given, labelled } from "./given.ts";
 import { Choices, type Control, type Field, type Ground, Missing, picker, turns } from "./parts.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
@@ -66,7 +66,7 @@ export interface Starting {
   used: Choices;
   /** Only the functions that a webhook may start, which are given what was sent. */
   receives?: true;
-  /** It runs one version for good, the one that is in use as it is chosen, and not whichever is. */
+  /** It stays with one version, the one that is in use where its person chooses no other, and does not follow whichever is. */
   pins?: true;
   /** It may start something else in its place. */
   optional?: true;
@@ -82,21 +82,24 @@ const says = (control: HTMLSelectElement, options: Choice[], value = "") => {
   control.value = value;
 };
 
-/** A reagent of those there are, and one version of it or whichever is in use, as `is` begins them. `none` is what no version is called of the reagent that is chosen. What was chosen of one reagent is chosen of no other. `chose` is told of each choice. */
-function versioned(used: Choices, is: string, none: (entry?: string) => string, { optional = false, chose }: { optional?: boolean | undefined; chose(): void }) {
+/** A reagent of those there are, and one version of it or whichever is in use, as `is` begins them. `none` is what no version is called of the reagent that is chosen. What was chosen of one reagent is chosen of no other. `chose` is told of each choice, and whether it is another reagent. */
+function versioned(used: Choices, is: string, none: (entry?: string) => string, { optional = false, chose }: { optional?: boolean | undefined; chose(isAnother: boolean): void }) {
   const [publisher = "", name = "", began = ""] = is.split(":");
   const version = el("select", {});
   const offers = (versions: string[], at = version.value) => says(version, [["", none(entry.read())], ...[...new Set([at, ...versions])].filter(Boolean).map((one): Choice => [one, one])], at);
+  /** The same where one of them has to be chosen: `active` is the one in use, and is said to be, and `read` is chosen where none is. */
+  const pins = (versions: string[], active: string, read: string, at = version.value || read) => says(version, [...new Set([at, ...versions])].map((one): Choice => [one, one === active ? `${one}, in use now` : one]), at);
   const entry = picker("Reagent", used, { value: is && `${publisher}:${name}`, optional, chose: () => {
     offers([], "");
-    chose();
+    chose(true);
   } });
-  version.addEventListener("change", chose);
+  version.addEventListener("change", () => chose(false));
   return {
     entry,
     version,
     /** Has the versions there are to choose from, and the one that is chosen. */
     offers,
+    pins,
     clear() {
       entry.clear();
       offers([], began);
@@ -221,7 +224,9 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
 
 /** What the home says of a reagent at one version of it. */
 interface Looked {
-  version?: string | undefined;
+  /** What was looked at, and the one in use. */
+  version: string;
+  active: string;
   versions: string[];
   functions: Described[];
   /** What its manifest shows each function being given. */
@@ -268,13 +273,13 @@ async function functionsOf(kernel: Ground["kernel"], entry: string, receives: bo
 async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
   const [whole, { version, digest, functions, fills }] = await Promise.all([kernel.call("entry.inspect", { entry }), functionsOf(kernel, entry, receives)]);
   if (!("entry" in whole)) throw new Missing(`${entry} could not be read.`);
-  const { versions, described } = whole.entry;
+  const { active, versions, described } = whole.entry;
   // What another version shows is no hint for this one.
   const { examples = {} } = (described?.version === version ? described.manifest : {}) as { examples?: Looked["examples"] };
-  return { version: entry.split(":")[2] ?? version, versions: versions.map(({ version }) => version), functions, examples, fills, digest };
+  return { version, active: active ?? version, versions: versions.map(({ version }) => version), functions, examples, fills, digest };
 }
 
-/** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent, or of one version, is chosen of no other. */
+/** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent is chosen of no other. Another version of it keeps the function and what that is given, as far as it has them. */
 export const target = (ground: Ground, { used, receives, pins, optional, shown, seen }: Starting, is?: Reagent): Field => ({
   name: "reagent",
   label: optional ? "A function of a reagent" : "What it runs",
@@ -286,22 +291,30 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
     let isAnew = false;
     let looked: Looked | undefined;
     let filled: Arguments | undefined;
+    /** What the function that is chosen was given before, and what was typed of that since. */
+    let was: Record<string, unknown> | undefined;
+    let typed: Typed | undefined;
     const fill = () => {
       const chosen = looked?.functions.find((one) => one.name === called.value);
-      filled = chosen && given(chosen, isAnew ? undefined : (is?.input as Record<string, unknown> | undefined), looked?.examples[chosen.name]?.[0]?.args, looked?.fills);
+      // Of what another version was given, this one is given what it takes.
+      const fits = ([name, value]: [string, unknown]) => chosen?.params?.some((one) => one.name === name && fault(one.type, value, name) === undefined);
+      filled = chosen && given(chosen, isAnew && was ? Object.fromEntries(Object.entries(was).filter(fits)) : was, looked?.examples[chosen.name]?.[0]?.args, looked?.fills);
+      if (typed) filled?.takes(typed);
       args.replaceChildren(...(filled?.elements ?? []));
     };
     let reading = 0;
     // Read once more as it is chosen: choosing the reagent again would take what it is given with it.
     const unread = el("span", { class: "unread", hidden: "" }, button("Try again", () => read()));
-    const read = async () => {
+    const read = async (kept = called.value) => {
       const [mine, at] = [++reading, version.value];
       const of = entry.read();
+      // What one version does not take is there again with the version that does.
+      const now = filled?.typed();
+      if (now) typed = { own: new Map([...(typed?.own ?? []), ...now.own]), rest: now.rest ?? typed?.rest };
       [looked, filled] = [undefined, undefined];
       unread.hidden = true;
       seen?.(undefined);
       args.replaceChildren();
-      const kept = isAnew ? "" : (is?.function ?? "");
       const keeps: Choice[] = kept ? [[kept, kept]] : [];
       if (of === undefined) return says(called, [["", "Choose a reagent first"]]);
       says(called, [["", "Loading…"], ...keeps], kept);
@@ -311,24 +324,31 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
       looked = found;
       seen?.(found?.digest);
       unread.hidden = found !== undefined;
-      offers(found?.versions ?? []);
+      if (pins && found) pinned(found.versions, found.active, found.version);
+      else offers(found?.versions ?? []);
       const isThere = found?.functions.some((one) => one.name === kept);
       const none = !found ? "This could not be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has none that takes a webhook's delivery" : "It has none to start";
-      says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which is not there any more`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
+      says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which ${isAnew ? "this version does not have" : "is not there any more"}`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
       fill();
     };
-    const { entry, version, offers, clear: begins } = versioned(used, is?.entry ?? "", () => (pins ? "The one in use now" : IN_USE), { optional, chose() {
+    /** What no version is called: one that has to be chosen is, once the versions were read. */
+    const none = (of?: string) => (!pins ? IN_USE : of === undefined ? "Choose a reagent first" : unread.hidden ? "Loading…" : "This could not be read");
+    const { entry, version, offers, pins: pinned, clear: begins } = versioned(used, is?.entry ?? "", none, { optional, chose(isAnother) {
       isAnew = true;
-      void read();
+      if (!isAnother) return void read();
+      [was, typed, filled] = [undefined, undefined, undefined];
+      void read("");
     } });
     called.addEventListener("change", () => {
       isAnew = true;
+      [was, typed] = [undefined, undefined];
       fill();
     });
     const clear = () => {
       isAnew = false;
+      [was, typed, filled] = [is?.input as Record<string, unknown> | undefined, undefined, undefined];
       begins();
-      void read();
+      void read(is?.function ?? "");
     };
     clear();
     const chosen = (): Reagent | undefined => {
@@ -338,12 +358,13 @@ export const target = (ground: Ground, { used, receives, pins, optional, shown, 
       if (is && !isAnew && (!filled || filled.isUntouched())) return is;
       if (of === undefined) return undefined;
       if (called.value === "") throw new Missing("Which function of the reagent it starts is missing.");
+      if (looked && !filled) throw new Missing(`This version has no ${called.value}. Choose another function, or another version.`);
       if (!filled || !looked) throw new Missing(`What ${called.value} is given is still being read, or could not be. Choose the reagent again.`);
       const input = filled.read();
-      const at = version.value || (pins ? looked.version : undefined);
+      const at = version.value;
       return { entry: at ? `${of}:${at}` : of, function: called.value, input };
     };
-    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), labelled(receives ? "Function that takes the delivery" : "Function", called), unread, args), read: chosen, clear };
+    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version, pins && el("small", {}, "It stays with this version, also once you use another.")), labelled(receives ? "Function that takes the delivery" : "Function", called), unread, args), read: chosen, clear };
   },
 });
 
