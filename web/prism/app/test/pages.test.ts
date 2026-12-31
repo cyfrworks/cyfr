@@ -5620,7 +5620,7 @@ test("only the last reading of an entry draws its page, however late one before 
     });
     const made = await shown(entry(on, first));
     isHeld = true;
-    await twice(rowOf(made, "2.0.0"), "Use this version");
+    rowOf(made, "2.0.0").button("Use this version").click();
     await turns();
     // What is on the screen can still be used.
     const off = form(made, "Switch this off");
@@ -5647,24 +5647,19 @@ const versioned = (entry: string, active: string | undefined, more: Json = {}) =
   "entry.activate": ({ entry }: Json) => ({ activated: { entry, revision: 2 } }),
 });
 
-test("choosing another version says first that what was always allowed goes on, and only where one is in use", async () => {
-  const { ground: on, kernel } = await ground(versioned("r:alice.weather", "0.1.1", { offered: "0.2.0" }));
-  const made = await shown(entry(on, "r:alice.weather"));
-  const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");
-  for (const [at, label] of [[rowOf(made, "0.2.0"), "Use this version"], [made, "Use 0.2.0"]] as [Page, string][]) {
-    at.button(label).click();
-    assert.equal(note(), `${label}: press againWhat you always allowed it goes on. What this version asks for beyond that, it asks you.`);
-    at.button(`${label}: press again`).dispatch("blur");
+test("what was always allowed is said to go on with another version, which is chosen with one press", async () => {
+  const says = (made: Page) => made.textContent.includes("What you always allowed it goes on with another version. What that version asks for beyond it, it asks you.");
+  // Nothing was allowed where none is in use, nor a scroll at any time, and with one version there is no other.
+  const one = { version: "0.1.1", digest: fixtureDigest(1), origin: "pulled", stored_at: 1 };
+  for (const [named, active, more, isSaid] of [["r:alice.weather", "0.1.1", {}, true], ["r:alice.weather", undefined, {}, false], ["s:alice.pack", "0.1.1", {}, false], ["r:alice.weather", "0.1.1", { versions: [one] }, false]] as [string, string | undefined, Json, boolean][]) {
+    const { ground: on } = await ground(versioned(named, active, more));
+    assert.equal(says(await shown(entry(on, named))), isSaid, `${named} ${active}`);
   }
-  assert.deepEqual(kernel.asked("entry.activate"), []);
-  await twice(rowOf(made, "0.2.0"), "Use this version");
-  assert.deepEqual(kernel.asked("entry.activate"), [{ entry: "r:alice.weather:0.2.0" }]);
-  // Nothing was allowed where none is in use, nor a scroll at any time.
-  for (const [named, active] of [["r:alice.weather", undefined], ["s:alice.pack", "0.1.1"]] as const) {
-    const { ground: on, kernel } = await ground(versioned(named, active));
-    rowOf(await shown(entry(on, named)), "0.2.0").button("Use this version").click();
+  for (const label of ["Use this version", "Use 0.2.0"]) {
+    const { ground: on, kernel } = await ground(versioned("r:alice.weather", "0.1.1", { offered: "0.2.0" }));
+    (await shown(entry(on, "r:alice.weather"))).button(label).click();
     await settle();
-    assert.deepEqual(kernel.asked("entry.activate"), [{ entry: `${named}:0.2.0` }]);
+    assert.deepEqual(kernel.asked("entry.activate"), [{ entry: "r:alice.weather:0.2.0" }], label);
   }
 });
 

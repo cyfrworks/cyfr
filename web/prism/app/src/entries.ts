@@ -66,7 +66,7 @@ const REMADE = "This version was removed and made again meanwhile. This is what 
 /** What changing the defaults of an entry comes to beside that, where a release still chooses its version. */
 const CHOSEN = "From then on you choose its versions: a new one is offered, and no release changes it by itself.";
 /** What becomes of what was always allowed an entry as another version of it is chosen. */
-const ALLOWED = "What you always allowed it goes on. What this version asks for beyond that, it asks you.";
+const ALLOWED = "What you always allowed it goes on with another version. What that version asks for beyond it, it asks you.";
 /** What is public of a release, by the kind of its entry. */
 const PUBLIC: Record<string, string> = {
   r: "Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here.",
@@ -336,8 +336,8 @@ export function entry(ground: Ground, named: string, file?: string): View {
     // One that is not built yet says what to do itself, and of a tincture there is nothing to do first.
     const kind = versions.length === 0 || isTincture(entry) ? undefined : isScroll(entry) ? "scroll" : "reagent";
     page.helps(kind && HELPS[kind][active === undefined ? "unused" : "used"]);
-    /** Has `version` used from now on. Where another one is, that says first what becomes of what was allowed: a scroll asks for nothing, so nothing was allowed it. */
-    const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label, active === undefined || isScroll(entry) ? undefined : ALLOWED);
+    /** Has `version` used from now on. */
+    const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label);
     const stored = versions.map(({ version, digest, origin, pulled, stored_at }) => row(
       version,
       el("span", { class: "metadata" },
@@ -362,7 +362,8 @@ export function entry(ground: Ground, named: string, file?: string): View {
         facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
         offered !== undefined && uses(offered, `Use ${offered}`),
       ),
-      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), !isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, "What you publish has another digest of its own."), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
+      // A scroll asks for nothing, so nothing was allowed it.
+      part("Versions", using && !isScroll(entry) && versions.some(({ version }) => version !== active) && el("p", { class: "quiet" }, ALLOWED), el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), !isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, "What you publish has another digest of its own."), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
     ];
     if (isScroll(entry)) {
       opened++;
