@@ -382,7 +382,7 @@ From another computer or phone, in this order. Steps 1 and 2 count at once, 3 an
 
 1. **If it ran the CYFR app:** in each of your CYFRs, press **Security** at the top. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
 2. In **Security**, under **Where you are signed in**, press **Sign out** at every place that does not say *this browser* or *this app*.
-3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four.
+3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four. If you missed them, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
    - Cut it off from your Google or Apple account, or whatever password manager keeps your passkeys. Otherwise your next one reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
    - Press **Remove** beside the old one at [cyfr.run/account/devices](https://cyfr.run/account/devices). The one you are using has no **Remove**: **Add a passkey** on another device or a security key and open the page with that, or [use your recovery code](https://cyfr.run/account/recover) to add one and remove the old one.
