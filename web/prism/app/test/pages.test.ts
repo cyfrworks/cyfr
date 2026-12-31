@@ -4833,7 +4833,7 @@ const CHAT: string = JSON.parse(readFileSync(new URL("../../../../contracts/vect
 /** What a home says of these reagents, each in use at one version, by the functions it has. */
 const reagentsOf = (held: Record<string, string[]>) => ({
   "entry.search": { entries: { more: false, entries: Object.keys(held).map((entry) => ({ entry, active: "1.0.0", description: "", origin: "seed" })) } },
-  "entry.inspect": ({ entry, functions }: Json) => (functions ? { functions: { version: "1.0.0", digest: digestOf("1.0.0"), document: { functions: held[entry]?.map((name) => ({ name, json: true, params: [] })) } } } : { entry: { entry, active: "1.0.0", versions: [{ version: "1.0.0", digest: digestOf("1.0.0"), origin: "seed", stored_at: 1 }] } }),
+  "entry.inspect": ({ entry, functions }: Json) => (functions ? { functions: { version: "1.0.0", digest: digestOf("1.0.0"), document: { functions: held[entry.split(":").slice(0, 2).join(":")]?.map((name) => ({ name, json: true, params: [] })) } } } : { entry: { entry, active: "1.0.0", versions: [{ version: "1.0.0", digest: digestOf("1.0.0"), origin: "seed", stored_at: 1 }] } }),
 });
 
 test("one who is added to the crew is given what CYFR comes with, unless something is named", async () => {
@@ -4928,6 +4928,23 @@ test("a reagent that asks a model can be chosen while others are still looked at
   const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
   await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
   assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy("r:local.openai"));
+});
+
+test("what a reagent can be asked is that of the version in use as it is chosen, whichever was as the page was opened", async () => {
+  const ENTRY = "r:local.openai";
+  for (const [was, now] of [["1.0.0", "2.0.0"], ["2.0.0", "1.0.0"]] as const) {
+    const held = { [ENTRY]: { active: was as string, versions: { "2.0.0": false, "1.0.0": true } } };
+    const { made, kernel, rests, field, offered } = await choosing(held);
+    assert.deepEqual(offered(ADDED, "Reagent"), ["", ENTRY]);
+    held[ENTRY] = { active: now, versions: { "2.0.0": false, "1.0.0": true } };
+    field(ADDED, "Reagent").value = ENTRY;
+    field(ADDED, "Reagent").dispatch("change");
+    await rests();
+    const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
+    await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
+    const isModel = now === "1.0.0";
+    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} that is in use asks no model. Choose which of its versions is asked.`]);
+  }
 });
 
 test("a reagent whose version in use asks no model is asked by one of those that do, and no other version is there to choose", async () => {

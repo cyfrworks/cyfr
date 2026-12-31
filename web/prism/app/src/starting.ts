@@ -54,16 +54,9 @@ async function each(jobs: (() => Promise<void>)[]): Promise<void> {
   await Promise.all(Array.from({ length: LOOKS }, works));
 }
 
-/** Says of an entry, at a version or as it is in use, whether it can be asked for a model. Each is looked at once. One that could not be looked at can, as far as anyone knows. */
-function models(kernel: Ground["kernel"]): (entry: string, version?: string) => Promise<boolean> {
-  const known = new Map<string, Promise<boolean>>();
-  return (entry, version) => {
-    const named = version === undefined ? entry : `${entry}:${version}`;
-    const asks = known.get(named) ?? functionsOf(kernel, named, false).then(({ functions }) => functions.some(({ name }) => name === CHAT), () => true);
-    known.set(named, asks);
-    return asks;
-  };
-}
+/** Whether `entry` can be asked for a model at just that version. One that could not be looked at can, as far as anyone knows. */
+const asksModel = (kernel: Ground["kernel"], entry: string, version: string): Promise<boolean> =>
+  functionsOf(kernel, `${entry}:${version}`, false).then(({ functions }) => functions.some(({ name }) => name === CHAT), () => true);
 
 /** What is said of no version by itself, where the one in use is asked each time. */
 const IN_USE = "Whichever is in use";
@@ -120,7 +113,6 @@ function versioned(used: Choices, is: string, none: (entry?: string) => string, 
 export const reagentAt = (ground: Ground, is = "") => (): Control => {
   const { kernel } = ground;
   const held = new Choices("You have no reagent that asks a model. Get one under Entries first.");
-  const asks = models(kernel);
   /** The one it is, by its name alone. */
   const began = is.split(":").slice(0, 2).join(":");
   /** Those that are asked by a version that is named alone, and why. */
@@ -148,14 +140,15 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
     unread.hidden = inspected !== undefined;
     if (!inspected) return;
     const { active, versions } = inspected;
-    const isModel = active !== undefined && (await asks(of));
+    // Another may be in use than as the list was read.
+    const isModel = active !== undefined && (await asksModel(kernel, of, active));
     if (!isLast()) return;
     stands(of, active, isModel);
     const can = new Set<string>();
     const shows = () => offers(versions.map(({ version }) => version).filter((version) => can.has(version)));
     shows();
     await each(versions.map(({ version }) => async () => {
-      if (!(version === active ? isModel : await asks(of, version)) || !isLast()) return;
+      if (!(version === active ? isModel : await asksModel(kernel, of, version)) || !isLast()) return;
       can.add(version);
       shows();
     }));
@@ -194,14 +187,15 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
       /** Any version may be named. They are looked at once each reagent was, as it is in use. */
       const byVersion = (entry: string) => async () => {
         const inspected = await inspects(entry);
-        for (const { version } of inspected?.versions ?? []) if (version !== active.get(entry) && (await asks(entry, version))) return keeps(entry);
+        for (const { version } of inspected?.versions ?? []) if (version !== active.get(entry) && (await asksModel(kernel, entry, version))) return keeps(entry);
         if (!inspected) keeps(entry);
       };
       for (const [entry] of found) {
         if (entry === began) continue;
-        jobs.push(!active.has(entry) ? byVersion(entry) : async () => {
-          if (await asks(entry)) return keeps(entry);
-          stands(entry, active.get(entry), false);
+        const used = active.get(entry);
+        jobs.push(used === undefined ? byVersion(entry) : async () => {
+          if (await asksModel(kernel, entry, used)) return keeps(entry);
+          stands(entry, used, false);
           jobs.push(byVersion(entry));
         });
       }
