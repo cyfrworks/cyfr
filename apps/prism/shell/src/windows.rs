@@ -13,6 +13,14 @@ use crate::Shell;
 
 const TITLE: &str = "CYFR";
 
+/// What WebView2 is started with: what the framework gives it where it is
+/// given nothing else, and that it finds no host. It sends the request of a
+/// navigation before it asks whether there may be one, and a request that is
+/// sent has said what its address says.
+#[cfg(windows)]
+const ENGINE: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --host-resolver-rules=\"MAP * ~NOTFOUND\"";
+
 /// Where each WebView is told that its data is, one folder for each
 /// generation. On Windows that is its own store and browser process, which a
 /// private WebView shares with any other of the same folder. On Linux it is
@@ -63,45 +71,61 @@ pub(crate) fn make<R: Resource>(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = generation;
+    #[cfg(windows)]
+    {
+        window = window.additional_browser_args(ENGINE);
+    }
     if label == SYSTEM {
-        window = window.inner_size(520.0, 640.0).resizable(false).center();
+        window = window.inner_size(520.0, 640.0).resizable(false);
         if let Some(main) = app.get_webview_window(MAIN) {
             window = window.parent(&main)?;
         }
+    } else {
+        // At first all of the application side by side, the bar over the board
+        // in one line, or as much of that as there is room for. And never so
+        // little that anything of its strip is cut off.
+        window = window
+            .inner_size(1280.0, 800.0)
+            .min_inner_size(400.0, 640.0)
+            .prevent_overflow();
     }
-    let window = window.build()?;
+    let window = window.center().build()?;
     window.resources_table().add(made);
     #[cfg(target_os = "linux")]
     if label == SYSTEM {
         covering(app, &window)?;
     }
-    let app = app.clone();
-    window.on_window_event(move |event| {
-        let shell = app.state::<Shell>();
-        match event {
-            // Closing the application's window quits. So does closing the
-            // host's where there is no other; over the application it only
-            // puts off what is asked.
-            WindowEvent::CloseRequested { .. }
-                if label == MAIN || app.get_webview_window(MAIN).is_none() =>
-            {
-                shell.quit(0);
-            }
-            WindowEvent::Focused(true) if label == MAIN => {
-                shell.with(|homes, now| homes.wake(now));
-            }
-            WindowEvent::Focused(_)
-            | WindowEvent::Moved(_)
-            | WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-                if label == SYSTEM =>
-            {
-                disturbed(&shell);
-            }
-            _ => {}
-        }
-    });
     Ok(())
+}
+
+/// What happened to the window of `label`, from the moment it is there: its
+/// person may close it before its page is.
+pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
+    let shell = app.state::<Shell>();
+    match event {
+        // By now the window's label is free for the next.
+        WindowEvent::Destroyed => shell.destroyed(label),
+        // Closing the application's window quits. So does closing the host's
+        // where there is no other; over the application it only puts off what
+        // is asked.
+        WindowEvent::CloseRequested { .. }
+            if label == MAIN || app.get_webview_window(MAIN).is_none() =>
+        {
+            shell.quit(0);
+        }
+        WindowEvent::Focused(true) if label == MAIN => {
+            shell.with(|homes, now| homes.wake(now));
+        }
+        WindowEvent::Focused(_)
+        | WindowEvent::Moved(_)
+        | WindowEvent::Resized(_)
+        | WindowEvent::ScaleFactorChanged { .. }
+            if label == SYSTEM =>
+        {
+            disturbed(&shell);
+        }
+        _ => {}
+    }
 }
 
 fn disturbed(shell: &Shell) {

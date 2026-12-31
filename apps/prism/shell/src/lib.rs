@@ -24,7 +24,7 @@ mod windows;
 use std::sync::Arc;
 
 use prism_host::outside::{Clock, SystemClock};
-use tauri::{Manager as _, RunEvent, WindowEvent};
+use tauri::{Manager as _, RunEvent};
 
 use shell::Shell;
 
@@ -58,12 +58,7 @@ pub fn run() {
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
         }
-        // By now the window's label is free for the next.
-        RunEvent::WindowEvent {
-            label,
-            event: WindowEvent::Destroyed,
-            ..
-        } => app.state::<Shell>().destroyed(&label),
+        RunEvent::WindowEvent { label, event, .. } => windows::happened(app, &label, &event),
         _ => {}
     });
 }
