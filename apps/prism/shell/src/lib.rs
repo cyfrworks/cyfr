@@ -56,7 +56,7 @@ pub fn run() {
                 store,
                 account,
             ));
-            app.state::<Shell>().begin(kept.map(|kept| kept.pending));
+            app.state::<Shell>().begin(kept);
             Ok(())
         })
         .build(tauri::generate_context!())

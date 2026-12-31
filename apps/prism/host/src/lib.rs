@@ -39,6 +39,7 @@ pub mod system;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 pub mod transport;
+pub mod way;
 mod wire;
 
 pub use prima;

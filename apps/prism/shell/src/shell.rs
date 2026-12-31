@@ -14,15 +14,16 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
-use prism_host::kept::Unread;
+use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::prima::GateRejection;
+use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Account, Pending, SignIn};
+use prism_host::signin::{Account, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -32,13 +33,16 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{account, copy, grants, homes, open, pick, save};
+use crate::rest::{copy, grants, open, pick, save};
 use crate::store::Store;
 use crate::{computer, links, windows};
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The directory the app's account is of, whose pages a sign-in opens.
+const DIRECTORY: &str = "https://cyfr.run";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -128,7 +132,8 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, account::directory(), account);
+        let directory = Address::parse(DIRECTORY).expect("an address");
+        let sign_in = SignIn::new(holder, directory, account);
         let network = Network::new(Arc::new(Told(app.clone())));
         let homes = Homes::new(
             Catalog::GENERATED,
@@ -160,14 +165,6 @@ impl Shell {
         }
     }
 
-    pub(crate) fn network(&self) -> &Network {
-        &self.network
-    }
-
-    pub(crate) fn store(&self) -> &Store {
-        &self.store
-    }
-
     pub(crate) fn app(&self) -> &AppHandle {
         &self.app
     }
@@ -193,7 +190,7 @@ impl Shell {
         true
     }
 
-    pub(crate) fn begin(&self, pending: Result<Option<Pending>, Unread>) {
+    pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -207,7 +204,7 @@ impl Shell {
             }
         });
         let link = links::first();
-        self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
+        self.with(|homes, now| homes.begin(kept, link.as_deref(), now));
     }
 
     /// How long the ticking sleeps, which is told to the alarm while nothing
@@ -324,13 +321,12 @@ impl Shell {
                 }
             }
             Act::Redeem(code) => self.network.redeem(code),
-            Act::SignIn(act) => account::carry(self, act),
+            Act::Keep(kept) => self.store.keep(*kept),
+            Act::Open(address) => open::address(self, &address.0),
+            Act::Visit(home) => open::home(&home),
+            Act::Read(account) => self.network.read(&account),
             Act::Provider(page) => grants::provider(self, &page),
             Act::NotFinished => grants::not_finished(self),
-            Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Door { home, door } => homes::door(self, &home, &door),
-            Act::Revoked { home } => homes::revoked(self, &home),
-            Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {

@@ -108,6 +108,8 @@ impl Pending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub identifier: Identifier,
+    /// What it is called, as the last reading of its log had it.
+    pub handle: String,
     pub seq: u64,
     pub head: Digest,
     /// Whether the person signed in and has not signed out since. Nothing is
@@ -284,6 +286,12 @@ pub fn device_name(written: &str) -> String {
 impl SignIn {
     /// `directory` is the one the app's account is of.
     pub fn new(holder: Arc<dyn Holder>, directory: Address, account: Option<Account>) -> Self {
+        // An account is signed in by its device's key, and by nothing else.
+        let has_key = holder.key().is_some();
+        let account = account.map(|it| Account {
+            signed_in: it.signed_in && has_key,
+            ..it
+        });
         Self {
             holder,
             directory,
@@ -557,11 +565,16 @@ impl SignIn {
         let seen = Some((account.seq, account.head));
         match reconcile(directory, &account.identifier, seen, &known, None) {
             Reconciled::Listed(state) | Reconciled::ListedAsKnown(state) => {
-                if state.head == account.head {
-                    return Vec::new();
-                }
+                let before = account.clone();
                 (account.seq, account.head) = (state.seq, state.head);
-                vec![Act::Remember(account.clone())]
+                if let Directory::Answered { handle, .. } = directory {
+                    account.handle.clone_from(handle);
+                }
+                let is_new = *account != before;
+                is_new
+                    .then(|| Act::Remember(account.clone()))
+                    .into_iter()
+                    .collect()
             }
             Reconciled::Absent => self.removed(),
             Reconciled::NotTrusted => Vec::new(),
@@ -644,8 +657,12 @@ impl SignIn {
         };
         // Which account the key is of is known from here, and that signs
         // nobody in.
+        let Directory::Answered { handle, .. } = directory else {
+            return Vec::new();
+        };
         let account = Account {
             identifier: account,
+            handle: handle.clone(),
             seq: state.seq,
             head: state.head,
             signed_in: self.is_signed_in(),
@@ -653,7 +670,7 @@ impl SignIn {
         self.account = Some(account.clone());
         let mut acts = vec![Act::Forget, Act::Remember(account)];
         self.phase = Phase::Idle;
-        if let (true, Directory::Answered { handle, .. }) = (confirms, directory) {
+        if confirms {
             self.phase = Phase::Confirming {
                 attempt: pending.attempt,
             };
@@ -768,6 +785,7 @@ impl Account {
     pub fn to_json(&self) -> Value {
         object([
             ("identifier", self.identifier.to_string().as_str().into()),
+            ("handle", self.handle.as_str().into()),
             ("seq", self.seq.into()),
             ("head", self.head.to_string().as_str().into()),
             ("signed_in", Value::Bool(self.signed_in)),
@@ -776,9 +794,11 @@ impl Account {
 
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "account")?;
-        fields.only("account", &["identifier", "seq", "head", "signed_in"], &[])?;
+        let all = ["identifier", "handle", "seq", "head", "signed_in"];
+        fields.only("account", &all, &[])?;
         Ok(Self {
             identifier: fields.need("identifier", |it| Identifier::parse(it.as_text()?))?,
+            handle: fields.need("handle", Value::as_text)?.to_owned(),
             seq: fields.need("seq", Value::as_integer)?,
             head: fields.need("head", |it| Digest::parse(it.as_text()?).ok())?,
             signed_in: fields.need("signed_in", Value::as_bool)?,

@@ -223,6 +223,7 @@ fn the_account_pages_are_opened_with_one_request() {
         let holder = Scripted::new(kind, known, vec![PublicKey(bytes(&request["key"]))]);
         let account = case["signed_out_of"].as_str().map(|account| Account {
             identifier: Identifier::parse(account).unwrap(),
+            handle: "alice".to_owned(),
             seq: 0,
             head: Digest::of(b"seen"),
             signed_in: false,
@@ -324,6 +325,7 @@ impl Device {
             Account {
                 identifier: Identifier::parse(text(&vectors.section("account")["identifier"]))
                     .unwrap(),
+                handle: text(&vectors.section("account")["handle"]).to_owned(),
                 seq: last.seq,
                 head: last.hash(),
                 signed_in: false,

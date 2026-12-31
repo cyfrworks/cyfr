@@ -41,6 +41,7 @@ fn a_change_of_the_homes() {
             name: "Alice".to_owned(),
             origin: HOME.to_owned(),
             state: State::SignedOut,
+            note: None,
             waiting: 2,
             shown: true,
         }],

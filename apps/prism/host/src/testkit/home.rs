@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use ed25519_dalek::{Signer as _, SigningKey};
 use prima::Class;
 use prima::device::cert::Terms;
+use prima::device::login::Unnamed;
 use prima::device::proof::{Binding, Challenge, Purpose};
 use prima::device::unlock::{LOCK, Ticket, UNLOCK, Unlock, challenged, read_lock};
 use prima::device::wire::{FromDevice, FromHome, Intent, Standing};
@@ -55,6 +56,10 @@ pub struct FakeHome {
     pub open: Vec<Id>,
     /// What each hello brought, and each other word by its type.
     pub heard: Vec<String>,
+    /// The directory its page names, or none where nobody answers there.
+    pub names: Option<Result<Address, Unnamed>>,
+    /// All that was said to it, as it came.
+    pub texts: Vec<String>,
 }
 
 struct Installation<'a>(&'a SigningKey);
@@ -85,6 +90,8 @@ impl FakeHome {
             ticket: None,
             open: Vec::new(),
             heard: Vec::new(),
+            names: Some(Ok(super::directory())),
+            texts: Vec::new(),
         }
     }
 
@@ -147,6 +154,7 @@ impl FakeHome {
 
     /// Everything the home says to what the device said.
     pub fn hears(&mut self, text: &str) -> Vec<String> {
+        self.texts.push(text.to_owned());
         let message = json::read(text.as_bytes()).expect("a device says JSON");
         let message = FromDevice::read(&message).expect("a device's message");
         self.heard.push(message.kind().to_owned());
@@ -277,7 +285,7 @@ pub fn at_the_doors(
         };
         let door = doors.get_mut(home.as_str()).expect("a home there is");
         next.extend(match net {
-            Net::Look => homes.looked(&home, Some(Ok(super::directory())), now),
+            Net::Look => homes.looked(&home, door.names.clone(), now),
             Net::Dial(socket) if socket.line == Line::Device => homes.opened(&home, socket, now),
             Net::Send(socket, Text(text)) if socket.line == Line::Device => {
                 let said = door.hears(&text).into_iter();

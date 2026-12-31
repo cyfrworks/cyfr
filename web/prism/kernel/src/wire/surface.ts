@@ -14,8 +14,11 @@ export type HomeFace = { name: string; origin: string; account: string };
 /** One presentation, answered by its token once. It is of no home where it is the app's own. */
 export type Showing = { token: string; seq: number; home: HomeFace | null };
 
+/** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
+export type Note = { waits: { says: string } } | { refused: { says: string } } | { [name in "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike"]?: object };
+
 /** One home in the list of a person's own. */
-export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; waiting: number; shown: boolean };
+export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "unread";
@@ -54,7 +57,7 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } }
   | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. */

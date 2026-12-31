@@ -218,22 +218,30 @@ impl std::fmt::Debug for Admission {
 pub type Reveal<'a> = &'a dyn Fn(&Secret<String>) -> String;
 
 impl Admission {
-    /// Exactly one of the two, in its one spelling.
-    fn read(value: &Value) -> Option<Self> {
-        let members = value.as_object().filter(|members| members.len() == 1)?;
-        let code = |name: &str| members.get(name)?.as_text();
-        if let Some(token) = code("setup") {
-            let is_token = token.len() == SETUP_TOKEN_DIGITS
-                && token
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            return is_token.then(|| Self::Setup(Secret::new(token.to_owned())));
-        }
-        let code = code("invitation")?;
+    /// The setup token `token` spells.
+    pub fn setup(token: &str) -> Option<Self> {
+        let is_digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+        let is_token = token.len() == SETUP_TOKEN_DIGITS && token.bytes().all(is_digit);
+        is_token.then(|| Self::Setup(Secret::new(token.to_owned())))
+    }
+
+    /// The invitation's code `code` spells.
+    pub fn invitation(code: &str) -> Option<Self> {
         let mut spelled = b64::decode_url(code)?;
         let is_code = spelled.len() == INVITATION_BYTES;
         drop(from_wire(&mut spelled));
         is_code.then(|| Self::Invitation(Secret::new(code.to_owned())))
+    }
+
+    /// Exactly one of the two, in its one spelling.
+    fn read(value: &Value) -> Option<Self> {
+        let members = value.as_object().filter(|members| members.len() == 1)?;
+        let (name, code) = members.iter().next()?;
+        match name.as_ref() {
+            "setup" => Self::setup(code.as_text()?),
+            "invitation" => Self::invitation(code.as_text()?),
+            _ => None,
+        }
     }
 
     fn to_json(&self, reveal: Reveal<'_>) -> Value {
