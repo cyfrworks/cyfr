@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -435,6 +436,55 @@ func TestWhatWasSentStaysUntilTheOtherHasTheHome(t *testing.T) {
 			if !ends {
 				a.comes(id, store.TransferDone)
 				quiet(t, bucket, a, b)
+			}
+		})
+	}
+}
+
+// The home was offered to this node, and the node that sent it was put back to before it was made, or is
+// off by now. This one's operator has it not come. The key that was made here and what was sent to it
+// may be the last that opens the home by then: both stay, and the home is barred here.
+func TestTheKeyToWhatWasSentStaysWhereTheOtherHasNothing(t *testing.T) {
+	t.Parallel()
+	for name, off := range map[string]bool{"it says that it has nothing": false, "it says nothing": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b := none(t)
+			back := a.backup()
+			home := a.makes(host)
+			free := holds(bucket, points["draining"].refuses)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			free()
+			holds(bucket, func(method, key string, _ []byte) bool {
+				return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff)
+			})
+			a.comes(id, store.TransferHandedOff)
+			eventually(t, "it is said", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, a)
+			back()
+			if off {
+				a.stops()
+			}
+			kept := func() (all []string) {
+				files, err := os.ReadDir(filepath.Join(b.root, "homes", home, "teller"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, one := range files {
+					all = append(all, one.Name())
+				}
+				return all
+			}
+			was := kept()
+			if told, err := b.Abandon(t.Context(), id, false); err != nil || !strings.Contains(told, "nothing of it is deleted") {
+				t.Errorf("it is told %q, %v", told, err)
+			}
+			if is := kept(); len(was) == 0 || !slices.Equal(is, was) || b.state(home) != store.Barred {
+				t.Errorf("there is %v, and was %v; the home is %q", is, was, b.state(home))
+			}
+			if bucket.Get("group/transfers/"+id+"/"+bundle) == nil {
+				t.Error("what was sent is deleted")
 			}
 		})
 	}

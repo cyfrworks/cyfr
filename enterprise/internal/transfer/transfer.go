@@ -1199,7 +1199,7 @@ const (
 	Stays    = "stays here"
 	NotHere  = "does not come here"
 	IsBarred = "is this node's, and is barred until `cyfr-hostd node unbar` declares its restore"
-	Keyless  = "is this node's, and is barred: nothing is here that opens it. A later backup of this machine may have that, and `cyfr-hostd home remove` takes away what is here of it"
+	Keyless  = "is this node's, and is barred: nothing is here that opens it. A node that had it before may have that still, or a later backup of this machine, and `cyfr-hostd home remove` takes away what is here of it"
 	Nowhere  = "does not open here, since nothing of it is here. What this node sent of it to another stays for that one"
 	NotOurs  = "is not this node's by its claim, and does not open here. " + restored.Removes
 	Taken    = "is open here again, in the place of the node that has it by its claim, which was not heard. That machine must not come back with this home: where it does, the home stays shut there"

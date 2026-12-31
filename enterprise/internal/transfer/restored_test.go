@@ -759,12 +759,12 @@ func TestLine8AHomeThatAnotherNodeStandsByForSinceDoesNotOpen(t *testing.T) {
 			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Moving {
 				t.Errorf("its claim is %s, and was %s; the home is %s", now, text, b.state(home))
 			}
-			if _, err := b.Transfers.Abandon(t.Context(), id, false); err != nil {
-				t.Fatal(err)
+			is := map[bool]string{true: IsBarred, false: Keyless}[has]
+			if told, err := b.Transfers.Abandon(t.Context(), id, false); err != nil || told != is {
+				t.Fatalf("it is told %q, %v", told, err)
 			}
-			// Where its keys are not here the first node has all that opens it still.
-			is := map[bool]store.State{true: store.Barred}[has]
-			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != is {
+			// The first node may have all that opens it still, and is off: nothing goes here.
+			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Barred {
 				t.Errorf("abandoned, its claim is %s, and was %s; the home is %q", now, text, b.state(home))
 			}
 		})
@@ -1471,7 +1471,7 @@ func TestLine5AHomeThatCameSinceOpensByNoKeysMadeNew(t *testing.T) {
 	restores(t, bucket, claim)
 	back()
 	b.says(id, "offers the home to the node", "transfer abandon "+id)
-	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != IsBarred {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != Keyless {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if is := b.state(home); is != store.Barred || b.transfer(id).State != store.TransferAbandoned {

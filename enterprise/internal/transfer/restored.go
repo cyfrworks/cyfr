@@ -201,19 +201,25 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 			return NotHere, err
 		}
 		next.State = store.TransferDone
-		return IsBarred, e.barred(ctx, t, next)
+		return Keyless, e.barred(ctx, t, next)
 	case mine:
-		// It has been open here since the backup, and its teller had what is not here any more.
-		e.since(row, "hostd.db was put back since, and the home is this node's by its claim. A backup from before it came has nothing that opens it")
+		// It has been open here since the backup.
 		next.State = store.TransferDone
+		why, told := "hostd.db was put back since, and the home is this node's by its claim", IsBarred
 		if here != store.Moving {
+			e.since(row, why)
 			return Stays, e.is(t, next, e.Rows.MoveTransfer)
 		}
-		// The node that had it may have been put back too, and have what opens it by that.
-		if err := e.lacks(ctx, row.Home, row.From); err != nil {
-			return "", err
+		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
+			// Its teller had what is not here any more. The node that had it may have been put back
+			// too, and have what opens it by that.
+			why, told = why+". A backup from before it came has nothing that opens it", Keyless
+			if err := e.lacks(ctx, row.Home, row.From); err != nil {
+				return "", err
+			}
 		}
-		return IsBarred, e.barred(ctx, t, next)
+		e.since(row, why)
+		return told, e.barred(ctx, t, next)
 	}
 	return "", fmt.Errorf("hostd.db was put back, and %s: what is here does not open it, since the key to what the node %s sent was made after the backup, or that node is not heard here. `cyfr-hostd node trust` has it be heard, and `cyfr-hostd transfer abandon %s` gives the home back to it", is.Why, row.From, row.ID)
 }
@@ -477,6 +483,9 @@ func (e *Transfers) ends(ctx context.Context, t *under, row store.Transfer, here
 		}
 		if as == homes.Barred {
 			return NotOurs, nil
+		}
+		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
+			return Keyless, nil
 		}
 		return IsBarred, nil
 	}
