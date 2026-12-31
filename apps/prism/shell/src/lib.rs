@@ -15,6 +15,7 @@ compile_error!("on a handheld the system surface is a view of the platform's own
 mod commands;
 mod links;
 mod menu;
+mod refuse;
 mod rest;
 mod shell;
 mod store;

@@ -63,7 +63,8 @@ tauri-plugin-updater = { version = "=2.14.1", default-features = false }
 tokio = { version = "1.55.0", default-features = false, features = ["sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
-# Of the version Tauri has it in.
+# These two of the versions Tauri has them in.
+webview2-com = "0.39.1"
 windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
 zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }

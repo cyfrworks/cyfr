@@ -6,10 +6,10 @@
 //! made with it and goes with it.
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::Shell;
+use crate::{Shell, refuse};
 
 const TITLE: &str = "CYFR";
 
@@ -60,7 +60,8 @@ pub(crate) fn make<R: Resource>(
         .initialization_script_for_all_frames(DOCUMENT_START)
         .on_navigation(move |url| is_embedded(label, url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_download(|_, _| false);
+        .on_download(|_, _| false)
+        .on_permission_request(|_, _| PermissionResponse::Deny);
     // The framework gives the program's scheme to one context for each folder
     // it is told, and on Linux a private WebView has a context of its own. So
     // with one folder for them all only the first would load.
@@ -91,6 +92,7 @@ pub(crate) fn make<R: Resource>(
     }
     let window = window.center().build()?;
     window.resources_table().add(made);
+    refuse::every_window(&window)?;
     #[cfg(target_os = "linux")]
     if label == SYSTEM {
         covering(app, &window)?;

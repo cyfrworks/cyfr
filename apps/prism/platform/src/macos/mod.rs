@@ -18,10 +18,12 @@ mod enclave;
 mod hold;
 mod presence;
 mod prompt;
+mod refuse;
 mod screen;
 mod session;
 
 pub use hold::hold;
+pub use refuse::refuse;
 
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     let watch = Arc::new(screen::Screen);

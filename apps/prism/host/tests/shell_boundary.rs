@@ -583,6 +583,10 @@ fn the_shell_carries_out_what_the_host_decides() {
         ("globalThis", "prompt", "() => null"),
         ("globalThis", "print", "() => undefined"),
         ("Document.prototype", "execCommand", "() => false"),
+        ("Navigator.prototype", "mediaDevices", "undefined"),
+        ("globalThis", "showDirectoryPicker", "undefined"),
+        ("globalThis", "showOpenFilePicker", "undefined"),
+        ("globalThis", "showSaveFilePicker", "undefined"),
     ] {
         assert!(
             DOCUMENT_START.contains(&format!("[{of}, \"{name}\", {value}]")),
