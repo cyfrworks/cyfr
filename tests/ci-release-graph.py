@@ -769,6 +769,10 @@ def handed_on(step, name, path):
     return {"id": step, "uses": "actions/upload-artifact", "with": {"name": name, "path": path, "if-no-files-found": "error", "retention-days": KEPT}}
 
 
+# Every check says itself that it passed, but one of a system that was not made:
+# a check that is cut off by its bound is cancelled, and has not failed.
+CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{check}.result == 'success')" for kind, check in (
+    ("macos", "mac-check"), ("windows", "windows-check"), ("linux", "linux-check"))]
 # The job that signs for macOS, the one that checks what it signed, and the one
 # that takes every system's packages: exactly these and what is in each.
 DESKTOP_JOBS = {
@@ -788,8 +792,8 @@ DESKTOP_JOBS = {
              "run": 'set -euo pipefail\napps/prism/package/mac/check.sh package/*.dmg "$APPLE_TEAM_ID"\n'
                     'shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"\n'}]},
     "packages": {
-        "needs": ["mac-sign", "mac-check", "windows-sign", "windows-check", "linux-package", "linux-check"],
-        "if": f"!failure() && !cancelled() && ({REVIEWED})", "runs-on": "ubuntu-24.04",
+        "needs": ["web", "mac-sign", "mac-check", "windows-sign", "windows-check", "linux-package", "linux-check"],
+        "if": " && ".join(["!cancelled()", *CHECKED, f"({REVIEWED})"]), "runs-on": "ubuntu-24.04",
         "outputs": {"packages": "${{ steps.packages.outputs.artifact-id }}"}, "steps": [
             BARE_CHECKOUT, by_number(", ".join("${{ needs." + one + " }}" for one in (
                 "mac-sign.outputs.package", "windows-sign.outputs.package-x64", "windows-sign.outputs.package-arm64",
@@ -3054,6 +3058,13 @@ DESKTOP_MUTANTS = [
     ("packages of another run", desktop_step("packages", "download-artifact", lambda s, _: s["with"].update({"run-id": "1"}))),
     ("a system that is not checked", in_desktop(lambda d: d["jobs"]["packages"]["needs"].remove("windows-check"))),
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
+    ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),
+    *[(f"packages of what {check} was cut off from", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
+        {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one, one.replace("== 'success'", "!= 'failure'"))})))
+      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+    *[(f"packages without {check}'s own word", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
+        {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one + " && ", "")})))
+      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
     ("packages that nothing holds to what a release has", desktop_step("packages", "app.py packed", lambda s, steps: steps.remove(s))),
     ("something else handed on", desktop_step("packages", "upload-artifact", lambda s, _: s["with"].update(path="other/*"))),
     ("the number of something else handed on", in_desktop(lambda d: d["jobs"]["packages"]["outputs"].update(packages="${{ needs.mac-sign.outputs.package }}"))),
