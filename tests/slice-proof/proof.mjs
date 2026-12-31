@@ -24,8 +24,9 @@
 //
 // It needs Docker, openssl, Chrome, Node and what builds the parts. Built,
 // it takes under a minute, and it removes all it made. One that fails says at
-// which step and how each part stands, and nothing anyone wrote or was
-// written; --keep leaves its containers for whoever looks why.
+// which step and how each part stands, of an error of the page its first line
+// with the secrets masked, and nothing else anyone wrote or was written; --keep
+// leaves its containers for whoever looks why.
 
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes } from "node:crypto";
@@ -50,8 +51,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const began = performance.now();
 const passed = [];
+/** How many errors the page had by the end of each step. */
+const troubled = [];
 const step = (what) => {
   passed.push(what);
+  troubled.push(page.troubles.length);
   console.log(`ok  ${((performance.now() - began) / 1000).toFixed(1).padStart(5)} s  ${what}`);
 };
 
@@ -604,7 +608,10 @@ try {
 
   // A browser's request for an icon and the socket's tries while the home was closed.
   const expected = /favicon\.ico|WebSocket connection|ERR_CONNECTION|502/;
-  assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
+  // Each by its kind, where it was, and after which step: without what an address was asked, which may be a word somebody was given.
+  const own = page.troubles.flatMap((trouble, nth) =>
+    expected.test(trouble) ? [] : [`after step ${troubled.filter((count) => count <= nth).length}: ${trouble.split("\n")[0].replace(/[?#]\S+/g, "")}`]);
+  assert.equal(own.length, 0, `errors of Prism's own: ${own.join("; ")}`);
   console.log(`\n${passed.length} steps passed`);
 } catch (why) {
   console.error(`\nFAILED after ${passed.length} steps`);
