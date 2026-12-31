@@ -1967,7 +1967,12 @@ fn a_childs_close_cyfr_refuses_as_ended_after_its_cancel_fences_it_closed_and_th
         }),
     );
     let mut seen = Seen::default();
-    seen.until(&service, |line| line["type"] == "child");
+    // Once the child is at work: one that is cancelled before that runs
+    // nothing, and closes saying so.
+    seen.until(&service, |line| {
+        line["name"] == "engine.authority_entered"
+            && line["metadata"]["execution_id"] == child.execution_id
+    });
     // The keeper's cancel comes first; the refusal of the close it causes
     // after it.
     service.send_line(&cancel_line(&child));
