@@ -6,6 +6,7 @@
 // what its person chose. The host decides what is asked next and whether an
 // answer counts, by its own guard: nothing here is more than a wish.
 
+import { account } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
@@ -96,7 +97,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     guard.sure(true);
     for (const { whose } of [asked, form]) {
       whose.hidden = home === null;
-      whose.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, home.account)] : []));
+      whose.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
     }
     return now;
   }
@@ -128,7 +129,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       case "waiting":
         return void form.ask("Go on in your browser", "Its page shows the same name and the same code as here. Go on there only if both are the same.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
       case "confirm_account":
-        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, page.account)], () => act({ confirm: {} }), { sends: "This is me" });
+        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, account(page.account.id, page.account.name))], () => act({ confirm: {} }), { sends: "This is me" });
     }
   }
 

@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use super::card::{Card, Verdict};
 use super::page::{Fact, Page};
 use crate::commands::Command;
+use crate::signin::Account;
 use crate::wire::{Fields, Unfit, Wiped, written};
 
 /// Which home asks, from the host's own record of it.
@@ -24,7 +25,23 @@ use crate::wire::{Fields, Unfit, Wiped, written};
 pub struct HomeFace {
     pub name: String,
     pub origin: String,
-    pub account: String,
+    pub account: AccountFace,
+}
+
+/// Whose account it is. How it is said is the document's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountFace {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<&Account> for AccountFace {
+    fn from(account: &Account) -> Self {
+        Self {
+            id: account.identifier.to_string(),
+            name: account.name.clone(),
+        }
+    }
 }
 
 /// One presentation.

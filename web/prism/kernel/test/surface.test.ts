@@ -16,6 +16,8 @@ import { type FakeElement, type Json, fakeDocument, hand, settle, watchedBy } fr
 
 const vectors: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_port.json", import.meta.url), "utf8"));
 const [alice, bob] = vectors.homes as [HomeFace, HomeFace];
+/** Her account, as both hosts say one. */
+const ALICE = "@alice (…593fabb5)";
 const line: Json = vectors.exchanges[0].steps[0].card;
 const fresh: Json = vectors.exchanges.flatMap(({ steps }: Json) => steps).find(({ card }: Json) => card?.kind === "fresh_confirmation").card;
 
@@ -56,7 +58,7 @@ test("a card is asked under its home's own line, and an answer goes back by the 
   const { shows, says, card, form, button, answered, labels } = surfaced();
   const token = shows({ t: "card", card: line });
   assert.equal(card.open, true);
-  assert.equal((card.elements[0] as FakeElement).textContent, `${alice.name} ${alice.origin} ${alice.account}`);
+  assert.equal((card.elements[0] as FakeElement).textContent, `Alice https://alice.example ${ALICE}`);
   assert.deepEqual(labels(), ["Deny", "Allow once"]);
   button("Allow once").click();
   assert.deepEqual(answered, [{ t: "verdict", verdict: "allow_once", token }]);
@@ -160,7 +162,7 @@ test("what its person is done with stands, and takes nothing more, until the hos
   assert.equal(form.open, false);
 
   // A sign-in that is under way is called off, which the host takes only then: it is said once it does, and again where it held that back.
-  says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "confirm_account", account: "alice" } });
+  says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "confirm_account", account: alice.account } });
   form.dispatch("cancel");
   // A browser closes a dialog whatever its page says of it.
   form.close();
@@ -219,10 +221,10 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const [waits, only, off] = await step({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
   assert.match(waits, /Laptop.*96aa d24e a69f 89ca/);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
-  const [who, , yes] = await step({ step: "confirm_account", account: "alice" }, "This is me");
-  assert.match(who, /Is this you\?.*alice/);
+  const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
+  assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
   assert.deepEqual(yes, of("confirm_account").get("confirm"));
-  assert.deepEqual((await step({ step: "confirm_account", account: "alice" }, "Cancel"))[2], of("confirm_account").get("cancel"));
+  assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
   const [why, , anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
   assert.deepEqual(anew, of("failed").get("start"));
