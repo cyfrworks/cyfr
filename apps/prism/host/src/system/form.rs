@@ -117,8 +117,8 @@ impl From<Answer> for Came {
     }
 }
 
-/// A form's call that was made again: its person signed for it, or a session
-/// ended before it was answered.
+/// A form's call that outlasted what the form asked it from: its person signed
+/// for it, or its session or its document ended before it was answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Done {
     pub op: String,

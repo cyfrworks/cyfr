@@ -23,7 +23,7 @@ use prima::device::Id;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
-use prima::op::{IdempotencyKey, Lane};
+use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::STILL_AT_WORK;
 use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
 use semver::Version;
@@ -1094,6 +1094,27 @@ impl Homes {
         enrolled.owed.push(Owed { of, call, turn });
     }
 
+    /// The document of `page` is gone, and nobody closed that. A call that its
+    /// form has under way and that changes something is kept as well: the first
+    /// is the one whose page this is from now on. Answers whether there is one.
+    /// What only reads is read again.
+    fn outlasts_page(&mut self, page: u64) -> bool {
+        let mut its = Some(page);
+        let errands = self.homes.iter_mut().flat_map(|it| it.errands.values_mut());
+        for (errand, call) in errands {
+            if let Errands::Form { asked, form } = *errand
+                && asked.page == page
+                && form.operation(&call.op).is_some_and(|it| !it.reads)
+            {
+                *errand = Errands::Again(Of {
+                    page: its.take(),
+                    ..By::Form(form).into()
+                });
+            }
+        }
+        its.is_none()
+    }
+
     /// Makes again what is owed at `home` and waits for no card, as a session
     /// begins there and whenever it is due.
     fn goes_on(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
@@ -1437,14 +1458,23 @@ impl Homes {
                     }
                     answer => answer,
                 };
-                match &answer {
-                    Ok(_) if form.operation(&call.op).is_some_and(|it| !it.reads) => {
-                        if let Some(Opened::Form(open)) = self.opened.get_mut(&asked.page) {
-                            open.changed = true;
-                        }
-                        self.tell_signed(home, acts);
+                let writes = form.operation(&call.op).filter(|it| !it.reads);
+                if let (Ok(ok), Some(operation)) = (&answer, writes) {
+                    if let Some(Opened::Form(open)) = self.opened.get_mut(&asked.page) {
+                        open.changed = true;
                     }
-                    Ok(_) | Err(_) => {}
+                    self.tell_signed(home, acts);
+                    // The home says it this once, as the link of an invitation.
+                    if operation.replay == Replay::Never && !operation.signed {
+                        let done = Done {
+                            op: call.op,
+                            args: call.args,
+                            title: None,
+                            came: Came::Ok { ok: ok.clone() },
+                        };
+                        let came = self.form_page(form, None, Some(done));
+                        self.surface.becomes(asked.page, came);
+                    }
                 }
                 self.told(asked, answer, acts);
             }
@@ -1502,6 +1532,7 @@ impl Homes {
             },
             other => (None, other),
         };
+        let changed = answer.is_ok();
         let done = Done {
             op: call.op,
             args: call.args,
@@ -1519,6 +1550,7 @@ impl Homes {
         };
         if let Some(Opened::Form(open)) = self.opened.get_mut(&number) {
             open.visits = visits;
+            open.changed |= changed;
         }
     }
 
@@ -1671,6 +1703,13 @@ impl Homes {
                             }
                             (_, _, _) => self.reply(asker, &Reply::Cancelled, acts),
                         }
+                    }
+                }
+                system::Act::Anew { number } => {
+                    if self.outlasts_page(number) {
+                        let works = Page::Works { later: false };
+                        let shown = self.surface.replace_page(number, works, now.steady);
+                        self.surfaced(shown, now, acts);
                     }
                 }
                 system::Act::Closed { number } => {
@@ -1976,7 +2015,17 @@ impl Homes {
             .filter(|(_, opened)| is_its(opened))
             .map(|(number, _)| *number)
             .collect();
+        let says_how = |page: &Page| matches!(page, Page::Form(form) if form.done.is_some());
+        let done = self.surface.page(says_how);
         for number in pages {
+            // What says how something ended is its person's to close.
+            if let Some(Opened::Form(open)) = self.opened.get_mut(&number)
+                && done == Some(number)
+            {
+                open.asker = None;
+                continue;
+            }
+            self.outlasts_page(number);
             self.unopen(number, now, acts);
             let closed = self.surface.withdraw(number, now.steady);
             self.surfaced(closed, now, acts);
