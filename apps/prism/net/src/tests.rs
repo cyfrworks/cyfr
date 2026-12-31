@@ -16,12 +16,13 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
 use prism_host::kept::Kept;
 use prism_host::keys::PublicKey;
+use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
 use prism_host::prima::device::Id;
 use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
-use prism_host::prima::{CardId, GateRejection};
+use prism_host::prima::{CardId, EntryId, GateRejection, Secret};
 use prism_host::testkit::{
     CATALOG_DIGEST, FakeHolder, FakeHome, FakeLockWatch, FakeLog, directory, following, signed_in,
 };
@@ -33,7 +34,7 @@ use rustls::{NamedGroup, RootCertStore, ServerConfig};
 use semver::Version;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufReader, duplex};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -348,6 +349,8 @@ struct App {
     watch: Arc<FakeLockWatch>,
     /// What the next start would find.
     kept: Mutex<Kept>,
+    /// What there was to do that is nobody's here, each in a word.
+    did: Mutex<Vec<String>>,
 }
 
 /// It carries out what the host says while it holds it, so that nothing is
@@ -359,6 +362,10 @@ impl Program for App {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
                 Act::Keep(kept) => *held(&self.kept) = *kept,
+                Act::NotFinished => held(&self.did).push("not finished".to_owned()),
+                Act::ToMain { payload, .. } if payload.json.contains(r#""signed":true"#) => {
+                    held(&self.did).push("signed".to_owned());
+                }
                 _ => {}
             }
         }
@@ -388,6 +395,7 @@ impl App {
             clock: SystemClock::start(),
             watch,
             kept: Mutex::default(),
+            did: Mutex::default(),
         });
         let network = Network::new(app.clone(), directory(), Handle::current());
         assert!(app.network.set(network).is_ok());
@@ -652,6 +660,64 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
     assert_ne!(by(&house)[1], by(&house)[2]);
 }
 
+/// A provider's code goes to the home that asked, under its session. Whether
+/// the home took it is told either way: the application reads its accounts
+/// again, or its person hears that the connection was not finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
+    let (house, app) = (House::opens(key(), None).await, App::opens());
+    let client = held(&house.device).client();
+    app.goes_to(&house.home, Some(client));
+    house.until("the two agree", |it| it.agreed(1)).await;
+    app.tell(Box::new(|homes, now| {
+        let mut acts = homes.show(&house.home, now);
+        let made = acts.iter().find_map(|it| match it {
+            Act::CreateMain { generation, .. } => Some(*generation),
+            _ => None,
+        });
+        acts.extend(homes.bridge_listen(made.unwrap()).unwrap());
+        acts
+    }));
+    let state = format!("n.{}", "A".repeat(43));
+    let network = app.network.get().unwrap();
+    let comes_to = async |home: &Home, says: Option<Says>| {
+        held(&app.did).clear();
+        held(&house.says).extend(says);
+        network.hand_in(Redeem {
+            home: home.clone(),
+            epoch: 1,
+            entry: EntryId::mint(1, [1; 10]),
+            state: GrantState::parse(&state).unwrap(),
+            code: Secret::new("a code".to_owned()),
+        });
+        let came = async {
+            while held(&app.did).is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+            held(&app.did).clone()
+        };
+        timeout(WITHIN, came).await.unwrap()
+    };
+    assert_eq!(comes_to(&house.home, None).await, ["signed"]);
+    let asked = house.asked().pop().unwrap();
+    assert_eq!(asked.line, "POST /auth/oauth/callback");
+    let body: Json = serde_json::from_str(&asked.body).unwrap();
+    assert_eq!(body, json!({"state": state, "code": "a code"}));
+    assert_eq!(asked.header("cookie"), Some(&*held(&house.session).0));
+    assert_eq!(asked.header("origin"), Some(house.home.as_str()));
+    let refused = Says::Bytes(answer("409 Conflict", "", "{}"));
+    assert_eq!(comes_to(&house.home, Some(refused)).await, ["not finished"]);
+    assert_eq!(
+        comes_to(&house.home, Some(Says::Nothing)).await,
+        ["not finished"]
+    );
+    // There is no way to one that was left meanwhile.
+    let before = house.asked().len();
+    let gone = Home::parse("https://alice.example").unwrap();
+    assert_eq!(comes_to(&gone, None).await, ["not finished"]);
+    assert_eq!(house.asked().len(), before);
+}
+
 #[tokio::test]
 async fn a_ticket_that_gives_no_one_cookie_is_none() {
     let house = House::opens(key(), None).await;
@@ -722,6 +788,31 @@ async fn what_opens_no_socket_is_none() {
     assert_eq!(house.asked().len(), before);
 }
 
+/// Whoever leaves is there until the home has closed too. A home that answers
+/// the last thing it was asked is not cut off for it, and reads that the socket
+/// is closed.
+#[tokio::test]
+async fn a_socket_is_left_once_the_home_closes_it() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let (ours, theirs) = tokio::join!(TcpStream::connect(at), listener.accept());
+    let mut open = Open::of(Box::new(ours.unwrap()), Line::Device);
+    let mut home = BufReader::new(Box::new(theirs.unwrap().0) as Stream);
+    open.says("a lock").await.unwrap();
+    assert_eq!(hears(&mut home).await.unwrap(), (0x1, b"a lock".to_vec()));
+    let leaves = tokio::spawn(open.leaves());
+    // It has closed by now, and the home has yet to read that.
+    sleep(Duration::from_millis(100)).await;
+    for _ in 0..2 {
+        says(&mut home, 0x1, b"locked").await.unwrap();
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(hears(&mut home).await.unwrap(), (0x8, vec![0x03, 0xe8]));
+    assert!(!leaves.is_finished());
+    drop(home);
+    timeout(WITHIN, leaves).await.unwrap().unwrap();
+}
+
 /// An open socket of the device's channel, and the home's end of it.
 fn open() -> (Open, BufReader<Stream>) {
     let (ours, theirs) = duplex(1024 * 1024);
@@ -768,8 +859,13 @@ async fn a_socket_says_and_hears_what_there_is_whole() {
         panic!("a close")
     };
     assert_eq!((why.code, why.reason.as_str()), (4403, "over"));
-    open.leaves().await;
-    assert_eq!(hears(&mut theirs).await.unwrap(), (0x8, vec![0x03, 0xe8]));
+    let closes = async {
+        let closed = hears(&mut theirs).await.unwrap();
+        drop(theirs);
+        closed
+    };
+    let ((), closed) = tokio::join!(open.leaves(), closes);
+    assert_eq!(closed, (0x8, vec![0x03, 0xe8]));
     // What is past the bound of a frame ends it, by its head alone.
     let (mut open, mut theirs) = self::open();
     let head = [&[0x81, 127][..], &(1_u64 << 40).to_be_bytes()].concat();

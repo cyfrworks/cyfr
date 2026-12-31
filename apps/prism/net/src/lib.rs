@@ -272,7 +272,7 @@ impl Network {
     }
 
     /// Hands a provider's code to the home that asked for it, under its
-    /// session. A home that did not take it leaves the grant unfinished.
+    /// session. `Homes::handed_in` is told whether the home took it.
     pub fn hand_in(&self, code: Redeem) {
         let way = self.0.there(&code.home, |it| it.way.clone());
         let shared = self.0.clone();
@@ -281,15 +281,15 @@ impl Network {
                 ("state", code.state.as_str().into()),
                 ("code", code.code.expose_secret().as_str().into()),
             ]);
-            let is_taken = async {
+            let takes = async {
                 let to = (CALLBACK_PATH, As::Session);
                 let body = (JSON, json::write(&body));
-                let answer = way?.posts(to, body, Vec::new(), WORD).await?;
-                (answer.status == StatusCode::OK).then_some(())
+                way?.posts(to, body, Vec::new(), WORD).await
             };
-            if is_taken.await.is_none() {
-                shared.tell(|_, _| vec![Act::NotFinished]).await;
-            }
+            let answer = takes.await;
+            let is_taken = answer.is_some_and(|it| it.status == StatusCode::OK);
+            let tells = move |homes: &mut Homes, _| homes.handed_in(&code.home, is_taken);
+            shared.tell(tells).await;
         });
     }
 }
