@@ -231,7 +231,7 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
       relay.answers(await page.call(where, () => document.getElementById("return").getAttribute("href")));
     },
     /** What the app itself said, for whoever looks into a failure. */
-    log: async () => (await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND (subsystem == "run.cyfr.app" OR messageType == error)'], { check: false }))).split("\n").slice(-40).join("\n"),
+    log: async () => (await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND subsystem == "run.cyfr.app"'], { check: false }))).split("\n").slice(-40).join("\n"),
     async leaves() {
       hands.stdin.end();
       browser.kill();
