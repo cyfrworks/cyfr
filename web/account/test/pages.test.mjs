@@ -3041,7 +3041,7 @@ describe("ways on", () => {
   test("the recovery page says what the code does before it is typed, and what replacing everything ends", () => {
     const read = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8")
     const section = (id) => read.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0]
-    assert.match(section("enter"), /It lets you add a passkey, and it keeps working\. Nothing is removed unless you press Replace everything, which ends your publishing keys too\. If you lose it and every passkey, nobody can bring your account back\./)
+    assert.match(section("enter"), /With it you can add a passkey or remove one you lost, and it keeps working\. Replace everything ends it, with every passkey, device and publishing key\. If you lose the code and every passkey, nobody can bring your account back\./)
     assert.match(section("account"), /Removes every passkey, device and recovery code, ends every publishing key, and gives you one new code\./)
   })
 
