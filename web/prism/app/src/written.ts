@@ -5,7 +5,7 @@
 // drawn once a frame, and only what is new of it is laid out: the page has its
 // turns for whoever presses or scrolls something meanwhile.
 
-import { button, el } from "./dom.ts";
+import { button, el, focuses } from "./dom.ts";
 
 /** How much of it is kept: a program may write for days. */
 const KEPT = 200_000;
@@ -25,7 +25,7 @@ export function written(log: HTMLElement): { element: HTMLElement; write(text: s
   const back = button("To the end", () => {
     comes();
     // What was pressed is gone.
-    log.focus({ preventScroll: true });
+    focuses(log, { preventScroll: true });
   }, { class: "to-end", hidden: "" });
 
   /** Where it stood when it was last looked at, and where its end was. */
