@@ -741,9 +741,11 @@ describe("/account/device and /account/devices", () => {
         assert.equal(await verifyAssertion(parts, unb64(own.public, 65), await asked({attempt: ATTEMPT, device: key}), ORIGIN, RP_ID), "ok", what)
       }
     }
-    const page = await openedByApp(asks(offered, {known: held.kid}))
-    await page.press()
-    assert.equal(handed(page.went[0]).signed.entry.key.kid, offered.kid, "one it holds that this account does not list")
+    for (const [what, known] of [["one it holds that this account does not list", held.kid], ["one that is no device's", own.kid]]) {
+      const page = await openedByApp(asks(offered, {known}))
+      await page.press()
+      assert.equal(handed(page.went[0]).signed.entry?.key.kid, offered.kid, what)
+    }
   })
 
   test("a passkey that the account lists no more is forgotten here, and any other may answer then", async () => {
