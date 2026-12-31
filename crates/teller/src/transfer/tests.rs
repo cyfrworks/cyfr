@@ -85,6 +85,7 @@ fn teller_transfer() {
         "refused",
         "crossed",
         "lines",
+        "answers",
         "exits",
     ];
     vectors.assert_sections(&read, &[]);

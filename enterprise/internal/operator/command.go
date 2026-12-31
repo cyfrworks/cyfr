@@ -60,6 +60,8 @@ type Command struct {
 	// it is meant, and Confirm the hostname they typed for it when they were asked.
 	Yes     bool   `json:"yes,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
+	// Last is the second word of whoever has a home removed whose keyring may be the last that opens it.
+	Last bool `json:"last_keyring,omitempty"`
 	// Node is the id of another node of the hosting group, and Key the one that it
 	// is known by.
 	Node string `json:"node,omitempty"`
@@ -188,7 +190,7 @@ with it, and are deleted here. A home that has any is not sent before
 cyfr-hostd that serves the homes, on both nodes.`,
 	},
 	{
-		name: "home remove", typed: "home remove HOME [--yes]", least: 1, most: 1, sure: true, changes: true,
+		name: "home remove", typed: "home remove HOME [--yes [--last-keyring]]", least: 1, most: 1, sure: true, changes: true,
 		does: "delete the home and all it has",
 		more: `Deletes the home with all it has: its folders, what its programs kept, what
 object storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that
@@ -204,6 +206,11 @@ home over, refuses until ` + "`node rebind`" + ` is typed there.
 At a terminal it asks for the home's hostname before anything is deleted.
 --yes is that answer where a program asks, and without either nothing is
 removed. It prints the id and the hostname of the home it removed.
+
+A home whose keyring came here by an import that was cut off is told as one that does not
+open, and that keyring may be the last that opens it. So its hostname is asked for once more,
+with what goes, before it is removed. --last-keyring is that answer where a program asks.
+` + "`node unbar`" + ` does the import again first, and has the home open, where that can be.
 
 A barred home is removed as any other is: that is the way out where its files are lost,
 and no other home waits for it any more. What it keeps here stays, where hostd.db was
@@ -298,6 +305,11 @@ A home that is this node's, and that nothing here opens, stays barred, and is na
 what leads out of that. It holds up no other. Nor does one whose restore cannot be
 declared for a reason of its own: the others are, and that one is named, and waits.
 
+If what opens the home came from another node, and its import here was cut off, that is done
+again first, by what is beside the teller's folder. Where that is not there the home stays
+barred, and what is missing is named. If the home has no file here, none is declared: it
+opens by what object storage has, which is later than any backup, and is named.
+
 Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
 put back, one too that was on its way to another node: it is on it still, and this
 is run if it stays. Held too is the trust in every node that such a hostd.db names: one
@@ -318,7 +330,8 @@ was barred, which cyfr-hostd cannot know.`,
 		name: "node parts", typed: "node parts [--on-disk] [--null | --json]", asked: true, found: true,
 		does: "print the paths a snapshot is made of, once nothing serves the homes",
 		more: `Prints the paths a snapshot of the node is made of: hostd.db and, for each
-home, its folder, its teller's, and what its programs kept. It answers only
+home, its folder, its teller's, and what its programs kept. Beside a teller's folder there is a
+bundle where an import into it is not over: that goes on by both. It answers only
 while no cyfr-hostd serves the homes and none of it can change: ` + "`node stop`" + `
 first.
 
@@ -806,6 +819,9 @@ func Read(args []string) (c Command, root string, err error) {
 	if about.sure || about.takes {
 		flags.BoolVar(&c.Yes, "yes", false, "")
 	}
+	if about.sure {
+		flags.BoolVar(&c.Last, "last-keyring", false, "")
+	}
 	if about.to {
 		flags.StringVar(&c.Node, "to", "", "")
 	}
@@ -918,6 +934,9 @@ func (c Command) check() error {
 	if c.Null && (!about.found || c.JSON) {
 		return fmt.Errorf("`%s` prints no paths alone", c.Do)
 	}
+	if c.Last && !about.sure {
+		return fmt.Errorf("`%s` deletes no keyring", c.Do)
+	}
 	if (c.Yes || c.Confirm != "") && !about.sure && !about.takes {
 		return fmt.Errorf("`%s` asks for no word that it is meant", c.Do)
 	}
@@ -1020,9 +1039,14 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 
 // Meant has whoever takes a home from another node, or keeps it from there, say that it is meant, as the
 // node that was asked to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
+// So does whoever has a home removed, once more, whose keyring may be the last that opens it.
 func (c *Command) Meant(ctx context.Context, answer Answer, in io.Reader, says io.Writer) error {
 	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname if this is meant: ", answer.Asks)
-	return c.typed(ctx, in, says, errNotDone)
+	if err := c.typed(ctx, in, says, errNotDone); err != nil {
+		return err
+	}
+	c.Last = commands[c.Do].sure
+	return nil
 }
 
 // typed reads the hostname that was asked for. nothing is what becomes of it without one.

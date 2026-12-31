@@ -69,15 +69,38 @@ const (
 )
 
 const (
-	// keyringExists is what a teller refuses an import by that is done, and neverServed what it
-	// says of a folder in which there is nothing yet.
+	// keyringExists is what a teller refuses an import by that is done, neverServed what it says of
+	// a folder in which nothing opens a home yet, and importPending of one whose import was cut off
+	// once the keyring was there: it is to be done again, and nobody is served by it before.
 	keyringExists = "keyring_exists: "
 	neverServed   = "never_served: "
+	importPending = "import_pending: "
 )
 
 // ErrKeyless is of a home whose teller keeps nothing here, though the home was open elsewhere: a
 // teller that is started so makes keys of its own, which open nothing that the home has.
 var ErrKeyless = errors.New("nothing that opens the home is here: what its teller keeps has not come")
+
+// errNothing is ErrKeyless of a home of whose teller there is no folder: no key was ever made there that
+// something may have been sealed to.
+var errNothing = fmt.Errorf("%w", ErrKeyless)
+
+// CutOff is ErrKeyless of a home whose keyring is here all the same, and may be the last that opens it: its
+// import was cut off, and no teller serves by it before that is done to its end. It says so to an operator,
+// wherever a home is told as one that nothing here opens.
+type CutOff struct {
+	// Why is why it is not done again by itself (Host.Finishes).
+	Why string
+}
+
+func (c *CutOff) Error() string {
+	return "the keyring of the home is here, and may be the last that opens it. No teller serves by it before its import is done to the end, which was cut off, and is not done again by itself: " + c.Why + ". `cyfr-hostd node unbar` with this home does it again once what it came by is here, which a whole backup of this node has. `cyfr-hostd home remove` would delete that keyring for good"
+}
+
+func (c *CutOff) Is(target error) bool { return target == ErrKeyless }
+
+// isCutOff is whether the error is of such a home.
+func isCutOff(err error) bool { return errors.As(err, new(*CutOff)) }
 
 // The groups that a home's teller is asked in, beside the one it serves in: one
 // for a question, of which there is one at a time, and one for whoever follows it.
@@ -206,19 +229,54 @@ func custodyOf(value []byte) (is store.Custody, err error) {
 }
 
 // Custody is which files the home's teller keeps, of a home whose teller serves
-// too. It is ErrKeyless where that keeps nothing, or has no folder yet.
+// too. It is ErrKeyless where that has nothing to serve by, or no folder yet, and
+// *CutOff where it has what it does not serve by.
 func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, error) {
 	at := place(row.Folder).teller()
 	if _, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
-		return store.Custody{}, ErrKeyless
+		return store.Custody{}, errNothing
 	}
 	return h.keeps(ctx, row, at)
 }
 
+// Finishes does the import again that was cut off, by what it was of, and is Custody then. It is *CutOff
+// still where that is not here, or is not what the teller takes.
+func (h *Host) Finishes(ctx context.Context, row store.Home) (is store.Custody, err error) {
+	at := place(row.Folder)
+	bundle, err := os.ReadFile(at.bundle())
+	if errors.Is(err, fs.ErrNotExist) {
+		return is, &CutOff{"what it came by is not here, at " + at.bundle()}
+	}
+	if err != nil {
+		return is, err
+	}
+	// By which transfer it came it says itself, in the clear.
+	var of struct {
+		Transfer string `json:"transfer"`
+	}
+	if json.Unmarshal(bundle, &of) != nil || !isKeyText.MatchString(of.Transfer) {
+		return is, &CutOff{at.bundle() + " is not what it came by"}
+	}
+	is, err = h.takes(ctx, row, of.Transfer, bundle)
+	if refused := new(ended); errors.As(err, &refused) && refused.exit.Then() == control.Report {
+		return is, &CutOff{fmt.Sprintf("%s is not taken, %v", at.bundle(), refused)}
+	}
+	if err != nil {
+		// As where the disk is full: it may be done the next time, and is no word that nothing is here.
+		return is, fmt.Errorf("the keyring of the home is here, and may be the last that opens it: its import was cut off, is done again, and has not come to its end yet: %w", err)
+	}
+	return is, nil
+}
+
 func (h *Host) keeps(ctx context.Context, row store.Home, folder string) (is store.Custody, err error) {
 	said, err := h.custody(ctx, row, folder, nil, "custody", nil, custodyLine)
-	if refused := new(ended); errors.As(err, &refused) && strings.Contains(refused.said, neverServed) {
-		return is, fmt.Errorf("%w (%w)", ErrKeyless, refused)
+	if refused := new(ended); errors.As(err, &refused) {
+		switch {
+		case strings.Contains(refused.said, neverServed):
+			return is, fmt.Errorf("%w (%w)", ErrKeyless, refused)
+		case strings.Contains(refused.said, importPending):
+			return is, &CutOff{refused.Error()}
+		}
 	}
 	if err != nil {
 		return is, err
@@ -340,8 +398,25 @@ func (h *Host) Export(ctx context.Context, row store.Home, transfer string, to R
 // transfer, and is the last generation it served. Where it has that by now, from
 // before this process or its last try ended, it is asked what it has.
 func (h *Host) Import(ctx context.Context, row store.Home, transfer string, bundle []byte) (int64, error) {
-	is, err := h.imports(ctx, row, place(row.Folder).teller(), transfer, bundle)
+	// It is here before the teller is handed it, and for as long as that has not said that all of it is there.
+	if err := writes(place(row.Folder).bundle(), bundle); err != nil {
+		return 0, fmt.Errorf("what the home's teller keeps came, and is not written down here: %w", err)
+	}
+	is, err := h.takes(ctx, row, transfer, bundle)
 	return is.Generation, err
+}
+
+// takes has the teller's own folder hold what is in the bundle, which is beside it until then.
+func (h *Host) takes(ctx context.Context, row store.Home, transfer string, bundle []byte) (store.Custody, error) {
+	at := place(row.Folder)
+	is, err := h.imports(ctx, row, at.teller(), transfer, bundle)
+	if err != nil {
+		return is, err
+	}
+	if err := os.Remove(at.bundle()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return is, err
+	}
+	return is, syncFolder(row.Folder)
 }
 
 // imports has the folder hold what is in the bundle, and is what it holds then.

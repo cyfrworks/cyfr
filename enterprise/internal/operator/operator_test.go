@@ -51,7 +51,11 @@ type node struct {
 	// there is nobody to ask.
 	elsewhere []homes.Another
 	keyless   []string
+	fetched   []string
+	cutOff    []homes.Another
 	unasked   bool
+	// lasts is whether the keyring of what is removed here may be the last that opens it.
+	lasts bool
 	// at is the node that has the home which is removed here, or taken from it.
 	at string
 }
@@ -114,7 +118,10 @@ func (n *node) Close(ctx context.Context, id string) error {
 	return n.do("close", id)
 }
 func (n *node) Replicate(_ context.Context, id string) error { return n.do("replicate", id) }
-func (n *node) Remove(_ context.Context, id string) (string, error) {
+func (n *node) Remove(_ context.Context, id string, last bool) (string, error) {
+	if n.lasts && !last {
+		return "", homes.ErrLast
+	}
 	return n.at, n.do("remove", id)
 }
 func (n *node) Stop(context.Context) error { return n.do("stop", "") }
@@ -134,7 +141,7 @@ func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
 }
 
 func (n *node) Unbar(_ context.Context, ids ...string) (homes.Unbarred, error) {
-	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Keyless: n.keyless, Unasked: n.unasked}
+	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Fetched: n.fetched, Keyless: n.keyless, CutOff: n.cutOff, Unasked: n.unasked}
 	if len(ids) == 0 {
 		is.Skipped = []string{two}
 		return is, nil
@@ -148,7 +155,7 @@ func (n *node) Trusts() ([]string, error) { return n.held, nil }
 func (n *node) Parts(context.Context) ([]homes.Part, error) {
 	return []homes.Part{
 		{ID: one, Host: "home.example", Home: "/srv/homes/one/home", Teller: "/srv/homes/one/teller", Kept: "/srv/volumes/one"},
-		{ID: two, Host: "refuses.example", Home: "/srv/homes/two/home", Teller: "/srv/homes/two/teller"},
+		{ID: two, Host: "refuses.example", Home: "/srv/homes/two/home", Teller: "/srv/homes/two/teller", Bundle: "/srv/homes/two/import.bundle"},
 	}, nil
 }
 
@@ -596,7 +603,7 @@ func TestAHomeIsDeletedByWhoMeansItAlone(t *testing.T) {
 
 	// Where no terminal asks, it is no command without the word.
 	c, asked, err := asks([]string{"home", "remove", one}, false, "home.example\n")
-	if answer := Misuse(err); err == nil || asked != "" || answer.Exit != Misused || !strings.Contains(answer.Err, "--yes") || !strings.Contains(answer.Err, "usage: cyfr-hostd home remove HOME [--yes]") {
+	if answer := Misuse(err); err == nil || asked != "" || answer.Exit != Misused || !strings.Contains(answer.Err, "--yes") || !strings.Contains(answer.Err, "usage: cyfr-hostd home remove HOME [--yes [--last-keyring]]") {
 		t.Errorf("%+v, %q, %v", answer, asked, err)
 	}
 	if answer := removes(c); answer.Exit != NotDone || !strings.Contains(answer.Err, "--yes") || len(did) != 0 {
@@ -825,6 +832,70 @@ func TestAHomeWithoutKeysIsToldOfBesideTheOthers(t *testing.T) {
 	}
 }
 
+// A home whose keyring is here, and that no teller serves by, is told as that, and never as one that nothing
+// here opens. Nor is anybody sent to `home remove` for it without being told what that deletes. One that opens
+// by what object storage has of it is told as that, and is no restore.
+func TestAHomeWhoseImportWasCutOffIsToldAsThat(t *testing.T) {
+	answer, of := Run(t.Context(), &node{cutOff: []homes.Another{{Home: two, Why: (&homes.CutOff{Why: "it is lost"}).Error()}}, fetched: []string{two}}, database, Command{Do: "node unbar"})
+	if answer.Exit != Done || !strings.HasSuffix(answer.Out, "CYFR_RESTORE_DECLARED=1\n") || strings.Contains(answer.Out, two) || !slices.Equal(of, []string{one, two}) {
+		t.Errorf("%+v, of %q", answer, of)
+	}
+	for _, what := range []string{
+		"the home " + two + " stays barred", "the keyring of the home is here, and may be the last", "it is lost", "cyfr-hostd node unbar " + two, "`cyfr-hostd home remove` would delete that keyring",
+		"the home " + two + " opens here again", "No restore of it is declared",
+	} {
+		if !strings.Contains(answer.Err, what) {
+			t.Errorf("it says %q, and nothing of %q", answer.Err, what)
+		}
+	}
+	if strings.Contains(answer.Err, "nothing is here that opens it") || strings.Contains(answer.Err, "takes it away for good") {
+		t.Errorf("it says %q", answer.Err)
+	}
+}
+
+// Whoever removes a home whose keyring may be the last that opens it says so twice: first that the home is to
+// go, as of any, and then, once they were told what goes with it, that this is meant too: at a terminal by its
+// hostname each time, and where a program asks by a word for each.
+func TestAKeyringThatMayBeTheLastIsDeletedByWhoMeansThatToo(t *testing.T) {
+	did := make(chan string, 1)
+	removes := func(c Command) Answer { return itself(t, &node{did: did, lasts: true}, c) }
+	typed := func(first, second string) Answer {
+		c, _, err := Read([]string{"home", "remove", "home.example"})
+		if err == nil {
+			err = c.Confirmed(t.Context(), true, strings.NewReader(first), io.Discard)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := removes(c)
+		if answer.Exit != NotDone || answer.Asks != homes.ErrLast.Error() || !strings.Contains(answer.Err, "--last-keyring") || len(did) != 0 {
+			t.Errorf("%+v", answer)
+		}
+		if err := c.Meant(t.Context(), answer, strings.NewReader(second), io.Discard); err != nil {
+			return Refusal(err)
+		}
+		return removes(c)
+	}
+	if is := typed("home.example\n", "home.example\n"); is.Exit != Done || <-did != "remove "+one {
+		t.Errorf("%+v", is)
+	}
+	for second, want := range map[string]string{"\n": "nothing is done", "refuses.example\n": "nothing is removed", "": "nothing is done"} {
+		if is := typed("home.example\n", second); is.Exit != NotDone || !strings.Contains(is.Err, want) || len(did) != 0 {
+			t.Errorf("%q: %+v", second, is)
+		}
+	}
+	for _, args := range [][]string{{"--yes"}, {"--yes", "--last-keyring"}} {
+		c, _, err := Read(append([]string{"home", "remove", one}, args...))
+		if is, last := removes(c), len(args) == 2; err != nil || (is.Exit == Done) != last || len(did) == 1 != last {
+			t.Errorf("%q: %+v, %v", args, is, err)
+		}
+	}
+	<-did
+	if _, _, err := Read([]string{"transfer", "abandon", underWay, "--last-keyring"}); err == nil {
+		t.Error("another command has the word too")
+	}
+}
+
 // What a restore waits for yet is said by the command that is typed last before that ends: first
 // whom this node is to trust again, and then that it is to be started again. The trust is given
 // by the command that is of no home by name alone.
@@ -930,7 +1001,7 @@ func TestThePathsOfASnapshotAreThereWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer, _ := Run(t.Context(), &node{}, "/srv/hosting folder/hostd.db", c)
-	want := "/srv/hosting folder/hostd.db\x00/srv/homes/one/home\x00/srv/homes/one/teller\x00/srv/volumes/one\x00/srv/homes/two/home\x00/srv/homes/two/teller\x00"
+	want := "/srv/hosting folder/hostd.db\x00/srv/homes/one/home\x00/srv/homes/one/teller\x00/srv/volumes/one\x00/srv/homes/two/home\x00/srv/homes/two/teller\x00/srv/homes/two/import.bundle\x00"
 	if answer != (Answer{Out: want}) {
 		t.Errorf("it printed %+v", answer)
 	}
