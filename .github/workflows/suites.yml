@@ -1537,6 +1537,9 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
+      - name: Set up Prism's packages
+        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+
       - name: Compile the app
         run: cargo build --manifest-path apps/prism/Cargo.toml --locked -p prism
 
