@@ -386,7 +386,7 @@ mod tests {
         assert_eq!((page.as_str(), page.site()), (GUIDE, "github.com"));
         let readme = include_str!("../../../../README.md");
         assert!(GUIDE.ends_with("/cyfrworks/cyfr#quick-start"));
-        assert!(readme.contains("\n## Quick start\n"));
+        assert!(readme.lines().any(|line| line == "## Quick start"));
     }
 
     #[test]
