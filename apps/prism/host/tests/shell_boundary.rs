@@ -592,6 +592,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         ("globalThis", "prompt", "() => null"),
         ("globalThis", "print", "() => undefined"),
         ("Document.prototype", "execCommand", "() => false"),
+        ("Navigator.prototype", "mediaDevices", "undefined"),
     ] {
         assert!(
             DOCUMENT_START.contains(&format!("[{of}, \"{name}\", {value}]")),
@@ -599,6 +600,8 @@ fn the_shell_carries_out_what_the_host_decides() {
         );
     }
     assert!(DOCUMENT_START.contains("writable: false, configurable: false"));
+    // What an engine asks leave for is refused in both, and nobody is asked.
+    assert!(windows.contains(".on_permission_request(|_, _| PermissionResponse::Deny)"));
     // Every WebView is private, and has a folder of its own where one counts.
     assert!(windows.contains(".incognito(true)"));
     let folders = windows

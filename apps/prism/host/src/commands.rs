@@ -151,7 +151,8 @@ pub fn admitted(
 /// script has the system draw a dialog, which stands outside the document's
 /// own surface and could ask a person for what only the host may: each
 /// answers at once as one that was dismissed. An engine prints by a command
-/// of the editor's too.
+/// of the editor's too. And one shows a chooser of a screen to share before it
+/// asks whether it may.
 pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "RTCPeerConnection", undefined],
   [globalThis, "webkitRTCPeerConnection", undefined],
@@ -160,6 +161,7 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "prompt", () => null],
   [globalThis, "print", () => undefined],
   [Document.prototype, "execCommand", () => false],
+  [Navigator.prototype, "mediaDevices", undefined],
 ]) {
   Object.defineProperty(of, name, { value, writable: false, configurable: false });
 }"#;
