@@ -19,22 +19,34 @@
 </section>
 <section id="ask" hidden>
 <h1>Sign in to the CYFR app?</h1>
-<p>Check that the app shows the same name and code. If it does not, cancel.</p>
+<div id="who" hidden>
+<p>You are <strong class="account" id="who-name"></strong>.</p>
+<p class="hint">“<span id="who-tail"></span>” is the end of your account's ID. Your @name can change, the ID never does.</p>
+</div>
 <dl class="facts">
 <dt>The device calls itself</dt>
 <dd>“<bdi id="device-name"></bdi>”</dd>
 <dt>Its code</dt>
 <dd><code id="device-code"></code></dd>
 </dl>
-<div class="actions">
-<button type="button" class="primary" id="match">They match</button>
-<button type="button" id="cancel">Cancel</button>
+<p>The CYFR app shows the same name and code in its own window, which may be behind this one. If they are not the same, press Cancel.</p>
+<div class="ways">
+<div>
+<h2 id="have-title">I have an @name</h2>
+<p id="have-words">Compare the codes, then use your passkey.</p>
+<div class="actions"><button type="button" class="primary" id="match">They match</button></div>
 </div>
-<p class="hint">You may be asked for your passkey twice.</p>
+<div id="new-way">
+<h2>I am new to CYFR</h2>
+<p>Get your @name first. You come back here and compare the codes then.</p>
+<div class="actions"><a class="button primary" id="new-link" href="new" data-in-place>Get your @name</a></div>
+</div>
+</div>
 <p class="error" id="ask-error" role="alert" hidden></p>
-<p>New to CYFR?</p>
-<div class="actions"><a class="button" id="new-link" href="new" data-in-place>Get your @name</a></div>
-<p>No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
+<div class="actions"><button type="button" id="cancel">Cancel</button></div>
+<p class="hint">You may be asked for your passkey twice.</p>
+<p id="other-way" hidden>Not you? <button type="button" class="text" id="other">Use another @name</button></p>
+<p id="recover-way">No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
 </section>
 <section id="added" hidden>
 <h1>Your device is on your account</h1>

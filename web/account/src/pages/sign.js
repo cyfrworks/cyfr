@@ -12,9 +12,8 @@
 // A sign-in also leads a person with no account, from the start, to the page
 // that makes one, which carries the request too (`new.js`).
 
-import {fromB64url} from "../base64url.js"
 import {refuse} from "../encoding.js"
-import {pickedPasskey} from "./common.js"
+import {answeredBy} from "./common.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 
@@ -69,10 +68,9 @@ export async function sign(request, env, made = null) {
   // A record that is not the one the request signs is never signed.
   await named(request)
   const challenge = await digest(request)
-  const assertion = await (made ? env.passkeys.assert({challenge, allow: [fromB64url(made.key.credential_id)]}) : pickedPasskey(env, challenge))
-  const identifier = made?.identifier ?? assertion.identifier
-  if (!identifier) refuse("no_account")
-  return `${request.return}#${fragment(answer(request, {...assertion, identifier}))}`
+  const assertion = await answeredBy(env, challenge, made)
+  if (!assertion.identifier) refuse("no_account")
+  return `${request.return}#${fragment(answer(request, assertion))}`
 }
 
 export async function run(doc, env) {

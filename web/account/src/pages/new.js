@@ -43,7 +43,7 @@ import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userI
 import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
-import {here} from "./common.js"
+import {here, showAccount} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
@@ -308,16 +308,21 @@ export async function run(doc, env) {
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
-    if (app && !isOver(app, env.now())) return goToDevice(env, device)
+    const account = {...creation.made(), called: `@${creation.attempt.name}`}
+    if (app && !isOver(app, env.now())) return goToDevice(env, device, app, account)
     env.readdress(request ? `sign#${params.get("request")}` : "devices")
+    const ends = (section) => {
+      showAccount(doc, section, account)
+      only(doc, section)
+    }
     if (app) {
       showWayToApp(doc, app)
-      return only(doc, "done-late")
+      return ends("done-late")
     }
-    if (!request) return only(doc, "done")
-    if (!isLate(request, env.now())) return only(doc, "done-return")
+    if (!request) return ends("done")
+    if (!isLate(request, env.now())) return ends("done-return")
     showWayBack(doc, request)
-    only(doc, "done-late")
+    ends("done-late")
   }
 
   // The box for terms that changed is empty each time they are shown, and the

@@ -132,13 +132,14 @@ export class Recovery {
 
 export async function run(doc, env) {
   let place
+  let app = null
   let request = null
   let change = null
   const params = new URLSearchParams(env.location.hash.slice(1))
   const device = params.get("device")
   try {
     if (device !== null) {
-      const app = await readDevice(device)
+      app = await readDevice(device)
       if (isOver(app, env.now())) {
         showWayToApp(doc, app)
         refuse("sign_in_over")
@@ -238,7 +239,7 @@ export async function run(doc, env) {
   make.addEventListener("click", async () => {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (recovery.landed?.kind !== "add_key") return
-    if (device !== null) return goToDevice(env, device)
+    if (app) return goToDevice(env, device, app, {identifier: recovery.identifier, called: await recovery.name(), key: recovery.landed.key})
     only(doc, "added")
     if (request.purpose === "sign_in") await goOn()
   })

@@ -227,6 +227,37 @@ footer a {
   margin-top: 16px;
 }
 
+/* The ways on for the different people a page may have before it, none smaller
+   than another. One alone is the page's own. */
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.ways > div {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ways > div:has(+ [hidden]) {
+  padding: 0;
+  border: 0;
+}
+
+.ways h2 {
+  margin: 0;
+}
+
+/* Their buttons stand on one line, however long the words above them are. */
+.ways .actions {
+  margin-top: auto;
+}
+
 button,
 a.button {
   display: inline-block;
@@ -249,6 +280,15 @@ a.button.primary {
   border-color: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+/* A small way beside the page's own. */
+button.text {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: LinkText;
+  text-decoration: underline;
 }
 
 button.danger {
