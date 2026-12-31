@@ -81,7 +81,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     return asked.filter(({ t }) => t === "call").map(({ op, args }) => [op, args]);
   };
   // The page can be inspected after its reads finish, before its answer on dismissal.
-  const showing = showOwn(calls, forms, may);
+  const showing = showOwn(forms, may);
   await answer();
   const rows = () => page.all.filter((made) => made.getAttribute("class") === "row");
   /** Lets the guard of the page run out. */
