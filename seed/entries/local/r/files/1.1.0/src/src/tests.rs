@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use crate::Storage;
 use crate::cyfr::host::types::{Error, Refusal};
 use crate::exports::api::{EditAction, Failure, LineEdit};
-use crate::ops::{self, Asked, MAX_ANSWER_BYTES, MAX_PATTERN_BYTES};
+use crate::ops::{self, Asked, MAX_ANSWER_BYTES, MAX_PATTERN_BYTES, MAX_WRITE_BYTES, SEARCH_TIME};
 
 /// The store's futures are ready at once, so one poll answers.
 fn run<F: Future>(f: F) -> F::Output {
@@ -21,9 +22,15 @@ fn run<F: Future>(f: F) -> F::Output {
 }
 
 /// Files by path; a directory is any prefix ending in `/`. `fail` answers
-/// an operation on a path with an error instead.
+/// an operation on a path with an error instead. `saves` is what somebody else
+/// does to a file once it was read: other bytes, or none where it is deleted.
+/// `reads` counts, and a read takes `each`.
 #[derive(Default)]
 struct Mem {
+    saves: RefCell<Vec<(String, Option<Vec<u8>>)>>,
+    began: OnceCell<Instant>,
+    reads: Cell<u32>,
+    each: Duration,
     files: RefCell<BTreeMap<String, Vec<u8>>>,
     fail: RefCell<Vec<(&'static str, String, Error)>>,
     writes: RefCell<u32>,
@@ -71,11 +78,19 @@ fn not_found(path: &str) -> Error {
 impl Storage for Mem {
     async fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
         self.check("read", path)?;
-        self.files
-            .borrow()
-            .get(path)
-            .cloned()
-            .ok_or_else(|| not_found(path))
+        self.reads.set(self.reads.get() + 1);
+        let there = self.files.borrow().get(path).cloned();
+        let mut saves = self.saves.borrow_mut();
+        if let Some(at) = saves.iter().position(|(of, _)| of == path) {
+            match saves.remove(at).1 {
+                Some(bytes) => self.put(path, &bytes),
+                None => drop(self.files.borrow_mut().remove(path)),
+            }
+        }
+        there.ok_or_else(|| not_found(path))
+    }
+    fn now(&self) -> Instant {
+        *self.began.get_or_init(Instant::now) + self.each * self.reads.get()
     }
     async fn write(&self, path: &str, contents: Vec<u8>) -> Result<u64, Error> {
         self.check("write", path)?;
@@ -524,6 +539,85 @@ fn a_replace_takes_a_line_break_as_the_file_has_it() {
     assert_eq!(mem.text("u"), "a\nc\n");
 }
 
+/// Places that lie over one another are more than one place, and which is meant
+/// is not said.
+#[test]
+fn places_that_lie_over_one_another_are_more_than_one() {
+    for (text, find, said) in [
+        ("ababa", "aba", "2 times, on line 1."),
+        ("x\na\na\na\n", "a\na", "2 times, on lines 2, 3."),
+        ("aabaabaa", "aabaa", "2 times, on line 1."),
+        ("éaéaé", "éaé", "2 times, on line 1."),
+    ] {
+        let mem = Mem::with(&[("f", text)]);
+        let (reason, message) = why(run(ops::replace(&mem, "f", find, "new", None)));
+        assert_eq!(reason, "many_matches");
+        assert!(message.contains(said), "{text:?} {message}");
+        assert_eq!(mem.text("f"), text);
+        // Of all, those that are left once the first is another text.
+        let all = run(ops::replace(&mem, "f", find, "new", Some(true)));
+        assert_eq!(shown(all), "Ok(1)");
+    }
+    // A text that begins as the last one ended, and is there once.
+    let mem = Mem::with(&[("f", "aabaaabaab")]);
+    let one = run(ops::replace(&mem, "f", "aabaab", "new", None));
+    assert_eq!(shown(one), "Ok(1)");
+    assert_eq!(mem.text("f"), "aabanew");
+}
+
+/// What somebody saved between the look at a file and the write stays.
+#[test]
+fn a_file_that_was_saved_meanwhile_is_left_as_it_is() {
+    let replace = |mem: &Mem| run(ops::replace(mem, "f", "A", "B", None)).map(|_| ());
+    let edits = |mem: &Mem| {
+        let edits = vec![edit(None, None, None, Some("B"))];
+        run(ops::edit(mem, "f", edits)).map(|_| ())
+    };
+    for change in [&replace as &dyn Fn(&Mem) -> Result<(), Failure>, &edits] {
+        let mem = Mem::with(&[("f", "A\n")]);
+        let theirs = Some(b"A and more\n".to_vec());
+        mem.saves.borrow_mut().push(("f".into(), theirs));
+        let Err(Failure::Refused(problem)) = change(&mem) else {
+            panic!("it was written over");
+        };
+        assert_eq!(problem.reason, "changed");
+        assert_eq!(mem.text("f"), "A and more\n");
+
+        let mem = Mem::with(&[("f", "A\n")]);
+        mem.saves.borrow_mut().push(("f".into(), None));
+        assert!(shown(change(&mem)).contains("not_found"));
+        assert!(mem.files.borrow().is_empty());
+
+        // The same bytes saved once more are no change.
+        let mem = Mem::with(&[("f", "A\n")]);
+        let same = Some(b"A\n".to_vec());
+        mem.saves.borrow_mut().push(("f".into(), same));
+        assert_eq!(shown(change(&mem)), "Ok(())");
+        assert_eq!(mem.text("f"), "B\n");
+    }
+}
+
+/// How large it would be is known before any of it is made.
+#[test]
+fn a_replace_that_makes_a_file_too_large_is_refused_before_it_is_made() {
+    let text = "a".repeat(100 << 10);
+    let mem = Mem::with(&[("data/f", &text)]);
+    let long = "b".repeat(200 << 20);
+    let (reason, message) = why(run(ops::replace(&mem, "data/f", "a", &long, Some(true))));
+    assert_eq!(reason, "request_too_large");
+    let said = "data/f would come to 21474836480000 bytes, and no more than 1048576 are written.";
+    assert!(message.starts_with(said), "{message}");
+    assert_eq!((mem.text("data/f"), *mem.writes.borrow()), (text, 0));
+    // As many as there may be are written, and one more is not.
+    let most = MAX_WRITE_BYTES as usize;
+    let mem = Mem::with(&[("f", "xy")]);
+    let over = run(ops::replace(&mem, "f", "x", &"b".repeat(most), None));
+    assert_eq!(why(over).0, "request_too_large");
+    let fits = run(ops::replace(&mem, "f", "x", &"b".repeat(most - 1), None));
+    assert_eq!(shown(fits), "Ok(1)");
+    assert_eq!(mem.text("f").len(), most);
+}
+
 #[test]
 fn an_uncertain_replace_is_uncertain() {
     let mem = Mem::with(&[("f", "A\n")]).failing("write", "f", Error::Uncertain("write f".into()));
@@ -831,20 +925,112 @@ fn a_pattern_that_is_no_valid_one_is_refused_with_what_is_wrong() {
 /// against a line made for them.
 #[test]
 fn no_pattern_keeps_a_search_busy() {
-    let line = "a".repeat(100_000);
-    let of = std::time::Instant::now();
+    let line = "a".repeat(20_000);
+    let of = Instant::now();
     for pattern in ["(a+)+$b", "(a|a)*b", "(.*a){12}b", "(a*)*c"] {
-        assert!(lines(&line, asked_by(pattern)).is_empty(), "{pattern}");
+        let mem = Mem::with(&[("data/f", &line)]);
+        let found = run(ops::grep(&mem, asked_by(pattern))).unwrap();
+        assert!(found.matches.is_empty() && !found.unfinished, "{pattern}");
     }
-    let file = "a".repeat(200);
-    let mem = Mem::with(&[(&format!("data/{file}"), "x")]);
-    let stars = format!("{}b", "*a".repeat(40));
-    let include = Asked {
-        include: Some(&stars),
+    // Many names, and patterns that are as large as a call may be: some that
+    // fit none from early on, and some that fit all of them to the end.
+    let mem = Mem::default();
+    for i in 0..200 {
+        mem.put(&format!("data/{i:04}{}", "a".repeat(236)), b"");
+    }
+    for stars in [
+        "x".repeat(200_000),
+        "?".repeat(200_000),
+        "*".repeat(200_000),
+        "**/".repeat(60_000),
+        "*?".repeat(100_000),
+        format!("{}b", "*a".repeat(200)),
+    ] {
+        let found = run(ops::search(&mem, Some(&stars), None)).unwrap();
+        let all = stars.trim_matches(['*', '/']).is_empty();
+        assert_eq!(found.len(), if all { 200 } else { 0 });
+        let include = Asked {
+            include: Some(&stars),
+            ..asked("x")
+        };
+        assert!(run(ops::grep(&mem, include)).unwrap().matches.is_empty());
+    }
+    assert!(of.elapsed().as_secs() < 60, "{:?}", of.elapsed());
+}
+
+/// The larger a pattern, the shorter the lines it is held against: one that is
+/// too long is named and left out, and the others are searched.
+#[test]
+fn a_line_too_long_for_its_pattern_is_left_out_and_named() {
+    let long = "a".repeat(100_000);
+    let mem = Mem::with(&[("data/f", &format!("{long}b\nab\n")), ("data/g", "ab\n")]);
+    let found = run(ops::grep(&mem, asked_by("(a?){1300}b"))).unwrap();
+    let places: Vec<_> = found.matches.iter().map(|m| (&*m.file, m.line)).collect();
+    assert_eq!(places, [("data/f", 2), ("data/g", 1)]);
+    let left: Vec<_> = found.too_long.iter().map(|p| (&*p.file, p.line)).collect();
+    assert_eq!(left, [("data/f", 1)]);
+    assert!(found.unfinished && !found.truncated);
+    // A pattern as people write them, and plain text, take a line of any length.
+    let mem = Mem::with(&[("data/f", &"a".repeat(1_500_000))]);
+    for of in [asked_by(r"\d+$"), asked("a7")] {
+        let found = run(ops::grep(&mem, of)).unwrap();
+        assert!(found.matches.is_empty() && !found.unfinished);
+    }
+    // The first of many are named.
+    let mem = Mem::with(&[("data/f", &format!("{long}\n").repeat(30))]);
+    let found = run(ops::grep(&mem, asked_by("(a?){1300}b"))).unwrap();
+    assert_eq!((found.too_long.len(), found.unfinished), (20, true));
+}
+
+/// It answers with what it has some time before its run is ended, and says that
+/// this is not everything.
+#[test]
+fn a_search_whose_time_is_over_says_that_it_is_unfinished() {
+    let files: Vec<_> = (0..10).map(|i| format!("data/{i}/f")).collect();
+    let files: Vec<_> = files.iter().map(|path| (&**path, "x\nx\n")).collect();
+    let after = |each| Mem {
+        each,
+        ..Mem::with(&files)
+    };
+    let mem = after(SEARCH_TIME / 4);
+    let found = run(ops::grep(&mem, asked("x"))).unwrap();
+    assert_eq!((found.matches.len(), mem.reads.get()), (6, 4));
+    assert!(found.unfinished && !found.truncated && found.too_long.is_empty());
+    // One that comes through in time says so, and one that is cut says that.
+    let mem = after(SEARCH_TIME / 11);
+    let found = run(ops::grep(&mem, asked("x"))).unwrap();
+    assert_eq!((found.matches.len(), found.unfinished), (20, false));
+    let cut = Asked {
+        max_results: Some(3),
         ..asked("x")
     };
-    assert!(run(ops::grep(&mem, include)).unwrap().matches.is_empty());
-    assert!(of.elapsed().as_secs() < 30, "{:?}", of.elapsed());
+    let found = run(ops::grep(&mem, cut)).unwrap();
+    assert!(found.truncated && !found.unfinished);
+}
+
+/// Where a match stands counts as what it says does, so an answer is known to
+/// be too large before the next folder is asked for.
+#[test]
+fn the_path_of_each_match_counts() {
+    let path = format!("data/a/{}", "p".repeat(232));
+    let refused = Error::Refused(refusal("storage_denied"));
+    let mem = Mem::with(&[(&path, &"a\n".repeat(1_200)), ("data/z/f", "a")]);
+    let mem = mem.failing("list", "data/z/", refused);
+    let all = Asked {
+        max_results: Some(u32::MAX),
+        context_lines: Some(0),
+        ..asked("a")
+    };
+    let found = shown(run(ops::grep(&mem, all)));
+    assert!(found.starts_with("Err(Failure::TooLarge("), "{found}");
+    let mem = Mem::default();
+    for i in 0..1_200 {
+        mem.put(&format!("data/a/{i:04}{}", "p".repeat(230)), b"");
+    }
+    mem.put("data/z/f", b"");
+    let mem = mem.failing("list", "data/z/", Error::Refused(refusal("storage_denied")));
+    let found = shown(run(ops::search(&mem, None, None)));
+    assert!(found.starts_with("Err(Failure::TooLarge("), "{found}");
 }
 
 /// Every line of it is a match and stands around the others: what is asked for

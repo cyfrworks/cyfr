@@ -6,6 +6,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -15,24 +16,37 @@ use serde_json::json;
 use crate::Storage;
 use crate::cyfr::host::types::Error;
 use crate::exports::api::{
-    ContextLine, EditAction, Edited, Failure, LineEdit, Lines, Match, Matches, Problem, Text,
-    TreeView, Written,
+    ContextLine, EditAction, Edited, Failure, LineEdit, Lines, Match, Matches, Place, Problem,
+    Text, TreeView, Written,
 };
 
 /// The largest `search`, `grep` or `tree` answer, in bytes of its JSON
 /// text; a raw `read` is bounded by the run's output room instead.
 pub(crate) const MAX_ANSWER_BYTES: usize = 256_000;
 
-/// The longest regular expression, in bytes, and the most memory it may take
-/// once it is built. The engine goes through a line once however the pattern
-/// is written, so with these a pattern cannot outgrow the run's memory.
+/// The largest file that one write carries: what a run may send where its
+/// manifest names no other `max_request_size`.
+pub(crate) const MAX_WRITE_BYTES: u64 = 1 << 20;
+
+/// The longest regular expression, in bytes, and the least and the most memory
+/// it is built in. The engine goes through a line once however the pattern is
+/// written, so with these a pattern cannot outgrow the run's memory.
 pub(crate) const MAX_PATTERN_BYTES: usize = 4_096;
-const MAX_BUILT_BYTES: usize = 1 << 20;
+const BUILT_BYTES: [usize; 2] = [1 << 12, 1 << 20];
+
+/// What a line's bytes times those its pattern is built in may come to. For
+/// each byte of the line the engine goes through no more than all of the
+/// pattern: at this bound the worst ones take some 16 seconds a line.
+const LINE_WORK: u64 = 1 << 34;
+
+/// How long a search goes on. The manifest gives a run five minutes, and the
+/// rest of them is for the line and the file it is at, and for its answer.
+pub(crate) const SEARCH_TIME: Duration = Duration::from_secs(260);
 
 /// What a line takes in an answer beside its own words, at the least.
 const LINE_BYTES: usize = 20;
 
-/// The most lines that a refusal names.
+/// The most lines that an answer or a refusal names by their numbers alone.
 const LINES_NAMED: usize = 20;
 
 /// Where a call that names no path begins: the one folder the manifest names.
@@ -298,13 +312,25 @@ pub(crate) async fn edit<S: Storage>(
             *line = bare.strip_suffix('\r').unwrap_or(bare).to_string();
         }
     }
-    s.write(path, lines.concat().into_bytes())
-        .await
-        .map_err(failure)?;
+    put_back(s, path, &text, lines.concat()).await?;
     Ok(Edited {
         edits_applied: n32(applied),
         total_lines: n32(total),
     })
+}
+
+/// Writes `new` where `path` still says `old`. The storage has no write that
+/// depends on what was read, so what is saved after this look is written over.
+async fn put_back<S: Storage>(s: &S, path: &str, old: &str, new: String) -> Result<(), Failure> {
+    if s.read(path).await.map_err(failure)? != old.as_bytes() {
+        let message = format!(
+            "{path} was saved by somebody else meanwhile. Nothing was changed: \
+             read it again before you change it."
+        );
+        return Err(refused("changed", message));
+    }
+    s.write(path, new.into_bytes()).await.map_err(failure)?;
+    Ok(())
 }
 
 pub(crate) async fn replace<S: Storage>(
@@ -324,54 +350,92 @@ pub(crate) async fn replace<S: Storage>(
         eol => words.replace("\r\n", "\n").replace('\n', eol),
     };
     let (find, content) = (as_there(find), as_there(content));
-    let places = text.matches(&find).count();
-    if places == 0 {
+    let stands = Stands::of(&find, &text);
+    if stands.times == 0 {
         let message = format!(
             "{path} does not say that anywhere. Nothing was changed: \
              capitals, spaces and line breaks have to be the same."
         );
         return Err(refused("no_match", message));
     }
-    if places > 1 && !all.unwrap_or(false) {
+    if stands.times > 1 && !all.unwrap_or(false) {
         let message = format!(
-            "{path} says that {places} times, on {}. Nothing was changed: \
+            "{path} says that {} times, on {}. Nothing was changed: \
              give more of the text around the one that is meant, or set all.",
-            lines_of(&text, &find)
+            stands.times,
+            stands.lines()
         );
         return Err(refused("many_matches", message));
     }
-    s.write(path, text.replace(&find, &content).into_bytes())
-        .await
-        .map_err(failure)?;
-    Ok(n32(places))
+    let places = text.matches(&find).count() as u64;
+    let bytes = text.len() as u64 - places * find.len() as u64 + places * content.len() as u64;
+    if bytes > MAX_WRITE_BYTES {
+        let message = format!(
+            "{path} would come to {bytes} bytes, and no more than \
+             {MAX_WRITE_BYTES} are written. Nothing was changed."
+        );
+        return Err(refused("request_too_large", message));
+    }
+    put_back(s, path, &text, text.replace(&find, &content)).await?;
+    Ok(places as u32)
 }
 
-/// The lines of `text` on which `find` begins, for a sentence.
-fn lines_of(text: &str, find: &str) -> String {
-    let (mut line, mut seen) = (1, 0);
-    let mut lines: Vec<usize> = text
-        .match_indices(find)
-        .map(|(at, _)| {
-            line += text[seen..at].matches('\n').count();
-            seen = at;
-            line
-        })
-        .collect();
-    lines.dedup();
-    let named: Vec<String> = lines
-        .iter()
-        .take(LINES_NAMED)
-        .map(usize::to_string)
-        .collect();
-    let (of, more) = (
-        if lines.len() == 1 { "line" } else { "lines" },
-        if lines.len() > LINES_NAMED {
-            " and more"
-        } else {
-            ""
-        },
-    );
-    format!("{of} {}{more}", named.join(", "))
+/// Where a text is found in another, one that lies over the last included.
+struct Stands {
+    times: usize,
+    /// The first lines it begins on, each once, and whether there are more.
+    on: Vec<usize>,
+    more: bool,
+}
+
+impl Stands {
+    /// Goes through both once (Knuth, Morris and Pratt): `find` is not empty.
+    fn of(find: &str, text: &str) -> Stands {
+        let (find, text) = (find.as_bytes(), text.as_bytes());
+        // For each length, how much of the text's start its end is as well.
+        let mut back = vec![0; find.len() + 1];
+        let step = |back: &[usize], mut fits: usize, byte: u8| {
+            while fits > 0 && find.get(fits) != Some(&byte) {
+                fits = back[fits];
+            }
+            fits + usize::from(find[fits] == byte)
+        };
+        for at in 1..find.len() {
+            back[at + 1] = step(&back, back[at], find[at]);
+        }
+        let breaks = find.iter().filter(|&&byte| byte == b'\n').count();
+        let (mut line, mut fits) = (1, 0);
+        let mut stands = Stands {
+            times: 0,
+            on: Vec::new(),
+            more: false,
+        };
+        for &byte in text {
+            fits = step(&back, fits, byte);
+            line += usize::from(byte == b'\n');
+            if fits < find.len() {
+                continue;
+            }
+            stands.times += 1;
+            let begins = line - breaks;
+            if stands.on.last() == Some(&begins) {
+                continue;
+            }
+            if stands.on.len() < LINES_NAMED {
+                stands.on.push(begins);
+            } else {
+                stands.more = true;
+            }
+        }
+        stands
+    }
+
+    fn lines(&self) -> String {
+        let of = if self.on.len() == 1 { "line" } else { "lines" };
+        let named: Vec<String> = self.on.iter().map(usize::to_string).collect();
+        let more = if self.more { " and more" } else { "" };
+        format!("{of} {}{more}", named.join(", "))
+    }
 }
 
 pub(crate) async fn list<S: Storage>(s: &S, path: Option<&str>) -> Result<Vec<String>, Failure> {
@@ -395,8 +459,8 @@ pub(crate) async fn search<S: Storage>(
 ) -> Result<Vec<String>, Failure> {
     let pattern = pattern.unwrap_or("**/*");
     let base = base_path.unwrap_or(ROOT);
-    let mut found = Vec::new();
-    walk_glob(s, base.to_string(), base, pattern, &mut found).await?;
+    let (mut found, mut bytes) = (Vec::new(), 0);
+    walk_glob(s, base.to_string(), base, pattern, &mut found, &mut bytes).await?;
     found.sort();
     within(serde_json::to_string(&found).map_or(usize::MAX, |t| t.len()))?;
     Ok(found)
@@ -408,13 +472,17 @@ fn walk_glob<'a, S: Storage>(
     base: &'a str,
     pattern: &'a str,
     found: &'a mut Vec<String>,
+    bytes: &'a mut usize,
 ) -> Walk<'a, Result<(), Failure>> {
     Box::pin(async move {
         for entry in s.list(&dir).await.map_err(failure)? {
             let full = join_path(&dir, &entry);
             if entry.ends_with('/') {
-                walk_glob(s, full, base, pattern, found).await?;
+                walk_glob(s, full, base, pattern, found, bytes).await?;
             } else if glob_match(pattern, &strip_base(&full, base)) {
+                // Its quotes and what parts it from the next.
+                *bytes += full.len() + 3;
+                within(*bytes)?;
                 found.push(full);
             }
         }
@@ -439,14 +507,15 @@ enum Sought {
     Text(String),
     /// In lower case, as the line is then too.
     TextInAnyCase(String),
-    Pattern(Regex),
+    /// Beside it, the longest line it is held against.
+    Pattern(Regex, usize),
 }
 
 impl Sought {
     fn new(asked: &Asked<'_>) -> Result<Sought, Failure> {
         let match_case = asked.match_case.unwrap_or(false);
         if asked.regex.unwrap_or(false) {
-            return pattern(asked.pattern, match_case).map(Sought::Pattern);
+            return pattern(asked.pattern, match_case);
         }
         Ok(if match_case {
             Sought::Text(asked.pattern.to_string())
@@ -459,12 +528,16 @@ impl Sought {
         match self {
             Sought::Text(text) => line.contains(text),
             Sought::TextInAnyCase(text) => line.to_lowercase().contains(text),
-            Sought::Pattern(pattern) => pattern.is_match(line),
+            Sought::Pattern(pattern, _) => pattern.is_match(line),
         }
+    }
+
+    fn takes(&self, line: &str) -> bool {
+        !matches!(self, Sought::Pattern(_, most) if line.len() > *most)
     }
 }
 
-fn pattern(pattern: &str, match_case: bool) -> Result<Regex, Failure> {
+fn pattern(pattern: &str, match_case: bool) -> Result<Sought, Failure> {
     let invalid = |why: &str| {
         let message = format!("The pattern is no regular expression that grep takes: {why}.");
         refused("invalid_pattern", message)
@@ -473,18 +546,33 @@ fn pattern(pattern: &str, match_case: bool) -> Result<Regex, Failure> {
         let why = format!("it has {} bytes, past {MAX_PATTERN_BYTES}", pattern.len());
         return Err(invalid(&why));
     }
-    RegexBuilder::new(pattern)
-        .case_insensitive(!match_case)
-        .size_limit(MAX_BUILT_BYTES)
-        .build()
-        .map_err(|error| match error {
-            // It shows the pattern first, and says what is wrong last.
-            regex::Error::Syntax(shown) => {
-                invalid(shown.rsplit("error: ").next().unwrap_or(&shown))
+    // The least it is built in says how much there is to go through for each
+    // byte of a line.
+    let [mut size, most] = BUILT_BYTES;
+    loop {
+        let built = RegexBuilder::new(pattern)
+            .case_insensitive(!match_case)
+            .size_limit(size)
+            .build();
+        return match built {
+            Ok(regex) => {
+                let longest = LINE_WORK / size as u64;
+                Ok(Sought::Pattern(regex, longest as usize))
             }
-            regex::Error::CompiledTooBig(_) => invalid("it repeats too much, or too large a part"),
-            other => invalid(&other.to_string()),
-        })
+            Err(regex::Error::CompiledTooBig(_)) if size < most => {
+                size *= 2;
+                continue;
+            }
+            Err(regex::Error::CompiledTooBig(_)) => {
+                Err(invalid("it repeats too much, or too large a part"))
+            }
+            // It shows the pattern first, and says what is wrong last.
+            Err(regex::Error::Syntax(shown)) => {
+                Err(invalid(shown.rsplit("error: ").next().unwrap_or(&shown)))
+            }
+            Err(other) => Err(invalid(&other.to_string())),
+        };
+    }
 }
 
 struct Grep<'a> {
@@ -496,14 +584,36 @@ struct Grep<'a> {
     /// What the answer takes so far, at the least.
     bytes: usize,
     truncated: bool,
+    unfinished: bool,
+    too_long: Vec<Place>,
+    /// When it stops, whatever is left.
+    until: Instant,
 }
 
 impl Grep<'_> {
-    /// Counts a line into the answer before it is copied there, so one that
+    /// Counts words into the answer before they are copied there, so one that
     /// grows too large ends the search and not the run.
-    fn takes(&mut self, line: &str) -> Result<(), Failure> {
-        self.bytes += line.len() + LINE_BYTES;
+    fn takes(&mut self, words: &str) -> Result<(), Failure> {
+        self.bytes += words.len() + LINE_BYTES;
         within(self.bytes)
+    }
+
+    /// Whether the search is over before everything was looked at.
+    fn ends(&mut self, now: Instant) -> bool {
+        self.unfinished |= now >= self.until;
+        self.truncated || now >= self.until
+    }
+
+    fn leaves_out(&mut self, file: &str, line: usize) -> Result<(), Failure> {
+        self.unfinished = true;
+        if self.too_long.len() < LINES_NAMED {
+            self.takes(file)?;
+            self.too_long.push(Place {
+                file: file.to_string(),
+                line: n32(line),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -516,6 +626,9 @@ pub(crate) async fn grep<S: Storage>(s: &S, asked: Asked<'_>) -> Result<Matches,
         matches: Vec::new(),
         bytes: 0,
         truncated: false,
+        unfinished: false,
+        too_long: Vec::new(),
+        until: s.now() + SEARCH_TIME,
     };
     walk_grep(s, asked.path.unwrap_or(ROOT).to_string(), &mut state).await?;
     let answer = json!({
@@ -526,11 +639,15 @@ pub(crate) async fn grep<S: Storage>(s: &S, asked: Asked<'_>) -> Result<Matches,
             "context": m.context.iter().map(|c| json!({"line": c.line, "content": c.content})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "truncated": state.truncated,
+        "unfinished": state.unfinished,
+        "too-long": state.too_long.iter().map(|p| json!({"file": p.file, "line": p.line})).collect::<Vec<_>>(),
     });
     within(answer.to_string().len())?;
     Ok(Matches {
         matches: state.matches,
         truncated: state.truncated,
+        unfinished: state.unfinished,
+        too_long: state.too_long,
     })
 }
 
@@ -541,7 +658,7 @@ fn walk_grep<'a, S: Storage>(
 ) -> Walk<'a, Result<(), Failure>> {
     Box::pin(async move {
         for entry in s.list(&dir).await.map_err(failure)? {
-            if state.truncated {
+            if state.ends(s.now()) {
                 break;
             }
             let full = join_path(&dir, &entry);
@@ -564,18 +681,30 @@ fn walk_grep<'a, S: Storage>(
             else {
                 continue;
             };
-            grep_content(&full, &text, state)?;
+            grep_content(s, &full, &text, state)?;
         }
         Ok(())
     })
 }
 
-fn grep_content(file: &str, text: &str, state: &mut Grep<'_>) -> Result<(), Failure> {
+fn grep_content<S: Storage>(
+    s: &S,
+    file: &str,
+    text: &str,
+    state: &mut Grep<'_>,
+) -> Result<(), Failure> {
     let mut end = 0;
     for (i, whole) in text.split_inclusive('\n').enumerate() {
         let start = end;
         end += whole.len();
         let line = whole.lines().next().unwrap_or_default();
+        if state.ends(s.now()) {
+            return Ok(());
+        }
+        if !state.sought.takes(line) {
+            state.leaves_out(file, i + 1)?;
+            continue;
+        }
         if !state.sought.is_in(line) {
             continue;
         }
@@ -585,6 +714,7 @@ fn grep_content(file: &str, text: &str, state: &mut Grep<'_>) -> Result<(), Fail
             return Ok(());
         }
         let content = line.trim();
+        state.takes(file)?;
         state.takes(content)?;
         let mut context = Vec::new();
         for (up, line) in text[..start].lines().rev().take(state.context).enumerate() {
@@ -710,19 +840,29 @@ fn strip_base(path: &str, base: &str) -> String {
 }
 
 /// Whether the whole of `path` is as `pattern` says. It goes through the path
-/// once for each part of the pattern, however many stars there are.
+/// once for each part of the pattern that is another than the last, and is
+/// over as soon as no beginning of the path is left that fits.
 pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
     let (mut pattern, path) = (pattern.as_bytes(), path.as_bytes());
     // Whether what was read of the pattern takes the path's first so many bytes.
     let mut takes = vec![false; path.len() + 1];
     takes[0] = true;
+    // Which stars it took since the last other part: none, `*` or `**`. One
+    // that takes no more than those before it changes nothing.
+    let mut stars = 0;
     while let Some((&part, rest)) = pattern.split_first() {
         pattern = rest;
         if part != b'*' {
+            let mut fits = false;
             for (i, &byte) in path.iter().enumerate().rev() {
                 takes[i + 1] = takes[i] && (byte == part || part == b'?' && byte != b'/');
+                fits |= takes[i + 1];
+            }
+            if !fits {
+                return false;
             }
             takes[0] = false;
+            stars = 0;
             continue;
         }
         // `**` crosses `/`, and a `/` after it is part of it.
@@ -731,6 +871,11 @@ pub(crate) fn glob_match(pattern: &str, path: &str) -> bool {
             pattern = &pattern[1..];
             pattern = pattern.strip_prefix(b"/").unwrap_or(pattern);
         }
+        let these = if crosses { 2 } else { 1 };
+        if these <= stars {
+            continue;
+        }
+        stars = these;
         for (i, &byte) in path.iter().enumerate() {
             takes[i + 1] |= takes[i] && (crosses || byte != b'/');
         }

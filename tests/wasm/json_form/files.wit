@@ -20,8 +20,8 @@ world files {
             /// It may have been done; CYFR's answer was lost. Read before
             /// writing or appending again.
             uncertain(string),
-            /// A `search`, `grep` or `tree` answer would have this many
-            /// bytes or more, past the 256,000 there may be; narrow the
+            /// A `search`, `grep` or `tree` answer would have at least
+            /// this many bytes, past the 256,000 there may be; narrow the
             /// request.
             too-large(u64),
         }
@@ -66,10 +66,22 @@ world files {
             context: list<context-line>,
         }
 
+        /// A line of a file, without its words.
+        record place {
+            file: string,
+            line: u32,
+        }
+
         record matches {
             matches: list<match>,
             /// Whether `max-results` cut the list short.
             truncated: bool,
+            /// Whether there are lines that were not looked at, so that more
+            /// may match: the time was nearly over, or some are `too-long`.
+            unfinished: bool,
+            /// The lines that were left out, as they are too long for a
+            /// pattern as large as this one; the first 20 of them.
+            too-long: list<place>,
         }
 
         record lines {
@@ -113,7 +125,10 @@ world files {
         delete: func(path: string) -> result<bool, failure>;
         /// Apply edits to a file's lines. Every edit's lines are the
         /// original file's: edits apply from the highest start line down,
-        /// and edits with the same start apply in the order given.
+        /// and edits with the same start apply in the order given. The
+        /// file is read again right before it is written. Where it is
+        /// another by then, it is left as it is, reason `changed`; what is
+        /// saved after that is written over.
         edit: func(path: string, edits: list<line-edit>) -> result<edited, failure>;
         exists: func(path: string) -> result<bool, failure>;
         /// The lines under `path` (`data/` when none is given) that have
@@ -125,7 +140,7 @@ world files {
         /// line's ends, and there is no look-around and no backreference.
         /// One that is not valid is refused, reason `invalid_pattern`, and
         /// so is one of more than 4,096 bytes. Case is ignored, unless
-        /// `match-case`.
+        /// `match-case`. After 260 seconds it answers with what it has.
         grep: func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>, regex: option<bool>, match-case: option<bool>) -> result<matches, failure>;
         /// The paths directly under a directory; `data/` when no path is
         /// given.
@@ -143,10 +158,14 @@ world files {
         /// Replace `find`, wherever a file says exactly that, with
         /// `content`; answers how many places were changed. With `all` that
         /// is every place, from the top and none over another. Without it
-        /// there has to be one: where there are more, nothing is changed,
-        /// and the refusal, reason `many_matches`, says how many and on
-        /// which lines. Where there is none, the reason is `no_match`. In a
-        /// file whose lines end in `\r\n`, a `\n` in either is one of those.
+        /// there has to be one: where there are more, those that lie over
+        /// another too, nothing is changed, and the refusal, reason
+        /// `many_matches`, says how many and on which lines. Where there is
+        /// none, the reason is `no_match`. In a file whose lines end in
+        /// `\r\n`, a `\n` in either is one of those. A file that would come
+        /// to more than 1,048,576 bytes is left as it is, reason
+        /// `request_too_large`, and so is one that was saved meanwhile,
+        /// reason `changed`, as with `edit`.
         replace: func(path: string, find: string, content: string, all: option<bool>) -> result<u32, failure>;
         /// The paths under `base-path` (`data/` when none is given) that
         /// match a glob, `**/*` when none is given.

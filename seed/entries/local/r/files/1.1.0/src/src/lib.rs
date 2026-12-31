@@ -12,11 +12,14 @@ mod ops;
 #[cfg(test)]
 mod tests;
 
+use std::time::Instant;
+
 use cyfr::host::storage;
 use cyfr::host::types::Error;
 use exports::api::{Edited, Failure, LineEdit, Lines, Matches, Text, TreeView, Written};
 
-/// What the operations need of CYFR's storage: `cyfr:host/storage`.
+/// What the operations need of CYFR's storage, `cyfr:host/storage`, and the
+/// time.
 #[allow(async_fn_in_trait)]
 pub(crate) trait Storage {
     async fn read(&self, path: &str) -> Result<Vec<u8>, Error>;
@@ -25,6 +28,7 @@ pub(crate) trait Storage {
     async fn list(&self, prefix: &str) -> Result<Vec<String>, Error>;
     async fn delete(&self, path: &str) -> Result<bool, Error>;
     async fn exists(&self, path: &str) -> Result<bool, Error>;
+    fn now(&self) -> Instant;
 }
 
 struct Host;
@@ -47,6 +51,9 @@ impl Storage for Host {
     }
     async fn exists(&self, path: &str) -> Result<bool, Error> {
         storage::exists(path.to_string()).await
+    }
+    fn now(&self) -> Instant {
+        Instant::now()
     }
 }
 
