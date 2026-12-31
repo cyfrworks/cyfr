@@ -42,7 +42,7 @@ const barless = () => {
 /** The ways in the order the keyboard comes to them, each by its words, with where it stands. */
 const ways = () =>
   [...document.querySelectorAll(".strip button")]
-    .filter((made) => made.checkVisibility() && made.matches(".waits, .host-ways button"))
+    .filter((made) => made.checkVisibility() && made.matches(".host-waits, .host-ways button"))
     .map((made) => {
       const { left, right, top, bottom } = made.getBoundingClientRect();
       const at = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
@@ -53,7 +53,7 @@ const rail = () => [...document.querySelectorAll(".rail button")].map((made) => 
 /** What is wider than the screen that shows it. */
 const wide = () => [document.documentElement, ...document.querySelectorAll(".page, .strip, .threads, .rail, .host-ways")].filter((made) => made.checkVisibility() && made.scrollWidth > made.clientWidth + 1).map((made) => made.className || made.tagName);
 
-const SIZES = [[1440, 900], [900, 860], [900, 600], [360, 640]];
+const SIZES = [[1440, 900], [900, 860], [720, 640], [400, 640], [360, 640]];
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
@@ -99,7 +99,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "the card", says, CARD, CARD_TITLE);
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Later");
-  await page.waitFor(APP, "the card that waits", () => document.querySelector(".waits")?.checkVisibility());
+  await page.waitFor(APP, "the card that waits", () => document.querySelector(".host-waits")?.checkVisibility());
   assert.equal(await page.call(APP, rail), before, "no page's button moves as a card comes to wait");
   for (const [width, height] of SIZES) {
     await page.resize(width, height);
@@ -108,12 +108,22 @@ await proof(async (keep) => {
     await shoot(`${width}x${height}-card`);
   }
   await page.resize(1440, 900);
-  await page.call(APP, click, ".waits", "1 card waiting");
+  await page.call(APP, () => {
+    const waits = document.querySelector(".host-waits");
+    waits.focus();
+    waits.click();
+  });
   await page.waitFor(KERNEL, "the card, asked again", says, CARD, CARD_TITLE);
   await sleep(GUARD_MS + 100);
+  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await page.waitFor(APP, "the keyboard back at what was pressed", () => document.activeElement === document.querySelector(".host-waits"));
+  await page.call(APP, () => document.querySelector(".host-waits").click());
+  await page.waitFor(KERNEL, "the card, once more", says, CARD, CARD_TITLE);
+  await sleep(GUARD_MS + 100);
   await page.call(KERNEL, click, "dialog.system button", "Deny");
-  await page.waitFor(APP, "no card waiting", () => !document.querySelector(".waits").checkVisibility());
-  step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there");
+  await page.waitFor(APP, "no card waiting", () => !document.querySelector(".host-waits").checkVisibility());
+  await page.waitFor(APP, "the page to have the keyboard", () => document.activeElement === document.querySelector("main.page"));
+  step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there, and the page has the keyboard once it was answered");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);

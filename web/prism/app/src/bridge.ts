@@ -108,6 +108,8 @@ export class HostBridge {
   /** Startup messages, until the host announces its first live session. */
   #waiting: ToHost[] | undefined = [];
   #closed = false;
+  /** Whether something is unread, as it was last said. */
+  #unread = false;
 
   constructor(transport: Transport, to: Bridged) {
     this.#transport = transport;
@@ -162,8 +164,9 @@ export class HostBridge {
     this.post({ t: "page", page });
   }
 
-  /** Tells the host whether something is unread. */
+  /** Tells the host whether something is unread. It holds that for one session, and is told again in the next. */
   unread(unread: boolean): void {
+    this.#unread = unread;
     this.post({ t: "unread", unread });
   }
 
@@ -181,6 +184,7 @@ export class HostBridge {
         this.#waiting = undefined;
         for (const msg of waiting) this.post(msg);
       }
+      if (restarted && this.#unread) this.post({ t: "unread", unread: true });
       const page = first ? PAGES.find((name) => name === message.page) : undefined;
       const { refused } = message;
       const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};

@@ -171,8 +171,8 @@ impl Shell {
     }
 
     /// Opens an address of the host's own in the system's own window for it,
-    /// where there is one, which it answers. The one before is taken away: its return is waited
-    /// for no more.
+    /// where there is one, which it answers. The one before is taken away:
+    /// its return is waited for no more.
     pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
             return false;

@@ -114,7 +114,7 @@ test("whoever comes back from signing for a publication is on the page of the en
 });
 
 test("where the host has no bar of its own the strip has the ways to Security, to the homes and to the cards that wait, and where it has one the strip has none of them", async () => {
-  const ways = ({ body }: { body: Page }) => ["host-ways", "waits"].flatMap((name) => body.classed(name)).filter((made) => !made.hidden);
+  const ways = ({ body }: { body: Page }) => ["host-ways", "host-waits"].flatMap((name) => body.classed(name)).filter((made) => !made.hidden);
   const asked = ({ posted }: { posted: Json[] }) => posted.filter(({ t }) => t === "host").map(({ id: _id, ...more }) => more);
   const browser = await opened();
   browser.tells({ t: "sys_state", open: false, waiting: 2 });
@@ -132,6 +132,16 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   assert.deepEqual(asked(app).at(-1), { t: "host", act: "cards" });
   app.tells({ t: "sys_state", open: false, waiting: 0 });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs"]);
+  // The keyboard goes back to what was pressed, or to the page where that is gone.
+  const waits = app.body.classed("host-waits")[0] as Page;
+  for (const [left, at] of [[1, () => waits], [0, () => app.body.classed("page")[0]]] as const) {
+    app.tells({ t: "sys_state", open: false, waiting: 1 });
+    waits.click();
+    app.tells({ t: "sys_state", open: true, waiting: 1 });
+    Object.assign(document, { activeElement: document.body });
+    app.tells({ t: "sys_state", open: false, waiting: left });
+    assert.equal(document.activeElement, at(), `${left} left`);
+  }
   // What it is told later says nothing of it, and changes nothing.
   app.home("live", { bar: true });
   assert.equal(ways(app).length, 1);
