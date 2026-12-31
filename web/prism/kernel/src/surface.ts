@@ -7,7 +7,7 @@
 // answer counts, by its own guard, and which calls a form may make: nothing
 // here is more than a wish.
 
-import { account, quoted } from "../../shared/src/names.ts";
+import { KEYRING_LOCKED, account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
@@ -81,9 +81,6 @@ const NOT_FINISHED = ["That account was not connected", "Connect it again from i
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = ["Your last change was not saved", "This app could not write it on this computer, whose disk may be full. It tries again while it is open. If that fails too, the change is gone the next time you open it."] as const;
 
-
-/** What is said over the list where the app is locked because this computer's keyring is, and not the computer. */
-const KEYRING = "Your computer’s keyring is locked, so this app is too.";
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
@@ -282,7 +279,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
         guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep")));
     };
     /** Why it is locked, where that is the keyring: the system's own window for it may have been put away, and a press asks for it again. */
-    const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
+    const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
     const first = "Run “cyfr up” on the computer where your CYFR is to live, and paste the link it prints.";
     void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...keyring, ...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }

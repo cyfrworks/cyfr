@@ -499,7 +499,7 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   assert.match(form().textContent, /locked, as this computer is/);
   assert.deepEqual(labels(), ["Rename", "Remove", "Close", "Add"]);
   const token = shows({ t: "page", page: { page: "homes", homes: [{ ...row, state: "key_locked" }] } }, null);
-  assert.match(form().textContent, /Your computer’s keyring is locked, so this app is too\..*Alice https:\/\/alice\.example, your keyring is locked/);
+  assert.match(form().textContent, /This computer’s keyring is locked\. Unlock it to go on\..*Alice https:\/\/alice\.example, your keyring is locked/);
   assert.deepEqual(labels(), ["Unlock keyring", "Rename", "Remove", "Close", "Add"]);
   button("Unlock keyring").click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token });
