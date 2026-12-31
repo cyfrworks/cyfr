@@ -761,7 +761,13 @@ The renderer holds on every engine in §2:
 | iOS | App Store and TestFlight | The store |
 | Android | Play (`.aab`) and a signed `.apk` | The store, or the signed `.apk` |
 
-- **The updater is the host's.** The application can neither start an update nor name its source. Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
+- **The updater is the host's.** The application can neither start an update nor name its source, and no WebView is granted a command of it. As it starts, and once a day from then on, the program reads the list of CYFR's releases at GitHub, saying of itself only that it is CYFR, and takes the newest by the rule that `cyfr update` has (`release_manifest.json`, `selection`).
+  - **It asks first.** The system surface asks its person, once nothing else waits there, and names both versions, the homes that are of an older release than the new one, and those that have not said which they are: an app and a home of two releases may have two catalogs, and then neither does anything with the other. Each release is asked about once while the program runs.
+  - **What it takes.** The release's `latest.json` names a file and its signature. The file is fetched by HTTPS alone and held to the key in the program. The signature says which file it is of, so that a release which is no newer, another version's file under a newer number, and the app for another system are each refused, though the same key signed them. A program that was built without a key looks for no update.
+  - **Where it fails,** at the network, the signature, or the disk, the app stays the one it was; its person is told which it was, and may try again.
+  - **On Linux** the system installs the app and the app never does: it says that there is a newer one and shows the one command, for `apt` or for `dnf`.
+  - **After it** the program starts again by itself. The homes, the account, and the key are on the device; the draft of each home is not kept across it *(Not built yet)*.
+- **Digests.** Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
 - **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
 - **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
 
@@ -817,7 +823,7 @@ The main WebView reaches two application commands and the system WebView five. T
 | `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
 | `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed` | Denied likewise |
 
-No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(Not built yet: nothing calls them)* and granted to no WebView.
+No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(the updater; what calls the others is Not built yet)* and granted to no WebView.
 
 **3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
 
