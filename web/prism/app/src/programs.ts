@@ -287,6 +287,25 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     });
     return made;
   };
+  /** Each program that a session is being opened of, with what was pressed for it. */
+  const opening = new Map<string, string>();
+  const starts = el("p", { class: "quiet", role: "status" });
+  /** Opens a session of `program`: one, however often it is pressed until that is there. */
+  const opens = (program: string, label: string, as?: { sign_in: number }) => {
+    const pressed = opening.get(program);
+    const made = button(pressed === label ? "Opening…" : label, async () => {
+      if (opening.has(program)) return;
+      opening.set(program, label);
+      made.disabled = true;
+      made.textContent = "Opening…";
+      starts.textContent = "What your programs run in is being started. The first time this takes some seconds.";
+      // Its row is made anew, with everything there that opens one.
+      void list.again();
+      await open(program, as);
+    });
+    made.disabled = pressed !== undefined;
+    return made;
+  };
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
@@ -298,8 +317,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
         thinks && kept && installs(name, revision, again),
-        thinks && kept && button("Sign in", () => open(name, { sign_in: revision })),
-        way && way !== "mcp" && button("Open a terminal", () => open(name)),
+        thinks && kept && opens(name, "Sign in", { sign_in: revision }),
+        way && way !== "mcp" && opens(name, "Open a terminal"),
         ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session, revision)) : ending(name, session, again))),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
@@ -473,6 +492,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const isMine = turn();
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
+    opening.delete(program);
+    if (opening.size === 0) starts.textContent = "";
     // Opened late it is there to be watched, in its row.
     if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session, answer.opened.revision);
     void list.again();
@@ -576,7 +597,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     terminal.replaceChildren(el("h3", {}, program), log.element, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
     owes();
   }
-  return part("Programs", list.element, changing, terminal, add);
+  return part("Programs", list.element, starts, changing, terminal, add);
 }
 
 /** What a terminal is told, without what moves its cursor and colours its letters: this shows lines, and is no terminal. */

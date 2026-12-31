@@ -3257,6 +3257,39 @@ test("what runs of a program at no terminal is ended from its row, and what a to
   view.end?.();
 });
 
+test("a terminal that takes a while to open says so at once, and is opened once however often it is pressed", async () => {
+  const program = { program: "shell", way: "brain", command: "sh", revision: 3, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
+  let opens!: (answer: unknown) => void;
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": () => new Promise((resolve) => (opens = resolve)) });
+  const view = automation(on);
+  const made = await shown(view);
+  const says = () => made.tagged("p").some(({ textContent }) => textContent === "What your programs run in is being started. The first time this takes some seconds.");
+  const isOff = (label: string) => made.button(label).disabled;
+  const pressed = made.button("Open a terminal");
+  assert.equal(says(), false);
+  pressed.click();
+  assert.deepEqual([says(), pressed.disabled, pressed.textContent], [true, true, "Opening…"]);
+  pressed.click();
+  // Its row is read again meanwhile, and opens none beside it.
+  await settle();
+  assert.deepEqual([says(), isOff("Opening…"), isOff("Sign in")], [true, true, true]);
+  made.button("Opening…").click();
+  made.button("Sign in").click();
+  assert.equal(kernel.asked("program.session").length, 1);
+  opens({ opened: { session: "s1" } });
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([says(), isOff("Open a terminal"), isOff("Sign in")], [false, false, false]);
+  assert.ok(kernel.reading.has("program.output"));
+
+  // One that does not open is asked for again.
+  made.button("Open a terminal").click();
+  await settle();
+  opens(Promise.reject(new Error("It cannot run now.")));
+  for (let turn = 0; turn < 3; turn++) await settle();
+  assert.deepEqual([says(), isOff("Open a terminal")], [false, false]);
+  view.end?.();
+});
+
 test("a terminal that opens once its page was left is read by nobody", async () => {
   let opens!: (answer: unknown) => void;
   const { ground: on, kernel } = await ground({ "program.session": () => new Promise((resolve) => (opens = resolve)) });
