@@ -7,14 +7,14 @@
 // worker keeps the pages for a visit with no network.
 
 import {passkeys} from "./ceremony.js"
-import * as add from "./pages/add.js"
+import * as device from "./pages/device.js"
 import * as devices from "./pages/devices.js"
 import * as created from "./pages/new.js"
 import * as publishing from "./pages/publishing.js"
 import * as recover from "./pages/recover.js"
 import * as sign from "./pages/sign.js"
 
-const PAGES = {new: created, sign, add, recover, devices, publishing}
+const PAGES = {new: created, sign, device, recover, devices, publishing}
 
 function storage() {
   try {
