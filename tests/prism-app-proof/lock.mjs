@@ -56,10 +56,12 @@ export async function lock(desk, host, said) {
   assert.doesNotMatch(await desk.shows(), /Never stored/, "what was not signed is not stored");
   said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and nothing of it is done`);
 
-  await desk.sleeps();
-  await isAway();
-  await desk.unlocks();
-  said(`it sleeps, and the app is not at its home, nor once the computer is awake and still locked; unlocked, it is back in ${await isBack()}`);
+  if (desk.sleeps) {
+    await desk.sleeps();
+    await isAway();
+    await desk.unlocks();
+    said(`it sleeps, and the app is not at its home, nor once the computer is awake and still locked; unlocked, it is back in ${await isBack()}`);
+  } else said("that a sleep does the same is not shown here: this machine cannot sleep");
 
   // Opened by something else than its person, who has locked the screen.
   await desk.closes();
