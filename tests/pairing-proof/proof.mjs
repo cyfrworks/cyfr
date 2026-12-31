@@ -67,7 +67,8 @@ async function main(browser, proxyPort) {
   const unlisted = await greets(onX, X).outcome;
   assert.equal(unlisted.code, 4401, `a device the account does not list is heard: ${JSON.stringify(unlisted.log)}`);
   const added = await addDevice(page, keys, { directory: DIR, device });
-  assert.deepEqual([added.section, added.error, added.shown?.replaceAll(/\W/g, "").toLowerCase(), await lists()], ["added", null, device.kid.slice(7, 23), true]);
+  assert.deepEqual([added.section, added.error, added.shown, await lists()], ["added", null, { name: device.name, code: device.kid.slice(7, 23).match(/.{4}/g).join(" ") }, true]);
+  assert.match(added.link, new RegExp(`^run\\.cyfr\\.app:/account/done\\?attempt=[\\w-]{43}&account=${identifier}&kid=${device.kid}$`));
   const [waitsAtX, waitsAtY] = [greets(onX, X), greets(onY, Y)];
   const { waited, admitted } = await settleDevice(atX, device, "admit");
   assert.deepEqual([waited.name, admitted], [device.name, { device: device.kid }]);

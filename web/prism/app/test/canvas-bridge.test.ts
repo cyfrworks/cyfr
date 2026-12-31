@@ -38,6 +38,19 @@ test("every message names the epoch of this realm's one home, and what is posted
   assert.deepEqual(await asked, { threads: { threads: [] } });
 });
 
+test("what is unread is said again in a new session, and once in one", () => {
+  const { kernel, posted, host } = bridged();
+  host({ t: "home", home: home() });
+  kernel.unread(true);
+  host({ t: "home", home: home({ name: "Renamed" }) });
+  assert.deepEqual(posted, [{ epoch: 3, msg: { t: "unread", unread: true } }]);
+  host({ t: "home", home: home({ epoch: 4 }) });
+  assert.deepEqual(posted.slice(1), [{ epoch: 4, msg: { t: "unread", unread: true } }]);
+  kernel.unread(false);
+  host({ t: "home", home: home({ epoch: 5 }) });
+  assert.deepEqual(posted.slice(2), [{ epoch: 4, msg: { t: "unread", unread: false } }]);
+});
+
 test("startup requests wait for a live home and cancelled requests never leave the queue", async () => {
   const { kernel, posted, host } = bridged();
   const asked = kernel.call("thread.list", {});

@@ -28,7 +28,7 @@ struct Desk {
 
 impl Desk {
     fn new() -> Self {
-        let mut broker = Broker::new(DESK_CACHE_BYTES);
+        let mut broker = Broker::new(DESK_CACHE_BYTES, 0);
         broker.connected(0);
         Self {
             broker,
@@ -512,6 +512,6 @@ fn a_realm_that_ends_gives_its_pieces_up() {
     let blob = desk.holds(png(5 * PIECE));
     desk.ask(1, thread(1), blob);
     desk.next();
-    let acts = std::mem::replace(&mut desk.broker, Broker::new(0)).close();
+    let acts = std::mem::replace(&mut desk.broker, Broker::new(0, 0)).close();
     assert_eq!(desk.heard(acts), ["abort"; 4]);
 }
