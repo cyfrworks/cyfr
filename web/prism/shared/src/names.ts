@@ -74,7 +74,7 @@ const MOST_QUOTED = 120;
 /** What reads as two marks, or more, wherever it stands: ours, those of other hands and scripts, and primes. */
 const DOUBLE = String.raw`\u{22}\u{2ba}\u{2dd}\u{2ee}\u{2f5}-\u{2f6}\u{5f4}\u{1cd3}\u{201c}-\u{201f}\u{2033}-\u{2034}\u{2036}-\u{2037}\u{2057}\u{275d}-\u{275e}\u{2760}\u{2e42}\u{3003}\u{301d}-\u{301f}\u{ff02}\u{1f676}-\u{1f678}`;
 /** What reads as one mark by itself, as an apostrophe is in a name, and as ours where it stands beside another. */
-const SINGLE = String.raw`\u{27}\u{60}\u{b4}\u{2b9}\u{2bb}-\u{2bf}\u{2c8}\u{2ca}-\u{2cb}\u{2f4}\u{384}\u{55a}-\u{55b}\u{55d}\u{5f3}\u{7f4}-\u{7f5}\u{1fbd}\u{1fbf}\u{1ffe}\u{2018}-\u{201b}\u{2032}\u{2035}\u{275b}-\u{275c}\u{275f}\u{2cff}\u{a78b}-\u{a78c}\u{ff07}\u{ff40}`;
+const SINGLE = String.raw`\u{27}\u{60}\u{b4}\u{2b9}\u{2bb}-\u{2bf}\u{2c8}\u{2ca}-\u{2cb}\u{2f4}\u{374}\u{384}\u{55a}-\u{55b}\u{55d}\u{5f3}\u{7f4}-\u{7f5}\u{1fbd}\u{1fbf}\u{1fef}\u{1ffd}-\u{1ffe}\u{2018}-\u{201b}\u{2032}\u{2035}\u{275b}-\u{275c}\u{275f}\u{2cff}\u{a78b}-\u{a78c}\u{ff07}\u{ff40}`;
 const MARKS = new RegExp(`[${DOUBLE}${SINGLE}]+`, "gu");
 const APOSTROPHE = new RegExp(`^[${SINGLE}]$`, "u");
 

@@ -12,6 +12,7 @@ use std::fmt::Display;
 use arca::AthanorRead;
 use prima::confirm::{Detail, MAX_ITEMS};
 use prima::teller::CredentialKind;
+use prima::words::shortened;
 use prima::{Class, Reason, Refusal};
 
 use crate::Core;
@@ -19,7 +20,7 @@ use crate::authority::StandingKind;
 use crate::called::quoted;
 use crate::cards::Also;
 use crate::channels;
-use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert, shortened};
+use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert};
 use crate::grants;
 use crate::handlers::{kind_named, paths_said};
 use crate::rows::{ChannelRow, EntryRow, EntryState, StandingState};

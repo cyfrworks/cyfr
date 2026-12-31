@@ -40,6 +40,69 @@ const UNSEEN: [(char, char); 26] = [
     ('\u{e0000}', '\u{e0fff}'),
 ];
 
+/// What reads as two marks, or more, wherever it stands, from the first to the
+/// last of each run: a home's own, those of other hands and scripts, and
+/// primes.
+const DOUBLE: &[(char, char)] = &[
+    ('\u{22}', '\u{22}'),
+    ('\u{2ba}', '\u{2ba}'),
+    ('\u{2dd}', '\u{2dd}'),
+    ('\u{2ee}', '\u{2ee}'),
+    ('\u{2f5}', '\u{2f6}'),
+    ('\u{5f4}', '\u{5f4}'),
+    ('\u{1cd3}', '\u{1cd3}'),
+    ('\u{201c}', '\u{201f}'),
+    ('\u{2033}', '\u{2034}'),
+    ('\u{2036}', '\u{2037}'),
+    ('\u{2057}', '\u{2057}'),
+    ('\u{275d}', '\u{275e}'),
+    ('\u{2760}', '\u{2760}'),
+    ('\u{2e42}', '\u{2e42}'),
+    ('\u{3003}', '\u{3003}'),
+    ('\u{301d}', '\u{301f}'),
+    ('\u{ff02}', '\u{ff02}'),
+    ('\u{1f676}', '\u{1f678}'),
+];
+/// What reads as one mark by itself, as an apostrophe is in a name, and as a
+/// home's own where it stands beside another.
+const SINGLE: &[(char, char)] = &[
+    ('\u{27}', '\u{27}'),
+    ('\u{60}', '\u{60}'),
+    ('\u{b4}', '\u{b4}'),
+    ('\u{2b9}', '\u{2b9}'),
+    ('\u{2bb}', '\u{2bf}'),
+    ('\u{2c8}', '\u{2c8}'),
+    ('\u{2ca}', '\u{2cb}'),
+    ('\u{2f4}', '\u{2f4}'),
+    ('\u{374}', '\u{374}'),
+    ('\u{384}', '\u{384}'),
+    ('\u{55a}', '\u{55b}'),
+    ('\u{55d}', '\u{55d}'),
+    ('\u{5f3}', '\u{5f3}'),
+    ('\u{7f4}', '\u{7f5}'),
+    ('\u{1fbd}', '\u{1fbd}'),
+    ('\u{1fbf}', '\u{1fbf}'),
+    ('\u{1fef}', '\u{1fef}'),
+    ('\u{1ffd}', '\u{1ffe}'),
+    ('\u{2018}', '\u{201b}'),
+    ('\u{2032}', '\u{2032}'),
+    ('\u{2035}', '\u{2035}'),
+    ('\u{275b}', '\u{275c}'),
+    ('\u{275f}', '\u{275f}'),
+    ('\u{2cff}', '\u{2cff}'),
+    ('\u{a78b}', '\u{a78c}'),
+    ('\u{ff07}', '\u{ff07}'),
+    ('\u{ff40}', '\u{ff40}'),
+];
+
+/// The most characters of a title or a name that are said between marks, with
+/// a sign where it goes on: as much as somebody may write, some of which takes
+/// more once it is composed.
+pub const MOST_QUOTED_CHARS: usize = 120;
+
+/// What something is called whose name nobody sees.
+pub const NO_NAME: &str = "No name";
+
 /// Whether `c` is none that anybody sees, or turns what is around it.
 pub fn is_unseen(c: char) -> bool {
     let within = |(first, last): &(char, char)| (*first..=*last).contains(&c);
@@ -64,6 +127,56 @@ pub fn titled(text: &str) -> Option<String> {
         .filter(|word| !word.is_empty());
     let first = words.next()?;
     Some(words.fold(first, |line, word| line + " " + &word))
+}
+
+/// `text` with one apostrophe for each run of marks in it that reads as a
+/// home's own. An apostrophe by itself stays as it is.
+fn unmarked(text: &str) -> String {
+    let is_in = |of: &[(char, char)], c: char| of.iter().any(|run| (run.0..=run.1).contains(&c));
+    let is_mark = |c: char| is_in(DOUBLE, c) || is_in(SINGLE, c);
+    let mut said = String::with_capacity(text.len());
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        if !is_mark(letter) {
+            said.push(letter);
+            continue;
+        }
+        let mut is_alone = true;
+        while letters.next_if(|next| is_mark(*next)).is_some() {
+            is_alone = false;
+        }
+        said.push(if is_alone && is_in(SINGLE, letter) {
+            letter
+        } else {
+            '\''
+        });
+    }
+    said
+}
+
+/// `text` as far as `most` characters go, and a sign where it goes on.
+pub fn shortened(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let kept = text.chars().take(most.saturating_sub(1));
+    kept.chain(['…']).collect()
+}
+
+/// `text` between marks, as far as `most` characters go, on one line and with
+/// nothing in it that reads as one of them: whatever somebody wrote there is
+/// taken for no other words, by whoever reads it and by a model, and ends no
+/// sentence. None where nothing of it is seen. No other line puts a value
+/// between marks (`scripts/ci/vocabulary.sh`).
+pub fn between_marks(text: &str, most: usize) -> Option<String> {
+    let text = unmarked(&shortened(&titled(text)?, most));
+    Some(format!("“{text}”"))
+}
+
+/// What somebody called something, as it is said among other words
+/// (`between_marks`).
+pub fn quoted(name: &str) -> String {
+    between_marks(name, MOST_QUOTED_CHARS).unwrap_or_else(|| NO_NAME.to_owned())
 }
 
 /// The time `at_ms`, in Unix milliseconds, for whoever reads it anywhere:
@@ -111,6 +224,45 @@ mod tests {
         }
         for written in vectors.cases("refused") {
             assert_eq!(titled(text(written)), None, "{written}");
+        }
+    }
+
+    #[test]
+    fn nothing_between_marks_reads_as_one_of_them() {
+        let vectors = own_vectors("names");
+        let runs = |of: &str| -> Vec<(u32, u32)> {
+            let code = |it: &serde_json::Value| u32::from_str_radix(text(it), 16).unwrap();
+            let runs = vectors.section("marks")[of].as_array().unwrap().iter();
+            runs.map(|run| (code(&run[0]), code(&run[1]))).collect()
+        };
+        let (double, single) = (runs("double"), runs("single"));
+        let is_in = |of: &[(u32, u32)], c: char| {
+            of.iter().any(|run| (run.0..=run.1).contains(&u32::from(c)))
+        };
+        for c in '\0'..=char::MAX {
+            let (alone, beside) = (unmarked(&c.to_string()), unmarked(&format!("{c}{c}")));
+            if is_in(&double, c) {
+                assert_eq!((&*alone, &*beside), ("'", "'"), "{c:?}");
+            } else if is_in(&single, c) {
+                assert_eq!((alone, &*beside), (c.to_string(), "'"), "{c:?}");
+            } else {
+                assert_eq!((alone, beside), (c.to_string(), format!("{c}{c}")), "{c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_said_between_marks_is_as_long_as_it_may_be_and_says_where_it_goes_on() {
+        assert_eq!(between_marks("abcd", 4).as_deref(), Some("“abcd”"));
+        assert_eq!(between_marks("abcde", 4).as_deref(), Some("“abc…”"));
+        assert_eq!(between_marks(" \u{200b}", 4), None);
+        assert_eq!(quoted("\u{200b}"), NO_NAME);
+        for case in own_vectors("names").cases("quoted") {
+            assert_eq!(
+                quoted(text(&case["written"])),
+                text(&case["says"]),
+                "{case}"
+            );
         }
     }
 
