@@ -7,7 +7,7 @@ use prima::device::wire::rate_limited;
 use super::*;
 use crate::lock::DeviceState;
 use crate::testkit::{
-    CERTIFICATE_MS, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog, Lets, directory,
+    CERTIFICATE_MS, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog, Lets, directory, drawn,
     signed_in,
 };
 
@@ -558,7 +558,7 @@ fn a_home_has_signed_what_it_may_ask_and_nothing_else() {
             client_id: Id::parse(client).unwrap(),
             device_key: rig.keys.key().unwrap().0,
         };
-        let challenge = Challenge::issue(binding, purpose, [1; 32], 0);
+        let challenge = Challenge::issue(binding, purpose, drawn(), 0);
         json::write(&FromHome::Challenge(Box::new(challenge)).to_json())
     };
     use prima::device::proof::Purpose;
@@ -656,7 +656,7 @@ fn an_unlock_is_proved_by_a_challenge_to_unlock() {
         };
         let challenge = if is_unlock {
             let session = session.clone();
-            Challenge::issue(binding, Purpose::Unlock { session }, [1; 32], 0)
+            Challenge::issue(binding, Purpose::Unlock { session }, drawn(), 0)
         } else {
             Challenge::lock(binding, session.clone())
         };
