@@ -84,7 +84,7 @@ async function slice() {
   said("the app opens and asks its person to sign in");
   await desk.presses("button", "Sign in");
   await desk.sees("Go on in your browser");
-  const DEVICE = /\/account\/device/;
+  const DEVICE = /\/account\/device(#|$)/;
   const { page: signs } = await desk.signsIn(DEVICE, held);
   await signs.waitFor(DEVICE, "the question", () => document.getElementById("match")?.checkVisibility());
   const [called, code] = await signs.call(DEVICE, () => ["device-name", "device-code"].map((id) => document.getElementById(id).textContent.trim()));
