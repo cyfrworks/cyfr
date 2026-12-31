@@ -46,11 +46,16 @@ pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
 /// Gives the file at `from` the name `to` on the same disk, where nothing has
 /// it, in one step: it is there whole, or what is there stays. Some disks
 /// have no such step, and there it is linked under its name instead, which
-/// replaces nothing either, and goes on being at `from` too.
+/// replaces nothing either.
 pub fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
     system::move_new(from, to).or_else(|why| match why.kind() {
         ErrorKind::AlreadyExists => Err(why),
-        _ => std::fs::hard_link(from, to),
+        _ => {
+            std::fs::hard_link(from, to)?;
+            // It is there by now, whatever becomes of its first name.
+            let _ = std::fs::remove_file(from);
+            Ok(())
+        }
     })
 }
 
