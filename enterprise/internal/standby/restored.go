@@ -118,9 +118,10 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 	keyless := false
 	if mine {
 		var err error
-		if keyless, err = e.keyless(ctx, row.Home, here); err != nil {
-			return err
+		if keyless, err = e.keyless(ctx, row.Home, here); err != nil && !word && is.Standby == "" {
+			return fmt.Errorf("hostd.db was put back, and %w: %s. `cyfr-hostd standby clear %s` has the home be this node's, and barred, and takes nothing of it away", err, is.Why, row.Home)
 		}
+		// By its operator's word it is barred all the same, and nothing of it goes.
 	}
 	if keyless && !word && is.Standby == "" {
 		return fmt.Errorf("hostd.db was put back, to before this node had what opens the home: %s. The node %s had the home before, and may have that still: `cyfr-hostd standby clear %s` here, and `cyfr-hostd node unbar %s` there, have it be had back there", is.Why, row.Primary, row.Home, row.Home)
@@ -168,7 +169,7 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 			more := ""
 			switch {
 			case is.Standby != "":
-				more = fmt.Sprintf("The node %s stands by for it by now, and may alone have what its teller kept last: `cyfr-hostd standby takeover %s`, typed there, has it open there. Only if that machine is gone for good: ", is.Standby, row.Home)
+				more = fmt.Sprintf("The node %s stands by for it by now, and may alone have what its teller kept last: `cyfr-hostd standby takeover %s`, typed there, has it open there. If that is refused there, or that machine is gone for good: ", is.Standby, row.Home)
 			case mine:
 				more = fmt.Sprintf("`cyfr-hostd standby takeover %s` has it open here, if this node took it over. Else ", row.Home)
 			}
@@ -211,12 +212,9 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 		return err
 	}
 	here := e.Homes.As(row.Home)
-	keyless, err := e.keyless(ctx, row.Home, here)
-	if err != nil {
-		return err
-	}
+	keyless, unread := e.keyless(ctx, row.Home, here)
 	// As with every takeover: what opens the home is here, and no other node has a later one.
-	lacks := keyless || here == "" || here == store.Removed || is.Standby != ""
+	lacks := keyless || unread != nil || here == "" || here == store.Removed || is.Standby != ""
 	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" || lacks {
 		if err := e.settles(ctx, t, row, false); err != nil {
 			return err

@@ -705,48 +705,69 @@ func TestLine8AHomeThatWasToComeHereDoes(t *testing.T) {
 
 // The home came, and was open here, and another node stands by for it since, which has what its teller
 // kept last. Put back to before it had opened here it does not open by itself: that would have the
-// other one stand by no more. It is had there, or is barred here by this node's operator's word.
+// other one stand by no more. It is had there, or this node's operator ends the transfer.
 func TestLine8AHomeThatAnotherNodeStandsByForSinceDoesNotOpen(t *testing.T) {
 	t.Parallel()
-	bucket, a, b, home := two(t)
-	was := a.is(host)
-	fault := filepath.Join(b.root, "homes", home, "home", "fault")
-	free := holds(bucket, points["draining"].refuses)
-	id := begins(t, a, b, home, false)
-	a.comes(id, store.TransferDraining)
-	eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
-	if err := os.WriteFile(fault, []byte("end-opened"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	free()
-	b.comes(id, store.TransferClaimed)
-	b.stops()
-	if err := os.Remove(fault); err != nil {
-		t.Fatal(err)
-	}
-	back := b.backup()
-	arrives(t, bucket, a, b, home, id, was)
-	b.stops()
-	at, other := "group/homes/"+home+"/claim", strings.Repeat("0c", 16)
-	claim := claimOf(t, bucket, home)
-	claim.Standby = other
-	text, err := json.Marshal(claim)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bucket.Put(at, text)
-	back()
-	b.says(id, "The node "+other+" stands by", "standby takeover "+home+"`, typed there", "transfer abandon "+id)
-	b.again()
-	b.says(id, "transfer abandon "+id)
-	if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Moving {
-		t.Errorf("its claim is %s, and was %s; the home is %s", now, text, b.state(home))
-	}
-	if _, err := b.Transfers.Abandon(t.Context(), id, false); err != nil {
-		t.Fatal(err)
-	}
-	if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Barred {
-		t.Errorf("abandoned, its claim is %s, and was %s; the home is %s", now, text, b.state(home))
+	// Either its keys had come, or it had told the key that they came by since, and what the other
+	// node sent is there still: that one is off since it handed the home over.
+	for name, has := range map[string]bool{"its keys had come": true, "it waited for them": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			fault := filepath.Join(b.root, "homes", home, "home", "fault")
+			free := holds(bucket, points["draining"].refuses)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			var back func()
+			if has {
+				if err := os.WriteFile(fault, []byte("end-opened"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				free()
+				b.comes(id, store.TransferClaimed)
+				b.stops()
+				if err := os.Remove(fault); err != nil {
+					t.Fatal(err)
+				}
+				back = b.backup()
+				arrives(t, bucket, a, b, home, id, was)
+			} else {
+				back = b.backup()
+				free()
+				holds(bucket, puts(claimed))
+				b.comes(id, store.TransferClaimed)
+				a.stops()
+				bucket.Breaks(nil)
+				b.comes(id, store.TransferDone)
+				b.is(host)
+			}
+			b.stops()
+			at, other := "group/homes/"+home+"/claim", strings.Repeat("0c", 16)
+			claim := claimOf(t, bucket, home)
+			claim.Standby = other
+			text, err := json.Marshal(claim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bucket.Put(at, text)
+			back()
+			b.says(id, "The node "+other+" stands by", "standby takeover "+home+"`, typed there", "If that is refused there", "transfer abandon "+id)
+			b.again()
+			b.says(id, "transfer abandon "+id)
+			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Moving {
+				t.Errorf("its claim is %s, and was %s; the home is %s", now, text, b.state(home))
+			}
+			if _, err := b.Transfers.Abandon(t.Context(), id, false); err != nil {
+				t.Fatal(err)
+			}
+			// Where its keys are not here the first node has all that opens it still.
+			is := map[bool]store.State{true: store.Barred}[has]
+			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != is {
+				t.Errorf("abandoned, its claim is %s, and was %s; the home is %q", now, text, b.state(home))
+			}
+		})
 	}
 }
 

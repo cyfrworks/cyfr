@@ -653,7 +653,7 @@ func TestAStandbyOfAHomeThatWasOpenHereIsOver(t *testing.T) {
 // word that nobody stands by has it be this node's.
 func TestLine11AHomeThatAnotherNodeStandsByForByNow(t *testing.T) {
 	t.Parallel()
-	for name, lost := range map[string]bool{"the other node takes it over": false, "the other node is lost": true} {
+	for _, name := range []string{"the other node takes it over", "the other node is lost", "the other node refuses"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			bucket, a, b, home := pair(t)
@@ -680,17 +680,32 @@ func TestLine11AHomeThatAnotherNodeStandsByForByNow(t *testing.T) {
 			}
 			eventually(t, "it has the last secret", func() bool { return a.keyring(home) != first && a.keyring(home) == b.keyring(home) }, a, b)
 			keeps(t, b, a, home)
+			if name == "the other node refuses" {
+				// It was off as the home was opened last, and the one that could tell it is put back.
+				a.stops()
+				if err := b.Node.Close(t.Context(), home); err != nil {
+					t.Fatal(err)
+				}
+				b.is()
+			}
 			b.stops()
 			last, claim := a.keyring(home), string(bucket.Get(claimKey(home)))
 			back()
-			b.says(home, "The node "+a.key.ID()+" stands by", "standby takeover "+home+"`, typed there", "standby clear "+home)
+			b.says(home, "The node "+a.key.ID()+" stands by", "standby takeover "+home+"`, typed there", "If that is refused there", "standby clear "+home)
 			if err := b.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "typed there") {
 				t.Errorf("it is taken over: %v", err)
 			}
 			if now := string(bucket.Get(claimKey(home))); now != claim || b.state(home) != store.Standby {
 				t.Errorf("its claim is %s, and was %s; the home is %s", now, claim, b.state(home))
 			}
-			if !lost {
+			if name == "the other node refuses" {
+				a.starts()
+				a.stands(bucket, home, replica.SilentFor)
+				if err := a.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "opened by") {
+					t.Fatalf("it is not as this test needs it: %v", err)
+				}
+			}
+			if name == "the other node takes it over" {
 				a.stands(bucket, home, replica.SilentFor)
 				if err := a.Standbys.TakeOver(t.Context(), home); err != nil {
 					t.Fatal(err)
@@ -726,6 +741,34 @@ func TestLine11AHomeWhoseKeysHadNotCome(t *testing.T) {
 			t.Parallel()
 			keyless(t, made)
 		})
+	}
+}
+
+// A file that the home's teller keeps is not in the backup, or does not read. Whether what is here
+// opens the home is not known then: it is not opened, and nothing of it goes, and the list names what
+// ends the standby all the same.
+func TestLine11AHomeWhoseTellerDoesNotRead(t *testing.T) {
+	t.Parallel()
+	_, b, home, _ := putBackSince(t)
+	b.stops()
+	at := filepath.Join(b.root, "homes", home, "teller")
+	if err := os.Remove(filepath.Join(at, "keyring.json")); err != nil {
+		t.Fatal(err)
+	}
+	b.starts()
+	b.says(home, "is not known", "custody_unreadable", "standby clear "+home)
+	if err := b.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "standby clear "+home) || b.state(home) != store.Standby {
+		t.Errorf("it is taken over: %v; the home is %s", err, b.state(home))
+	}
+	if err := b.Standbys.Clear(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	b.over(home, store.StandbyTaken, "operator's word")
+	if left, err := os.ReadDir(at); err != nil || len(left) == 0 || b.state(home) != store.Barred {
+		t.Errorf("there is %v, %v; the home is %s", left, err, b.state(home))
+	}
+	if err := b.Node.Remove(t.Context(), home); err != nil {
+		t.Errorf("it is not removed: %v", err)
 	}
 }
 
