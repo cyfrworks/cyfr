@@ -140,6 +140,10 @@ fn page_of(json: &Json) -> Page {
                     .find(|why| serde_json::to_value(why).unwrap() == json["why"])
                     .expect("a card ends so"),
             },
+            "late" => Notice::Late {
+                title: string(&json["title"]),
+                says: string(&json["says"]),
+            },
             "not_finished" => Notice::NotFinished,
             other => panic!("{other}"),
         }),

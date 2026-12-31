@@ -760,8 +760,32 @@ impl Surface {
         };
         match came {
             Ok(()) => self.closed(&shown.token, Why::Answered, now),
+            // The card is another by now, and comes again as it is: nothing
+            // is said of the one that was. Where what it became waits
+            // already, that is asked; until it comes, this one is.
+            Err(why) if why.refusal().reason.as_str() == CHANGED => {
+                let is_it = |item: &Item| {
+                    let place = shown.item.place.as_ref();
+                    place.is_some_and(|place| item.is_card(&place.home, card))
+                };
+                if self.waiting.iter().any(is_it) {
+                    self.closed(&shown.token, Why::Replaced, now)
+                } else {
+                    self.again(&shown.token, shown.item, now)
+                }
+            }
+            // It is over, and the home says how: answered, run out or taken
+            // back. Its own words are said, and no guess at them.
             Err(why) if is_over(&why) => {
-                self.over_card(&shown.item, Why::SettledElsewhere);
+                if let Some(card) = shown.item.card() {
+                    let (title, says) = (card.title.clone(), why.refusal().message.to_string());
+                    let number = self.number();
+                    let page = Page::Notice(Notice::Late { title, says });
+                    self.waiting.push_front(Item {
+                        place: shown.item.place.clone(),
+                        subject: Subject::Page { number, page },
+                    });
+                }
                 self.closed(&shown.token, Why::SettledElsewhere, now)
             }
             Err(why) => self.again_saying(&shown.token, shown.item, why, now),
@@ -1464,6 +1488,10 @@ fn ended(card: &Card, stage: &Stage) -> Why {
         },
     }
 }
+
+/// The home's reason for refusing an answer to a card that changed since it
+/// was shown.
+const CHANGED: &str = "card_changed";
 
 /// Whether a settlement was refused because the card is over already.
 fn is_over(why: &GateRejection) -> bool {
