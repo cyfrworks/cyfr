@@ -222,11 +222,19 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
         let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
             return;
         };
-        let _ = window.unminimize();
+        // On Linux a start may come with no press of anybody's: a window that
+        // was put away stays so then, and the desktop is told.
         #[cfg(target_os = "linux")]
-        if let Ok(window) = window.gtk_window() {
-            crate::press::front(&window, press.as_deref());
+        {
+            if press.is_some() {
+                let _ = window.unminimize();
+            }
+            if let Ok(window) = window.gtk_window() {
+                crate::press::front(&window, press.as_deref());
+            }
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = window.unminimize();
         // The start that was pressed for handed on its right to the front.
         #[cfg(windows)]
         if let Ok(window) = window.hwnd() {
