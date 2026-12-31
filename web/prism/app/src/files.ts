@@ -8,10 +8,10 @@ import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { words } from "./catalog.ts";
 import { type View, button, el, sure } from "./dom.ts";
-import type { FileOffersAnswer } from "./gen/file.ts";
+import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { Choices, type Ground, Page, Rows, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -31,6 +31,8 @@ export function files(ground: Ground, at = ROOT): View {
 
 function folder(ground: Ground, at: string): View {
   const { kernel, go } = ground;
+  /** What a file is called in this folder, where its person wrote the folder before it too. */
+  const inHere = (typed: string) => (typed.startsWith(at) ? typed.slice(at.length) : typed);
   const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
   const list = page.list(
     async (after) => {
@@ -158,17 +160,17 @@ function folder(ground: Ground, at: string): View {
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${path}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
-            of: ({ path }) => `${at}${path ?? ""}`,
+          page.form("file.write", [{ name: "path", label: `Called, in ${at}`, like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${inHere(path)}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
+            of: ({ path }) => `${at}${inHere(path ?? "")}`,
             over: {
               there: async ({ path }, anew) =>
-                (await stood(path, anew, (size) => `There is a ${path} here already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
+                (await stood(inHere(path), anew, (size) => `There is a ${inHere(path)} here already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
             },
           }),
           page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
-      offers(ground, page, at),
+      offers(ground, page, at, list),
     ),
   );
   return { element: page.element, anew: () => page.anew(), end: () => left.abort() };
@@ -272,9 +274,9 @@ function file(ground: Ground, path: string): View {
 
 type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"];
 
-/** Copies offered in a shared thread: to someone, and to this person. */
-function offers(ground: Ground, page: Page, at: string): HTMLElement {
-  const { kernel, people } = ground;
+/** Copies offered in a shared thread: to someone, and to this person, who has them put in the folder `at`, whose list is `here`. */
+function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElement {
+  const { kernel, people, go } = ground;
   const threads = new Choices("You share no threads.");
   const whom = new Choices("Nobody else sits in this thread.", { ofPeople: true });
   const thread = picker("Shared thread", threads, {
@@ -296,6 +298,14 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
   });
   const shown = el("div", { class: "rows" });
   let reading = 0;
+  /** Shows what was taken where it is, and says where that is. What is not in its place yet the home puts there by itself. */
+  const taken = async ({ accepted: { files } }: FileAcceptAnswer) => {
+    await Promise.all([read(), here.again()]);
+    const [first] = files.flatMap(({ path }) => path ?? []);
+    if (first === undefined) return page.feedback("Taken. They are not in your files yet: open this folder again in a moment.");
+    const folder = parentOf(first);
+    page.arrived(`Taken. ${files.length === 1 ? "It is" : "They are"} in ${folder}.`, button("Open it", () => go({ page: "files", path: folder }), { class: "link" }));
+  };
   const read = async () => {
     const mine = ++reading;
     const found: Offers = [];
@@ -316,7 +326,7 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       const open = state === "offered";
       const mine = from === people.me?.person;
       const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
-      return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
+      return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, taken), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
     }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
     rows.set(found);
   };

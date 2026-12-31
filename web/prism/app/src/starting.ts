@@ -40,6 +40,28 @@ export function usedReagents(ground: Ground): Choices {
   return used;
 }
 
+/** The function that whoever thinks with a model asks it by. */
+const CHAT = "model:chat/chat@1.0.0#chat";
+/** How many reagents are looked at beside each other: the calls of a page have only so many places. */
+const LOOKS = 8;
+
+/** Those of `found` that can be asked for a model, by the version in use, or by the latest of one that is switched off. One that could not be looked at is among them. */
+async function thinking(kernel: Ground["kernel"], found: Choice[], off: Set<string>): Promise<Choice[]> {
+  const asks = async (entry: string): Promise<boolean> => {
+    const inspected = off.has(entry) ? await kernel.call("entry.inspect", { entry }) : undefined;
+    const latest = inspected && "entry" in inspected ? inspected.entry.versions[0]?.version : undefined;
+    const { functions } = await functionsOf(kernel, latest === undefined ? entry : `${entry}:${latest}`, false);
+    return functions.some(({ name }) => name === CHAT);
+  };
+  const keeps: boolean[] = [];
+  let next = 0;
+  const looks = async () => {
+    for (let at = next++; at < found.length; at = next++) keeps[at] = await asks((found[at] as Choice)[0]).catch(() => true);
+  };
+  await Promise.all(Array.from({ length: LOOKS }, looks));
+  return found.filter((_, at) => keeps[at]);
+}
+
 /** What is said of no version by itself, where the one in use is asked each time. */
 const IN_USE = "Whichever is in use";
 
@@ -86,9 +108,11 @@ function versioned(used: Choices, is: string, none: (entry?: string) => string, 
   };
 }
 
-/** What a person chooses of a reagent that is asked by its name: which, and at which version. One that is switched off is asked by a version that is named alone. Reads as that name, and as the very one it `is` while nobody changes it. */
+/** What a person chooses of a reagent that asks a model: which, and at which version. The one it `is` stands there whatever it does. One that is switched off is asked by a version that is named alone. Reads as that name, and as the very one it `is` while nobody changes it. */
 export const reagentAt = (ground: Ground, is = "") => (): Control => {
-  const held = new Choices("You have no reagent with a version. Get one under Entries first.");
+  const held = new Choices("You have no reagent that asks a model. Get one under Entries first.");
+  /** The one it is, by its name alone. */
+  const began = is.split(":").slice(0, 2).join(":");
   /** Those that are switched off, as the home said last. */
   const off = new Set<string>();
   let isAnew = false;
@@ -118,11 +142,16 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
     void read();
   };
   begins();
-  void held.offer(() => reagents(ground, ({ entry, active, origin }) => {
-    if (active || origin === undefined) return active && entry;
-    off.add(entry);
-    return `${entry}, switched off`;
-  }));
+  void held.offer(async () => {
+    const found = await reagents(ground, ({ entry, active, origin }) => {
+      if (active || origin === undefined) return active && entry;
+      off.add(entry);
+      return `${entry}, switched off`;
+    });
+    const [now, asking] = [found.filter(([entry]) => entry === began), found.filter(([entry]) => entry !== began)];
+    const kept = new Set([...now, ...(await thinking(ground.kernel, asking, off))]);
+    return found.filter((one) => kept.has(one));
+  });
   return {
     element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), unread),
     wants() {

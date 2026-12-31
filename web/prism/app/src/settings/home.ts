@@ -62,8 +62,9 @@ function standing(ground: Ground, page: Page, me: Me): Drawn {
 
 export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
-  const { kernel } = ground;
+  const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
+  const others = page.list(async () => ({ items: (await people.others())() }), ([person]) => row(people.shows(person), false), "Nobody else is here.");
   const decisions = page.list(
     async (before) => {
       // That something was read is recorded as well, for each time. It is no decision, and what is one would be lost among them.
@@ -77,5 +78,5 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(stands.element, part("Decisions", decisions.element));
+  page.add(stands.element, part("Who else is here", others.element), part("Decisions", decisions.element));
 }

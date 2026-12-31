@@ -638,9 +638,10 @@ export class Page implements View {
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
+   * `none` is said where there is nothing of the list there is by then.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string, named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string), named?: (item: Item) => Choice): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -669,7 +670,7 @@ export class Page implements View {
         if (mine !== reading) return;
         if (next === undefined || page.anew) there.set(page.items);
         else there.add(page.items);
-        if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
+        if (rows.children.length === 0 && page.says === undefined) rows.append(empty(typeof none === "string" ? none : none()));
         from = page.next;
         failed = undefined;
         asks = page.asks;
