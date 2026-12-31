@@ -19,6 +19,8 @@ import { byWords } from "../../shared/src/lists.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
+/** How many files that are in one place are each said by name. */
+const NAMED = 3;
 /** The most of a file one call writes: its base64 is a third longer, and a call holds no more. */
 const PIECE = 180_000;
 
@@ -280,12 +282,17 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
       // What is still being read is of the thread that was chosen before.
       reading++;
       offer.hidden = thread.read() === undefined;
+      reads();
       if (offer.hidden) return shown.replaceChildren();
       const chosen = thread.read() as string;
       void whom.offer(() => seated(ground, chosen));
       return read();
     },
   });
+  /** The thread that is chosen, whole: a narrow list shows the beginning alone, which another may have too. */
+  const whole = el("p", { class: "quiet" });
+  const reads = () => void (whole.textContent = threads.now.find(([of]) => of === thread.read())?.[1] ?? "");
+  threads.watch(reads);
   void threads.offer(() => sharedChoices(ground));
   // Somebody may be called something else by now, or somebody else what they are, and a home that was away is back.
   people.says(thread.element, () => {
@@ -294,13 +301,20 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
   });
   const shown = el("div", { class: "rows" });
   let reading = 0;
-  /** Shows what was taken where it is, and says where that is. What is not in its place yet the home puts there by itself. */
+  /** Shows what was taken where it is, and says of each file where that is. What is not in its place yet the home puts there by itself. */
   const taken = async ({ accepted: { files } }: FileAcceptAnswer) => {
     await Promise.all([read(), here.again()]);
-    const [first] = files.flatMap(({ path }) => path ?? []);
-    if (first === undefined) return page.feedback("Taken. They are not in your files yet: open this folder again in a moment.");
-    const folder = parentOf(first);
-    page.arrived(`Taken. ${files.length === 1 ? "It is" : "They are"} in ${folder}.`, button("Open it", () => go({ page: "files", path: folder }), { class: "link" }));
+    const at = new Map<string | undefined, string[]>();
+    for (const { name, path } of files) {
+      const folder = path === undefined ? undefined : parentOf(path);
+      at.set(folder, [...(at.get(folder) ?? []), name]);
+    }
+    const are = (names: string[]) => (names.length === 1 ? `${names[0]} is` : names.length <= NAMED ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are` : `${names.length} files are`);
+    const says = [...at].flatMap(([folder, names]) => [
+      el("br"),
+      ...(folder === undefined ? [`${are(names)} still on the way: look in Files again in a moment.`] : [`${are(names)} in `, button(folder, () => go({ page: "files", path: folder }), { class: "link" })]),
+    ]);
+    page.arrived("Taken.", el("span", {}, ...says));
   };
   const read = async () => {
     const mine = ++reading;
@@ -331,5 +345,5 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
     page.feedback("Offered.");
   }, "Offer files to someone");
   offer.hidden = true;
-  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, shown, offer);
+  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, whole, shown, offer);
 }

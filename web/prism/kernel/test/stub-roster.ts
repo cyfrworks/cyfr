@@ -52,7 +52,7 @@ export function reads(op: string, args: Json): Json | undefined {
       if (args.file && String(args.entry).split(":").length === 3) return { held: { content: { text: HOSTILE }, digest: DIGEST, path: args.file, version: args.entry.split(":")[2] } };
       if (args.file) return { file: { content: { text: HOSTILE }, path: args.file, revision: 3 } };
       if (args.webhook) return { webhook: { is: args.webhook === "api#fetch" ? "takes" : "unknown", digest: DIGEST, fills: "webhook", others: ["api#fetch"] } };
-      if (args.functions) return { functions: { digest: DIGEST, document: { functions: [{ name: "api#fetch", json: true, params: [{ name: "url", type: "string" }, { name: "headers", type: { option: "string" } }] }] }, version: "2.0.4" } };
+      if (args.functions) return { functions: { digest: DIGEST, document: { functions: [...(/^r:local\.open(?:ai|router)\b/.test(args.entry) ? [{ name: "model:chat/chat@1.0.0#chat", json: true, params: [] }] : []), { name: "api#fetch", json: true, params: [{ name: "url", type: "string" }, { name: "headers", type: { option: "string" } }] }] }, version: "2.0.4" } };
       return { entry: { ...ENTRY, entry: args.entry } };
     case "build.toolchains":
       return { toolchains: { toolchains: [{ name: "rust", digest: DIGEST }] } };

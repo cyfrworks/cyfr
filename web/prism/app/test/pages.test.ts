@@ -408,7 +408,17 @@ test("everybody sees who else is here, an administrator or not, by the names the
     assert.deepEqual(names(), ["@bob", "@zoe"]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
     await on.people.refresh();
+    await settle();
     assert.deepEqual(names(), ["@robert", "@zoe"]);
+    // One goes and another comes while the page is open.
+    people = [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "robert" }, { person: fixtureId("usr", 4), name: "ada" }];
+    await on.people.refresh();
+    await settle();
+    assert.deepEqual(names(), ["@ada", "@robert"]);
+    people = people.slice(0, 1);
+    await on.people.refresh();
+    await settle();
+    assert.match(here.textContent, /Nobody else is here\./);
   }
   const { ground: alone } = await ground({ "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }] } } });
   assert.match((await shown(settings(alone, "home"))).textContent, /Who else is hereNobody else is here\./);
@@ -419,7 +429,7 @@ test("the sessions say how a browser is signed out, how its passkey is taken fro
   assert.match(readFileSync(new URL("../../../account/src/devices.html", import.meta.url), "utf8"), /<h1>Your devices<\/h1>/);
   const { ground: on } = await ground();
   const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Active sessions") as Page;
-  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. It can sign in again with its passkey: remove that at cyfr.run, under Your devices, and all that signed in with it is signed out. Left alone, a browser stays signed in for 14 days.");
+  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
 });
 
 test("what is remembered is read a page at a time, found by what it is about, and forgotten when asked twice", async () => {
@@ -4776,43 +4786,97 @@ test("one who is added to the crew is given what CYFR comes with, unless somethi
   }
 });
 
-test("a model's reagent is chosen among those that ask one, and what is chosen already or cannot be looked at is among them", async () => {
-  const [OFF, OFF_ELSE, LATE] = ["r:local.archive", "r:local.zip", "r:local.late"];
-  const many = Array.from({ length: 60 }, (_, at) => `r:local.many-${at}`);
-  const has: Record<string, string[]> = { "r:local.files": ["api#read"], "r:local.says": [CHAT.replace("#chat", "#describe"), CHAT.replace("#chat", "#models")], "r:local.http": ["api#fetch"], "r:local.openai": ["api#more", CHAT], [`${OFF}:2.0.0`]: [CHAT], [`${OFF_ELSE}:2.0.0`]: ["api#zip"], ...Object.fromEntries(many.map((entry) => [entry, ["api#go"]])) };
-  const listed = ["r:local.files", "r:local.says", "r:local.http", "r:local.openai", LATE, ...many].map((entry) => ({ entry, active: "1.0.0", description: "", origin: "seed" }));
-  let [now, most] = [0, 0];
-  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy("r:local.http") });
-  const { ground: on } = await ground({
+/** The crew's page over `held`: each reagent's versions, the latest first, by whether each asks a model, and the one in use. What `waits` holds is not answered before that is over. */
+async function choosing(held: Record<string, { active?: string; versions: Record<string, boolean | "busy"> }>, { is, waits = {} }: { is?: string; waits?: Record<string, Promise<void>> } = {}) {
+  const ada = whole("ada", 3, { text: "You count.", ...(is ? { brain: thinksBy(is) } : {}) });
+  const load = { now: 0, most: 0 };
+  const { ground: on, kernel } = await ground({
     "crew.list": { crew: { members: [{ ...CAME, ...ada, shipped: false }] } },
     "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "ada" ? ada : whole(name, 1, {}, { text: "Be kind." }) } }),
-    "entry.search": { entries: { more: false, entries: [{ entry: OFF, description: "", origin: "seed" }, { entry: OFF_ELSE, description: "", origin: "seed" }, ...listed] } },
-    "entry.inspect": async ({ entry, functions }: Json) => {
-      if (!functions) return { entry: { entry, versions: ["2.0.0", "1.0.0"].map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 })) } };
-      most = Math.max(most, ++now);
-      await settle();
-      now--;
-      return has[entry] ? { functions: { version: "1.0.0", digest: digestOf(entry), document: { functions: has[entry].map((name) => ({ name, json: true, params: [] })) } } } : refusal("unavailable", "Busy.", "unavailable");
+    "crew.set": { set: { revision: 9 } },
+    "entry.search": { entries: { more: false, entries: Object.entries(held).map(([entry, { active }]) => ({ entry, ...(active ? { active } : {}), description: "", origin: "seed" })) } },
+    "entry.inspect": async ({ entry: asked, functions }: Json) => {
+      const [kind, name, at] = asked.split(":");
+      const entry = `${kind}:${name}`;
+      const { active, versions } = held[entry] as (typeof held)[string];
+      if (!functions) return { entry: { entry, ...(active ? { active } : {}), versions: Object.keys(versions).map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 })) } };
+      load.most = Math.max(load.most, ++load.now);
+      await (waits[entry] ?? settle());
+      load.now--;
+      const version = at ?? active ?? "";
+      // One that lists its models and describes them is not asked for an answer.
+      return versions[version] === "busy" ? refusal("unavailable", "Busy.", "unavailable") : { functions: { version, digest: digestOf(version), document: { functions: ["#describe", "#models", ...(versions[version] ? ["#chat"] : [])].map((one) => ({ name: CHAT.replace("#chat", one), json: true, params: [] })) } } };
     },
   });
   const made = await shown(settings(on, "aqua"));
   const rests = async () => {
-    for (let turn = 0; turn < 60; turn++) await settle();
+    for (let turn = 0; turn < 80; turn++) await settle();
   };
   await rests();
-  const offered = (title: string) => (form(made, title).tagged("select").find((one) => one.getAttribute("aria-label") === "Reagent") as Page).tagged("option").map((option) => option.getAttribute("value"));
-  assert.deepEqual(offered("Add one to your crew"), ["", OFF, "r:local.openai", LATE]);
-  // Beside each other, and never so many that the page has no place for another call.
-  assert.ok(most > 1 && most <= 16, `${most} at once`);
   made.button("Change").click();
   await rests();
-  assert.deepEqual(offered("Change ada"), ["", OFF, "r:local.http", "r:local.openai", LATE]);
+  const field = (title: string, label: string) => form(made, title).tagged("label").find((one) => one.tagged("span")[0]?.textContent === label)?.tagged("select")[0] as Page;
+  const offered = (title: string, label: string) => field(title, label).tagged("option").map((option) => option.getAttribute("value"));
+  const isLooking = (title: string) => form(made, title).tagged("small").some((one) => one.textContent === "Looking for others…" && !one.hidden);
+  return { made, kernel, load, rests, field, offered, isLooking };
+}
+const [ADDS, CHANGES] = ["Add one to your crew", "Change ada"] as const;
+
+test("a model's reagent is chosen among those that ask one, and what is chosen already or cannot be looked at is among them", async () => {
+  const [IN_USE, OFF, OLDER, BUSY] = ["r:local.openai", "r:local.archive", "r:local.older", "r:local.busy"];
+  const { load, offered, isLooking } = await choosing({
+    [OFF]: { versions: { "2.0.0": false, "1.0.0": true } },
+    "r:local.zip": { versions: { "2.0.0": false, "1.0.0": false } },
+    "r:local.files": { active: "1.0.0", versions: { "1.0.0": false } },
+    "r:local.http": { active: "1.0.0", versions: { "1.0.0": false } },
+    [OLDER]: { active: "2.0.0", versions: { "3.0.0": false, "2.0.0": false, "1.0.0": true } },
+    [IN_USE]: { active: "1.0.0", versions: { "1.0.0": true } },
+    [BUSY]: { active: "1.0.0", versions: { "1.0.0": "busy" } },
+    ...Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`r:local.many-${at}`, { active: "1.0.0", versions: { "1.0.0": false } }])),
+  }, { is: "r:local.http" });
+  assert.deepEqual(offered(ADDS, "Reagent"), ["", OFF, OLDER, IN_USE, BUSY]);
+  assert.deepEqual(offered(CHANGES, "Reagent"), ["", OFF, "r:local.http", OLDER, IN_USE, BUSY]);
+  assert.equal(isLooking(ADDS), false);
+  // Beside each other, and never so many that the page has no place for another call.
+  assert.ok(load.most > 1 && load.most <= 16, `${load.most} at once`);
+});
+
+test("a reagent that asks a model can be chosen while others are still looked at, and stays chosen as they are known", async () => {
+  let goes = () => {};
+  const waits = { "r:local.slow": new Promise<void>((resolve) => (goes = resolve)) };
+  const { made, kernel, rests, field, offered, isLooking } = await choosing({ "r:local.slow": { active: "1.0.0", versions: { "1.0.0": true } }, "r:local.openai": { active: "1.0.0", versions: { "1.0.0": true } } }, { waits });
+  assert.deepEqual([offered(ADDS, "Reagent"), isLooking(ADDS)], [["", "r:local.openai"], true]);
+  field(ADDS, "Reagent").value = "r:local.openai";
+  field(ADDS, "Reagent").dispatch("change");
+  await rests();
+  goes();
+  await rests();
+  assert.deepEqual([offered(ADDS, "Reagent"), field(ADDS, "Reagent").value, isLooking(ADDS)], [["", "r:local.slow", "r:local.openai"], "r:local.openai", false]);
+  const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
+  await fill(made, ADDS, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
+  assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy("r:local.openai"));
+});
+
+test("a reagent whose version in use asks no model is asked by one of those that do, and no other version is there to choose", async () => {
+  const OLDER = "r:local.older";
+  const { made, kernel, rests, field, offered } = await choosing({ [OLDER]: { active: "2.0.0", versions: { "3.0.0": false, "2.0.0": false, "1.1.0": true, "1.0.0": true } } }, { is: `${OLDER}:2.0.0` });
+  // Whoever thinks by another stays as they are while nobody chooses anew.
+  assert.deepEqual([field(CHANGES, "Version").value, offered(CHANGES, "Version")], ["2.0.0", ["", "2.0.0", "1.1.0", "1.0.0"]]);
+  field(ADDS, "Reagent").value = OLDER;
+  field(ADDS, "Reagent").dispatch("change");
+  await rests();
+  assert.deepEqual([offered(ADDS, "Version"), field(ADDS, "Version").tagged("option")[0]?.textContent], [["", "1.1.0", "1.0.0"], "Choose one of its versions"]);
+  const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
+  await fill(made, ADDS, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
+  assert.deepEqual([form(made, ADDS).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} that is in use asks no model. Choose which of its versions is asked.`, []]);
+  await fill(made, ADDS, { Version: "1.0.0" });
+  assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OLDER}:1.0.0`));
 });
 
 test("whoever thinks with a model is told where its address is changed", async () => {
   const { ground: on } = await ground();
   const field = form(await shown(settings(on, "aqua")), "Add one to your crew").tagged("fieldset").find((one) => one.classed("target").length > 0) as Page;
-  assert.equal(field.tagged("small")[0]?.textContent, 'To ask another service that answers as OpenAI does, open r:local.openai under Entries, press Change its defaults, and write {"base_url": "https://models.example.com"}, with https and no port. It adds /v1/responses and /v1/models to that. Then add a key for that host under Credentials. All that uses r:local.openai asks there from then on.');
+  assert.equal(field.tagged("small")[0]?.textContent, 'To ask another service that answers as OpenAI does, open r:local.openai under Entries, where a version of it is in use, press Change its defaults, and write {"base_url": "https://models.example.com"}, with https and no port. It adds /v1/responses and /v1/models to that. Then add a key for that host under Credentials. All that uses r:local.openai asks there from then on.');
 });
 
 test("a model's reagent and its version are chosen of what there is, alike for one who is added and one who is changed", async () => {
@@ -5455,16 +5519,21 @@ test("two threads whose titles are one word spelled in two ways are told apart a
 test("files that were taken stand in the folder at once, and the page says where they are", async () => {
   const offer = fixtureId("ofr", 2);
   const folder = `data/${offer}/`;
-  for (const [landed, says, way] of [
-    [[{ name: "a.txt", path: `${folder}a.txt` }], `Taken. It is in ${folder}.`, folder],
-    [[{ name: "a.txt" }, { name: "b.txt", path: `${folder}b.txt` }], `Taken. They are in ${folder}.`, folder],
-    [[{ name: "a.txt" }], "Taken. They are not in your files yet: open this folder again in a moment.", undefined],
+  const other = `data/${offer}-2/`;
+  const at = (folder: string, ...names: string[]) => names.map((name) => ({ name, path: `${folder}${name}` }));
+  for (const [landed, says, ways] of [
+    [at(folder, "a.txt"), `Taken. a.txt is in ${folder}`, [folder]],
+    [at(folder, "a.txt", "b.txt", "c.txt"), `Taken. a.txt, b.txt and c.txt are in ${folder}`, [folder]],
+    [at(folder, "a.txt", "b.txt", "c.txt", "d.txt"), `Taken. 4 files are in ${folder}`, [folder]],
+    // Each is said to be where it is, and what is on its way to be nowhere yet.
+    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Taken. a.txt is still on the way: look in Files again in a moment.b.txt is in ${folder}c.txt is in ${other}`, [folder, other]],
+    [[{ name: "a.txt" }, { name: "b.txt" }], "Taken. a.txt and b.txt are still on the way: look in Files again in a moment.", []],
   ] as const) {
     let state = "offered";
     const { ground: on, gone } = await ground({
       "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false, others: [], seated: 1 }] } },
       "file.offers": () => ({ offers: { offers: [{ offer, files: landed.map(({ name }) => ({ name, size: 1 })), from: OTHER_PERSON, to: ME, state, expires_at: 1 }] } }),
-      "file.list": () => ({ files: { files: state === "accepted" && way ? [{ folder: offer }] : [] } }),
+      "file.list": () => ({ files: { files: state === "accepted" && ways.length > 0 ? [{ folder: offer }] : [] } }),
       "file.accept": () => ((state = "accepted"), { accepted: { offer, files: landed } }),
     });
     const view = files(on);
@@ -5477,12 +5546,40 @@ test("files that were taken stand in the folder at once, and the page says where
     made.button(words("file.accept").title).click();
     await shown(view);
     const [said] = made.classed("feedback").filter(({ textContent }) => textContent.startsWith("Taken."));
-    assert.ok(said?.textContent.startsWith(says), said?.textContent);
-    assert.deepEqual(made.classed("listing")[0]?.classed("row").map((row) => row.tagged("strong")[0]?.textContent), way ? [`${offer}/`] : []);
-    if (!way) continue;
-    said?.button("Open it").click();
-    assert.deepEqual(gone.at(-1), { page: "files", path: way });
+    assert.equal(said?.textContent, says);
+    assert.deepEqual(made.classed("listing")[0]?.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ways.length > 0 ? [`${offer}/`] : []);
+    for (const way of ways) {
+      said?.button(way).click();
+      assert.deepEqual(gone.at(-1), { page: "files", path: way });
+    }
   }
+});
+
+test("the shared thread that is chosen stands whole under its list, by what it is called by now", async () => {
+  const [one, other] = [fixtureId("sth", 1), fixtureId("sth", 2)];
+  let name = "bob";
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [[one, "Spring brochure"], [other, "Spring brochure, proofs"]].map(([thread, title]) => ({ thread, title, archived: false, others: [OTHER_PERSON], seated: 2 })) } },
+    "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name }] } }),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const list = made.tagged("select")[0] as Page;
+  const says = () => (list.parentElement?.parentElement as Page).tagged("p").map(({ textContent }) => textContent).filter((text) => text.startsWith("Group with"));
+  assert.deepEqual(says(), []);
+  for (const [thread, title] of [[one, "Spring brochure"], [other, "Spring brochure, proofs"]] as const) {
+    list.value = thread;
+    list.dispatch("change");
+    await shown(view);
+    assert.deepEqual(says(), [`Group with @bob: “${title}”`]);
+  }
+  name = "robert";
+  await on.people.refresh();
+  assert.deepEqual(says(), ["Group with @robert: “Spring brochure, proofs”"]);
+  list.value = "";
+  list.dispatch("change");
+  await shown(view);
+  assert.deepEqual(says(), []);
 });
 
 test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {

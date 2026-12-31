@@ -64,7 +64,9 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
   const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
-  const others = page.list(async () => ({ items: (await people.others())() }), ([person]) => row(people.shows(person), false), "Nobody else is here.");
+  const others = page.list(async () => ({ items: (await people.others())() }), (_, __, called) => row(called, false), "Nobody else is here.", (one) => one);
+  // Whoever comes, goes or is called something else is so in the list too.
+  people.says(others.element, () => void others.again());
   const decisions = page.list(
     async (before) => {
       // That something was read is recorded as well, for each time. It is no decision, and what is one would be lost among them.
