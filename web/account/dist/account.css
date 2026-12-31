@@ -349,6 +349,13 @@ button[aria-disabled="true"] {
   overflow-wrap: anywhere;
 }
 
+/* What a device called itself, on a line of its own over the page's words. */
+.keys q {
+  display: block;
+  font-weight: 600;
+  quotes: "\201c" "\201d";
+}
+
 /* Words with a question under them, which has the buttons beside it. */
 .keys li span:not(:last-of-type) {
   flex-basis: 100%;

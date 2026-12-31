@@ -12,6 +12,7 @@ import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
+import {deviceNames} from "../device_names.js"
 import {$, refusedPasskey} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
@@ -153,6 +154,31 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
   return dir.read(identifier)
 }
 
+/**
+ * The taking of the key `kid` off the session's account, by an entry its
+ * passkey signs, on the log as it is at the press: which must still list the
+ * passkey. May be called again until it resolves, to the log read last: an
+ * entry whose outcome is unknown is kept, and sent again unchanged. A key that
+ * the log lists no more is asked nothing about.
+ */
+export function removing(env, place, session, kid) {
+  let kept = null
+  return async () => {
+    const retry = kept !== null
+    if (!retry) {
+      const read = await place.directory.read(session.identifier)
+      const lists = (own) => read.state.keys.some((key) => key.kid === own)
+      if (!lists(session.passkey.kid)) refuse("unknown_passkey")
+      if (!lists(kid)) return read
+      kept = await signedByPasskey(env, session, next(read.state, "remove_key", {kid}, {at: env.now(), signer: session.passkey.kid}))
+    }
+    const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
+    kept = null
+    deviceNames(env.storage).drop(kid)
+    return read
+  }
+}
+
 /** How each of `items` is called, in their order: its `text`, ended with its `code` where another's reads alike. */
 export const toldApart = (items, text, code) =>
   items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
@@ -169,13 +195,14 @@ function addedAt(entries) {
 
 /**
  * The keys an account's log lists, each with the `label` the pages list it
- * by (`keyLabel`); `current` is the kid of the passkey in use, where one
- * is. Keys whose labels read alike end them with their short codes.
+ * by (`keyLabel`) and, of a device that this browser let in, the `name` it
+ * called itself by then (`names`); `current` is the kid of the passkey in use,
+ * where one is. Keys whose labels read alike end them with their short codes.
  */
-export function listing({state, entries}, current = null) {
+export function listing({state, entries}, names, current = null) {
   const added = addedAt(entries)
   const keys = state.keys.map(({kid, kind}) => {
-    const key = {kid, kind, ...added.get(kid), current: kid === current}
+    const key = {kid, kind, name: names.of(kid), ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
   const labels = toldApart(keys, ({label}) => label, ({kid}) => grouped(shortCode(kid)))

@@ -217,11 +217,16 @@ export function focusOn(element) {
  * passkey in use gets no button. `says` has the button's word and the question
  * for a key of another kind.
  */
-export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR.`}) {
+export function keyRow(doc, {kid, name, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR.`}) {
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
+  if (name !== undefined) {
+    const own = doc.createElement("q")
+    own.textContent = name
+    text.prepend(own)
+  }
   row.append(text)
   if (current) return row
   const ask = doc.createElement("button")
