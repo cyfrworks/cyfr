@@ -47,3 +47,6 @@ RUN apt-get update \
     xdg-dbus-proxy \
   && rm -rf /var/lib/apt/lists/*
 COPY sandbox.sh /sandbox.sh
+
+# What is built where no stage is named: the desktop alone.
+FROM desktop
