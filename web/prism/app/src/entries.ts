@@ -17,6 +17,7 @@ import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
 import { starting } from "./starts.ts";
 import { why } from "./thread.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
@@ -79,14 +80,14 @@ const versionOf = (entry: string) => entry.slice(entry.lastIndexOf(":") + 1);
 function misnamed(name: string): string | undefined {
   const [kind = "", path = "", ...version] = name.split(":");
   const parts = path.split(".");
-  if (!/^[rst]$/.test(kind)) return `Before the colon stands r, s or t, for what it is, and not “${kind}”`;
+  if (!/^[rst]$/.test(kind)) return `Before the colon stands r, s or t, for what it is${kind && `, and not ${quoted(kind)}`}`;
   if (version.length > 0) return "Leave out the version";
   if (parts.length === 1) return "A namespace stands before the name, and a dot between them";
   if (parts.some((part) => part === "")) return "Something has to stand on both sides of a dot";
   const wrong = parts.find((part) => !IS_LABEL.test(part));
-  if (wrong !== undefined) return /^[a-z0-9-]+$/.test(wrong) ? `“${wrong}” begins or ends with a hyphen` : `“${wrong}” has something else in it than lowercase letters, digits and hyphens`;
+  if (wrong !== undefined) return /^[a-z0-9-]+$/.test(wrong) ? `${quoted(wrong)} begins or ends with a hyphen` : `${quoted(wrong)} has something else in it than lowercase letters, digits and hyphens`;
   const namespace = parts.slice(0, -1);
-  if (namespace.length === 1 && namespace[0]?.includes("--")) return `The namespace “${namespace[0]}” has two hyphens side by side`;
+  if (namespace.length === 1 && namespace[0]?.includes("--")) return `The namespace ${quoted(namespace[0])} has two hyphens side by side`;
   if (namespace.length === 1 && (namespace[0]?.length ?? 0) > 39) return "The namespace has more than 39 characters";
   if (namespace.length === 4 && namespace.every((part) => Number(part) <= 255 && String(Number(part)) === part)) return "A namespace is a name, and no address of a computer";
   return name.length > MOST ? `It has more than ${MOST} characters` : undefined;

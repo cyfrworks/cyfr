@@ -89,6 +89,9 @@ aside a, main a, button.approve { background: var(--accent); color: light-dark(#
 button.approve { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .status { min-height: 1.45em; margin: 8px 0 0; }
+.answers .status { flex-basis: 100%; margin: 0; }
+/* While it says nothing it has no room and leaves no gap among the answers, and is there for whoever hears it speak. */
+.answers .status:empty { position: absolute; min-height: 0; }
 p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; }
 /* The desktop app asks in a window of its own, which the dialog fills. */
 .surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
@@ -100,9 +103,6 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;
   border-top: 1px solid var(--line); background: light-dark(#ffffff, #212327);
 }
-/* What the last press came to is said in that row, right over what was pressed: a long card or form has its end far below. */
-.answers .status { order: -1; flex-basis: 100%; margin: 0; }
-.answers .status:empty { min-height: 0; }
 /* A card that was not read to its end says so over its answers, and what approves is plainly not to be pressed yet, and still read. */
 .answers .more { display: none; order: -1; flex-basis: 100%; min-height: 1.45em; margin: 0; text-align: right; color: var(--quiet); font-size: 0.85rem; }
 /* A card that began longer than its window keeps the line for it, so that no answer moves as the word goes. */

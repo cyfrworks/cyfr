@@ -165,6 +165,7 @@ impl Desk {
                 Act::SignOut { .. } => "sign out".to_owned(),
                 Act::Answered { yes, .. } => format!("answered {yes}"),
                 Act::Closed { .. } => "unanswered".to_owned(),
+                Act::Anew { .. } => continue,
             };
             heard.push(word);
         }
@@ -851,7 +852,7 @@ fn a_document_registers_once_and_without_a_token() {
     surface.listen(first, 0);
     let acts = surface.listen(first, 0);
     assert!(
-        matches!(acts[..], [Act::Open(false), Act::Destroy(it)] if it == first),
+        matches!(acts[..], [Act::Anew { .. }, Act::Open(false), Act::Destroy(it)] if it == first),
         "{acts:?}"
     );
     assert!(matches!(surface.gone(first, 0)[..], [Act::Create(_)]));
@@ -1645,7 +1646,7 @@ fn a_forms_calls_go_with_its_presentation() {
 #[test]
 fn what_is_at_work_gives_way_to_whatever_comes() {
     let mut desk = Desk::new();
-    desk.page(Page::Works);
+    desk.page(Page::Works { later: false });
     assert_eq!(desk.surface.busy(), None);
     assert_eq!(desk.card("bob", line(1)), ["unanswered", "shown"]);
     // One that was set aside is not asked, and is nothing to give way to.
@@ -1654,16 +1655,20 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
     let aside = json!({"t": "closed", "token": desk.token});
     assert_eq!(desk.respond(aside), ["closed answered", "destroyed"]);
     let now = desk.now();
-    let (_, acts) = desk.surface.queue_page(None, Page::Works, now);
+    let (_, acts) = desk
+        .surface
+        .queue_page(None, Page::Works { later: false }, now);
     assert_eq!(desk.heard(acts), ["shown"]);
     // Nor does it come while something else is there.
     let mut desk = Desk::showing(line(1));
     let now = desk.now();
-    let (_, acts) = desk.surface.queue_page(None, Page::Works, now);
+    let (_, acts) = desk
+        .surface
+        .queue_page(None, Page::Works { later: false }, now);
     assert_eq!(desk.heard(acts), ["unanswered"]);
     // It goes on being said in another window, and ends with its own.
     let mut desk = Desk::new();
-    desk.page(Page::Works);
+    desk.page(Page::Works { later: false });
     let now = desk.now();
     let acts = desk.surface.owned_anew(now);
     assert_eq!(desk.heard(acts), ["destroyed", "shown"]);

@@ -830,6 +830,58 @@ test("a note on a part that draws nothing stands where the part is", async () =>
   assert.deepEqual(built.labels.map(({ at }) => at().toArray()), [[4, 0, 0]]);
 });
 
+/** How much light falls at `at` on what lies there and faces `up`, by all the lights of a scene. */
+function falls(built: ReturnType<typeof buildScene>, at: Vector3, up: Vector3): number {
+  const place = (one: { matrixWorld: Matrix4 }) => new Vector3().setFromMatrixPosition(one.matrixWorld);
+  let sum = 0;
+  built.scene.traverse((one) => {
+    if (one instanceof DirectionalLight) sum += one.intensity * Math.max(0, place(one).sub(place(one.target)).normalize().dot(up));
+    else if (one instanceof HemisphereLight) sum += one.intensity * (one.groundColor.r + (one.color.r - one.groundColor.r) * (0.5 + 0.5 * up.y));
+    else if (one instanceof PointLight || one instanceof SpotLight) {
+      const from = place(one).sub(at);
+      const isWithin = one instanceof PointLight || from.clone().normalize().dot(place(one).sub(place(one.target)).normalize()) > Math.cos(one.angle);
+      if (isWithin) sum += (one.intensity / from.lengthSq()) * Math.max(0, from.clone().normalize().dot(up));
+    }
+  });
+  return sum;
+}
+
+test("whatever is left out of a light, all of a scene is seen: what lies level is lit from above, and nothing is black", async () => {
+  const [up, sides] = [new Vector3(0, 1, 0), [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]].map((side) => new Vector3(...(side as [number, number, number])))];
+  // A bracket of two centimetres, a room and a hall, none of them about the middle of the scene.
+  for (const edge of [20_000, 4_000_000, 60_000_000]) {
+    const block = within("block", { solid: { form: "cuboid", size: { x: edge, y: edge, z: edge }, pose: { at: { x: 3 * edge, y: edge, z: 0 } } } });
+    const metre = edge / 1_000_000;
+    const top = new Vector3(3 * metre, 1.5 * metre, 0);
+    const lit = async (light?: object, more: NodeView[] = []) => {
+      const { built } = await scene([block, ...more, ...(light ? [within("light", { light } as NodeView["is"], more.length > 0 ? { inside: more[0]?.node as string } : {})] : [])]);
+      return { top: falls(built, top, up), sides: sides.map((side) => falls(built, top, side)) };
+    };
+    const above = { at: { x: 3 * edge, y: 3 * edge, z: 0 } };
+    for (const light of [undefined, { form: "sun" }, { form: "sun", pose: above }, { form: "sky" }, { form: "point" }, { form: "point", pose: above }, { form: "spot" }, { form: "spot", pose: above }, { form: "sun", color: "#ffffff" }]) {
+      const { top: lies, sides: stands } = await lit(light);
+      assert.ok(lies > 1 && lies < 6, `${edge} ${JSON.stringify(light)}: ${lies}`);
+      assert.ok(Math.min(...stands) > 0.01, `${edge} ${JSON.stringify(light)}: ${stands.join(" ")}`);
+    }
+    // One that shines level, or up, as it says it does, leaves what lies level to the sky.
+    for (const turn of [{ x: 0, y: 0, z: 0 }, { x: 90_000, y: 0, z: 0 }]) assert.equal((await lit({ form: "sun", pose: { turn } })).top, 0.15);
+    // A group that is turned turns what is said of a light in it, and not what is left out.
+    const over = within("over", { group: { pose: { turn: { x: 180_000, y: 0, z: 0 } } } });
+    assert.equal((await lit({ form: "sun" }, [over])).top, (await lit({ form: "sun" })).top);
+    assert.ok((await lit({ form: "sun", strength: 1000, pose: { turn: { x: 90_000, y: 0, z: 0 } } }, [over])).top > 1.14);
+  }
+  // A lantern at night lights its room, and the sky that nobody asked for is a small part of that.
+  const floor = within("floor", { solid: { form: "cuboid", size: { x: 4_000_000, y: 100_000, z: 4_000_000 } } });
+  const night = async (light: object) => falls((await scene([floor, within("light", { light } as NodeView["is"])])).built, new Vector3(0, 0.05, 0), up);
+  for (const light of [{ form: "point", strength: 2000, pose: { at: { x: 0, y: 1_500_000, z: 0 } } }, { form: "sun", strength: 600, pose: { turn: { x: -90_000, y: 0, z: 0 } } }]) {
+    const all = await night(light);
+    assert.ok(all - 0.15 > 3 * 0.15, `${JSON.stringify(light)}: ${all}`);
+  }
+  // What is said is what is done: nothing is lit beside a sky that is dark.
+  const { built } = await scene([within("sky", { light: { form: "sky", strength: 0 } })]);
+  assert.equal(falls(built, new Vector3(), up), 0);
+});
+
 test("a light that names no colour is white in a light theme and in a dark one, and one that names a colour of the theme is of that", () => {
   for (const palette of [new Palette(false), new Palette(true)]) {
     const colours = (light: object) => {

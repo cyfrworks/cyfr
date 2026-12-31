@@ -667,7 +667,7 @@ pub(crate) enum Recorded {
 /// The same call is still being answered.
 pub(crate) const STILL_AT_WORK: Refusal = Refusal::new(
     Class::Unavailable,
-    Reason::new("call_in_progress"),
+    prima::refusal::STILL_AT_WORK,
     "This is still being done. Ask again in a moment.",
 )
 .at(Stage::Once);
@@ -1402,6 +1402,7 @@ impl Gate {
             met.tried = Tried::call(caller, O::DECL);
         }
         let decided = self.decide::<O>(&mut met, &raw).await;
+        let decided = decided.map_err(GateRejection::unhanded);
         let (args, reach, mut basis, actor) = self.refuse_recorded(&met, decided).await?;
         let (judge, footing) = (&self.core.judge, Arc::default());
         let recorded = judge.record(&self.core, &met, &basis, &footing).await;
@@ -1551,13 +1552,16 @@ impl Gate {
             // What it is answered is the first call's record, which has
             // ended, and so is what that was read from, with whatever its
             // owner looked at anew. One that is refused is written down as any
-            // refusal is.
+            // refusal is. It was done, whatever trouble its answer is read in.
             Passed::Repeat(call, mut read) => {
                 let place = Some(Seq(call.key.claim.0));
                 let footing = call.footing.clone();
                 let again = repeat(call).await;
                 read.absorb(&footing.drawn());
-                let again = again.map_err(|why| GateRejection::from(why).told_from(read.clone()));
+                let again = again.map_err(|why| {
+                    let why = GateRejection::from(why).unhanded();
+                    why.told_from(read.clone())
+                });
                 let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
                 return Ok(Answered {
                     answer,

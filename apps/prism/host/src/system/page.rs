@@ -7,6 +7,7 @@
 //! document sends is held to the page that is presented, and a member that
 //! is not what it may be is named, so that the page can say which.
 
+use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
 use serde::Serialize;
@@ -134,6 +135,12 @@ pub enum Notice {
     /// The home of the card that is called this went out of reach while the
     /// system asked whether its person is there.
     Lost { title: String },
+    /// What was signed for came to nothing, or nobody knows what it came to,
+    /// and whoever had asked for it is gone: what its card was called, and why.
+    Undone {
+        title: String,
+        refusal: GateRejection,
+    },
     /// What came back from a provider's page is of no connection that is
     /// open here.
     NotFinished,
@@ -174,9 +181,13 @@ pub enum Page {
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
-    /// What its person signed for is being done. Its person may close it, and
+    /// What its person signed for is being done or, where it is for `later`,
+    /// cannot be just now and is asked again. Its person may close it, and
     /// nothing else waits for it.
-    Works,
+    Works {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        later: bool,
+    },
     Notice(Notice),
     Update(UpdatePage),
 }
@@ -204,6 +215,10 @@ pub enum HomesAct {
     /// Has what keeps this computer's key asked to open, where that alone is
     /// locked.
     Unlock,
+    /// Opens the page that says how a CYFR of one's own is started
+    /// (`links::GUIDE`), in the system's browser. A list with nothing in it
+    /// offers it.
+    Guide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +242,8 @@ pub enum Submit {
     /// To begin the update or, once it is fetched for the system to install,
     /// to have the command on the clipboard.
     Update,
+    /// What cannot be done just now is not asked again.
+    LetGo,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -236,6 +253,7 @@ impl std::fmt::Debug for Submit {
             Self::Homes(_) => "a change of the homes",
             Self::SignIn(_) => "a step of a sign-in",
             Self::Update => "an update",
+            Self::LetGo => "that something is let go of",
         })
     }
 }
@@ -265,9 +283,16 @@ impl Submit {
                     fields.need("act", |it| sign_in_act(it, step))?,
                 ))
             }
+            Page::Works { later: true } => {
+                of("works")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                let lets_go = |(act, held): (&str, &Value)| act == "let_go" && is_nothing(held);
+                fields.need("act", |it| case(it).filter(|it| lets_go(*it)))?;
+                Ok(Self::LetGo)
+            }
             // A form calls its home, and sends nothing here.
             // Nor does what is only read.
-            Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
+            Page::Form(_) | Page::Works { later: false } | Page::Notice(_) => Err(Unfit("page")),
             Page::Update(UpdatePage::Asks { .. } | UpdatePage::Fetched { .. }) => {
                 of("update")?;
                 fields.only("submit", &["page"], &[])?;
@@ -325,6 +350,10 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
         "unlock" => {
             own(&[])?;
             HomesAct::Unlock
+        }
+        "guide" if homes.is_empty() => {
+            own(&[])?;
+            HomesAct::Guide
         }
         _ => return Err(Unfit("act")),
     })

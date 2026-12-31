@@ -9,7 +9,9 @@
 # Gatekeeper accepts both. Every program in the app is for Apple silicon, is
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
-# compiled on. The app has this tree's version, and opens.
+# compiled on. The app has this tree's version, trusts the key that
+# scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
+# beside the image, which is what an update is, holds that very app.
 #
 # It runs the app, so it belongs on a machine that holds no signing key.
 #
@@ -53,6 +55,13 @@ codesign --verify --deep --strict -R "$signer" "$app" || refuse "the app is not 
 xcrun stapler validate -q "$app" || refuse "the app has no ticket"
 spctl --assess --type execute "$app" || refuse "Gatekeeper refuses the app"
 
+# What the updater puts in its place.
+update=$work/installed/update
+mkdir "$update"
+tar -xzf "${image%.dmg}.app.tar.gz" -C "$update"
+[ "$(ls -A "$update")" = CYFR.app ] && diff -r "$app" "$update/CYFR.app" || refuse "an update is not the image's app"
+codesign --verify --deep --strict -R "$signer" "$update/CYFR.app" || refuse "an update is not signed by the team"
+
 told() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.conf.json")
 [ "$(told LSMinimumSystemVersion)" = "$oldest" ] || refuse "the app asks for macOS $(told LSMinimumSystemVersion), and not $oldest"
@@ -81,6 +90,7 @@ version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"
 
 program=installed/CYFR.app/Contents/MacOS/$(told CFBundleExecutable)
+LC_ALL=C grep -qaF "$(python3 -I "$root/scripts/release/app.py" trusts)" "$work/$program" || refuse "the app trusts another key for its updates"
 open -n "$app" || refuse "the app does not open"
 for _ in {1..10}; do
   sleep 1

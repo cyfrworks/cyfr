@@ -16,7 +16,7 @@ import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
 import { why } from "./thread.ts";
-import { type Choice, apart, asRead } from "../../shared/src/names.ts";
+import { type Choice, apart, asRead, quoted } from "../../shared/src/names.ts";
 
 /** What a page stands on. */
 export interface Ground {
@@ -1037,7 +1037,7 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
     // Fewer than were chosen are never taken for them without a word.
     wants: () => {
       const wants = choices.wants(chosen);
-      return wants === "gone" ? `Take off whoever says “${SAYS.gone}”, or choose again.` : wants;
+      return wants === "gone" ? `Take off whoever says ${quoted(SAYS.gone)}, or choose again.` : wants;
     },
     clear() {
       chosen = [];
