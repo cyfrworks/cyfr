@@ -151,7 +151,7 @@ mod tests {
         let folder = Folder::new("unread");
         for path in [folder.0.clone(), folder.0.join("gone")] {
             let refused = read(vec![FilePath::Path(path)]).unwrap_err();
-            assert_eq!(refused.reason().as_str(), "not_read");
+            assert_eq!(refused.refusal().reason.as_str(), "not_read");
             assert!(!format!("{refused:?}").contains("cyfr-unread"));
         }
     }
