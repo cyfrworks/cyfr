@@ -2278,26 +2278,32 @@ describe("/account/new terms", () => {
     }
   })
 
-  test("says what That's me waits for until the terms are accepted, and nothing where there are none to accept", async () => {
-    const opened = async (policy) => {
+  test("says which of the two That's me waits for, and speaks of no terms where there are none to accept", async () => {
+    const NAME = "Type your @name to go on."
+    const opened = async (policy, hash) => {
       const doc = documentFor("new")
-      await createdRun(doc, servingTerms({...environment(null, world({policy})), location: {hash: "#name=alice"}}, termsAnswer))
-      return doc
+      await createdRun(doc, servingTerms({...environment(null, world({policy})), location: {hash}}, termsAnswer))
+      const waits = doc.getElementById("create-waits")
+      return {
+        shown: () => [doc.getElementById("create").disabled, waits.hidden ? "" : waits.textContent],
+        type: (name) => ((doc.getElementById("name").value = name), doc.getElementById("name").handlers.input()),
+        accept: (is) => ((doc.getElementById("accept").checked = is), doc.getElementById("accept").handlers.change())
+      }
     }
-    const doc = await opened()
-    const shown = () => [doc.getElementById("create").disabled, doc.getElementById("accept-first").hidden]
-    assert.equal(doc.getElementById("accept-first").textContent, "Accept the terms to go on.")
-    assert.deepEqual(shown(), [true, false])
-    const accept = (is) => {
-      doc.getElementById("accept").checked = is
-      doc.getElementById("accept").handlers.change()
-    }
-    accept(true)
-    assert.deepEqual(shown(), [false, true])
-    accept(false)
-    assert.deepEqual(shown(), [true, false])
-    const without = await opened(null)
-    assert.deepEqual([without.getElementById("create").disabled, without.getElementById("accept-first").hidden], [false, true])
+    const page = await opened(undefined, "#name=alice")
+    assert.deepEqual(page.shown(), [true, "Accept the terms to go on."])
+    page.accept(true)
+    assert.deepEqual(page.shown(), [false, ""])
+    page.type(" ")
+    assert.deepEqual(page.shown(), [true, NAME])
+    page.accept(false)
+    assert.deepEqual(page.shown(), [true, NAME])
+    page.type("alice")
+    assert.deepEqual(page.shown(), [true, "Accept the terms to go on."])
+    const without = await opened(null, "")
+    assert.deepEqual(without.shown(), [true, NAME])
+    without.type("alice")
+    assert.deepEqual(without.shown(), [false, ""])
   })
 
   test("asks for no terms when the registry names no policy", async () => {
@@ -3032,11 +3038,27 @@ describe("ways on", () => {
   })
 
   // A CYFR asks an account's log again at least this often (Freshness).
-  test("the recovery page says what the code does before it is typed, and that it still works once a passkey is added", () => {
+  test("the recovery page says what the code does before it is typed, and what replacing everything ends", () => {
     const read = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8")
     const section = (id) => read.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0]
-    assert.match(section("enter"), /It lets you add a passkey\. Nothing is removed, and the code keeps working\. If you lose it and every passkey, nobody can bring your account back\./)
-    assert.match(section("added"), /Your recovery code still works\./)
+    assert.match(section("enter"), /It lets you add a passkey, and it keeps working\. Nothing is removed unless you press Replace everything, which ends your publishing keys too\. If you lose it and every passkey, nobody can bring your account back\./)
+    assert.match(section("account"), /Removes every passkey, device and recovery code, ends every publishing key, and gives you one new code\./)
+  })
+
+  test("a passkey added with the recovery code ends with the code said to work still, on the account's own page and on the way to a CYFR", async () => {
+    const back = await recovering("confirm")
+    await back.press("make-passkey")
+    assert.deepEqual(back.shown(), ["added"])
+    assert.match(readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<section id="added"[\s\S]*?<\/section>/)[0], /Your recovery code still works\./)
+    const net = world()
+    const account = await accountWithPasskey(net)
+    const doc = documentFor("recover")
+    await recoveryRun(doc, {...account.env, passkeys: await authenticator(identity.keys.passkey_2, account.identifier)})
+    doc.getElementById("code-input").value = account.code
+    await doc.getElementById("enter-code").click()
+    assert.equal(doc.getElementById("added-note").hidden, true)
+    await doc.getElementById("add-passkey").click()
+    assert.equal(doc.getElementById("added-note").textContent, "Your passkey is added. Your recovery code still works.")
   })
 
   test("the publishing page says which key of a name never ends by itself", () => {

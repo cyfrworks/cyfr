@@ -155,7 +155,7 @@ export async function run(doc, env) {
     const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
     $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
-    say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added." : "")
+    say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "")
     for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
     say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")
     only(doc, "account")

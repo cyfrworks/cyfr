@@ -289,8 +289,9 @@ export async function run(doc, env) {
   const create = $(doc, "create")
   const ready = () => {
     const accepted = accept.checked || !policy
-    $(doc, "accept-first").hidden = accepted
-    create.disabled = !(accepted && nameInput.value.trim())
+    const missing = !nameInput.value.trim() ? "Type your @name to go on." : accepted ? "" : "Accept the terms to go on."
+    say(doc, "create-waits", missing)
+    create.disabled = missing !== ""
   }
   nameInput.addEventListener("input", ready)
   accept.addEventListener("change", ready)
