@@ -246,7 +246,7 @@ Canvas registers its tables with `arca::domain!` under the `canvas_` prefix, `af
 |---|---|---|
 | `canvas_scenes` | `Either` | `thread_id` → revision, and running totals of every bound in §4.4 |
 | `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, the revision up to which what was taken out is remembered no more (§4.4), `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
-| `canvas_gone` | `Either` | `(thread_id, node, made)`: the revision that removed it last and, where that was an undo, the one it went by (§4.7). Kept while that revision is among the newest 1,000, as what undoes one is, and at most the newest 20,000. Read only of the nodes a batch names, an undo is about, or a follower missed |
+| `canvas_gone` | `Either` | `(thread_id, node, made)`: the revision that removed it last and, where that was an undo, the one it went by (§4.7). `made` is 0 where it is not known which of its ID it was: it is the one that this revision removed. Kept while that revision is among the newest 1,000, as what undoes one is, and at most the newest 20,000. Read only of the nodes a batch names, an undo is about, or a follower missed |
 | `canvas_log` | `Either` | `(thread_id, revision)`: writer, time, and the IDs touched. The newest 500, always |
 | `canvas_history` | `Either` | `(thread_id, revision)`: what undoes it, with the `source_scopes` each value had. The newest 1,000 or 16 MiB, whichever is less |
 | `canvas_assets` | `Either` | `(thread_id, asset)`: blob, media, size, facts (§4.11), separate part-names column (fetched only by `Look.parts`), who brought it, `source_scopes`. Immutable after insert |

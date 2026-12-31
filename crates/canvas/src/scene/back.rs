@@ -601,10 +601,10 @@ impl<'a> Asking<'a, '_> {
                 };
                 self.needs([takes]);
             } else {
-                let Was { id, made } = snapshot.node.clone();
-                let left = left.get(&id).unwrap_or(&self.undone);
-                if self.draft.doc.went.get(&(id, made)) != Some(left) {
-                    return Err(Stop::News(self.draft.is_gone(&snapshot.node.id)));
+                let Was { id, made } = &snapshot.node;
+                let left = left.get(id).copied().unwrap_or(self.undone);
+                if self.draft.doc.went_by(id, *made) != Some(left) {
+                    return Err(Stop::News(self.draft.is_gone(id)));
                 }
             }
             let id = &snapshot.node.id;
