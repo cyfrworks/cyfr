@@ -150,7 +150,7 @@ test("each thing is done by the one operation it says, on that thing", async () 
 test("beside where its person is signed in stands what signing out ends, what it does not, and what removing a passkey does instead", async () => {
   const { page } = await shown();
   const texts = page.querySelectorAll("p").map((made) => made.textContent);
-  assert.ok(texts.includes("Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
+  assert.ok(texts.includes("Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
 });
@@ -258,8 +258,8 @@ test("where its person is signed in is said to be old from when the line is cut 
   assert.deepEqual([there(), isOld()], [1, false]);
 });
 
-test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {
-  const stays = "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.";
+test("a paired device is said to sign in again by itself where there is one, or where it is not known whether there is", async () => {
+  const stays = "A paired device signs in again by itself, so it is not signed out here. To shut one out, remove it above, under Devices.";
   const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
   const { sessions } = (HELD["session.list"] as Json).listed;
   const device = (state: string) => ({ at: 1, device: "k1", name: "Laptop", state });
@@ -270,6 +270,28 @@ test("a paired device is said to stay paired where there is one, or where it is 
   const opened = [{ ...sessions[0], device: "k1" }, { ...sessions[1], device: "k9" }];
   const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices: [device("admitted")] } } } });
   assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device`]);
+});
+
+test("a sign-in of a device that is paired still is not offered to be signed out, and says what shuts that device out", async () => {
+  const { sessions } = (HELD["session.list"] as Json).listed;
+  const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted" }, { at: 1, device: "k2", name: "Old laptop", state: "removed" }];
+  // Of a paired device, of one that was removed, of one that is not known, and of a browser: the first alone comes back by itself.
+  const days = [1, 2, 3, 4].map((ago) => OPENED - ago * 86_400_000);
+  const opened = [{ device: "k1" }, { device: "k2" }, { device: "k9" }, {}].map((by, nth) => ({ ...sessions[1], session: `s${nth}`, opened_at: days[nth], ...by }));
+  const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices } } } });
+  const at = (nth: number) => `${signedIn(days[nth] as number)} at http://127.0.0.1:4000`;
+  assert.deepEqual(
+    rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => [made.querySelectorAll("p")[0]?.textContent, made.querySelectorAll("button").map((key) => key.textContent)]),
+    [
+      [`${at(0)}, opened by “Laptop”. It signs in again by itself: to shut it out, remove it under Devices.`, []],
+      [`${at(1)}, opened by “Old laptop”`, ["Sign out"]],
+      [`${at(2)}, opened by a paired device`, ["Sign out"]],
+      [at(3), ["Sign out"]],
+    ],
+  );
+  // The app's own is signed out as the app is, further down, and by no key of its row.
+  const own = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ ...sessions[0], device: "k1" }], devices } } } });
+  assert.deepEqual(own.rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => [made.querySelectorAll("p")[0]?.textContent, made.querySelectorAll("button").length]), [[`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, 0]]);
 });
 
 test("what a device calls itself ends no sentence of the page's", async () => {

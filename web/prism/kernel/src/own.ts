@@ -29,6 +29,10 @@ const SUSPENDED = new Map<unknown, string>([
   ["athanor_archived", "suspended while its athanor was archived"],
 ]);
 
+/** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
+const COMES_BACK = ". It signs in again by itself: to shut it out, remove it under Devices.";
+/** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
+const STAYS_PAIRED = "A paired device signs in again by itself, so it is not signed out here. To shut one out, remove it above, under Devices.";
 /** What stops a chat, or has it reach its Aqua again. `paired` is whether it is known who writes there: a bridge's chat is once it sent its code. */
 function turns(channel: unknown, state: unknown, reason: unknown, paired: boolean): Act[] {
   if (state === "active") return [["Pause", "channel.update", { channel, paused: true }, "takes"]];
@@ -123,10 +127,12 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
     return opened === undefined ? "" : `, opened by ${typeof name === "string" ? quoted(name) : "a paired device"}`;
   };
+  /** Whether a paired device opened a session that is paired still. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
+  const comesBack = (opened: unknown) => known?.some(({ device, state }) => device === opened && state === "admitted") === true;
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
     const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? `, this ${home.shownIn}` : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
+      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [["Sign out", "session.end", { session }, "takes"]]));
     return [
       ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
       ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
@@ -191,8 +197,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     signIns,
     old,
-    el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
-    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.")]),
+    el("p", {}, `Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
+    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED)]),
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
