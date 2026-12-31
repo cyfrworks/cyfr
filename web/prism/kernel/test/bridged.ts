@@ -53,6 +53,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
   const bar = new Bar(guard, () => card.waits || forms.dialog.open, () => {});
   const door = new Door();
   const assets = new Assets(door.post, clock, 1_000_000);
+  const aside = { asked: 0 };
   const copied: string[] = [];
   const saved: [name: string, bytes: Blob][] = [];
   const host = { refuses: false, copy: async (text: string) => (host.refuses ? Promise.reject(new Error("NotAllowedError")) : void copied.push(text)), save: (name: string, bytes: Blob) => void saved.push([name, bytes]) };
@@ -71,6 +72,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
     },
     draft: (draft) => void drafts.push(draft),
     page() {},
+    cards: () => void aside.asked++,
     unread() {},
   });
   if (agreed) {
@@ -83,5 +85,5 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
   const sent = () => home.sent.slice(1);
   /** Answers the last thing that was asked of the home. */
   const answer = async (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), await settle());
-  return { bridge, says, assets, door, sync, home, told, said, handed, drafts, sent, document, forms, card, confirmations, store, clock, guard, copied, saved, host, answer, bar: bar.element as unknown as FakeElement };
+  return { bridge, says, assets, door, sync, home, told, said, handed, drafts, sent, document, forms, card, confirmations, store, clock, guard, aside, copied, saved, host, answer, bar: bar.element as unknown as FakeElement };
 }

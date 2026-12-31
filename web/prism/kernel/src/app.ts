@@ -34,6 +34,8 @@ export interface Between {
   draft(draft: string): void;
   /** Holds which page of the application its person is on. */
   page(page: Page): void;
+  /** Asks again the cards that were set aside. */
+  cards(): void;
   /** Whether something is there that its person has not seen. */
   unread(unread: boolean): void;
   /** Which application this is, by the name its home gives it: a call of its that is signed for is its own to hear of afterwards. */
@@ -250,6 +252,9 @@ export class Bridge {
       }
       case "pick":
         return this.#pick(message.arg, called);
+      case "cards":
+        this.#on.cards();
+        return { ok: { shown: {} } };
       case "security":
         return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
       case "secret_form":
