@@ -154,11 +154,11 @@ for p in \
   '\b([Aa]pproval|[Ss]ystem) cards?\b' \
   ; do
   status=0
-  # What a test makes an older home of has an operation by its older name. A
+  # What a test makes an older home of has each by its older name. A
   # tincture's manifest names the stream by one: its versions never change, and
   # CYFR runs none.
   case $p in
-    '\bcard[.]'*) older=':(exclude)crates/aqua/src/testkit.rs' ;;
+    '\bput_cards'* | '\bcard_('* | '\bcard[.]'*) older=':(exclude)crates/aqua/src/testkit.rs' ;;
     '\bcards[.]'*) older=':(exclude)crates/compendium/src/manifest.rs' ;;
     *) older='' ;;
   esac

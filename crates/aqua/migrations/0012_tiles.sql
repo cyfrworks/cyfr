@@ -58,6 +58,29 @@ ALTER TABLE aqua_steps_next RENAME TO aqua_steps;
 
 CREATE INDEX aqua_steps_card ON aqua_steps (athanor_id, card_id) WHERE card_id IS NOT NULL;
 
+-- A turn that was going on as the home was closed is over: what it was about
+-- to do is in the words of before. It ends as one that nobody carries on does
+-- (`StopReason::Abandoned`), and a run it started stays as it is. Its row goes
+-- on until the home that opens takes it up, which finds it ended, frees its
+-- thread and says so to whoever hears of an end (`Turns::recover`).
+UPDATE aqua_steps SET outcome = 'dropped'
+WHERE outcome = 'pending' AND turn_id IN (SELECT t.turn_id FROM aqua_turns t WHERE t.live = 1);
+INSERT INTO aqua_steps (athanor_id, turn_id, seq, decision, idem, outcome, at)
+SELECT s.athanor_id, s.turn_id, max(s.seq) + 1, 'end_turn', s.turn_id || ':' || (max(s.seq) + 1),
+    'done', max(s.at)
+FROM aqua_steps s JOIN aqua_turns t ON t.athanor_id = s.athanor_id AND t.turn_id = s.turn_id
+WHERE t.live = 1
+GROUP BY s.athanor_id, s.turn_id;
+UPDATE aqua_turns
+SET state = '{"phase":{"ended":"stopped"},"thread":"' || thread_id
+    || '","thread_kind":"' || json_extract(state, '$.thread_kind')
+    || '","beside":' || ifnull('"' || beside || '"', 'null')
+    || ',"watched":' || json_type(state, '$.watched')
+    || ',"offered":[],"read_scopes":' || read_scopes
+    || ',"pending":[],"held":null,"budget":' || json_extract(state, '$.budget')
+    || ',"transcript":[],"saying":"","answering":false}'
+WHERE live = 1;
+
 CREATE TABLE aqua_messages_next (
     scope_id TEXT NOT NULL,
     thread_id TEXT NOT NULL,

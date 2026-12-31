@@ -911,7 +911,7 @@ mod of_the_homes_own {
     use serde_json::value::to_raw_value;
 
     use super::super::assistant::hears;
-    use super::super::live::{closes, live, live_in_a_file, opened, say, signs_in};
+    use super::super::live::{closes, in_time, live, live_in_a_file, opened, say, signs_in, up_to};
     use super::super::turns::{Home, calls, ended, in_a_word, raw, says, until_it_waits, waiting};
 
     fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
@@ -946,12 +946,6 @@ mod of_the_homes_own {
         SystemHandlers::cards(sanctum, cards, None).await.unwrap()
     }
 
-    /// What comes of `work`, which a home in a file does in its own time.
-    async fn in_time<T>(work: impl Future<Output = T>) -> T {
-        let most = Duration::from_secs(30);
-        tokio::time::timeout(most, work).await.expect("it comes")
-    }
-
     /// `who` allows once what they are asked on, and whoever asked hears.
     async fn allows(sanctum: &Sanctum, aqua: &Aqua, who: &Caller) {
         settles_as(sanctum, aqua, who, "allow_once").await;
@@ -974,16 +968,6 @@ mod of_the_homes_own {
     async fn last(home: &Home, me: &Caller, thread: ThreadId) -> String {
         let mut events = home.events(me, thread, None).await.unwrap();
         waiting(&mut events).await.pop().unwrap().1
-    }
-
-    /// All that `thread` has up to the first that is `said`.
-    async fn up_to(home: &Home, me: &Caller, thread: ThreadId, said: &str) -> Vec<String> {
-        let mut events = home.events(me, thread, None).await.unwrap();
-        let mut read = Vec::new();
-        while read.last().is_none_or(|last| last != said) {
-            read.push(in_a_word(in_time(events.next()).await.unwrap()).1);
-        }
-        read
     }
 
     #[tokio::test]
@@ -1055,10 +1039,10 @@ mod of_the_homes_own {
     }
 
     /// A home that is updated had a turn of a schedule's going on, a note that
-    /// waited behind it, and a turn that waited for its person at a card. All of
-    /// it goes on where its schedule was never stopped, and none of it where
-    /// that was paused and given back since, though nobody had heard of that
-    /// either.
+    /// waited behind it, and a turn that had ended at a card for its person to
+    /// answer. The first was cut short and is over. The others go on where
+    /// their schedule was never stopped, and none does where that was paused
+    /// and given back since, though nobody had heard of that either.
     #[tokio::test]
     async fn what_an_older_home_had_waiting_goes_on_by_the_right_it_has_still() {
         for is_lost in [false, true] {
@@ -1114,11 +1098,6 @@ mod of_the_homes_own {
             home.judges();
             let (me, _) = signs_in(&home, &alice()).await;
             aqua::testkit::recovers(&home.aqua).await;
-            if !is_lost {
-                let carried = home.carried().expect("its turn goes on");
-                home.answers(1, &says("Good morning to you.")).await;
-                assert_eq!(carried.await, Exit::Done);
-            }
             home.carry().await;
             hears(&home, "aqua.wake").await;
             home.carry().await;
@@ -1150,11 +1129,7 @@ mod of_the_homes_own {
                 assert_eq!(
                     said,
                     [
-                        [
-                            "aqua: Good morning to you.".to_owned(),
-                            "aqua: Behind it.".to_owned()
-                        ]
-                        .to_vec(),
+                        ["aqua: Behind it.".to_owned()].to_vec(),
                         ["aqua: Heard now.".to_owned()].to_vec(),
                         ["aqua: Written.".to_owned()].to_vec(),
                     ]

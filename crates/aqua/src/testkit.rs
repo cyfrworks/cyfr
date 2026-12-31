@@ -63,6 +63,9 @@ pub const BEFORE_TILES: &str = "
     ALTER TABLE aqua_tiles RENAME TO aqua_cards;
     UPDATE aqua_crew_revisions SET tools = replace(tools, 'tile.list', 'card.list')
     WHERE tools IS NOT NULL;
+    UPDATE aqua_turns SET state = replace(replace(replace(replace(replace(replace(state,
+        'put_tiles', 'put_cards'), 'tile_kind', 'card_kind'), 'tile.list', 'card.list'),
+        '\"tiles\"', '\"cards\"'), '\"tile\"', '\"card\"'), 'til_', 'tcd_');
     DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 12;
 ";
 

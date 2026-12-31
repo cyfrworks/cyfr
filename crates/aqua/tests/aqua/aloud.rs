@@ -5,8 +5,8 @@
 //! Sanctum's own rows: it is judged in the transaction that writes it,
 //! against whoever sits there then.
 
-use aqua::ops::MessageSendAnswer;
 use aqua::ops::thread::ThreadEvent;
+use aqua::ops::{MessageSendAnswer, ThreadHandlers, ThreadStop, ThreadStopAnswer};
 use aqua::ports::Capture;
 use aqua::testkit::delivers;
 use arca::{Delivery, Lane};
@@ -20,7 +20,7 @@ use sanctum::{Caller, Place, RawCall, RawSubject};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use super::live::{live, signs_in};
+use super::live::{live, live_in_a_file, opened, signs_in, up_to};
 use super::turns::{Home, calls, ended, says};
 
 /// Two people in a shared thread, and a home that decides by its rows.
@@ -167,6 +167,11 @@ pub(super) async fn drew_on(home: &Home, who: &Caller, thread: ThreadId) -> Scop
 
 async fn seated(script: Scripted) -> Seated {
     let (home, _teller) = live(script);
+    seats(home).await
+}
+
+/// Alice and Bob in the shared thread of `home`.
+async fn seats(home: Home) -> Seated {
     let (alice, _) = signs_in(&home, &alice()).await;
     testing::let_in(&home.sanctum, &bob()).await;
     let (bob, _) = signs_in(&home, &bob()).await;
@@ -728,4 +733,111 @@ async fn a_turn_of_somebody_who_is_back_goes_on_once_their_leaving_is_tried_agai
     sanctum.store().retry(left).await.unwrap();
     super::assistant::hears(&seated.home, "aqua.seat").await;
     assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
+}
+
+/// A home is updated while a turn goes on that is of the words of before: it
+/// waits at a card to put a tile where others read, or its brain has not
+/// answered yet. It was cut short, and is over: its thread says so and is
+/// free, whether the home takes it up first or its person does, and what they
+/// were asked on is asked no more.
+#[tokio::test]
+async fn a_turn_that_went_on_as_its_home_was_updated_is_over_and_its_thread_free() {
+    let new = json!({ "tile_kind": "note", "title": "Tea at four" });
+    let known = json!({ "tile": TileId::mint(1, numbered(3)), "base": 1, "title": "Tea at five" });
+    for (puts, is_taken_up) in [
+        (Some(&new), true),
+        (Some(&known), true),
+        (Some(&known), false),
+        (None, true),
+        (None, false),
+    ] {
+        let script = match puts {
+            Some(tile) => {
+                let tiles = json!({ "beside": true, "tiles": [tile] }).to_string();
+                Scripted::default().then(ended(&calls("put_tiles", &tiles)))
+            }
+            None => Scripted::default(),
+        };
+        let script = script.then(ended(&says("Here again.")));
+        let (home, mut kept) = live_in_a_file(script.clone());
+        let seated = seats(home).await;
+        seated.home.before([None, None]);
+        let (own, thread) = if puts.is_some() {
+            let own = seated.asks("Put it there").await;
+            up_to(&seated.home, &seated.alice, own, "Waiting").await;
+            (own, seated.thread)
+        } else {
+            let args = json!({ "body": "Hi", "thread": seated.thread, "aside": true });
+            let sent = seated.home.send(&seated.alice, "hi", args).await.unwrap();
+            let MessageSendAnswer::Sent {
+                thread: ThreadRef::Own(own),
+                ..
+            } = sent
+            else {
+                panic!("it is said to her own Aqua")
+            };
+            drop(seated.home.begun().expect("her turn has begun"));
+            (own, seated.thread)
+        };
+        kept.closes().await;
+        drop(seated);
+        let asked = "SELECT card_id, revision, state FROM sanctum_cards";
+        let stands = || {
+            let rows = arca::testkit::read_by_hand(&kept.folder, asked).into_iter();
+            let row = |row: Vec<(String, String)>| row.into_iter().map(|(_, value)| value);
+            rows.map(|it| row(it).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        let open = stands();
+        assert_eq!(open.len(), usize::from(puts.is_some()));
+        arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
+
+        let (home, lease) = opened(&kept.folder, script.clone());
+        kept.lease = Some(lease);
+        let (alice, _) = signs_in(&home, &alice()).await;
+        let (bob, _) = signs_in(&home, &bob()).await;
+        let seated = Seated {
+            home,
+            alice,
+            bob,
+            thread,
+        };
+        if is_taken_up {
+            aqua::testkit::recovers(&seated.home.aqua).await;
+            assert!(seated.home.begun().is_none());
+            up_to(&seated.home, &seated.alice, own, "Stopped").await;
+            let args = RawCall::new(to_raw_value(&json!({ "thread": own })).unwrap().into());
+            let gate = seated.home.sanctum.gate();
+            let stops = gate.admit::<ThreadStop>(&seated.alice, args).await.unwrap();
+            let stopped = ThreadHandlers::stop(&*seated.home.aqua, stops).await;
+            assert_eq!(stopped.unwrap(), ThreadStopAnswer::Idle {});
+        }
+        let again = json!({ "body": "Are you there?", "thread": own });
+        let sent = seated.home.send(&seated.alice, "again", again).await;
+        sent.unwrap();
+        seated.home.carry().await;
+        let said = up_to(&seated.home, &seated.alice, own, "Answered").await;
+        let since = said
+            .iter()
+            .position(|it| it == "Stopped")
+            .expect("it says so");
+        assert!(
+            said[since..].contains(&"aqua: Here again.".to_owned()),
+            "{said:?}"
+        );
+
+        // What she was asked on is withdrawn with it, and a late yes is told so.
+        while testing::work_ended(&seated.home.sanctum).await.unwrap() != Delivery::Idle {}
+        let withdrawn = stands();
+        for (open, over) in open.iter().zip(&withdrawn) {
+            assert_eq!((&*open[2], &*over[2]), ("open", "withdrawn"));
+            let revision: u64 = open[1].parse().unwrap();
+            let yes = json!({ "card": open[0], "revision": revision, "verdict": "allow_once" });
+            let yes = RawCall::new(to_raw_value(&yes).unwrap().into());
+            let gate = seated.home.sanctum.gate();
+            let late = gate.admit::<SystemSettle>(&seated.alice, yes).await;
+            let late = SystemHandlers::settle(&*seated.home.sanctum, late.unwrap()).await;
+            assert_eq!(late.unwrap_err().reason.as_str(), "card_settled");
+        }
+    }
 }
