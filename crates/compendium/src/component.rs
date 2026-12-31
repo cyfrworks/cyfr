@@ -901,24 +901,39 @@ pub(crate) mod tests {
     /// can be built from, beside `cyfr:host`: whoever reads it copies it.
     #[test]
     fn the_worlds_the_shipped_scroll_shows_are_read() {
-        let builder = root().join("seed/entries/local/s/cyfr/1.2.0/skills/builder");
-        let read = |shown: &str| {
+        let builder = root().join("seed/entries/local/s/cyfr/1.2.1/skills/builder");
+        // One that has another shown before it built in is read beside that.
+        let read = |shown: &str, before: &[&str]| {
             let host = ("deps/cyfr-host/host.wit".to_owned(), HOST_WIT.into());
             let world = ("world.wit".to_owned(), shown.into());
-            folder(&Files::from([host, world])).map(drop)
+            let mut files = Files::from([host, world]);
+            let library = before.iter().find(|it| {
+                let package = it.split([' ', '@']).nth(1).unwrap();
+                shown.contains(&format!("import {package}/"))
+            });
+            if let Some(library) = library {
+                files.insert("deps/embeds-1/world.wit".into(), (*library).into());
+            }
+            folder(&files).map(drop)
         };
-        for (path, worlds) in [("SKILL.md", 1), ("references/reagent-guide.md", 2)] {
+        for (path, worlds) in [("SKILL.md", 1), ("references/reagent-guide.md", 4)] {
             let text = std::fs::read_to_string(builder.join(path)).unwrap();
             let shown = text.split("```wit\n").skip(1);
             let shown = shown.map(|it| it.split_once("\n```").unwrap().0);
             let shown: Vec<_> = shown.filter(|it| it.starts_with("package ")).collect();
             assert_eq!(shown.len(), worlds, "{path}");
-            for world in shown {
-                assert_eq!(read(world), Ok(()), "{path}: {world}");
+            for (nth, world) in shown.iter().enumerate() {
+                let before = &shown[..nth];
+                assert_eq!(read(world, before), Ok(()), "{path}: {world}");
                 // A type and a function of one interface are not called alike.
-                let twice = "api: interface {\n        type api = u8;\n        api: func();";
-                let twice = world.replacen("api: interface {", twice, 1);
-                assert_eq!(read(&twice), Err(WIT_INVALID), "{path}: {twice}");
+                let begins = ["api: interface {", "interface api {"].iter();
+                let begins = begins.filter_map(|it| Some(world.find(it)? + it.len()));
+                let mut twice = (*world).to_owned();
+                twice.insert_str(
+                    begins.min().unwrap(),
+                    "\n        type api = u8;\n        api: func();",
+                );
+                assert_eq!(read(&twice, before), Err(WIT_INVALID), "{path}: {twice}");
             }
         }
     }

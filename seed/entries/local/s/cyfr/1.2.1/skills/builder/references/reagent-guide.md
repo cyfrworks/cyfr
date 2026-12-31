@@ -254,13 +254,95 @@ Once a real run succeeds, choose the version. Until then it runs only for whoeve
 entry.activate {"entry": "r:local.my-thing:0.1.0"}
 ```
 
-In Prism, **Entries** has all of it: the entry's source with **New file**, **Check this source** and the build, its functions, a form that runs one, and **Use** beside each version.
+In Prism, **Entries** has all of it: the entry's source with **New file**, **Check this source** and the build, **Use** beside each version, its functions, and a form that runs one. There, choose the version first: its page runs the one in use.
 
 **Building needs a builder.** `build.toolchains` says what this CYFR can build with. With no builder for Rust, nothing is built here. Four builds may be open at once.
 
-**A library.** `build.compile` also takes `libraries`, at most two reagents you have, each at its version. The build composes them into yours, so their functions are called directly, with no run of their own. Your world imports each library's interface by its own package name. What a library does, it does as your reagent, under your manifest.
+### A library
 
-**Test the logic on your own machine.** Put what the reagent needs from outside behind a trait of your own. Implement it once over `cyfr:host` and once with recorded answers, and run `cargo test --lib`. The shipped `http` and `files` reagents do so: their source is in [`seed/entries/local/r/`](https://github.com/cyfrworks/cyfr/tree/main/seed/entries/local/r/).
+`build.compile` also takes `libraries`, at most two reagents you have, each at its version. The build composes them into yours, so their functions are called directly, with no run of their own. What a library does, it does as your reagent, under your manifest.
+
+A library declares its interface beside its world and exports it by its name. One that is written inside the world, as `export api: interface { … }`, has no name another package can import. This is `wit/world.wit` of the library `r:local.tidy`:
+
+```wit
+package local:tidy@0.1.0;
+
+/// Text made tidy.
+interface api {
+    /// `text` without the spaces around it, and with one between its words.
+    line: func(text: string) -> string;
+}
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    export api;
+}
+```
+
+Its `src/lib.rs`, where the interface is under its package's name:
+
+```rust
+wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
+
+use exports::local::tidy::api::Guest;
+
+struct Tidy;
+
+impl Guest for Tidy {
+    fn line(text: String) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+}
+
+export!(Tidy);
+```
+
+Build it like any other. A reagent that uses it, `r:local.greeter`, imports that interface by its package, its name and the package's version:
+
+```wit
+package local:greeter@0.1.0;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+    import local:tidy/api@0.1.0;
+
+    export api: interface {
+        /// Greets someone by name.
+        greet: func(name: string) -> string;
+    }
+}
+```
+
+```rust
+wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
+
+use exports::api::Guest;
+use local::tidy::api as tidy;
+
+struct Greeter;
+
+impl Guest for Greeter {
+    fn greet(name: String) -> String {
+        format!("Hello, {}.", tidy::line(&name))
+    }
+}
+
+export!(Greeter);
+```
+
+The build lays the library's WIT beside yours, so write none of it yourself. In Prism, name the library under **Built in**, in the form that builds. Once the build has ended, run it:
+
+```
+build.compile {"entry": "r:local.greeter", "libraries": ["r:local.tidy:0.1.0"]}
+run.start     {"entry": "r:local.greeter:0.1.0", "function": "api#greet", "input": {"name": "  Ada   Lovelace "}}
+```
+
+`run.get` then has its answer, `"Hello, Ada Lovelace."`.
+
+### Testing the logic
+
+Test it on your own machine. Put what the reagent needs from outside behind a trait of your own. Implement it once over `cyfr:host` and once with recorded answers, and run `cargo test --lib`. The shipped `http` and `files` reagents do so: their source is in [`seed/entries/local/r/`](https://github.com/cyfrworks/cyfr/tree/main/seed/entries/local/r/).
 
 ## What comes of a run
 
@@ -281,7 +363,7 @@ A run is one of `interactive`, `programmatic`, `schedule`, `webhook` or `feed`. 
 
 ## The JSON form
 
-A caller passes a function's arguments as a JSON object, by parameter name, and gets the result in the same form. CYFR converts both ways, and refuses what does not fit with its path, before the reagent runs. Names are WIT's own spelling, in kebab-case.
+A caller passes a function's arguments as a JSON object, by parameter name, and gets the result in the same form. CYFR converts both ways, and refuses what does not fit before the reagent runs. Names are WIT's own spelling, in kebab-case.
 
 | WIT | JSON |
 |---|---|
@@ -394,7 +476,7 @@ Each need is a credential, by a name of your own: a lowercase letter, then up to
 
 Without `attach`, the reagent reads the value itself with [`secrets.get`](#cyfrhostsecrets--get-and-token). That works only with a credential its person lets code see. A run that has read one starts no other run and calls no tool.
 
-**Which credential is used.** The person's own, or one that somebody shares with them, whose destination covers the request. It fits only if it was stored to go in the very place that `attach` names. One whose provider is the need's comes first, then the one marked to be used first, then their own before a shared one. The card says which it is, and which others would fit. When none fits, the call fails as `setup_required`: say in your result that a key is missing.
+**Which credential is used.** The person's own, or one that somebody shares with them, whose destination covers the request. It fits only if it was stored to go in the very place that `attach` names. One whose provider is the need's comes first, then the one its person marked to be used first, then their own before a shared one. Where they always allowed one of these, that one is used and nobody is asked, unless the one they marked comes before it and has no answer yet: then the card asks about the marked one. The card says which it is, and which others would fit. When none fits, the call fails as `setup_required`: say in your result that a key is missing.
 
 ### `defaults`
 
@@ -429,11 +511,11 @@ A call outside the manifest is refused at once. Within it, CYFR asks the run's p
 | **Show a secret to code** | A value that the reagent reads itself |
 | **Allow what a reagent asks** | An action the reagent [asks about itself](#cyfrhostask--asking-before-an-action) |
 
-The person answers **Deny**, **Allow once** or **Always allow**. An answer of always is for this reagent, at this manifest, and for what the card names: that host, that credential at its hosts, or that act below the declared folder. A new version with another manifest is asked about again. **Security**, in Prism's bar, takes an answer back.
+The person answers **Deny**, **Allow once** or **Always allow**. An answer of always is for this reagent as one maker makes it, and not for one version of it. It is for what the card names: that host with the manifest's methods and schemes, that credential at its hosts, or that act below the declared folder. When another version of the same maker is chosen, what was always allowed goes on, and what that version asks for beyond it is asked. What comes under the same name from another registry, or by another key, is another reagent, and asks for everything anew. A version nobody chose has none of these answers, and can be given none: while its run waits, its cards can be allowed once. **Security**, in Prism's bar, takes an answer back.
 
 A denied call fails as `line_denied`. Do nothing more, and say so in your result.
 
-**A run nobody watches** cannot wait. At a question with no answer it ends as `lapsed`, and its card stays for the person. If they allow it always, the next run goes through. So before you put a reagent on a schedule, run it once by hand and answer its cards, and name hosts exactly.
+**A run nobody watches** cannot wait. At a question with no answer it ends as `lapsed`, and its card stays for the person. The run is over by then, so nobody can allow it once. If they allow it always, the next run goes through. A schedule, a webhook or a feed that names a version nobody chose does not choose it, and what such a version asks there can be allowed neither once nor always. So before you put a reagent on a schedule, choose its version, run it once by hand and always allow what it needs, and name hosts exactly.
 
 ## What CYFR offers
 
@@ -859,13 +941,36 @@ Beside its own memory, a run holds what crosses between it and CYFR, and that is
 
 Three things start a run that nobody watches. Prism has all three under **Automation**.
 
-**A schedule** (`schedule.set`) starts one function with fixed arguments, or a note to Aqua in a thread. What a run answers is in `run.list` and `run.get`, and comes to no thread. To have somebody told, set the schedule to start a note to Aqua, and let Aqua run the reagent and say what is new.
+**A schedule** (`schedule.set`) starts one function with fixed arguments, or a note to Aqua, in a thread or under Today. What a run answers is in `run.list` and `run.get`, and comes to no thread. To have somebody told, set the schedule to start a note to Aqua, and let Aqua run the reagent and say what is new.
 
 - Answer how things stand now, whole. No time and no moving count in it: the same standing gives the same answer, so that news is easy to tell.
 - What went wrong is an `err`, in one fixed sentence.
 - A run starts with nothing of the one before. What must outlast it goes into a file under `data/`.
 
-**A webhook** (`webhook.create`) lets another service start something by sending to an address of its own, under `/hooks/`. A credential of the kind **Signing secret** checks each delivery's signature. The function takes a parameter called `webhook`, of the type `webhook-request` in [`wit/host.wit`](https://github.com/cyfrworks/cyfr/blob/main/wit/host.wit), which has the body and a few headers. A delivery that comes twice is taken once.
+**A webhook** (`webhook.create`) lets another service start something by sending to an address of its own, under `/hooks/`. A credential of the kind **Signing secret** checks each delivery's signature. A delivery that comes twice is taken once. The function takes a parameter called `webhook`, of the type `webhook-request`, which your interface brings in with `use cyfr:host/types@1.0.0.{webhook-request};`:
+
+```wit
+record webhook-request {
+    /// Those of the delivery's headers that CYFR passes on, with lower-case
+    /// names: `content-type`, `user-agent`, `x-github-event`,
+    /// `x-github-delivery`, `x-gitlab-event` and `x-request-id`. The one
+    /// that signs the delivery is never passed on, whichever it is.
+    headers: list<tuple<string, string>>,
+    /// The body as it came. One that is not UTF-8 text is refused before
+    /// any reagent runs.
+    body: string,
+    /// The body again when it is a JSON document, none otherwise.
+    body-json: option<json>,
+    /// The webhook's slug, from its address.
+    webhook-slug: string,
+    /// The webhook's name.
+    webhook-name: string,
+    /// When CYFR received it, as an ISO 8601 time in UTC.
+    received-at: string,
+    /// CYFR's id for the delivery's request.
+    request-id: string,
+}
+```
 
 **A feed** (`feed.set`) keeps what one function returns fresh, for a page to read by name. It runs every so many minutes, a whole part of an hour such as 5, 15 or 30. It has fixed arguments of at most 4 KiB and a `shape`, which the result has to fit. A result that does not fit, or has more than 64 KiB, is not kept, and the one before it stays.
 
@@ -891,17 +996,19 @@ Shapes nest at most 8 deep. A function that returns a `result` answers `{"ok": �
 
 `entry.publish` makes a version you built public. It says first what would be public and where, and publishes only when it is asked again. What somebody got cannot be taken back.
 
+**Signing what you publish.** A release goes out unsigned until your own CYFR holds your namespace to a key of yours. [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) makes one with `cosign generate-key-pair`. In **Settings → Registries**, under **Choose where a namespace comes from**, give your namespace, its registry and what `cosign.pub` holds. From then on **Publish this** shows the release's digest and the lines that sign it, which you run on your own machine, and takes the signature. It is checked before anything is sent. Your private key, `cosign.key`, never goes into CYFR. Whoever holds your namespace to that public key in the same way gets nothing of it that the key did not sign.
+
 ## What ships
 
 | Reagent | What it does |
 |---|---|
-| `r:local.http` 2.0.4 | Reads the web: a page as Markdown, a raw request, a page's links and what it says of itself |
-| `r:local.files` 1.0.3 | Works with files: text, lines, edits, searching and a tree |
-| `r:local.github-actions` 1.1.0 | Says how the checks of a pull request, a branch, a commit or a run on GitHub stand |
-| `r:local.openai` 2.1.0 | OpenAI's models |
-| `r:local.openrouter` 2.1.0 | OpenRouter's models |
+| `r:local.http` | Reads the web: a page as Markdown, a raw request, a page's links and what it says of itself |
+| `r:local.files` | Works with files: finds them by name or by what is written in them, reads and edits text and lines, and draws a folder as a tree |
+| `r:local.github-actions` | Says how the checks of a pull request, a branch, a commit or a run on GitHub stand |
+| `r:local.openai` | OpenAI's models |
+| `r:local.openrouter` | OpenRouter's models |
 
-A new release brings newer versions. They become active by themselves only where you left the reagent as it shipped. Where you chose a version, changed a default or made a fork, yours stays, and **Entries** offers the newer one.
+**Entries** says which version of each you use. A new release brings newer ones. They become active by themselves only where you left the reagent as it shipped. Where you chose a version, changed a default or made a fork, yours stays, and **Entries** offers the newer one.
 
 ## The model reagents: `model:chat`
 
