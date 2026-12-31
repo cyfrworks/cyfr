@@ -13,6 +13,7 @@
 
 import { parsed } from "./bytes.ts";
 import type { Card } from "./card.ts";
+import type { Home } from "./home.ts";
 import { type Asked, DONE_ELSEWHERE, NOT_KEPT, type Outcome, OVER, cardOf } from "./outcome.ts";
 import { type Sync, sendable } from "./sync.ts";
 import { KEY, OPERATION, isObject } from "./wire/port.ts";
@@ -77,7 +78,8 @@ export const ELSEWHERE_DONE = () => refused("conflict", DONE_ELSEWHERE, "This wa
 
 const held = <Value>(store: Store, key: string) => (parsed(() => store.getItem(key) ?? "") ?? undefined) as Value | undefined;
 
-export class Confirmations {
+export class Confirmations implements Home {
+  readonly shownIn = "browser";
   readonly #sync: Sync;
   readonly #store: Store;
   readonly #leave: (url: string) => void;
@@ -108,6 +110,11 @@ export class Confirmations {
   /** `pages` is the address of the account's pages, and `leave` goes there. `anew` hears of a card that is asked in the place of one that was signed. `now` is this browser's time, by which nothing is refused. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void, anew: (card: string) => void, now: () => number = Date.now) {
     [this.#sync, this.#store, this.#pages, this.#leave, this.#anew, this.#now] = [sync, store, pages, leave, anew, now];
+  }
+
+  /** A kernel document is its home's own. */
+  get origin(): string {
+    return location.origin;
   }
 
   /** The host of the account service whose pages sign for this home. */
@@ -208,19 +215,6 @@ export class Confirmations {
         if (held !== undefined) sync.unsub(held);
       },
     };
-  }
-
-  /** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
-  async list(op: string, name: string, key: string, held = name): Promise<Record<string, unknown>[] | undefined> {
-    const all: Record<string, unknown>[] = [];
-    for (let more = true; more; ) {
-      const outcome = await this.call(op, all.length > 0 ? { after: all.at(-1)?.[key] } : {});
-      const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
-      if (!isObject(page) || !Array.isArray(page[held])) return undefined;
-      all.push(...page[held].filter(isObject));
-      more = (page.more === true || page.next !== undefined) && page[held].length > 0;
-    }
-    return all;
   }
 
   /**

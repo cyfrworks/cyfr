@@ -641,7 +641,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   security.addEventListener("click", () => {
     const began = session;
-    void showOwn(confirmations, forms, () => began === session && !layer.open && !forms.dialog.open);
+    void showOwn(forms, () => began === session && !layer.open && !forms.dialog.open);
   });
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
   // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.

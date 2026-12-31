@@ -8,7 +8,7 @@
 // where its person has to sign.
 
 import type { Guard } from "./guard.ts";
-import type { Confirmations } from "./confirm.ts";
+import { type Home, readList } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
@@ -39,8 +39,8 @@ const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: stri
   oauth_client: ["Client at a provider, for everyone here"],
 };
 
-/** What becomes of a credential of each kind, as the card that is signed for it says it too. `seen` is whether code may see a key. */
-function becomes(of: keyof typeof KINDS, seen: boolean): string {
+/** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key. */
+function becomes(of: keyof typeof KINDS, seen: boolean, { origin }: Home): string {
   switch (of) {
     case "bundle":
       return "It is for code to see. Code that you allow on a card can send it anywhere it may reach. CYFR sends it nowhere itself.";
@@ -51,7 +51,7 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
     case "registry":
       return "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.";
     case "oauth_client":
-      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${location.origin}/auth/oauth/callback`;
+      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${origin}/auth/oauth/callback`;
     default:
       return seen
         ? "CYFR sends it to the addresses you name. Code that you allow on a card sees it, and can send it anywhere it may reach."
@@ -61,6 +61,9 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
 
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
+
+/** Which way a provider's page brings its person back, as `vault.authorize` is told it. */
+const RETURNS = { browser: "browser", app: "native" } as const;
 
 const NO_PROVIDER = "This CYFR has no client at any provider yet. An administrator adds one first.";
 
@@ -173,7 +176,7 @@ const ONE = "It lets in one person: whoever signs in with it first. Anyone who h
 /** Whether `host` is an address that only this computer answers at: `localhost` and every name under it, and the loopback addresses. */
 const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** That, wherever an invitation is made or shown at such an address. */
-const warned = (): HTMLElement[] => (isOwn(new URL(location.origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
+const warned = ({ origin }: Home): HTMLElement[] => (isOwn(new URL(origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
 /** What the forms have of the page they are in. */
 export interface Host {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
@@ -187,16 +190,17 @@ export interface Host {
 }
 
 export class Forms extends FormDialog {
-  readonly #confirmations: Confirmations;
+  /** The home its forms are of. */
+  readonly home: Home;
   /** Whether a card waits for its person: nothing is opened over one. */
   readonly asked: () => boolean;
   /** Says that something was done here that nothing was signed for. */
   readonly changed: () => void;
   readonly #host: Host;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
+  constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
     super(guard, () => host.shown());
-    [this.#confirmations, this.asked, this.#host, this.changed] = [confirmations, asked, host, () => host.changed()];
+    [this.home, this.asked, this.#host, this.changed] = [home, asked, host, () => host.changed()];
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
@@ -204,7 +208,7 @@ export class Forms extends FormDialog {
     let held: Held | undefined;
     if (entry !== undefined) {
       const before = this.open;
-      const answer = await this.#confirmations.call("vault.list", { entry });
+      const answer = await this.home.call("vault.list", { entry });
       // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
       if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
       const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.entry) ? answer.ok.entry.entry : undefined;
@@ -255,7 +259,7 @@ export class Forms extends FormDialog {
     const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
-    const says = () => void (note.textContent = becomes(chosen(), seen.checked));
+    const says = () => void (note.textContent = becomes(chosen(), seen.checked, this.home));
     /** Why what is typed is no place for it in a request, or nothing. */
     const noPlace = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
     /** The place that fits what is typed so far, until its person says one: then why that is none, as they type it. */
@@ -274,7 +278,7 @@ export class Forms extends FormDialog {
         offer();
       }
       knows.hidden = !isPublishing;
-      knows.textContent = !isPublishing ? "" : theirs === undefined ? "This CYFR does not know which registry the key is for. The page it was made on names the host." : `Keys made at ${this.#confirmations.accounts} are for ${theirs}.`;
+      knows.textContent = !isPublishing ? "" : theirs === undefined ? "This CYFR does not know which registry the key is for. The page it was made on names the host." : `Keys made at ${this.home.accounts} are for ${theirs}.`;
     };
     const asks = () => {
       const of = chosen();
@@ -365,7 +369,7 @@ export class Forms extends FormDialog {
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = bySpaces.read(scopes.value, held?.scopes);
-          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.home.call("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
@@ -378,14 +382,14 @@ export class Forms extends FormDialog {
         const why = unfit(of, document);
         if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
         const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
-        const answer = await this.#confirmations.call("vault.intake", {});
+        const answer = await this.home.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: unreadable() };
         const args = await sealedPut(intake, typed, document, as);
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
-        return this.#confirmations.call("vault.put", args);
+        return this.home.call("vault.put", args);
       },
       { called },
     );
@@ -398,7 +402,7 @@ export class Forms extends FormDialog {
   async #providers(at: HTMLSelectElement, wanted: () => boolean): Promise<void> {
     const form = this.open;
     at.replaceChildren();
-    const providers = await this.#confirmations.list("vault.providers", "providers", "provider");
+    const providers = await readList(this.home, "vault.providers", "providers", "provider");
     if (this.open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
@@ -406,23 +410,23 @@ export class Forms extends FormDialog {
 
   /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
   async #registry(): Promise<string | undefined> {
-    const answer = await this.#confirmations.call("registry.inspect", {});
+    const answer = await this.home.call("registry.inspect", {});
     const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.registries) ? answer.ok.registries : {};
     const own = Array.isArray(said.registries) ? said.registries.map((one) => (isObject(one) ? one.address : undefined)) : [];
     const everyones = isObject(said.defaults) && Array.isArray(said.defaults.registries) ? said.defaults.registries : [];
     const hosts = [...own, ...everyones].flatMap((address) => (typeof address === "string" && URL.canParse(address) ? [new URL(address).hostname] : []));
-    const [host, ...others] = new Set(hosts.filter((one) => one.endsWith(`.${this.#confirmations.accounts}`)));
+    const [host, ...others] = new Set(hosts.filter((one) => one.endsWith(`.${this.home.accounts}`)));
     return others.length === 0 ? host : undefined;
   }
 
   /** What can be shared, who is here and which threads its person sits in, each by what it is called now, or nothing where not all of it was read. */
   async #shareable(): Promise<Shareable | undefined> {
-    const calls = this.#confirmations;
+    const { home } = this;
     const [entries, own, everyone, threads] = await Promise.all([
-      calls.list("vault.list", "entries", "entry"),
-      calls.call("athanor.get", {}),
-      calls.list("shared_thread.everyone", "everyone", "person", "people"),
-      calls.list("shared_thread.list", "threads", "thread"),
+      readList(home, "vault.list", "entries", "entry"),
+      home.call("athanor.get", {}),
+      readList(home, "shared_thread.everyone", "everyone", "person", "people"),
+      readList(home, "shared_thread.list", "threads", "thread"),
     ]);
     const mine = "ok" in own && isObject(own.ok) && isObject(own.ok.athanor) ? own.ok.athanor.person : undefined;
     if (!entries || !everyone || !threads || typeof mine !== "string") return undefined;
@@ -493,7 +497,7 @@ export class Forms extends FormDialog {
         shows(now);
         if (is[0] === undefined || (to && is[1] === undefined)) return missing("What you chose is not there any more. Nothing was sent. Choose again.");
         if (is[0] !== was[0] || is[1] !== was[1]) return missing("What you chose is called something else by now. Nothing was sent. Look at it again, and then continue.");
-        return this.#confirmations.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
+        return this.home.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
       },
       { called },
     );
@@ -502,7 +506,7 @@ export class Forms extends FormDialog {
   /** Asks which chat to pair with which bot, of those whose token its person stored, or what to call a script or an app of theirs that needs none. */
   async pair(called?: AbortSignal): Promise<Filled> {
     const before = this.open;
-    const entries = await this.#confirmations.list("vault.list", "entries", "entry");
+    const entries = await readList(this.home, "vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (!entries || called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
@@ -526,24 +530,19 @@ export class Forms extends FormDialog {
       "Whoever sends the code to your bot, or holds the token of your script, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async () => {
-        if (platform.value === OWN) return this.#confirmations.call("channel.create", { label: name.value.trim() });
+        if (platform.value === OWN) return this.home.call("channel.create", { label: name.value.trim() });
         if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
-        return this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
+        return this.home.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
       },
       { called },
     );
-  }
-
-  /** Says which CYFR this is. A browser's page is of one, and another is at its own address. */
-  home(called?: AbortSignal): Promise<Filled> {
-    return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, { called });
   }
 
   /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
-    if (card !== undefined && this.#confirmations.holds(card)) return;
+    if (card !== undefined && this.home.holds(card)) return;
     const release = asked?.op === "entry.publish" ? published(asked, outcome) : undefined;
     if (release) return void this.ask(...release, []);
     if ("refusal" in outcome) {
@@ -557,11 +556,12 @@ export class Forms extends FormDialog {
       if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again.", []);
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, { next: isLost && anew ? ["Start again", anew] : undefined });
     }
+    const { origin } = this.home;
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
     if (asked?.op === "vault.authorize") {
       const url = String(given.url);
       if (!URL.canParse(url) || new URL(url).protocol !== "https:") return this.done(asked, { refusal: unreadable() });
-      return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, { next: ["Continue", () => this.#confirmations.visit(url)] });
+      return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, { next: ["Continue", () => this.home.visit(url)] });
     }
     if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at);
     const said: Record<string, [title: string, what: unknown]> = {
@@ -577,13 +577,13 @@ export class Forms extends FormDialog {
     const posts = word
       ? [
           el("p", {}, "First give the chat app these two. They are shown once."),
-          el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
+          el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
         ]
       : token
         ? [
             el("p", {}, LETS),
             el("p", {}, "What it writes, and your Aqua's answer, stand in your Daily thread of today. CYFR's README has a script that asks and hears the answer, under “A script of yours”."),
-            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${location.origin.replace("http", "ws")}/sync`)),
+            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${origin.replace("http", "ws")}/sync`)),
           ]
         : [];
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
@@ -594,15 +594,15 @@ export class Forms extends FormDialog {
     return ["Copy", () => {
       const form = this.open;
       const says = (said: string) => void (form !== undefined && this.open === form && (this.status.textContent = said));
-      void this.#host.copy(text).then(() => says("Copied."), () => says("This browser did not let that be copied. Select it and copy it."));
+      void this.#host.copy(text).then(() => says("Copied."), () => says(`This ${this.home.shownIn} did not let that be copied. Select it and copy it.`));
     }];
   }
 
   /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
   #invited(code: string, until: unknown): void {
-    const link = `${location.origin}/invite#${code}`;
+    const link = `${this.home.origin}/invite#${code}`;
     const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
-    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...warned()], undefined, { next: this.#copies(link) });
+    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...warned(this.home)], undefined, { next: this.#copies(link) });
   }
 
   /** Asks who an invitation is for, and says its link once. */
@@ -610,12 +610,12 @@ export class Forms extends FormDialog {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
     const send = async () => {
-      invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() });
+      invited = await this.home.call("invitation.create", { label: label.value.trim() });
       // It is there though its form was closed before the home had said so.
       if (!("refusal" in invited)) this.changed();
       return invited;
     };
-    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned()], send);
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned(this.home)], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 }
