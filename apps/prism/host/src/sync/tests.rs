@@ -456,27 +456,29 @@ fn another_session_ends_all_of_the_one_before() {
         Out::Unanswered {
             to: Owner::App(2),
             call: call("message.send"),
-            may_be_done: false,
+            may_be_done: true,
+            once: false,
         }
     );
     assert_eq!(out[0], Out::SessionChanged);
     assert_eq!(sent(&out), []);
 }
 
-/// Only what was on its way, is made once and is signed for by nobody is lost
-/// with the session: of any other it is known that it can be made again.
+/// Whoever asked is told of each call whether it may have been done, which one
+/// that only asks for its card was not, and whether it can be made again.
 #[test]
-fn a_session_that_ends_says_which_calls_may_have_been_done() {
+fn a_session_that_ends_says_what_may_have_been_done() {
     let mut sync = sync();
+    // Whether the home does something for it, and whether it is made once.
     let calls = [
-        (call("invitation.create"), true),
-        (signed("channel.pair"), false),
-        (call("channel.pair"), false),
-        (signed("vault.put"), false),
-        (call("message.send"), false),
+        (call("invitation.create"), true, true),
+        (signed("channel.pair"), true, false),
+        (call("channel.pair"), false, false),
+        (signed("vault.put"), true, false),
+        (call("message.send"), true, false),
     ];
     let ends = |sync: &mut Sync, was_sent: bool| {
-        for (nth, (call, _)) in (1..).zip(&calls) {
+        for (nth, (call, ..)) in (1..).zip(&calls) {
             sync.call(Owner::Host(nth), call.clone());
         }
         let out = sync.stop(State::Lost).into_iter();
@@ -485,10 +487,11 @@ fn a_session_that_ends_says_which_calls_may_have_been_done() {
             .collect();
         let expected: Vec<_> = (1..)
             .zip(&calls)
-            .map(|(nth, (call, once))| Out::Unanswered {
+            .map(|(nth, (call, does, once))| Out::Unanswered {
                 to: Owner::Host(nth),
                 call: call.clone(),
-                may_be_done: was_sent && *once,
+                may_be_done: was_sent && *does,
+                once: *once,
             })
             .collect();
         assert_eq!(said, expected);
@@ -497,6 +500,34 @@ fn a_session_that_ends_says_which_calls_may_have_been_done() {
     ends(&mut sync, false);
     live(&mut sync);
     ends(&mut sync, true);
+}
+
+/// A call that is taken back is not sent, by this line or the next, and whether
+/// it was before is known though that line fell.
+#[test]
+fn a_call_that_is_taken_back_is_never_sent_after() {
+    let calls = |out: &[Out]| sent(out).iter().filter(|(kind, _)| kind == "call").count();
+    let (one, other) = (Owner::Host(1), Owner::Host(2));
+    let mut sync = sync();
+    live(&mut sync);
+    // It is on its way, and waits for nobody then.
+    sync.call(one, signed("vault.put"));
+    assert!(sync.take_back(one));
+    assert!(!sync.take_back(one), "nobody has it any more");
+    // One is made as the line is there, and one as it is not.
+    sync.call(one, signed("vault.put"));
+    sync.closed(100);
+    sync.call(other, signed("channel.pair"));
+    assert!(sync.may_be_done(one) && !sync.may_be_done(other));
+    assert!(sync.take_back(one));
+    assert!(!sync.take_back(other));
+    let due = sync.due().unwrap();
+    sync.tick(due);
+    sync.opened(due);
+    assert_eq!(calls(&sync.text(&ready(), due)), 0);
+    // One that only asked for its card did nothing.
+    sync.call(one, call("vault.put"));
+    assert!(!sync.take_back(one));
 }
 
 #[test]
