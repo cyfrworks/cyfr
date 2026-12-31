@@ -11,6 +11,7 @@
 
 use prima::EntryId;
 use prima::json::Value;
+use prima::op::Replay;
 use serde::Serialize;
 
 use crate::catalog::{Catalog, Operation};
@@ -100,6 +101,12 @@ pub(crate) fn is_carried(op: &str, args: &Value) -> bool {
     op != AUTHORIZE || args.get("returns").and_then(Value::as_text) == Some("native")
 }
 
+/// Whether there is nothing to say of it once it is done but how all stands
+/// now, which its form says.
+pub(crate) fn is_unsaid(operation: &Operation) -> bool {
+    !operation.signed && operation.replay != Replay::Never
+}
+
 /// What a call came to, as its document is told it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
@@ -130,6 +137,16 @@ pub struct Done {
     pub came: Came,
 }
 
+impl Done {
+    /// Whether it has words for how that ended. What is unsaid has none, and
+    /// from a provider's page it goes on, in the session that asked for it.
+    fn says_an_end(&self) -> bool {
+        let operation = Catalog::GENERATED.operation(&self.op);
+        let goes_on = self.op == AUTHORIZE || operation.is_some_and(is_unsaid);
+        !(goes_on && matches!(self.came, Came::Ok { .. }))
+    }
+}
+
 /// A form as it is presented.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
@@ -142,6 +159,12 @@ pub struct Shown {
     /// What it says first: what became of something it had asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<Done>,
+}
+
+impl Shown {
+    pub(crate) fn says_an_end(&self) -> bool {
+        self.done.as_ref().is_some_and(Done::says_an_end)
+    }
 }
 
 #[cfg(test)]

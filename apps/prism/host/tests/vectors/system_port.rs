@@ -688,7 +688,9 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
             }
             ("over", home) => {
                 let home = Home::parse(text(home)).unwrap();

@@ -289,7 +289,8 @@ impl Desk {
         self.watch.enter(DeviceState::Locked);
         assert!(!self.keys.is_unlocked());
         let now = self.now();
-        let acts = self.surface.locked(now);
+        let mut acts = self.surface.locked(true, now);
+        acts.extend(self.surface.undecided(now));
         self.heard(acts)
     }
 

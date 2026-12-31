@@ -108,8 +108,18 @@ struct App {
 
 impl App {
     fn new() -> Self {
+        Self::on(DeviceState::Unlocked)
+    }
+
+    /// The program starts while the device is locked.
+    fn behind_a_lock() -> Self {
+        Self::on(DeviceState::Locked)
+    }
+
+    fn on(state: DeviceState) -> Self {
         let clock = Arc::new(FakeClock::at(1_000));
         let watch = Arc::new(FakeLockWatch::unlocked());
+        watch.set(state);
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_of(keys, following(&holder, true));
@@ -2853,6 +2863,14 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         app.shown["page"], not_finished,
         "the session that asked is over"
     );
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "it is said once");
+    // Nor does the page lead anywhere then that was to be opened yet.
+    let mut app = signed(&page);
+    app.reconnects("alice", ACT, 2);
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open());
     // One that names no page a person is sent to is said so, and leads nowhere.
     let mut app = signed("http://provider.example/a");
     assert_eq!(

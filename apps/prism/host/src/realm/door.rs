@@ -145,6 +145,8 @@ impl Homes {
         // Whoever is signed in there next may be another.
         if let Some(at) = self.at(home).filter(|_| state == State::SignedOut) {
             self.homes[at].owed.clear();
+            let gone = self.surface.left(Some(home), now.steady);
+            self.surfaced(gone, now, acts);
         }
     }
 
