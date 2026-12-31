@@ -660,10 +660,18 @@ test("while what was signed for is at work its word stands over the page and in 
   }
   assert.deepEqual(done.stands(), [true, WORKS, "true", "Working…"]);
   await done.ends({ ok: { removed: {} } });
-  assert.deepEqual(done.stands(), [true, ["Remove this device", "It was removed."], null, ""]);
-  done.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
+  const ENDED = [true, ["Remove this device", "It was removed."], null, ""];
+  assert.deepEqual(done.stands(), ENDED);
+  // Escape that was on its way to the word of something at work, which nothing closes, does not close how it ended: not the first, and not a second, which closes a dialog whatever its page says.
+  assert.deepEqual([done.form.dispatch("cancel").defaultPrevented, ...done.stands()], [true, ...ENDED]);
+  done.form.close();
   await settle();
-  assert.equal(done.form.open, false);
+  assert.deepEqual(done.stands(), ENDED);
+  // Once it has stood for the guard's time, Escape closes it as ever.
+  done.clock.advance(GUARD_MS);
+  assert.equal(done.form.dispatch("cancel").defaultPrevented, false);
+  await settle();
+  assert.deepEqual([done.form.open, done.form.textContent.includes("It was removed.")], [false, false]);
   done.end();
   // A lost connection has its own word in the bar. The call goes on once it is back, and so does its word.
   const lost = await begins();
@@ -699,7 +707,7 @@ test("while what was signed for is at work its word stands over the page and in 
 
 test("a publication that is at work says that it can take minutes and where its person can go on, but not while the connection is lost, and nothing else that is signed for does", async () => {
   const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` };
-  const LONG = "Publishing can take a few minutes. You can go on in another tab.";
+  const LONG = "Publishing can take a few minutes. Leave this tab open: you can go on in another.";
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
