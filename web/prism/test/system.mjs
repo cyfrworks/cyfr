@@ -4,8 +4,10 @@
 // The desktop app's system document in a browser, under its own policy and
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
-// and not before the host's guard is over, a page keeps what was typed in
-// it, the kernel's own forms read and call their home by the host, and all
+// and not before the host's guard is over, is set aside, and says what
+// became of it, a page keeps what was typed in
+// it, what its person is done with stands until the host has it go, the
+// kernel's own forms read and call their home by the host, and all
 // of it is laid out in the app's window.
 //
 //   node build.mjs && node test/system.mjs [FOLDER FOR PICTURES]
@@ -38,7 +40,16 @@ const FRAMEWORK = `(() => {
   const refused = [];
   addEventListener("securitypolicyviolation", ({ violatedDirective }) => refused.push(violatedDirective));
   window.host = { asked, refused, says: (message) => heard({ index: index++, message }) };
-  window.__TAURI_INTERNALS__ = { transformCallback: (run) => ((heard = run), 7), unregisterCallback() {}, async invoke(command, args) { asked.push([command, args]); } };
+  let runs = 0;
+  window.__TAURI_INTERNALS__ = {
+    transformCallback: (run) => ((heard = run), 7),
+    unregisterCallback() {},
+    async invoke(command, args) {
+      // The host takes each in a task of its own: one that is run later may be there first.
+      if (runs++ % 2 === 0) for (let turns = 0; turns < 9; turns++) await null;
+      asked.push([command, args]);
+    },
+  };
 })()`;
 
 async function run(keep, pictures) {
@@ -61,7 +72,14 @@ async function run(keep, pictures) {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
     }), [WINDOW.width, WINDOW.height, true], name);
-    if (pictures) await writeFile(join(pictures, `${++shots}-${name}.png`), await page.screenshot());
+    if (!pictures) return;
+    shots++;
+    // As it looks by day and by night.
+    for (const look of ["light", "dark"]) {
+      await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: look }] });
+      await writeFile(join(pictures, `${String(shots).padStart(2, "0")}-${name}-${look}.png`), await page.screenshot());
+    }
+    await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
   const spot = (label) => call((label) => {
     const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button")].find((made) => made.textContent === label).getBoundingClientRect();
@@ -97,9 +115,22 @@ async function run(keep, pictures) {
   await page.type("\n");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "deny", token: "two" }]);
   await says({ t: "close", token: "two", why: "answered" });
-  step("a card is answered once, by a mouse and by a key, and not before the host's guard is over");
+  await says({ t: "card", showing: { token: "aside", seq: 3, home: alice }, card });
+  await arms("aside");
+  await picture("card-later");
+  await press("Later");
+  assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "aside" }]);
+  await says({ t: "close", token: "aside", why: "answered" });
+  step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");
+  const lists = { "homes-first": { page: "homes", homes: [] }, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
+  for (const [name, page] of Object.entries(lists)) {
+    await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
+    await arms(name);
+    await picture(name);
+    await says({ t: "close", token: name, why: "replaced" });
+  }
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
   await picture("homes");
@@ -113,14 +144,43 @@ async function run(keep, pictures) {
   await picture("homes-refused");
   step("a page takes what is typed at once, sends it, and keeps it where the host does not take it");
 
+  await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
+  await arms("lost");
+  assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /something changed since you signed.*for \d+ more seconds/);
+  await picture("card-again");
+  await says({ t: "close", token: "lost", why: "expired" });
+  await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
+  await arms("over");
+  await picture("card-over");
+  await press("Close");
+  await sleep(50);
+  assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "over" }]);
+  await says({ t: "close", token: "over", why: "answered" });
+  await says({ t: "page", showing: { token: "unfinished", seq: 5, home: null }, page: { page: "notice", notice: "not_finished" } });
+  await arms("unfinished");
+  await picture("not-finished");
+  await says({ t: "close", token: "unfinished", why: "answered" });
+  step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
+
+  await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
+  const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
+  // A browser closes a dialog at a second Escape whatever its page says.
+  for (let nth = 0; nth < 3; nth++) for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(50);
+  assert.deepEqual([(await asked()).at(-1), await stands()], [["system_closed", { t: "closed", token: "ask" }], [["Open this in your browser?", 0]]]);
+  await says({ t: "close", token: "ask", why: "answered" });
+  assert.deepEqual(await stands(), []);
+  step("a question that is closed before the host takes an answer stands until the host has it go");
+
   for (const [nth, { page: signIn }] of pages.filter(({ page }) => page.page === "sign_in").entries()) {
     const token = `sign-in-${nth}`;
-    await says({ t: "page", showing: { token, seq: 5 + nth, home: null }, page: signIn });
+    await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}`);
+    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}`);
   }
-  await press("Try again");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { start: {} } }, token: "sign-in-3" }]);
+  await press("Use another account");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: "sign-in-5" }]);
   step("each step of a sign-in is shown in the app's window");
 
   const answers = {
@@ -165,7 +225,9 @@ async function run(keep, pictures) {
   await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
-  await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works", lost: false } });
+  const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);
+  assert.deepEqual([numbers.length > 9, numbers], [true, [...numbers].sort((one, other) => one - other)], "each call is there before the next");
+  await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
   await picture("works");
   await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
   await picture("invited");

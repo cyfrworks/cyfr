@@ -9,6 +9,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# What is compiled of `swift/`, so that the shell's build script is told the
+# oldest macOS it is for.
+links = "prism_platform_swift"
 
 # Its own, since it alone calls what a system has no safe way to: each call
 # stands by itself and says why it is sound.
@@ -25,6 +28,12 @@ prism-host.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+aes.workspace = true
+cbc.workspace = true
+crypto-bigint.workspace = true
+hkdf.workspace = true
+rustix.workspace = true
+sha2.workspace = true
 zbus.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -33,6 +42,9 @@ windows.workspace = true
 [dev-dependencies]
 ed25519-dalek.workspace = true
 prism-host = { workspace = true, features = ["testkit"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_Shutdown"] }
 
 # What `linux` brings, held to a desktop's own services (proof/linux/run.sh).
 [[example]]

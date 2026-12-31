@@ -32,7 +32,7 @@ const (
 	appBundle     = "/Applications/CYFR.app"
 	appExecutable = "CYFR/prism.exe"
 	appData       = "run.cyfr.app"
-	keyringItem   = "CYFR: this device's key"
+	keyringItem   = "CYFR: the key of this device"
 )
 
 // brewPrefixes are Homebrew's own prefixes, on Apple silicon and on Intel
@@ -73,12 +73,14 @@ func installedParts(system string, there func(path string) bool) []installedPart
 		if data := filepath.Join(local, appData); there(data) {
 			const lost = "this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again"
 			if system == "linux" {
-				// The app keeps its key's public half beside its data for as
-				// long as the desktop's keyring holds the key.
+				own := installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)}
+				// The key is in the desktop's keyring, and this file of the
+				// app's says which one it is: without either there is none.
 				if there(filepath.Join(data, "device.pub")) {
+					own.without = lost
 					parts = append(parts, installedPart{what: "the CYFR app's key, \"" + keyringItem + "\" in this desktop's keyring", by: "which you remove in the desktop's own app for passwords and keys. Without it, " + lost + "."})
 				}
-				parts = append(parts, installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)})
+				parts = append(parts, own)
 			} else {
 				parts = append(parts, installedPart{what: "the CYFR app's own data and its key, in " + data, without: lost, command: removal(data, false)})
 			}

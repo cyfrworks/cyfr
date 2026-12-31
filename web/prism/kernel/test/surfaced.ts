@@ -9,10 +9,16 @@ import { readFileSync } from "node:fs";
 import { GUARD_MS, Guard } from "../src/guard.ts";
 import { surface } from "../src/surface.ts";
 import type { HomeFace, ToSurface } from "../src/wire/surface.ts";
-import { type FakeElement, type Json, fakeDocument, hand, watchedBy } from "./fakes.ts";
+import { type FakeElement, type Json, fakeDocument, hand, settle as now, watchedBy } from "./fakes.ts";
 
 export const vectors: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_port.json", import.meta.url), "utf8"));
 export const [alice, bob] = vectors.homes as [HomeFace, HomeFace];
+
+/** Once what a step set going is over, also that a form its person is done with is said to be: that is a moment later, since another may follow it at once. */
+export const settle = async () => {
+  await now();
+  await new Promise((resolve) => setTimeout(resolve));
+};
 
 /** The surface over a host that hears what is answered and says what a test has it say, `ms` apart. */
 export function surfaced(answers: (answer: Json) => void = () => {}) {

@@ -3,14 +3,19 @@
 
 //! Connecting a provider's account: its page, and what became of its return.
 
+use prism_host::bridge::Reply;
 use prism_host::links::Page;
+use prism_host::realm::Asker;
 
 use super::open;
 use crate::Shell;
 
-pub(crate) fn provider(shell: &Shell, page: &Page) {
-    open::address(shell, page.as_str());
+/// Opens it in the system's own window for such a page, or else in the
+/// browser.
+pub(crate) fn provider(shell: &Shell, asker: Asker, page: &Page) {
+    if shell.opens(page.as_str()) {
+        shell.with(|homes, _| homes.replied(asker, Ok(Reply::Opened)));
+    } else {
+        open::link(shell, asker, page);
+    }
 }
-
-/// A grant came back that is not open here.
-pub(crate) fn not_finished(_shell: &Shell) {}

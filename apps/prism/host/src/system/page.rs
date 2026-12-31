@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use super::form;
 use crate::sync::State;
+use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
 
 /// The most homes the switcher lists.
@@ -34,6 +35,46 @@ fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::O
     serializer.serialize_str(state.name())
 }
 
+/// What there is to say of a home beside how it is connected. The page has the
+/// words, but for the home's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Note {
+    /// It waits for its person to let this device in, and says where they do.
+    Waits {
+        says: String,
+    },
+    /// It cannot let this device in for now, and is asked again.
+    Later {
+        says: String,
+    },
+    /// Nobody the system trusts vouches for who answers there. It is tried
+    /// again.
+    Untrusted {},
+    /// It did not let this device in.
+    Refused {
+        says: String,
+    },
+    /// It lets this device in no more.
+    Ended {},
+    /// What answers there is no home.
+    NoHome {},
+    /// Its people have their accounts at another directory.
+    OtherDirectory {},
+    /// It and this app are of different catalogs, and the app is the older.
+    AppOlder {},
+    HomeOlder {},
+    /// Neither says that it is.
+    Unlike {},
+}
+
+impl Note {
+    /// Whether it goes with the try it is of.
+    pub(crate) fn is_for_now(&self) -> bool {
+        matches!(self, Self::Later { .. } | Self::Untrusted {})
+    }
+}
+
 /// One home in the switcher, by the address the host has for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HomeRow {
@@ -42,6 +83,8 @@ pub struct HomeRow {
     pub origin: String,
     #[serde(serialize_with = "state_name")]
     pub state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
     /// How many of its cards wait.
     pub waiting: usize,
     /// Whether it is the one the application shows.
@@ -51,10 +94,38 @@ pub struct HomeRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
-    Start,
-    Waiting { name: String, code: String },
-    ConfirmAccount { account: String },
-    Failed { why: String },
+    /// `account` is the one this app has, where it has one.
+    Start {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
+    },
+    Waiting {
+        name: String,
+        code: String,
+    },
+    ConfirmAccount {
+        account: AccountFace,
+    },
+    Failed {
+        why: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
+    },
+}
+
+/// What the host says of something that is over. It is only read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "notice", rename_all = "snake_case")]
+pub enum Notice {
+    /// The card that was asked is over, by its home's word: what it was
+    /// called, and why.
+    Card { title: String, why: Why },
+    /// An answer came to a card that was over by then: what the card was
+    /// called, and what its home said became of it, in the home's own words.
+    Late { title: String, says: String },
+    /// What came back from a provider's page is of no connection that is
+    /// open here.
+    NotFinished,
 }
 
 /// A page, from the host.
@@ -66,11 +137,10 @@ pub enum Page {
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
-    /// What its person signed for is being done. Nothing closes it, and it
-    /// says so where the home is out of reach.
-    Works {
-        lost: bool,
-    },
+    /// What its person signed for is being done. Its person may close it, and
+    /// nothing else waits for it.
+    Works,
+    Notice(Notice),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,11 +159,18 @@ pub enum HomesAct {
     Remove {
         home: Home,
     },
+    /// Opens it in the system's browser.
+    Browse {
+        home: Home,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInAct {
+    /// With the account this app has, where it has one.
     Start,
+    /// With another than that.
+    Another,
     Cancel,
     Confirm,
 }
@@ -140,7 +217,8 @@ impl Submit {
                 ))
             }
             // A form calls its home, and sends nothing here.
-            Page::Form(_) | Page::Works { .. } => Err(Unfit("page")),
+            // Nor does what is only read.
+            Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
         }
     }
 }
@@ -182,6 +260,12 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
                 home: fields.need("home", listed)?,
             }
         }
+        "browse" => {
+            own(&["home"])?;
+            HomesAct::Browse {
+                home: fields.need("home", listed)?,
+            }
+        }
         _ => return Err(Unfit("act")),
     })
 }
@@ -189,10 +273,16 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
 /// An act the step that is shown offers.
 fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     let (act, held) = case(value)?;
-    let begins = matches!(step, SignInPage::Start | SignInPage::Failed { .. });
+    let (begins, has_one) = match step {
+        SignInPage::Start { account } | SignInPage::Failed { account, .. } => {
+            (true, account.is_some())
+        }
+        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false),
+    };
     let confirms = matches!(step, SignInPage::ConfirmAccount { .. });
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
+        "another" if has_one && is_nothing(held) => SignInAct::Another,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
         _ => return None,

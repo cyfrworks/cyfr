@@ -1001,7 +1001,6 @@ dependencies = [
  "sanctum",
  "serde",
  "serde_json",
- "sha1",
  "tokio",
 ]
 
@@ -2008,6 +2007,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.3",
  "static_assertions",
  "subtle",

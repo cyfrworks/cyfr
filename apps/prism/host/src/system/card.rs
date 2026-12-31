@@ -5,45 +5,11 @@
 //! `Card`. It is shown as it came: the host reads of it only what decides
 //! whether, when and by which verdicts it is presented.
 
+use crate::generated::cards::Kind;
+pub use crate::generated::cards::Verdict;
+use crate::wire::{Fields, Raw, Unfit, text};
 use prima::CardId;
 use prima::json::Value;
-use serde::Serialize;
-
-use crate::wire::{Fields, Raw, Unfit, text};
-
-/// What a person may answer a card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Deny,
-    AllowOnce,
-    AllowAlways,
-    Cancel,
-    Sign,
-    Dismiss,
-}
-
-impl Verdict {
-    pub fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "deny" => Self::Deny,
-            "allow_once" => Self::AllowOnce,
-            "allow_always" => Self::AllowAlways,
-            "cancel" => Self::Cancel,
-            "sign" => Self::Sign,
-            "dismiss" => Self::Dismiss,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Line,
-    Ask,
-    FreshConfirmation,
-    RestoreChecklist,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardState {
@@ -59,7 +25,6 @@ pub enum CardState {
 pub struct Card {
     pub id: CardId,
     pub revision: u64,
-    pub kind: Kind,
     pub state: CardState,
     pub title: String,
     /// The verdicts this surface may give it, and no other.
@@ -126,18 +91,10 @@ impl Card {
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
         fields.may("payload", some(6_144))?;
-        Ok(Self {
+        let kind = fields.need("kind", |it| Kind::parse(it.as_text()?))?;
+        let card = Self {
             id: fields.need("card", |it| CardId::parse(it.as_text()?).ok())?,
             revision: fields.need("revision", Value::as_integer)?,
-            kind: fields.need("kind", |it| {
-                Some(match it.as_text()? {
-                    "line" => Kind::Line,
-                    "ask" => Kind::Ask,
-                    "fresh_confirmation" => Kind::FreshConfirmation,
-                    "restore_checklist" => Kind::RestoreChecklist,
-                    _ => return None,
-                })
-            })?,
             state: fields.need("state", |it| {
                 Some(match it.as_text()? {
                     "open" => CardState::Open,
@@ -151,19 +108,36 @@ impl Card {
             title: fields.need("title", |it| text(it, 300))?.to_owned(),
             verdicts: fields.need("verdicts", |it| {
                 let verdicts = it.as_list().filter(|all| all.len() <= MAX_VERDICTS)?;
-                verdicts.iter().map(verdict).collect::<Option<_>>()
+                let offered = |it: &Value| verdict(it).filter(|it| kind.verdicts().contains(it));
+                verdicts.iter().map(offered).collect::<Option<_>>()
             })?,
             verdict: fields.may("verdict", verdict)?,
             signing: fields
                 .may("signing", |it| text(it, 16_384))?
                 .map(str::to_owned),
             whole: Raw::of(value),
-        })
+        };
+        // No schema says so, and a home writes no other: what is signed is
+        // there with `sign` among the verdicts and at no other time, and an
+        // ask that waits says exactly what would be done.
+        if card.signing.is_some() != card.verdicts.contains(&Verdict::Sign) {
+            return Err(Unfit("signing"));
+        }
+        if kind == Kind::Ask && !card.is_over() && fields.get("payload").is_none() {
+            return Err(Unfit("payload"));
+        }
+        Ok(card)
     }
 
-    /// Whether its person may still answer it.
+    /// Whether it is over: settled, run out or taken back.
+    fn is_over(&self) -> bool {
+        !matches!(self.state, CardState::Open | CardState::Left)
+    }
+
+    /// Whether its person may still answer it here. One that offers them no
+    /// answer is not asked.
     pub fn waits(&self) -> bool {
-        matches!(self.state, CardState::Open | CardState::Left)
+        !self.is_over() && !self.verdicts.is_empty()
     }
 
     pub(crate) fn whole(&self) -> &Raw {
@@ -184,7 +158,7 @@ mod tests {
     #[test]
     fn system_cards() {
         let vectors = own_vectors("system_cards");
-        vectors.assert_sections(&["shown", "refused"], &[]);
+        vectors.assert_sections(&["shown", "refused", "unshown"], &[]);
         for case in vectors.cases("shown") {
             let card = read(&case["card"]).unwrap_or_else(|why| panic!("{}: {why:?}", case["why"]));
             // What the document is given is the record, unchanged.
@@ -192,10 +166,10 @@ mod tests {
             assert_eq!(whole, case["card"]);
             let verdicts = serde_json::to_value(&card.verdicts).unwrap();
             assert_eq!(verdicts, case["card"]["verdicts"], "{}", case["why"]);
-            let waits = matches!(case["card"]["state"].as_str(), Some("open" | "left"));
-            assert_eq!(card.waits(), waits);
+            let stands = matches!(case["card"]["state"].as_str(), Some("open" | "left"));
+            assert_eq!(card.waits(), stands && !card.verdicts.is_empty());
         }
-        for case in vectors.cases("refused") {
+        for case in [vectors.cases("refused"), vectors.cases("unshown")].concat() {
             assert!(read(&case["card"]).is_err(), "{}", case["why"]);
         }
     }
@@ -224,5 +198,16 @@ mod tests {
             assert_eq!(changed(name, value), Some(Unfit(name)));
         }
         assert_eq!(changed("html", "<b>".into()), Some(Unfit("card")));
+        // An answer of another kind of card is none of this one's.
+        for kind in ["line", "ask", "fresh_confirmation", "restore_checklist"] {
+            let mut card = shown.clone();
+            (card["kind"], card["payload"]) = (kind.into(), "{}".into());
+            for verdict in [Verdict::Deny, Verdict::Cancel, Verdict::Dismiss] {
+                card["verdicts"] = Json::from(vec![serde_json::to_value(verdict).unwrap()]);
+                let takes = Kind::parse(kind).unwrap().verdicts().contains(&verdict);
+                let refused = (!takes).then_some(Unfit("verdicts"));
+                assert_eq!(read(&card).err(), refused, "{kind}: {verdict:?}");
+            }
+        }
     }
 }

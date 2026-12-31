@@ -123,7 +123,7 @@ const NATIVE = "shared/src/native.ts";
 const ADAPTERS = ["app/src/host/tauri.ts", "kernel/src/system.ts"];
 const INTERNALS = "__TAURI";
 /** What reads text as markup, by each name a source could call it by. No engine the app runs on stops all of them, so none is written. */
-const MARKUP = /\b(?:(?:inner|outer)HTML|insertAdjacentHTML|setHTML(?:Unsafe)?|parseHTMLUnsafe|createContextualFragment|DOMParser|srcdoc|document\.write(?:ln)?)\b/;
+const MARKUP = /\b(?:(?:inner|outer)HTML|insertAdjacentHTML|insertHTML|setHTML(?:Unsafe)?|parseHTMLUnsafe|createContextualFragment|DOMParser|srcdoc|document\.write(?:ln)?)\b/;
 
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
 const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["'\x60]([^"'\x60\n]+)["'\x60]/gm;
@@ -169,8 +169,10 @@ async function strays(root, ring, metafile) {
     }
   }
   for (const { path, text } of await sources(root, SHARED)) {
-    wrong.push(...markup(relative(root, path), text));
-    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${relative(root, path)} imports ${named}`);
+    const from = relative(root, path);
+    if (from !== NATIVE && text.includes(INTERNALS)) wrong.push(`${from} names ${INTERNALS}`);
+    wrong.push(...markup(from, text));
+    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${from} imports ${named}`);
   }
   return wrong;
 }

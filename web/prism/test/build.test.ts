@@ -60,6 +60,7 @@ test("only the application's native adapter reaches the desktop app's host", asy
   await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Native } from "../../../shared/src/native.ts";'), /app\/src\/canvas\/stage3d\.ts imports \.\.\/\.\.\/\.\.\/shared\/src\/native\.ts/);
   await assert.rejects(planted("app/src/main.ts", 'void import(`../../shared/src/native.ts`);'), /app\/src\/main\.ts imports shared\/src\/native\.ts/);
   await assert.rejects(planted("app/src/kernel.ts", 'void (globalThis as any).__TAURI_INTERNALS__;'), /app\/src\/kernel\.ts names __TAURI/);
+  await assert.rejects(planted("shared/src/names.ts", 'export const reach = () => (globalThis as any).__TAURI_INTERNALS__;'), /shared\/src\/names\.ts names __TAURI/);
   await assert.rejects(planted("kernel/src/dom.ts", 'export { native } from "../../shared/src/native.ts";'), /kernel\/src\/dom\.ts imports /);
 });
 
@@ -67,6 +68,7 @@ test("nothing of ours reads text as markup, in whichever ring", async () => {
   for (const [file, code, name] of [
     ["kernel/src/card.ts", 'document.body.innerHTML = "<b>x</b>";', "innerHTML"],
     ["app/src/markdown.ts", 'void new DOMParser().parseFromString("<b>x</b>", "text/html");', "DOMParser"],
+    ["kernel/src/card.ts", 'document.execCommand("insertHTML", false, "<b>x</b>");', "insertHTML"],
     ["shared/src/names.ts", 'export const put = (into: Element, text: string) => into.insertAdjacentHTML("beforeend", text);', "insertAdjacentHTML"],
   ] as const) await assert.rejects(planted(file, code), new RegExp(`${file.replaceAll(".", "\\.")} names ${name}`));
 });

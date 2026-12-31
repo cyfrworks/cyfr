@@ -30,6 +30,19 @@
     "icon": ["icons/icon.png"],
     "category": "Productivity",
     "copyright": "Copyright 2026 CYFR Works Inc.",
-    "macOS": { "minimumSystemVersion": "14.0" }
+    "publisher": "CYFR Works Inc.",
+    "macOS": { "minimumSystemVersion": "14.0" },
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "timestampUrl": "http://timestamp.acs.microsoft.com",
+      "tsp": true,
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "../package/windows/hooks.nsh"
+      }
+    }
   }
 }

@@ -10,12 +10,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { native } from "../../shared/src/native.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { GUARD_MS } from "../src/guard.ts";
-import { type FakeElement, type Json, settle, until } from "./fakes.ts";
+import { type FakeElement, type Json, until } from "./fakes.ts";
 import { ANSWERS, HELD } from "./held.ts";
 import { reads } from "./stub-roster.ts";
-import { alice, surfaced, vectors } from "./surfaced.ts";
+import { alice, settle, surfaced, vectors } from "./surfaced.ts";
 
 const ACCOUNTS = "accounts.example";
 const { intake } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8"));
@@ -129,6 +130,30 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
   },
 };
 
+test("a form that asks many things at once reads them all of a host that takes each in a task of its own", async () => {
+  const page = globalThis as { __TAURI_INTERNALS__?: unknown };
+  const taken: number[] = [];
+  let runs = 0;
+  let form: Awaited<ReturnType<typeof surfaced>>;
+  // What is run later is there first, and a number that comes after a higher one is refused.
+  const invoke = async (_command: string, { message }: { message: string }) => {
+    await new Promise((resolve) => setTimeout(resolve, runs++ % 2 === 0 ? 3 : 0));
+    const { t, token, id, op, args } = JSON.parse(message);
+    if (t !== "call") return;
+    const came = id > Math.max(0, ...taken) ? { ok: ANSWER[op]?.(args) ?? HELD[op] ?? { done: {} } } : refused("number_reused");
+    taken.push(id);
+    form.says({ t: "ret", token, id, ...came });
+  };
+  page.__TAURI_INTERNALS__ = { invoke };
+  const host = native()!;
+  delete page.__TAURI_INTERNALS__;
+  form = surfaced((said) => void host.invoke("system_call", { message: JSON.stringify(said) }));
+  form.shows({ t: "page", page: { page: "form", form: "security", accounts: ACCOUNTS } });
+  await until(() => /Sign out of this app/.test(form.form().textContent));
+  assert.deepEqual([taken.length > 9, taken], [true, [...taken].sort((one, other) => one - other)]);
+  assert.doesNotMatch(form.form().textContent, /could not be read/);
+});
+
 for (const { form, operations } of vectors.forms as { form: string; operations: string[] }[]) {
   test(`the form ${form} makes every call of its row, and none beside`, async () => {
     const calls = await WAYS[form]!();
@@ -141,7 +166,7 @@ test("there is a way for every form of the table, and a form for every way", () 
 });
 
 test("a secret is sealed in this window: the host is handed what is sealed and never what was typed, and nothing is left of it", async () => {
-  const { types, press, calls, answered, form, token } = await opened("secret");
+  const { types, press, says, calls, answered, form, token } = await opened("secret");
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
   const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
   await press("Continue");
@@ -150,8 +175,10 @@ test("a secret is sealed in this window: the host is handed what is sealed and n
   const { args, id } = calls.at(-1)!;
   assert.deepEqual([args.name, args.kind, args.sealed.kid, id > calls[0]!.id], ["OpenAI", "api_key", intake.kid, true]);
   assert.equal(JSON.stringify(answered).includes(KEY), false);
-  // It was stored, so the form is over, which the host is told once.
-  assert.deepEqual([field.value, form().open, answered.filter(({ t }) => t === "closed")], ["", false, [{ t: "closed", token }]]);
+  // It was stored, so the form is over, which the host is told once. It stands until the host has it go.
+  assert.deepEqual([field.value, form().open, answered.filter(({ t }) => t === "closed")], ["", true, [{ t: "closed", token }]]);
+  says({ t: "close", token, why: "answered" });
+  assert.equal(form().open, false);
 });
 
 test("an account is connected by a page that brings its person back to the app, whose address the host alone has", async () => {
@@ -164,8 +191,20 @@ test("an account is connected by a page that brings its person back to the app, 
   const signed = await opened("secret", { more: { done: { op: "vault.authorize", args: { ...calls.at(-1)!.args }, title: "Connect an account", ok: { authorizing: { entry: CREDENTIAL.entry, url, expires_at: 1 } } } } });
   assert.match(signed.form().textContent, /Sign in at github\.com.*at github\.com\. You come back here after it\./);
   await signed.press("Continue");
-  assert.deepEqual(signed.answered, [{ t: "visit", token: signed.token }]);
+  const visit = () => signed.answered.at(-1)!;
+  assert.deepEqual({ ...visit(), id: 0 }, { t: "visit", id: 0, token: signed.token });
+  // The host held it back: nothing is open, and it says so. It is pressed again.
+  assert.match(signed.form().textContent, /Sign in at github\.com/);
+  signed.says({ t: "ret", token: signed.token, id: visit().id, ...refused("guarded", "Try again.") });
+  await settle();
+  assert.match(signed.form().textContent, /Sign in at github\.com.*Try again\./);
+  signed.button("Continue").click();
+  await signed.press("Continue");
+  assert.deepEqual([signed.answered.length, /Go on in/.test(signed.form().textContent)], [2, false]);
+  signed.says({ t: "ret", token: signed.token, id: visit().id, ok: {} });
+  await settle();
   assert.match(signed.form().textContent, /Go on in your browser.*Your browser brings you back here after it\./);
+  signed.wait(GUARD_MS);
   await signed.press("Close");
   assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });
 });
@@ -181,9 +220,14 @@ test("what a signed call came to is said in the browser's words, at the home's o
   await settle();
   assert.match(form().textContent, /Copied\./);
   await press("Copy");
-  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied") });
+  // The host says why not, as that it held the press back: another may do it.
+  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("guarded", "Press it again.") });
   await settle();
-  assert.match(form().textContent, /This app did not let that be copied\./);
+  assert.match(form().textContent, /Press it again\./);
+  await press("Copy");
+  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied", "This computer did not.") });
+  await settle();
+  assert.match(form().textContent, /This computer did not\. Select it and copy it\./);
   const no = await opened("share", { more: { done: { op: "share.create", args: {}, title: "Share OpenAI", ...refused("stale", "It changed.") } } });
   assert.match(no.form().textContent, /That was not done.*It changed\./);
 });
@@ -201,16 +245,20 @@ test("the list of sign-ins is read anew as the host says that it moved, and said
 });
 
 test("signing out of the app stands on its Security page, and is asked of the host", async () => {
-  const { press, answered, token } = await opened("security");
+  const { press, says, form, answered, token } = await opened("security");
   await press("Sign out of this app");
-  assert.deepEqual(answered.at(-1), { t: "sign_out", token });
+  const { id, ...asked } = answered.at(-1)!;
+  assert.deepEqual(asked, { t: "sign_out", token });
+  says({ t: "ret", token, id, ...refused("guarded", "Try again.") });
+  await settle();
+  assert.match(form().textContent, /Try again\./);
 });
 
 test("a form says that it reads, is called off meanwhile, and says so where its home could not be read", async () => {
   const reading = await opened("share", { answers: { "vault.list": () => undefined } });
   assert.match(reading.form().textContent, /Share.*Reading…/);
   await reading.press("Cancel");
-  assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, false]);
+  assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
   assert.match(none.form().textContent, /Your CYFR could not be read\./);
 });
@@ -240,11 +288,8 @@ test("a card takes the place of the form whose call it is for, and what was sign
   assert.equal(form().open, false);
   shows({ t: "card", card: vectors.exchanges[0].steps[0].card });
   assert.deepEqual([card.open, form().open], [true, false]);
-  shows({ t: "page", page: { page: "works", lost: false } });
-  form().dispatch("cancel");
-  assert.match(form().textContent, /Your CYFR is doing what you signed for/);
-  shows({ t: "page", page: { page: "works", lost: true } });
-  assert.match(form().textContent, /Reconnecting…/);
+  shows({ t: "page", page: { page: "works" } });
+  assert.match(form().textContent, /Your CYFR is doing what you signed for.*How it ended is said once it is known\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
   assert.match(form().textContent, /Stored.*OpenAI/);
   assert.equal(answered.some(({ t }) => t === "closed"), false);

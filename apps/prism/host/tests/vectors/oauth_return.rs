@@ -130,6 +130,7 @@ fn a_browser_opens_for_a_grant_that_can_return() {
 fn came(returned: Option<Returned>) -> Json {
     match returned {
         None => json!({"none_of_this": true}),
+        Some(Returned::Again) => json!({"again": true}),
         Some(Returned::NotFinished) => json!({"not_finished": true}),
         Some(Returned::Redeem(it)) => {
             let code: &Secret<String> = &it.code;

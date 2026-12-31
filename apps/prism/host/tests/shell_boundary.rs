@@ -304,7 +304,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "ed25519-dalek +zeroize",
                 "getrandom",
                 "p256 +ecdsa",
-                "prima +default",
+                "prima +default +websocket",
                 "semver +std",
                 "serde +default +derive",
                 "serde_json +default +raw_value",
@@ -335,7 +335,15 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "platform",
             "dependencies",
             LINUX,
-            &["zbus +blocking-api +tokio"],
+            &[
+                "aes +zeroize",
+                "cbc +block-padding +zeroize",
+                "crypto-bigint",
+                "hkdf",
+                "rustix +process +std",
+                "sha2",
+                "zbus +blocking-api +tokio",
+            ],
         ),
         (
             "platform",
@@ -343,6 +351,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "cfg(windows)",
             &[
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
+                 +Win32_Storage_FileSystem \
                  +Win32_System_DataExchange +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
@@ -615,6 +624,10 @@ fn the_shell_carries_out_what_the_host_decides() {
     assert!(state.contains("env!(\"CYFR_RELEASE\")"));
     for (file, source) in sources() {
         assert!(!source.contains("CARGO_PKG_VERSION"), "{file}");
+        // Registered, each of these has a script of its own in every document.
+        assert!(!source.contains("tauri_plugin_opener::init"), "{file}");
+        assert!(!source.contains("tauri_plugin_opener::Builder"), "{file}");
+        assert!(!source.contains("plugin(tauri_plugin_dialog"), "{file}");
     }
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
     assert!(prism_host::release::declared(&text(&tree)).is_some());

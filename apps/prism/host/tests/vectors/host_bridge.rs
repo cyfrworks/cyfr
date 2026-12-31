@@ -4,6 +4,7 @@
 //! `host_bridge.json`: what the application may say to its host, and what it
 //! is told.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
@@ -21,18 +22,19 @@ use prism_host::bridge::{
 use prism_host::catalog::Catalog;
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _};
-use prism_host::links::MAX_ADDRESS_CHARS;
+use prism_host::links::{MAX_ADDRESS_CHARS, Page};
 use prism_host::outside::{Clock as _, Now};
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
+use prism_host::saving::{name_of, weighs};
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
 use prism_host::system::form::Form;
 use prism_host::testkit::{
-    CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, following,
-    wait_for,
+    CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakePresence,
+    at_the_doors, following, wait_for,
 };
-use prism_host::transport::Net;
+use prism_host::transport::{Net, Socket};
 use semver::Version;
 use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
@@ -265,6 +267,8 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         "unread",
         "sizes",
         "picks",
+        "saves",
+        "sites",
         "answers",
         "framing",
         "exchanges",
@@ -321,6 +325,15 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
             "{}",
             case["why"]
         );
+    }
+    for case in vectors.cases("saves") {
+        let path = case["path"].as_str().unwrap();
+        assert_eq!(case["name"], name_of(path), "{path}");
+        assert_eq!(case["weighs"], weighs(case["size"].as_u64().unwrap()));
+    }
+    for case in vectors.cases("sites") {
+        let url = case["url"].as_str().unwrap();
+        assert_eq!(Page::parse(url).unwrap().site(), case["site"], "{url}");
     }
 }
 
@@ -504,6 +517,7 @@ fn a_home_is_told_by_its_state() {
         State::Live,
         State::Lost,
         State::Locked,
+        State::KeyLocked,
         State::Mismatch,
         State::SignedOut,
     ] {
@@ -542,6 +556,9 @@ struct Host {
     instance: u64,
     /// The generation that is there.
     generation: u64,
+    /// Each home's end of the device's channel, and its last `/sync`.
+    doors: BTreeMap<String, FakeHome>,
+    sockets: BTreeMap<String, Socket>,
 }
 
 fn origin(json: &Json) -> Home {
@@ -553,6 +570,7 @@ impl Host {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
         let keys = prism_host::testkit::signed_in(&holder, &watch);
+        let key = holder.key();
         let homes = Homes::new(
             Catalog::GENERATED,
             Version::new(2, 1, 0),
@@ -574,14 +592,21 @@ impl Host {
             told: Vec::new(),
             sent: Vec::new(),
             generation: 0,
+            doors: BTreeMap::new(),
+            sockets: BTreeMap::new(),
         };
         for (nth, home) in (1..).zip(vectors.cases("homes")) {
             let at = origin(&home["origin"]);
-            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]), "alice");
+            let door = FakeHome::new(at.clone(), key);
+            let client = Some(door.client());
+            host.doors.insert(at.as_str().to_owned(), door);
+            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]), client);
             assert_eq!(enrolled, Ok(()));
-            let acts = host.homes.connect(&at, host.now()).unwrap();
+            let acts = host.homes.connect(&at, None, host.now()).unwrap();
             host.done(acts);
-            let acts = host.homes.opened(&at, host.now());
+            let acts = host
+                .homes
+                .opened(&at, host.sockets[at.as_str()], host.now());
             host.done(acts);
             host.brings(
                 &at,
@@ -602,7 +627,8 @@ impl Host {
     /// says so once all of them are done.
     fn done(&mut self, acts: Vec<Act>) {
         let mut windows = Vec::new();
-        for act in acts {
+        let now = self.now();
+        for act in at_the_doors(&mut self.homes, &mut self.doors, acts, now) {
             match act {
                 Act::ToMain {
                     generation,
@@ -610,7 +636,13 @@ impl Host {
                 } => self.told.push((generation, heard(&payload))),
                 Act::Net {
                     home,
-                    net: Net::Send(sent),
+                    net: Net::Dial(socket),
+                } => {
+                    self.sockets.insert(home.as_str().to_owned(), socket);
+                }
+                Act::Net {
+                    home,
+                    net: Net::Send(_, sent),
                 } => self.sent.push((home, read_json(&sent.0))),
                 Act::CreateMain { generation, .. } => self.generation = generation,
                 Act::DestroyMain { .. } | Act::CreateSystem { .. } | Act::DestroySystem { .. } => {
@@ -619,9 +651,6 @@ impl Host {
                 Act::Copy { asker, text } => {
                     self.did.push(json!({"copy": text.0, "for": asked(asker)}))
                 }
-                Act::GiveUp { asker } => self
-                    .did
-                    .push(json!({"gives_up": true, "for": asked(asker)})),
                 Act::ToSystem { told, .. } => {
                     let told = read_json(&told.write());
                     if let Some(token) = told.pointer("/showing/token") {
@@ -629,7 +658,7 @@ impl Host {
                     }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
-                Act::Net { .. } | Act::Unread(_) => {}
+                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -667,7 +696,10 @@ impl Host {
     }
 
     fn brings(&mut self, home: &Home, frame: &Json) {
-        let acts = self.homes.text(home, &frame.to_string(), self.now());
+        let socket = self.sockets[home.as_str()];
+        let acts = self
+            .homes
+            .text(home, socket, &frame.to_string(), self.now());
         self.done(acts);
     }
 

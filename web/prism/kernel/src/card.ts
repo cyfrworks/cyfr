@@ -7,17 +7,11 @@
 // of an answer, is for whoever shows it.
 
 import { el, trapFocus } from "./dom.ts";
+import { kinds } from "./gen/cards.ts";
 import type { Guard } from "./guard.ts";
 import { isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 
-/** The four kinds of card, and what this screen may answer each (`sanctum::cards`). A card offers some of these and no other. */
-export const kinds = {
-  line: ["deny", "allow_once", "allow_always"],
-  ask: ["deny", "allow_once", "allow_always"],
-  fresh_confirmation: ["cancel", "sign"],
-  restore_checklist: ["dismiss"],
-} as const;
 export type Kind = keyof typeof kinds;
 export type Verdict = (typeof kinds)[Kind][number];
 
@@ -68,6 +62,8 @@ export function lasts(deadline: number): string | undefined {
   const seconds = Math.ceil(left / 1_000);
   return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : undefined;
 }
+/** Until when `card` may be answered, where it runs out at a time there is: what a home says may be any number. */
+export const runsOut = ({ deadline }: Card): number | undefined => (deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
 export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 00:00"] as const;
 /** What a card says once its time is over: the longest of all it says of its time. */
@@ -178,7 +174,7 @@ export class CardDialog {
       el("dl", {}, ...facts),
       ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
       this.#status,
-      ...(card.deadline === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
+      ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
       el("div", { class: "answers" }, ...buttons, ...later),
       this.notice,
     ];
@@ -202,7 +198,7 @@ export class CardDialog {
 
   /** Says how long the card may still be answered. It is said again as time passes. */
   passes(): void {
-    const deadline = this.#card?.deadline;
+    const deadline = this.#card && runsOut(this.#card);
     const left = deadline === undefined ? undefined : lasts(deadline);
     const says = left === undefined ? OVER : `This can be answered ${left}.`;
     if (this.#time.textContent !== says) this.#time.textContent = says;
