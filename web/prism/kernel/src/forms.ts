@@ -74,6 +74,9 @@ const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
+/** What is said while the home is out of reach. */
+export const RECONNECTS = "Reconnecting…";
+
 /** What an answer says became of what was signed for, by the answer's own name. */
 const BECAME: Record<string, string> = {
   created: "It is there now.",
@@ -204,8 +207,8 @@ export class Forms {
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
-  /** It stands there that something is at work, and stays until that has ended. */
-  #works = false;
+  /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
+  #works: { publishes: boolean; lost: boolean } | undefined;
 
   readonly #host: Host;
 
@@ -213,7 +216,7 @@ export class Forms {
     [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
-    this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works() : this.end())));
+    this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.end())));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", (event) => void (this.#works ? event.preventDefault() : this.end()));
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
@@ -561,12 +564,14 @@ export class Forms {
   /**
    * Says that what was signed for is being done, until it is said how it ended or it is at rest (`rests`). Its person
    * closes it by nothing: what they went on to meanwhile would be in the way of how it ended, or have a card over it.
+   * While the home is out of reach it says that, as the bar does, and not that anything is done.
    */
-  works(): void {
+  works(is: { publishes: boolean; lost: boolean }): void {
     this.end("closed", false);
-    this.#works = true;
+    this.#works = is;
     this.dialog.setAttribute("aria-busy", "true");
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, "Your CYFR is doing what you signed for"), el("p", {}, "How it ended is said here."), this.notice);
+    const title = is.lost ? RECONNECTS : "Your CYFR is doing what you signed for";
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes ? [el("p", {}, "Publishing can take a few minutes. You can go on in another tab.")] : []), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#host.shown();
   }
@@ -694,7 +699,7 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
-    this.#works = false;
+    this.#works = undefined;
     this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();

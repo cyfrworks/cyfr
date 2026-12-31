@@ -669,8 +669,15 @@ test("while what was signed for is at work its word stands over the page and in 
   const lost = await begins();
   lost.home.last.heard.close();
   await settle();
-  assert.deepEqual(lost.stands(), [true, WORKS, "true", "Reconnecting…"]);
-  lost.clock.advance(250);
+  const LOST = [true, ["Reconnecting…", WORKS[1]], "true", "Reconnecting…"];
+  assert.deepEqual(lost.stands(), LOST);
+  // However long it is, and whatever its person presses: it does not say that anything is at work.
+  for (let beat = 0; beat < 40; beat++) lost.clock.advance(15_000);
+  lost.form.close();
+  await settle();
+  assert.deepEqual(lost.stands(), LOST);
+  // Sooner or later a socket is asked for again, which the home answers.
+  lost.clock.advance(8_000);
   lost.home.greet("app1", "act_1", SESSION);
   await settle();
   assert.deepEqual(lost.stands(), [true, WORKS, "true", "Working…"]);
@@ -688,6 +695,23 @@ test("while what was signed for is at work its word stands over the page and in 
   await settle();
   assert.deepEqual([over.form.open, over.form.getAttribute("aria-busy"), over.status.textContent === "Working…"], [false, null, false]);
   over.end();
+});
+
+test("a publication that is at work says that it can take minutes and where its person can go on, over a lost connection too, and nothing else that is signed for does", async () => {
+  const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` };
+  const LONG = "Publishing can take a few minutes. You can go on in another tab.";
+  const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
+  application(back);
+  const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
+  assert.deepEqual(says(), ["Your CYFR is doing what you signed for", "How it ended is said here.", LONG]);
+  back.home.last.heard.close();
+  await settle();
+  assert.deepEqual(says(), ["Reconnecting…", "How it ended is said here.", LONG]);
+  back.end();
+  const other = await comesBack({ from: "app1" });
+  application(other);
+  assert.equal(other.form.querySelectorAll("p").some((made) => made.textContent === LONG), false);
+  other.end();
 });
 
 test("a card that somebody else raises while what was signed for is at work stands over its word, and is answered as ever", async () => {

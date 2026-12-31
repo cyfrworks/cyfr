@@ -12,7 +12,7 @@ import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
 import { AT_WORK, Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
-import { Forms } from "./forms.ts";
+import { Forms, RECONNECTS } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Outcome, type Posted, type Ready, Sync } from "./sync.ts";
@@ -184,8 +184,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let signed = "";
   /** What its person signed to publish, until the application that asked for it is on a page: it opens on that entry, which its person left to sign. */
   let published: { entry: string; from: string } | undefined;
-  /** Something that was signed for is at work. */
-  let working = false;
+  /** Something that was signed for is at work, and whether it is a publication. */
+  let working: { publishes: boolean } | undefined;
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
   /** The link this tab kept the word of, until the home says whether somebody is signed in: a tab's storage may come back from a browser's memory with a word that was used since. */
@@ -209,7 +209,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
         handed = published = undefined;
-        works(false);
+        works();
         reading++;
         browser.clock.cancel(again);
         soon = 0;
@@ -241,7 +241,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signOut.disabled = !is;
         shown?.assets.connected(is);
         if (!is) shown?.tell(home());
-        status.textContent = is ? (working ? WORKS : notice) : "Reconnecting…";
+        status.textContent = is ? (working ? WORKS : notice) : RECONNECTS;
+        if (working) forms.works({ ...working, lost: !is });
         if (is) notice = unsigned = "";
       },
       post: (path, body, headers) => browser.post(path, body, { headers }),
@@ -392,10 +393,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
-      if (confirmations.holds(card)) works(true);
+      if (confirmations.holds(card)) works({ publishes: confirmations.publishes(card) !== undefined });
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
-        works(false);
+        works();
         if ("refusal" in outcome) {
           // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
           if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
@@ -412,11 +413,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   }
 
   /** Has the bar say whether what was signed for is at work. While it is, the kernel's word of it stands over the page, and its person begins nothing else. */
-  function works(is: boolean): void {
+  function works(is?: { publishes: boolean }): void {
     working = is;
     if (is) {
       status.textContent = WORKS;
-      forms.works();
+      forms.works({ ...is, lost: false });
     } else if (status.textContent === WORKS) status.textContent = "";
   }
 
