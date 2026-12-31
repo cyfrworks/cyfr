@@ -446,7 +446,7 @@ Where an engine exempts peer connections from policy, a compromised application 
 
 **The system surface:**
 
-- It is a different top layer, window, or view from the application's: the browser's `<dialog>` opened with `showModal()` over an `inert` application frame, a second window modal to a disabled main window on a desktop *(system document is Not built yet)*, and a full-screen host view on a handheld *(Not built yet)*. The application holds no command that moves, resizes, raises, hides, or closes it.
+- It is a different top layer, window, or view from the application's: the browser's `<dialog>` opened with `showModal()` over an `inert` application frame, a second window modal to a disabled main window on a desktop *(system document is Not built yet)*, and a full-screen host view on a handheld *(Not built yet)*. The application holds no command that moves, resizes, raises, hides, or closes it, and no page has its engine open a window of the system's over it: a file picker, a print window, a chooser of a screen ([prism.md](modules/prism.md) §5.3).
 - Every presentation shows the home's name, origin, and account from the host's own record. Card copy is the stored record, written as text; the system document composes no prose and accepts no HTML.
 - A verdict needs a fresh activation after the guard (§6 rule 7). Android overlay hiding and obscured-touch filtering are *(Not built yet)*.
 - **Residual risk:** The application or a canvas can still *draw* a fake dialog visually resembling CYFR. CYFR never prompts inside the application's surface, and fake dialogs authorize nothing.
