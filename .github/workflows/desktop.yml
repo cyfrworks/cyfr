@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: Desktop app
+
+# Prism's desktop app as a person is given it, built on the system it is for.
+# It is started by hand, on any branch, and publishes nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  mac:
+    name: The app for macOS
+    # Apple silicon, the only Mac CYFR is for.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    # No cache, read or written: what a person installs is built of its
+    # sources and their pins.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        uses: ./.github/actions/rust
+
+      - name: Compile the app
+        run: cargo build --manifest-path apps/prism/Cargo.toml --locked --release -p prism
