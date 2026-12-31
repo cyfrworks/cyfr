@@ -98,8 +98,8 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 			}
 			return e.says(e.ctx, row, dismiss, said{Generation: opening})
 		}
-		if row.Node == e.self && has(dismiss) && e.Homes.As(row.Home) == store.Barred {
-			return e.retains(e.ctx, row)
+		if as := e.Homes.As(row.Home); row.Node == e.self && has(dismiss) && (as == store.Barred || as == store.Moving) {
+			return e.retains(e.ctx, row) // Also while the home's own node is asked for it.
 		}
 		if row.Node == e.self && !has(dismiss) {
 			if has(refused) {
@@ -114,10 +114,15 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 }
 
 // reads has it be known what the other node has yet of a home that it stands by for no more, by what
-// is there of the standby.
+// is there of the standby. One that is trusted here no more is no node of this one's: it is said of that
+// as the standby is cleared, and not for ever, as of a machine that is gone for good.
 func (e *Standbys) reads(row store.Stand, there []string) error {
-	yet, err := e.left(e.ctx, row, there)
-	if err != nil {
+	yet := ""
+	_, err := e.Rows.Trusted(row.Node)
+	if err == nil {
+		yet, err = e.left(e.ctx, row, there)
+	}
+	if err != nil && !errors.Is(err, store.ErrUntrusted) {
 		return err
 	}
 	e.mu.Lock()
@@ -171,7 +176,7 @@ func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
 		}
 		wait := time.After(min(e.Looks, time.Second))
 		if !time.Now().Before(until) {
-			return yet + ". `cyfr-hostd standby list` says so here until it has"
+			return yet + ". `cyfr-hostd standby list` says so here until it has, or until `cyfr-hostd node untrust` of that machine, as where it is gone for good"
 		}
 		select {
 		case <-wait:

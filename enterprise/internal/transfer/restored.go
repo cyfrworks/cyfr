@@ -354,7 +354,13 @@ func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	row := store.Transfer{ID: newID(), Home: home.ID, Host: home.Host, From: e.self, To: to, State: state, Predecessor: max(home.Generation, signed.Opening), Without: true, Started: time.Now().UnixMilli(), Restored: store.Known}
+	// One that was never open here, and that this node only stood by for, that node need not have
+	// opened since what is known of it here.
+	known := home.Generation
+	if home.Activation == "" {
+		known--
+	}
+	row := store.Transfer{ID: newID(), Home: home.ID, Host: home.Host, From: e.self, To: to, State: state, Predecessor: max(known, signed.Opening, 0), Without: true, Started: time.Now().UnixMilli(), Restored: store.Known}
 	err = e.Homes.Gone(e.ctx, home.ID, func(from store.State) error { return e.Rows.Resume(row, from, store.Moving) })
 	if errors.Is(err, store.ErrTransferring) {
 		return false, nil

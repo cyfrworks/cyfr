@@ -544,7 +544,8 @@ of the home there, the home's keys too, once it hears of it: also where it is of
 is trusted here no more by then. That may be the last copy, if this machine is lost or
 put back before it is deleted there. The home is closed for this once. It waits 15
 seconds for that copy to go, and says what is there still where it has not, and what is
-to be typed there. ` + "`standby list`" + ` says so until it has gone.
+to be typed there. ` + "`standby list`" + ` says so until it has gone, or until ` + "`node untrust`" + ` of
+that machine, as where it is gone for good.
 
 Typed on the node that stands by it does the same from there, once the home's own node
 has said that it has the home and what opens it, and that node clears the home's claim.
