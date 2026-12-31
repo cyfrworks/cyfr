@@ -28,7 +28,7 @@ fn place(name: &str) -> Place {
             origin: format!("https://{name}.example"),
             account: AccountFace {
                 id: "per_1".to_owned(),
-                name: "alice".to_owned(),
+                name: Some("alice".to_owned()),
             },
         },
     }

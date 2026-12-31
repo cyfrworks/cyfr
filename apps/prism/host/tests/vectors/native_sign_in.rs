@@ -20,8 +20,8 @@ use prism_host::keys::{
 use prism_host::links::Return;
 use prism_host::outside::Draw;
 use prism_host::signin::{
-    ATTEMPT_MS, Account, Act, Attempt, Directory, Failure, KEPT_MS, Pending, Reconciled, SignIn,
-    Step, code_of, device_name, reconcile,
+    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, KEPT_MS, Pending, Reconciled,
+    SignIn, Step, code_of, device_name, reconcile,
 };
 use prism_host::testkit;
 use serde_json::{Value as Json, json};
@@ -120,15 +120,22 @@ impl Draw for Drawn {
     }
 }
 
-/// One of `logs`, as a directory answers it, or none for null.
-fn directory(vectors: &Vectors, log: &Json) -> Directory {
-    let Some(name) = log.as_str() else {
+/// One of `logs`, as a directory answers it, or none for null, with what the
+/// registry says of the account's name.
+fn directory(vectors: &Vectors, log: &Json, name: Option<&Json>) -> Directory {
+    let Some(log) = log.as_str() else {
         return Directory::Unreachable;
     };
-    let entries = vectors.section("logs")[name].as_array();
+    let handle = match name.map(text) {
+        None => Called::Held(text(&vectors.section("account")["handle"]).to_owned()),
+        Some("none") => Called::Nothing,
+        Some("unread") => Called::Unread,
+        Some(other) => panic!("{other}"),
+    };
+    let entries = vectors.section("logs")[log].as_array();
     Directory::Answered {
-        log: entries.expect(name).iter().map(value).collect(),
-        handle: text(&vectors.section("account")["handle"]).to_owned(),
+        log: entries.expect(log).iter().map(value).collect(),
+        handle,
     }
 }
 
@@ -226,7 +233,7 @@ fn the_account_pages_are_opened_with_one_request() {
         let holder = Scripted::new(kind, known, vec![PublicKey(bytes(&request["key"]))]);
         let account = case["signed_out_of"].as_str().map(|account| Account {
             identifier: Identifier::parse(account).unwrap(),
-            handle: "alice".to_owned(),
+            handle: Some("alice".to_owned()),
             seq: 0,
             head: Digest::of(b"seen"),
             signed_in: false,
@@ -285,7 +292,7 @@ fn a_log_settles_which_key_the_device_holds() {
         let seen = (!seen.is_null()).then(|| (integer(&seen["seq"]), kid(&seen["head"])));
         let account = Identifier::parse(text(&case["account"])).unwrap();
         let came = reconcile(
-            &directory(&vectors, &case["log"]),
+            &directory(&vectors, &case["log"], None),
             &account,
             seen,
             &kid(&case["offered"]),
@@ -336,7 +343,7 @@ impl Device {
             Account {
                 identifier: Identifier::parse(text(&vectors.section("account")["identifier"]))
                     .unwrap(),
-                handle: text(&vectors.section("account")["handle"]).to_owned(),
+                handle: Some(text(&vectors.section("account")["handle"]).to_owned()),
                 seq: last.seq,
                 head: last.hash(),
                 signed_in: false,
@@ -398,7 +405,7 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
                 "link" => sign_in.returned(&Return::parse(text(held)).expect(&why), at),
                 "directory" => {
                     let of = device.asked.expect(&why);
-                    sign_in.read(&of, &directory(&vectors, held), at)
+                    sign_in.read(&of, &directory(&vectors, held, step.get("name")), at)
                 }
                 "confirms" => sign_in.confirm(at),
                 "cancels" => sign_in.cancel(at),

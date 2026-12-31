@@ -24,6 +24,7 @@ use prism_host::prima::device::Id;
 use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
 use prism_host::prima::{CardId, GateRejection};
+use prism_host::signin::Called;
 use prism_host::sync::SILENCE_MS;
 use prism_host::system::page::Note;
 use prism_host::testkit::{
@@ -1091,26 +1092,31 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         page(1, &entries[1..], Json::Null),
     );
     let whole = page(0, &entries, Json::Null);
-    let read = |handle: &str| Some((entries.clone(), handle.to_owned()));
+    let read = |handle| Some((entries.clone(), handle));
+    let alice = Called::Held("alice".to_owned());
     let name = ("200 OK", named.to_string());
     let gone = r#"{"error":"gone"}"#.to_owned();
     for (answers, came) in [
-        (vec![one.clone(), two, name.clone()], read("alice")),
+        (vec![one.clone(), two, name.clone()], read(alice)),
         (
             vec![whole.clone(), ("404 Not Found", nameless.to_string())],
-            read(""),
+            read(Called::Nothing),
         ),
         // Nobody's word that there is no such account ends anything.
         (vec![("404 Not Found", "{}".to_owned())], None),
-        // A page of another place, one after it that is lost, and what is no
-        // registry's word.
+        // What is no registry's word is none of its name, and the log is there.
+        (
+            vec![whole.clone(), ("404 Not Found", "<html>".to_owned())],
+            read(Called::Unread),
+        ),
+        (
+            vec![whole.clone(), ("503 Service Unavailable", String::new())],
+            read(Called::Unread),
+        ),
+        // A page of another place, and one after it that is lost.
         (vec![page(1, &entries, Json::Null)], None),
         (
             vec![one, ("500 Internal Server Error", String::new())],
-            None,
-        ),
-        (
-            vec![whole.clone(), ("404 Not Found", "<html>".to_owned())],
             None,
         ),
         (vec![("302 Found", String::new())], None),

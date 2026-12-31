@@ -11,7 +11,7 @@ use super::*;
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::keys::Holder as _;
-use crate::signin::Attempt;
+use crate::signin::{Attempt, Called};
 use crate::testkit::Lets;
 
 const CAROL: &str = "https://carol.example";
@@ -98,7 +98,7 @@ impl App {
         let mut acts = self.homes.returned(&link, now);
         let directory = Directory::Answered {
             log: log.values(),
-            handle: handle.to_owned(),
+            handle: Called::Held(handle.to_owned()),
         };
         acts.extend(self.homes.account_read(&account, &directory, now));
         self.done(acts);
@@ -728,7 +728,7 @@ fn a_device_that_its_account_lists_no_more_keeps_nothing() {
     let log = FakeLog::new(1);
     let read = Directory::Answered {
         log: log.values(),
-        handle: "alice".to_owned(),
+        handle: Called::Held("alice".to_owned()),
     };
     let mut acts = Vec::new();
     let now = app.now();

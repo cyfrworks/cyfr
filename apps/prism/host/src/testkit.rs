@@ -350,7 +350,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
     let (seq, head) = log.head();
     let account = Account {
         identifier: log.account(),
-        handle: "alice".to_owned(),
+        handle: Some("alice".to_owned()),
         seq,
         head,
         signed_in,
