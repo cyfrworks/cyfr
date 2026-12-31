@@ -129,6 +129,10 @@ async function run(keep, pictures) {
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");
+  /** Goes on by the Tab key, as whoever has pasted something does. */
+  const tab = async () => {
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  };
   const first = pages.find(({ why }) => why === "the list of whoever has no CYFR yet");
   const lists = { "homes-first": first.page, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
   for (const [name, page] of Object.entries(lists)) {
@@ -137,6 +141,10 @@ async function run(keep, pictures) {
     await picture(name);
     let token = name;
     if (page === first.page) {
+      // Whoever pastes a link and goes on by Tab comes to what closes the list or sends the address, and to nothing that signs out.
+      await call(() => document.querySelector("dialog[open] input").focus());
+      await tab();
+      assert.equal(await call(() => document.activeElement.textContent), "Close", "after the address");
       // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
       await press("How to install cyfr");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token }]);
@@ -283,7 +291,7 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
+    await picture(`sign-in-${signIn.step}${signIn.why === "no_browser" ? "-no-browser" : ""}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}${signIn.others ? "-others" : ""}`);
     // Return begins a sign-in, and neither calls one off that is under way nor says whose account it is.
     const before = (await asked()).length;
     await page.type("\n");

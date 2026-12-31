@@ -94,6 +94,25 @@ fn not_added(reason: &'static str, message: &'static str) -> prima::GateRejectio
     refused(Class::InvalidArgument, reason, message)
 }
 
+/// Why a try came to nothing that is made again, and until when. A home that
+/// is kept is tried whatever becomes of the window; one that is being added,
+/// until its person closes that.
+macro_rules! tried_again {
+    ($is_kept:expr, $reason:literal, $why:literal) => {
+        not_added(
+            $reason,
+            if $is_kept {
+                concat!($why, " This app goes on trying.")
+            } else {
+                concat!(
+                    $why,
+                    " This app goes on trying until you close this window."
+                )
+            },
+        )
+    };
+}
+
 impl Homes {
     /// Changes what the next start finds.
     pub(super) fn keeps(&mut self, change: impl FnOnce(&mut Kept), acts: &mut Vec<Act>) {
@@ -267,6 +286,7 @@ impl Homes {
         let is_added = |it: &mut Adding| it.home == *home;
         let host = home.host();
         let goes_on = matches!(door, Door::Unreached | Door::Untrusted | Door::Failed(_));
+        let is_kept = self.kept.has(&account, home);
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
@@ -293,23 +313,26 @@ impl Homes {
             }
             Door::Unreached => (
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
-                not_added(
+                tried_again!(
+                    is_kept,
                     "unreached",
-                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs. This app goes on trying until you close this window.",
+                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs."
                 ),
             ),
             Door::Untrusted => (
                 Some(Note::Untrusted {}),
-                not_added(
+                tried_again!(
+                    is_kept,
                     "untrusted",
-                    "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address. This app goes on trying until you close this window.",
+                    "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address."
                 ),
             ),
             Door::Failed(None) => (
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
-                not_added(
+                tried_again!(
+                    is_kept,
                     "not_this_time",
-                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through. This app goes on trying until you close this window.",
+                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through."
                 ),
             ),
             Door::Failed(Some((class, message))) => {
@@ -338,7 +361,7 @@ impl Homes {
         };
         self.homes[at].note = note;
         // What it calls the device goes only where it says so.
-        if !goes_on && self.kept.has(&account, home) {
+        if !goes_on && is_kept {
             self.keeps(|kept| kept.put(account, home, &name, None), acts);
         }
         let mut page = None;

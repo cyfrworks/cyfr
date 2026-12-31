@@ -1956,6 +1956,69 @@ fn the_list_says_who_is_signed_in_and_signs_them_out() {
     assert_eq!(page["account"]["name"], "alice");
 }
 
+/// A list that is opened while nobody is signed in names nobody, though the
+/// app has an account still, and signs nobody out.
+#[test]
+fn a_list_names_nobody_who_is_signed_out() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    assert!(app.homes.sign_in.account().is_some());
+    app.closes();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    app.did.clear();
+    app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    assert_eq!(app.did(), ["say \"malformed\""]);
+}
+
+/// Where the system says that it opened no browser, the sign-in is over and
+/// says why, and can be begun again. Where its person closed the window the
+/// system had for it, they know: the first page comes back without a word.
+#[test]
+fn a_sign_in_that_no_browser_opened_for_says_so() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let start = json!({"page": "sign_in", "act": {"start": {}}});
+    app.submits(&start);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let now = app.now();
+    let acts = app.homes.not_opened(now);
+    app.done(acts);
+    let page = &app.shown["page"];
+    assert_eq!(
+        (&page["step"], &page["why"]),
+        (&json!("failed"), &json!("no_browser"))
+    );
+    assert_eq!(page["account"]["name"], "alice");
+    assert_eq!(app.homes.sign_in.attempt(), None);
+    // Said once more, where nothing waits, it changes nothing.
+    let acts = app.homes.not_opened(now);
+    assert!(acts.is_empty());
+    // The account's log is read as after any attempt that ended, and then
+    // another begins.
+    let mut log = FakeLog::new(1);
+    log.add(app.holder.key());
+    let directory = Directory::Answered {
+        log: log.values(),
+        handle: Called::Held("alice".to_owned()),
+    };
+    let acts = app.homes.account_read(&log.account(), &directory, now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["why"], "no_browser", "it stands");
+    app.submits(&start);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+    let now = app.now();
+    let acts = app.homes.not_returned(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["step"], "start");
+}
+
 /// The device is open, and its keyring is not: a home says so by a word of its
 /// own, and its person can be asked once more.
 #[test]

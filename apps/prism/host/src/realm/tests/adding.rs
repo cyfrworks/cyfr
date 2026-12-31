@@ -459,6 +459,30 @@ fn whoever_closes_the_page_adds_nothing() {
     assert_eq!(app.keeps(), []);
 }
 
+/// A CYFR that is in the list already is tried whatever becomes of the window,
+/// and the sentence does not say that the tries end with it.
+#[test]
+fn one_that_is_kept_is_tried_after_the_window_too() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.adds(CAROL);
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), false)]);
+    app.carol().names = None;
+    app.did();
+    app.adds(CAROL);
+    assert_eq!(app.says_why(), "say \"unreached\"");
+    assert!(
+        app.said
+            .ends_with("whether that CYFR runs. This app goes on trying."),
+        "{}",
+        app.said
+    );
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+    (app.carol().lets, app.carol().names) = (Lets::In, Some(Ok(directory())));
+    app.pass(60_000);
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+}
+
 /// The list ends by itself while a home is being added from it: that goes on,
 /// and the list says again what it said of it.
 #[test]

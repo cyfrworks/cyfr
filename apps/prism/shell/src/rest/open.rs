@@ -28,7 +28,7 @@ pub(crate) fn address(shell: &Shell, address: &str) {
             // The address says whose it is, and is for no log.
             eprintln!("no browser could be opened");
             let shell = app.state::<Shell>();
-            shell.with(|homes, now| homes.not_returned(now));
+            shell.with(|homes, now| homes.not_opened(now));
         }
     });
 }

@@ -218,7 +218,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   // How long there is is said while there is time, by the number the host counts with.
   const { limits } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/native_sign_in.json", import.meta.url), "utf8"));
   assert.equal(limits.attempt_ms, 10 * 60_000);
-  assert.match(waits, /89caFinish there within ten minutes\. Called it off in the browser\? Press Cancel here too\./);
+  assert.match(waits, /89caFinish there within ten minutes\.No page there\? Press Cancel and sign in again\. Called it off in the browser\? Press Cancel here too\./);
   assert.match((await step({ step: "failed", why: "expired" }, "Try again"))[0], /That took longer than ten minutes\. Try again\./);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
@@ -235,6 +235,8 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.deepEqual(all, ["Close", "Try again"]);
   assert.deepEqual(anew, of("failed").get("start"));
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
+  // Where the system opened no browser, that is said, and what to do about it.
+  assert.match((await step({ step: "failed", why: "no_browser" }, "Close"))[0], /No browser opened\. This computer may have none set to open links\. Set one, then try again\./);
   // Each reason a computer has for it is said, with what to do about it.
   assert.match((await step({ step: "failed", why: "key_locked" }, "Close"))[0], /keyring is locked\. Unlock it, then try again\./);
   // Who has no keyring that will do is told so, and that the browser is the way.
@@ -400,7 +402,8 @@ test("whoever has no CYFR yet is told what one is, that they need one, and the t
   assert.deepEqual(answered.at(-1), { t: "submit", submit: guide, token });
   assert.deepEqual(guide.act, { guide: {} });
   // With no CYFR yet no window has a menu: the list says who is signed in, and signs them out.
-  assert.match(said, /Signed in as @alice \(…593fabb5\)/);
+  // It stands over what adds a CYFR: after the address comes nothing but what closes the list and what sends the address.
+  assert.match(said, /Signed in as @alice \(…593fabb5\)Sign outAdd a CYFRA link to it, or its addressCloseAdd$/);
   // The host shows the list again once the guide is open, and takes the next press.
   const again = shows({ t: "page", page: none.page }, null);
   wait(GUARD_MS);
