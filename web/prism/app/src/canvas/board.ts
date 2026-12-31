@@ -940,7 +940,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (of !== undefined && change.nodes.has(of)) old.add(node);
     }
     const isReading = store.standing === "reading";
-    status.textContent = store.away ? (isReading ? "Out of reach." : "Out of reach. What you see is as it was.") : isReading ? "Reading…" : "";
+    status.textContent = store.away ? (isReading ? "Out of reach. This canvas is read once your CYFR is back." : "Out of reach. What you see is as it was.") : isReading ? "Reading…" : "";
     trouble.textContent = store.trouble ?? "";
     undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.

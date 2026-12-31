@@ -8,6 +8,7 @@ use prima::Refusal;
 use prima::chat::Platform;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
+use prima::words::shortened;
 
 use crate::ops::channel::{Channel, ChannelPlatform, ChannelReason, ChannelState};
 use crate::ops::{
@@ -75,7 +76,7 @@ fn listed(
         allow_once: channel.allow_once,
         bot,
         channel: channel.standing,
-        chat: chat.map(|chat| deck::shortened(&chat, MAX_CHAT_CHARS)),
+        chat: chat.map(|chat| shortened(&chat, MAX_CHAT_CHARS)),
         label,
         made_at: standing.made_at,
         platform,
