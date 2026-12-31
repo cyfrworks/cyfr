@@ -341,12 +341,19 @@ func TestPeersLeaveRoomAtTheEndpoint(t *testing.T) {
 		holds(other)
 	}
 	reached(7)
+	// All over one connection, the last that the peer may have. A new one each
+	// time could come before the service has seen the one before it end.
+	last := httpVia(other)
+	last.Transport.(*http.Transport).DisableKeepAlives = false
 	status := func() int {
-		resp, err := httpVia(other).Get("http://" + r.host() + "/one-more")
+		resp, err := last.Get("http://" + r.host() + "/one-more")
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		defer resp.Body.Close()
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatal(err)
+		}
 		return resp.StatusCode
 	}
 	if got := status(); got != http.StatusServiceUnavailable {
