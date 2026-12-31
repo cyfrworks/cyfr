@@ -59,7 +59,7 @@ pub struct Opening {            // answered once per process by Store::open
 }
 pub enum OpenError { Held, Late, RolledBack { row: Option<Mark>, floor: Mark }, UnknownMigration,
                      Elsewhere, Unreached, ClaimTooLarge, Unclaimed, Behind, Unrestorable, /* … */ }
-pub enum LeaseLost { Taken, StoodStill, Unrenewed, GaveUp, Claimed, Unshipped }       // §4.1, §4.10
+pub enum LeaseLost { Taken, StoodStill, Unrenewed, GaveUp, Unreleased, Claimed, Unshipped } // §4.1, §4.10
 
 impl Store {
     pub async fn write<T, E, F>(&self, lane: Lane, f: F) -> Result<T, E>

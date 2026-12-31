@@ -137,6 +137,7 @@ impl From<LeaseLost> for OpenError {
             LeaseLost::Taken => Self::Held,
             LeaseLost::StoodStill { .. } | LeaseLost::Unrenewed { .. } => Self::Late,
             LeaseLost::GaveUp => Self::Failed(StoreError::Internal),
+            LeaseLost::Unreleased { why } => Self::Failed(why),
             LeaseLost::Claimed => Self::Elsewhere,
             LeaseLost::Unshipped => Self::Unreached,
         }

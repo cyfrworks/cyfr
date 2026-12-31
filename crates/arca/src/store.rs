@@ -691,6 +691,8 @@ pub enum LeaseLost {
     /// This opening gave the home up: a statement panicked, and once more
     /// soon after.
     GaveUp,
+    /// It was to let the home go, and could not write that.
+    Unreleased { why: StoreError },
     /// Another node has the home: its claim is not as this opening wrote it.
     Claimed,
     /// Object storage did not have what was committed in time, or this
@@ -750,7 +752,10 @@ impl LeaseKeeper {
     /// one. `why` is what the last try failed with.
     fn is_awaited(&self, why: Option<&StoreError>) -> Result<u64, LeaseLost> {
         self.in_time().map_err(|lost| match lost {
-            LeaseLost::StoodStill { .. } => self.is_unwritten(why.cloned()),
+            LeaseLost::StoodStill { held } => LeaseLost::Unrenewed {
+                held,
+                why: why.cloned(),
+            },
             lost => lost,
         })
     }
@@ -771,22 +776,12 @@ impl LeaseKeeper {
         if now < self.until {
             Ok(now)
         } else {
-            Err(LeaseLost::StoodStill { held: self.held() })
+            // Since the lease was last asked for, and got.
+            let since = self.until.saturating_sub(LEASE_MS - MARGIN_MS);
+            Err(LeaseLost::StoodStill {
+                held: Duration::from_millis(now - since),
+            })
         }
-    }
-
-    fn is_unwritten(&self, why: Option<StoreError>) -> LeaseLost {
-        LeaseLost::Unrenewed {
-            held: self.held(),
-            why,
-        }
-    }
-
-    /// How long it is since the lease was last asked for, and got.
-    fn held(&self) -> Duration {
-        let since = self.until.saturating_sub(LEASE_MS - MARGIN_MS);
-        let now = self.store.0.machine.boot_ms();
-        Duration::from_millis(now.saturating_sub(since))
     }
 
     /// Why the store takes the home for this opening's no more, which is or is
@@ -807,10 +802,11 @@ impl LeaseKeeper {
     /// cannot be had: what is left is in the home's folder, and the next
     /// opening of this node sends it.
     pub async fn release(self) -> Result<(), LeaseLost> {
+        let asked = self.in_time();
         let release = self.store.ask(Lane::Control, false, Engine::release);
         let mut released = release.await.map_err(|failed| match failed {
-            StoreError::NotOwner => self.why(self.in_time()),
-            failed => self.is_unwritten(Some(failed)),
+            StoreError::NotOwner => self.why(asked.and_then(|_| self.is_awaited(None))),
+            why => LeaseLost::Unreleased { why },
         });
         if let Some(replica) = &self.store.0.replica
             && released.is_ok()

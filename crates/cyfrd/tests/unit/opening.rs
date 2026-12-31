@@ -323,13 +323,19 @@ fn a_home_that_lost_its_lease_says_how() {
         ),
         (
             unrenewed(None),
-            "not written for 16 s, and a home is given up after 14: the disk does not answer",
+            "not written for 16 s, and a home is given up after 14: the disk, or a change before this one, came to no end",
         ),
         (
             unrenewed(Some(StoreError::Unavailable)),
             "after 14: the store could not be written",
         ),
         (LeaseLost::GaveUp, "panicked, and once more"),
+        (
+            LeaseLost::Unreleased {
+                why: StoreError::Unavailable,
+            },
+            "was closed, and its file could not be told so: the store could not be written",
+        ),
     ] {
         let stop = Stop::from(lost);
         assert_eq!(stop.code(), 70);

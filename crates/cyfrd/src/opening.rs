@@ -200,13 +200,16 @@ impl From<LeaseLost> for Stop {
                 held.as_secs(),
                 STALLED.as_secs(),
                 why.map_or_else(
-                    || "the disk does not answer".to_owned(),
+                    || "the disk, or a change before this one, came to no end".to_owned(),
                     |why| why.to_string()
                 )
             )),
             LeaseLost::GaveUp => Self::Faulted(
                 "a change to the home's file panicked, and once more soon after".to_owned(),
             ),
+            LeaseLost::Unreleased { why } => Self::Faulted(format!(
+                "this home was closed, and its file could not be told so: {why}"
+            )),
             LeaseLost::Claimed => {
                 Self::ClaimLost("this home is another node's, or may be open there".to_owned())
             }

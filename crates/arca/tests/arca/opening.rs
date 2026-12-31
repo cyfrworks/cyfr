@@ -475,6 +475,37 @@ async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
     assert_eq!(note(&opening.store, 1).await, Err(StoreError::NotOwner));
 }
 
+/// One that is let go of did not stand still for as long as it waited.
+#[tokio::test]
+async fn a_release_that_was_asked_for_in_time_waited_and_did_not_stand_still() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    let (free, stuck) = held_up(&opening.store).await;
+    let mut releasing = Box::pin(opening.lease.release());
+    let asked =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(releasing.as_mut().poll(cx).is_pending()));
+    assert!(asked.await);
+    clock.pass_ms(HELD_MS);
+    drop(free);
+    assert_eq!(soon(releasing).await, Err(unrenewed(HELD_MS, None)));
+    assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
+}
+
+/// Nor was it given up, where its file cannot be written as it is let go of.
+#[tokio::test]
+async fn a_release_that_cannot_be_written_says_so_and_nothing_of_the_lease() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    let in_the_way = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    in_the_way.execute_batch("BEGIN IMMEDIATE").unwrap();
+    clock.pass_ms(3_000);
+    let why = StoreError::Unavailable;
+    assert_eq!(
+        soon(opening.lease.release()).await,
+        Err(LeaseLost::Unreleased { why })
+    );
+}
+
 /// A renewal is good for as long as it says, and not from when its answer
 /// is read.
 #[tokio::test]
