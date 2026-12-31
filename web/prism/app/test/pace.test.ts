@@ -45,13 +45,39 @@ test("a screen that shows thirty frames a second is quick enough, and one pause 
   assert.equal(span(1000 / 30), false);
   // Something else took this computer for most of a second.
   assert.equal(frames(980, 17, 17), false);
-  // The page was away for a minute, and half of what came before and after is quick.
+  // The page was away for a minute, with quick frames before it or none: what follows is quick.
   assert.equal(frames(...Array<number>(20).fill(17), 60_000, ...Array<number>(45).fill(17)), false);
+  pace.anew();
+  assert.equal(frames(1, 60_000, ...Array<number>(80).fill(17)), false);
   // Nothing asked for the next frame at once: the time to it is nobody's.
   for (let nth = 0; nth < 40; nth++) {
     pace.pauses();
     assert.equal(frames(200), false);
   }
+  over();
+});
+
+test("a computer that takes longer than a second for each frame is the slowest there is, and no page that was away", () => {
+  for (const each of [999, 1000, 1500, 2900]) {
+    const { pace, frames } = paced(2);
+    // Two frames for fewer pixels, and two more to stand still.
+    assert.deepEqual([frames(each), pace.ratio, frames(each), pace.ratio], [false, 2, false, 1], `${each} ms`);
+    assert.deepEqual([frames(each), frames(each)], [false, true], `${each} ms`);
+  }
+  over();
+});
+
+test("a page that is hidden is given a frame now and then by some browsers, which is no pace", () => {
+  const { pace, frames } = paced(2);
+  const seen = globalThis as { document?: { visibilityState: string } };
+  const { document } = seen;
+  seen.document = { visibilityState: "hidden" };
+  assert.deepEqual([frames(...Array<number>(9).fill(1000)), pace.ratio], [false, 2]);
+  seen.document = { visibilityState: "visible" };
+  // Neither is the time from the last of those to the first that is seen.
+  assert.deepEqual([frames(1000, 17, 17), pace.ratio], [false, 2]);
+  if (document) seen.document = document;
+  else delete seen.document;
   over();
 });
 
