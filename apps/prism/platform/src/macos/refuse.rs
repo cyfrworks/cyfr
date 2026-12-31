@@ -13,9 +13,13 @@ unsafe extern "C" {
 }
 
 /// Has the WebView in the program's own `window` open nothing beside its page,
-/// and reach no network. It is called on the main thread.
+/// and reach no network, or says that it is `Unsupported`. It is called on the
+/// main thread.
 pub fn refuse(window: *const c_void) -> io::Result<()> {
     prism_window_refuse(window.addr())
         .then_some(())
-        .ok_or_else(|| io::Error::other("this WebKit cannot be kept from reaching other computers"))
+        .ok_or_else(|| {
+            let said = "this WebKit cannot be kept from reaching other computers";
+            io::Error::new(io::ErrorKind::Unsupported, said)
+        })
 }

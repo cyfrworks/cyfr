@@ -938,11 +938,11 @@ No capability includes `core:default`. The updater, opener, dialog, and single-i
 | Application (native main WebView) | Same directives without `sandbox allow-scripts` (Tauri rejects `Origin: null` from a sandboxed document): `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src blob: data:; worker-src blob:; connect-src` naming Tauri's IPC endpoint alone; `frame-src 'none'; form-action 'none'; base-uri 'none'`. Navigation, popups, and downloads are refused by the shell (`on_navigation`, `on_new_window`, `on_download`), and `DOCUMENT_START` removes peer-connection constructors and freezes `alert`/`confirm`/`prompt`/`print`, and `execCommand`, which prints too, as no-ops so a compromised bundle cannot open engine dialogs outside the system surface. No WebView opens a window of the system's either, whatever its person pressed: the next table says what each engine is told. Picking files is the host's alone (§4.10). |
 | System document (native) | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src` its IPC endpoint alone; `require-trusted-types-for 'script'` |
 
-**What each native engine is told**, for both WebViews and before a page is left open (`shell/src/refuse.rs`, `shell/src/windows.rs`). What an engine has no word for has no name in a page (`DOCUMENT_START`), which WebView2 runs in every document that a page can make. WebKit does not run it in the empty one that stands in a frame until its own has come, and that stands there for good where the policy keeps its own out. So a name alone holds nothing there, and the engine is told of each: what it offers is off, or what it asks is answered with no.
+**What each native engine is told**, for both WebViews and before a page is left open (`shell/src/refuse.rs`, `shell/src/windows.rs`). What an engine has no word for has no name in a page (`DOCUMENT_START`), which WebView2 runs in every document that a page can make. WebKit does not run it in the empty one that stands in a frame until its own has come, and that stands there for good where the policy keeps its own out. So a name alone holds nothing there, and the engine is told of each: what it offers is off, or what it asks is answered with no. An engine that cannot be told gets no page: its window goes, and after a few tries the program says so in the system's own dialog, with where a newer one is, and ends.
 
 | Of a page | WebKitGTK | `WKWebView` | WebView2 |
 |---|---|---|---|
-| A window to pick files in | Its signal is answered with none | Its delegate gives none | DevTools is told to pass the question on, to nobody. A WebView2 that refuses that has its window closed, and the shell says so |
+| A window to pick files in | Its signal is answered with none | Its delegate gives none | DevTools is told to pass the question on, to nobody. A WebView2 that refuses that has its window closed |
 | A screen to share | Asked leave for, and denied; and no name | Off, and no name | No name |
 | The share menu, a passkey | It has none | Off, and no name | No name |
 | Files without a field, a colour of the screen, a device by USB, HID, serial or Bluetooth | It has none | It has none | No name |
@@ -957,7 +957,7 @@ No capability includes `core:default`. The updater, opener, dialog, and single-i
 | A picture that floats | It has none | Off, and no name | No name |
 | A screen to play on (AirPlay), by a script | It has none | Off, and no name | It has none |
 | Camera, microphone, place, notices, clipboard | Denied | Denied | Denied |
-| A peer connection | Off, and no name | Off, and no name. A WebKit that cannot be told so has its window closed, and the shell says so | No name |
+| A peer connection | Off, and no name | Off, and no name. A WebKit that cannot be told so has its window closed | No name |
 | Any other network | By a proxy that nobody listens at | By a proxy that nobody listens at, but for this very computer by its number, which macOS sends by none | No host is found. It sends a navigation's request before it asks the shell |
 
 **What the policy enforces, and what it does not.**

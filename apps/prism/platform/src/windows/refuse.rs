@@ -30,12 +30,12 @@ const FILES: [(PCWSTR, PCWSTR); 2] = [
 /// Has the WebView of `controller` open no window to pick files in, whatever
 /// was pressed in its page, show none of a page's own dialogs, and open no menu
 /// while its window is disabled. It answers once WebView2 has: DevTools' words
-/// are WebView2's to change, which its system updates by itself. It is called on
-/// the thread that made the WebView.
+/// are WebView2's to change, which its system updates by itself. One that cannot
+/// be told is `Unsupported`. It is called on the thread that made the WebView.
 pub fn refuse(controller: &ICoreWebView2Controller) -> io::Result<()> {
     tell(controller).map_err(|why| {
         let said = format!("this WebView2 cannot be kept from opening windows of its own: {why}");
-        io::Error::other(said)
+        io::Error::new(io::ErrorKind::Unsupported, said)
     })
 }
 
