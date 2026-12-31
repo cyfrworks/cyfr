@@ -164,10 +164,10 @@ test("each thing is done by the one operation it says, on that thing", async () 
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
 
-test("beside where its person is signed in stands what signing out ends, what it does not, and what else to do about a computer that was taken", async () => {
+test("beside where its person is signed in stands what signing out ends, what it does not, and what removing a passkey does instead", async () => {
   const { page } = await shown();
   const texts = page.querySelectorAll("p").map((made) => made.textContent);
-  assert.ok(texts.includes("Signing out closes this CYFR in that browser at once. What already runs for you goes on. If that computer is not in your hands, remove its passkey at accounts.example too, or it can sign in again."), texts.join("\n"));
+  assert.ok(texts.includes("Signing out closes this CYFR in that one browser at once. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
 });

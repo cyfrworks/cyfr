@@ -156,6 +156,8 @@ async function slice() {
   // A form of the kernel's that is opened from another one, whose key had the focus and went with it: the form has the focus, and another window for a moment takes the application down no more than under a card.
   await page.call(KERNEL, click, "header button", "Security");
   await page.waitFor(KERNEL, "the page for what may act", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
+  // It stands at the end of the page, which is longer than its window.
+  await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form button")].find((made) => made.textContent === "Invite someone").scrollIntoView({ block: "center" }));
   await sleep(GUARD_MS + 100);
   await press(await spot("dialog.form button", "Invite someone"));
   await page.waitFor(KERNEL, "the form for an invitation", () => document.querySelector("dialog.form[open] h2")?.textContent === "Invite someone");

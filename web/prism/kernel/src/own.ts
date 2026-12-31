@@ -119,7 +119,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
     ...part("Where you are signed in", sessions, "Nowhere."),
-    el("p", {}, `Signing out closes this CYFR in that browser at once. What already runs for you goes on.${calls.accounts && ` If that computer is not in your hands, remove its passkey at ${calls.accounts} too, or it can sign in again.`}`),
+    el("p", {}, `Signing out closes this CYFR in that one browser at once. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
     ...part("Devices", devices, "None waits."),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
