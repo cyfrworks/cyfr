@@ -138,8 +138,9 @@ world files {
         /// Apply edits to a file's lines. Every edit's lines are the
         /// original file's: edits apply from the highest start line down,
         /// and edits with the same start apply in the order given. Where
-        /// somebody saved or deleted the file since it was read, it is left
-        /// as they had it, reason `changed`.
+        /// the file is gone or holds other bytes than were read of it, as it
+        /// is about to be written, it is left as it is, reason `changed`.
+        /// The same bytes saved again are no change.
         edit: func(path: string, edits: list<line-edit>) -> result<edited, failure>;
         exists: func(path: string) -> result<bool, failure>;
         /// The lines under `path` (`data/` when none is given) that have
@@ -175,8 +176,8 @@ world files {
         /// none, the reason is `no_match`. In a file whose lines end in
         /// `\r\n`, a `\n` in either is one of those. A file that would come
         /// to more than 1,048,576 bytes is left as it is, reason
-        /// `request_too_large`, and so is one that was saved or deleted
-        /// since it was read, reason `changed`, as with `edit`.
+        /// `request_too_large`, and so is one that is gone or holds other
+        /// bytes than were read of it, reason `changed`, as with `edit`.
         replace: func(path: string, find: string, content: string, all: option<bool>) -> result<u32, failure>;
         /// The paths under `base-path` (`data/` when none is given) that
         /// match a glob, `**/*` when none is given. After 260 seconds it
