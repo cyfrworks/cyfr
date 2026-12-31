@@ -183,6 +183,7 @@ impl App {
                 Act::Agreed { .. } => "agreed".to_owned(),
                 Act::Browse { page, .. } => format!("browse {}", page.host()),
                 Act::GiveUp { .. } => "give up".to_owned(),
+                Act::Unread(unread) => format!("unread {unread}"),
                 Act::Add { .. } => "add".to_owned(),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
                 Act::Revoked { reason, .. } => format!("revoked {reason}"),
@@ -275,7 +276,10 @@ impl App {
     }
 
     fn listens(&mut self) {
-        let acts = self.homes.bridge_listen(self.homes.generation).unwrap();
+        let acts = self
+            .homes
+            .bridge_listen(self.homes.generation, self.now())
+            .unwrap();
         self.done(acts);
     }
 
@@ -545,13 +549,9 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
 }
 
 #[test]
-fn a_document_listens_once_before_it_posts() {
+fn a_document_listens_before_it_posts() {
     let mut app = App::live();
     let generation = app.homes.generation;
-    assert_eq!(
-        app.homes.bridge_listen(generation).err(),
-        Some(Fault::EpochOver)
-    );
     let now = app.now();
     let acts = app.homes.main_gone(generation, now);
     app.done(acts);
@@ -561,10 +561,54 @@ fn a_document_listens_once_before_it_posts() {
         Err(Fault::EpochOver)
     );
     assert_eq!(
-        app.homes.bridge_listen(generation).err(),
+        app.homes.bridge_listen(generation, now).err(),
         Some(Fault::EpochOver)
     );
-    assert!(app.homes.bridge_listen(next).is_ok());
+    assert!(app.homes.bridge_listen(next, now).is_ok());
+}
+
+#[test]
+fn a_page_that_is_loaded_anew_goes_on_and_hears_nothing_of_the_one_before_it() {
+    let mut app = App::live();
+    let generation = app.homes.generation;
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    app.app(&json!({"t": "page", "page": "settings.shares"}));
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.app(&op(1, "message.send"));
+    app.app(&sub(2, "thread.events"));
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "a"}));
+    app.app(&json!({"t": "host", "id": 4, "act": "homes"}));
+    assert!(app.homes.surface.is_open());
+    app.did();
+    app.told();
+    app.listens();
+    assert_eq!(app.homes.generation, generation, "its window stays");
+    assert!(!app.homes.surface.is_open(), "the page it had asked for");
+    assert_eq!(app.did(), ["unread false"]);
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert_eq!(told[0]["draft"], "half a");
+    assert_eq!(told[0]["page"], "settings.shares");
+    assert_eq!(
+        told[1],
+        json!({"t": "sys_state", "open": false, "waiting": 0})
+    );
+    assert_eq!(told.len(), 2);
+    // Its numbers begin again, and none is answered with what the page before
+    // it had asked under the same.
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "b"}));
+    let asker = |load| Asker::App {
+        generation,
+        load,
+        id: 3,
+    };
+    let acts = app.homes.replied(asker(0), Ok(Reply::Copied));
+    app.done(acts);
+    app.answers("alice", "message.send", &json!({"ok": {}}));
+    assert_eq!(app.told(), Vec::<Json>::new());
+    let acts = app.homes.replied(asker(1), Ok(Reply::Copied));
+    app.done(acts);
+    assert_eq!(app.told()[0]["msg"]["ok"], json!({"copied": {}}));
 }
 
 #[test]
@@ -1027,7 +1071,11 @@ fn a_link_is_opened_once_its_person_said_yes() {
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
     assert_eq!(app.did(), ["browse example.com"]);
     let generation = app.homes.generation;
-    let asker = Asker::App { generation, id: 1 };
+    let asker = Asker::App {
+        generation,
+        load: 0,
+        id: 1,
+    };
     let acts = app.homes.replied(asker, Ok(Reply::Opened));
     app.done(acts);
     let ok = |app: &mut App| {
@@ -1066,7 +1114,11 @@ fn a_file_is_saved_once_its_person_said_yes() {
     app.app(&save);
     assert_eq!(app.did().len(), 1);
     let generation = app.homes.generation;
-    let asker = Asker::App { generation, id: 1 };
+    let asker = Asker::App {
+        generation,
+        load: 0,
+        id: 1,
+    };
     let facts = vec![Fact {
         label: "Name".into(),
         value: "a.md".into(),
@@ -1096,7 +1148,11 @@ fn a_file_is_saved_once_its_person_said_yes() {
     save["id"] = 2.into();
     app.app(&save);
     app.told.clear();
-    let asker = Asker::App { generation, id: 2 };
+    let asker = Asker::App {
+        generation,
+        load: 0,
+        id: 2,
+    };
     let size = crate::bridge::MAX_DOWNLOAD_BYTES + 1;
     let acts = app.homes.ask_download(asker, size, facts, now);
     app.done(acts);
