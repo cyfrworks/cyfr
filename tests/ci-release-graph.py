@@ -806,7 +806,9 @@ OTHERS = {
     "mac-compile": (["web"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
     "windows-compile": (["web"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
     "windows-sign": (["web", "windows-compile"], None, FOR_WINDOWS, [
-        "sha256sum -c", 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }', "windows/package.sh"]),
+        "sha256sum -c", 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }',
+        # Apart from the step that uses it, where nothing would see it fail.
+        'name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")\n']),
     "windows-check": (["web", "windows-sign"], None, FOR_WINDOWS, ['"$here/check.ps1" package/*.exe "$SIGNER"']),
     "linux-compile": (["web"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build"]),
     "linux-package": (["web", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
@@ -815,16 +817,16 @@ OTHERS = {
 # What an expression reads of the secrets: any of them, by whatever spelling,
 # since GitHub reads names in any case, and all of them at once.
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
-ANY_SECRET = re.compile(r"\bsecrets\b", re.IGNORECASE)
-NAMED_SECRET = re.compile(r"\bsecrets\s*\.\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
+THE_CONTEXT = re.compile(r"\bsecrets\b", re.IGNORECASE)
+BY_ITS_NAME = re.compile(r"\bsecrets\s*\.\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
 
 
-def secrets_in(document):
+def reads_in(document):
     """Each place in a workflow that reads a secret, with its text."""
     for path, text in strings_in(document):
         # A condition is an expression without being marked as one.
         read = text if path[-1] == "if" else " ".join(EXPRESSION.findall(text))
-        if ANY_SECRET.search(read):
+        if THE_CONTEXT.search(read):
             yield path, text, read
 
 
@@ -877,7 +879,7 @@ def check_desktop(desktop, workflows):
             if {"FOR_RELEASE", "KEPT_DAYS", "A_TEST"} & set(step.get("env") or {}):
                 return f"{what} says for itself whether it is a release's"
     # The two jobs that are held above read what they are to. Nothing else does.
-    for path, text, _ in secrets_in(desktop):
+    for path, text, _ in reads_in(desktop):
         if path[:2] not in (("jobs", "mac-sign"), ("jobs", "mac-check")):
             return f"desktop.yml reads a secret at {'/'.join(map(str, path))}"
     for name, workflow in sorted(workflows.items()):
@@ -891,10 +893,10 @@ def check_desktop(desktop, workflows):
                 return f"{name}'s {job_name} hands desktop.yml {job.get('secrets')!r}, not {sorted(HANDED)} by their names"
             if job.get("secrets") == "inherit":
                 return f"{name}'s {job_name} hands on every secret"
-        for path, _, read in secrets_in(workflow):
-            if len(ANY_SECRET.findall(read)) != len(NAMED_SECRET.findall(read)):
+        for path, _, read in reads_in(workflow):
+            if len(THE_CONTEXT.findall(read)) != len(BY_ITS_NAME.findall(read)):
                 return f"{name} reads the secrets otherwise than by name at {'/'.join(map(str, path))}"
-            signs = {it.upper() for it in NAMED_SECRET.findall(read)} & {*HANDED, "UPDATES_KEY"}
+            signs = {it.upper() for it in BY_ITS_NAME.findall(read)} & {*HANDED, "UPDATES_KEY"}
             if signs and not (path[2:3] == ("secrets",) and "desktop.yml" in str(workflow["jobs"][path[1]].get("uses"))):
                 return f"{name} reads {sorted(signs)} at {'/'.join(map(str, path))}"
     rehearsed = workflows["release-rehearsal.yml"]["jobs"].get("app") or {}
@@ -3036,6 +3038,8 @@ DESKTOP_MUTANTS = [
     ("keys beside what npm brought", desktop_step("mac-sign", "mac/package.sh", lambda _, steps: steps.insert(1, {"name": "x", "run": "npm ci"}))),
     ("keys beside an action more", desktop_step("mac-sign", "mac/package.sh", lambda _, steps: steps.append({"name": "x", "uses": "a/b@" + "0" * 40}))),
     ("a program for Windows signed that is not the one compiled", desktop_step("windows-sign", "sha256sum -c", lambda s, steps: steps.remove(s))),
+    ("an installer whose name may fail unseen", desktop_step("windows-sign", "app.py names", lambda s, _: s.update(
+        run=s["run"].replace("name=$(python3", "echo $(python3")))),
     ("a release's installer signed by the trial's certificate", desktop_step(
         "windows-sign", "signer=nobody", lambda s, _: s.update(run="\n".join(s["run"].splitlines()[1:])))),
     # What is checked is what was made, and what goes on is what was checked.
