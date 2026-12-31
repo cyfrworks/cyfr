@@ -45,10 +45,14 @@ function paused(kind: string, listed: readonly Record<string, unknown>[] | undef
 /** One thing of the page: its id, its name, and what makes its row with what it is called among those beside it. */
 type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement };
 
-/** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. */
-function part(title: string, rows: readonly Row[], none: string, seen?: (words: string) => string): HTMLElement[] {
+/** The most sign-ins the home tells of (`maxItems` of `session.list`): this window's, and the newest of the others. */
+const MOST_SIGN_INS = 64;
+
+/** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. With none there it says `none`, but where one of the lists it is `of` could not be read it says that. */
+function part(title: string, of: readonly unknown[], rows: readonly Row[], none: string, seen?: (words: string) => string): HTMLElement[] {
   const names = apart(rows.map(({ of, name }) => [String(of), String(name)]), [], seen);
-  return [el("h3", {}, title), ...(rows.length > 0 ? rows.map(({ made }, nth) => made(names[nth]?.[1] ?? "")) : [el("p", {}, none)])];
+  const says = of.includes(undefined) ? "Not all of this could be read." : rows.length > 0 ? undefined : none;
+  return [el("h3", {}, title), ...rows.map(({ made }, nth) => made(names[nth]?.[1] ?? "")), ...(says === undefined ? [] : [el("p", {}, says)])];
 }
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
@@ -100,9 +104,14 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
-  const listed = "ok" in signedIn && isObject(signedIn.ok) && isObject(signedIn.ok.listed) ? signedIn.ok.listed.sessions : undefined;
-  const sessions = (Array.isArray(listed) ? listed.filter(isObject) : []).map(({ session, address, opened_at, here }) =>
-    row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${here === true ? ", this window" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
+  const listed = "ok" in signedIn && isObject(signedIn.ok) && isObject(signedIn.ok.listed) && Array.isArray(signedIn.ok.listed.sessions) ? signedIn.ok.listed.sessions.filter(isObject) : undefined;
+  /** The paired device that opened a session, by the name it has here. */
+  const by = (opened: unknown) => {
+    const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
+    return opened === undefined ? "" : `, opened by ${typeof name === "string" ? name : "a paired device"}`;
+  };
+  const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
+    row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? ", this window" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
   const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     // Forgetting a yes only takes it away. Forgetting a no has it asked again, and waits as whatever gives does.
@@ -118,17 +127,19 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, name, " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
-    ...part("Where you are signed in", sessions, "Nowhere."),
+    ...part("Where you are signed in", [listed], sessions, "Nowhere."),
+    ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
     el("p", {}, `Signing out closes this CYFR in that one browser at once. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
-    ...part("Devices", devices, "None waits."),
+    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it in Settings, under Devices.")]),
+    ...part("Devices", [waiting, known], devices, "None waits."),
     // The home spells out what an answer is about, as on the card: every space of it counts.
-    ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
-    ...part("Chats", reaching, "None reaches your Aqua."),
-    ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None."),
-    ...part("Credentials a restore suspended", suspended, "None."),
+    ...part("Answered for good", [answers], answered, "Nothing: you are asked each time.", (words) => words),
+    ...part("Chats", [chats], reaching, "None reaches your Aqua."),
+    ...part("Schedules, feeds and webhooks that are paused", [schedules, feeds, webhooks], [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None."),
+    ...part("Credentials a restore suspended", [entries], suspended, "None."),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
   ], undefined, called);
   // What could not be read is said, and never shown as nothing.
-  if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !Array.isArray(listed) || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if ([waiting, known, answers, entries, chats, schedules, feeds, webhooks, listed].includes(undefined) || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled;
 }

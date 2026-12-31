@@ -172,6 +172,32 @@ test("beside where its person is signed in stands what signing out ends, what it
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
 });
 
+test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {
+  const stays = "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it in Settings, under Devices.";
+  const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
+  const { sessions } = (HELD["session.list"] as Json).listed;
+  const device = (state: string) => ({ at: 1, device: "k1", name: "Laptop", state });
+  assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("admitted")] } } }), true);
+  assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("removed")] } } }), false);
+  assert.equal(await says(refusal), true);
+  // A sign-in that a paired device opened says which, and says that much of one whose name is not known.
+  const opened = [{ ...sessions[0], device: "k1" }, { ...sessions[1], device: "k9" }];
+  const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices: [device("admitted")] } } } });
+  assert.deepEqual(rows().slice(0, 2).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by Laptop, this window`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device`]);
+});
+
+test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {
+  const older = "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.";
+  const many = (most: number) => Array.from({ length: most }, (_, nth) => ({ session: fixtureId("ses", nth), address: "https://home.example", here: nth === 0, opened_at: OPENED - nth * 60_000, expires_at: OPENED + 1 }));
+  for (const [most, says] of [[63, false], [64, true]] as const) {
+    const { page, rows } = await shown({ "session.list": { ok: { listed: { more: false, devices: [], sessions: many(most) } } } });
+    assert.deepEqual([page.querySelectorAll("p").some((made) => made.textContent === older), rows().filter((made) => made.textContent.startsWith("Signed in ")).length], [says, most]);
+  }
+  // It is as many as the home tells of.
+  const { maxItems } = /sessions: \{ type: array, maxItems: (?<maxItems>\d+)/.exec(readFileSync(new URL("../../../../contracts/catalog/session.yaml", import.meta.url), "utf8"))?.groups ?? {};
+  assert.equal(maxItems, "64");
+});
+
 test("a row that changed holds back the next, which slid under the pointer", async () => {
   const page = await shown();
   assert.deepEqual(await page.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
@@ -232,6 +258,30 @@ test("what could not be read is said, and is not shown as nothing", async () => 
   const refusal = { class: "unavailable", reason: "busy", message: "Busy.", stage: "handler" };
   assert.equal((await shown()).status(), "");
   for (const op of ["system.answers", "pairing.waiting", "session.list", "vault.list", "channel.list", "schedule.list", "feed.list", "webhook.list", "athanor.get"]) assert.equal((await shown({ [op]: { refusal } })).status(), "Not all of this could be read. Open this page again.", op);
+  // Each section says it of its own, and "none" is said of what was read alone.
+  const under = (page: FakeElement, title: string) => {
+    const parts = page.querySelectorAll("h3, p, div");
+    const from = parts.findIndex((made) => made.textContent === title) + 1;
+    const rest = parts.slice(from);
+    const next = rest.findIndex((made) => made.tagName === "h3");
+    return rest.slice(0, next < 0 ? undefined : next).map((made) => made.textContent);
+  };
+  const sections: [op: string, title: string, none: string][] = [
+    ["session.list", "Where you are signed in", "Nowhere."],
+    ["session.list", "Devices", "None waits."],
+    ["pairing.waiting", "Devices", "None waits."],
+    ["system.answers", "Answered for good", "Nothing: you are asked each time."],
+    ["channel.list", "Chats", "None reaches your Aqua."],
+    ["schedule.list", "Schedules, feeds and webhooks that are paused", "None."],
+    ["feed.list", "Schedules, feeds and webhooks that are paused", "None."],
+    ["webhook.list", "Schedules, feeds and webhooks that are paused", "None."],
+    ["vault.list", "Credentials a restore suspended", "None."],
+  ];
+  for (const [op, title, none] of sections) {
+    const said = under((await shown({ [op]: { refusal } })).page, title);
+    assert.deepEqual([said.includes("Not all of this could be read."), said.includes(none)], [true, false], `${op}, ${title}`);
+    assert.equal(under((await shown()).page, title).includes("Not all of this could be read."), false);
+  }
 });
 
 test("the page is not shown over what came while it was read", async () => {
