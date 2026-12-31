@@ -118,9 +118,8 @@ func TestDockerChildKeepsTheLockAfterItsHolderDies(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlock()
-	if alive(busy.WatchdogPID) || alive(dockerPID) {
-		t.Error("the watchdog or its docker outlived the call")
-	}
+	// The lock is free as the last of them ends, and that one is gone a moment after.
+	waitFor(t, 5*time.Second, "the watchdog and its docker to be gone", func() bool { return !alive(busy.WatchdogPID) && !alive(dockerPID) })
 }
 
 // A holder killed after it started a docker call's watchdog and before

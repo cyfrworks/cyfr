@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -412,6 +413,49 @@ func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
 			}
 			eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
 		})
+	}
+}
+
+// between has a node that looks at what is said wait as it reads its rows, once.
+type between struct {
+	Rows
+	waits           atomic.Bool
+	arrived, passes chan struct{}
+	read            atomic.Int64
+}
+
+func (r *between) Standbys() ([]store.Stand, error) {
+	if r.waits.CompareAndSwap(true, false) {
+		close(r.arrived)
+		<-r.passes
+	}
+	defer r.read.Add(1)
+	return r.Rows.Standbys()
+}
+
+// A standby ends while the home's own node looks at what the two have said. What was there before is no
+// word of what is over since: that node says nothing again of which all was taken away.
+func TestAStandbyThatEndsWhileItIsLookedAtIsNotSpokenOfAgain(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	rows := &between{arrived: make(chan struct{}), passes: make(chan struct{})}
+	passes := sync.OnceFunc(func() { close(rows.passes) })
+	t.Cleanup(passes)
+	a.change = func(_ *homes.Config, stands *Config) { rows.Rows, stands.Rows = stands.Rows, rows }
+	a.again()
+	keeps(t, a, b, home)
+	rows.waits.Store(true)
+	<-rows.arrived
+	if err := a.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, b)
+	b.stops() // It would take away what is said again.
+	read := rows.read.Load()
+	passes()
+	eventually(t, "that node has looked, and looked again", func() bool { return rows.read.Load() >= read+3 })
+	if left := lettersIn(bucket); len(left) > 0 {
+		t.Errorf("there is %v", left)
 	}
 }
 
