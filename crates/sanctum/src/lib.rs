@@ -92,7 +92,7 @@ pub use custody::{
     ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
     GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
-pub use deck::{CARD_SETTLED, CardAnswer, CardSettled, UNANSWERED, WAITS_MS};
+pub use deck::{CARD_SETTLED, CardAnswer, CardSettled, TURN_USE_MS, UNANSWERED, WAITS_MS};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
     ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,

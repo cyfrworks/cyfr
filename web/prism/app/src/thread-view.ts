@@ -483,7 +483,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function says({ message, thread: of }: Asked): string {
     const on = dayIn(of);
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
-    switch (elsewhere?.thread.since(givenAt(message))?.state) {
+    switch (elsewhere?.thread.answering(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
       case "waiting": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;

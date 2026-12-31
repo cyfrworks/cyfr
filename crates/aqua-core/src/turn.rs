@@ -411,13 +411,16 @@ pub enum Settlement {
     Denied,
     /// Its time ran out: its person said neither yes nor no.
     Unanswered,
+    /// The credential it asked about is no more, and nobody said no: the call
+    /// is made again, and told that.
+    Gone,
 }
 
 impl Settlement {
     /// Why what waited at the card is not done, where it is not.
     fn refusal(self) -> Option<Refusal> {
         match self {
-            Self::Allowed => None,
+            Self::Allowed | Self::Gone => None,
             Self::Denied => Some(DENIED),
             Self::Unanswered => Some(UNANSWERED),
         }
@@ -501,6 +504,13 @@ pub enum TurnEvent {
     /// carries it on from where it was.
     CardSettled {
         call: CallId,
+        outcome: Settlement,
+    },
+    /// Of a turn that ended at a card: these calls waited for its person and
+    /// are not to be done, and the brain is not asked. It ends for good, unless
+    /// another call of it waits at a card still.
+    LeftUndone {
+        calls: Vec<CallId>,
         outcome: Settlement,
     },
     /// A write into a shared thread was refused: someone there could not
@@ -716,6 +726,7 @@ impl TurnState {
                 self.ask()
             }
             TurnEvent::CardSettled { call, outcome } if idle => self.goes_on_from(&call, outcome),
+            TurnEvent::LeftUndone { calls, outcome } if idle => self.leaves_undone(calls, outcome),
             TurnEvent::BrainDrew(read) if asked => {
                 self.read_scopes.absorb(&read);
                 Vec::new()
@@ -733,6 +744,7 @@ impl TurnState {
             TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
             TurnEvent::Recovered(steps) => self.recovered(steps),
             TurnEvent::SetAside
+            | TurnEvent::LeftUndone { .. }
             | TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
             | TurnEvent::ScheduleFired(_)
@@ -1047,6 +1059,23 @@ impl TurnState {
         }
         self.phase = Phase::AwaitTool;
         again
+    }
+
+    /// None of `calls` is done, for `outcome`, and nobody asks the brain what
+    /// comes of that: the turn is over once nothing of it waits.
+    fn leaves_undone(&mut self, calls: Vec<CallId>, outcome: Settlement) -> Vec<Decision> {
+        let why = outcome.refusal().unwrap_or(DROPPED);
+        for call in calls {
+            self.pending.retain(|it| it.call.id != call);
+            self.transcript.0.push(Message::Tool {
+                call,
+                outcome: ToolOutcome::Refused(why.clone()),
+            });
+        }
+        self.end(match self.pending[..] {
+            [] => EndReason::Answered,
+            _ => EndReason::Waiting,
+        })
     }
 
     /// The home opened again on this turn. What a step came to and the turn

@@ -64,6 +64,9 @@ struct Owners {
     answering: Mutex<VecDeque<Meanwhile>>,
     /// Whether a file a turn writes is decided by the home's own rows.
     judges: AtomicBool,
+    /// How often what is there of those files has changed, which each is asked
+    /// about with.
+    changes: AtomicUsize,
     /// Whether a picture a turn looks at is one of its person's files.
     looks: AtomicBool,
     /// Those calls, as they came.
@@ -104,8 +107,9 @@ impl Handlers for Owners {
             }
             if call.name.as_str() == "file.write" && self.judges.load(Ordering::Relaxed) {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                let is_there = self.changes.load(Ordering::Relaxed);
                 return Box::pin(async move {
-                    let outcome = writes(sanctum, call).await;
+                    let outcome = writes(sanctum, call, is_there).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -223,7 +227,7 @@ async fn looks(sanctum: &Sanctum, opus: Arc<Opus>, call: Dispatch) -> Outcome {
 /// A file a turn writes, as far as its person is asked about it: the home
 /// decides by its own rows whether it may, as it does for the one that
 /// writes it, and nothing is written.
-async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+async fn writes(sanctum: Arc<Sanctum>, call: Dispatch, is_there: usize) -> Outcome {
     use opus::ops::FileWrite;
     use opus::ops::file::FileWriteAnswer;
     use sanctum::asking::{About, Doing, Leave};
@@ -234,7 +238,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
             let asked = store.write(Lane::Normal, move |tx| {
                 let path = call.args().path.clone();
                 let about = About {
-                    digest: prima::digest::Digest::of(path.as_bytes()),
+                    digest: prima::digest::Digest::of(format!("{path}\n{is_there}").as_bytes()),
                     what: Doing::Storage {
                         path,
                         action: sanctum::cards::StorageAction::Write,
@@ -627,6 +631,11 @@ impl Home {
     /// its person is asked on a card of the home's, and answers that.
     pub(crate) fn judges(&self) {
         self.owners.judges.store(true, Ordering::Relaxed);
+    }
+
+    /// From here on what is there of those files is as it was after `changes`.
+    pub(crate) fn is_there(&self, changes: usize) {
+        self.owners.changes.store(changes, Ordering::Relaxed);
     }
 
     /// From here on a picture a turn looks at is one of its person's files.

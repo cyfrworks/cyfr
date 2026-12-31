@@ -10,8 +10,8 @@ use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
 use prima::digest::Digest;
 use prima::{
-    Generation, MessageId, PersonId, Revision, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
-    ThreadId, ThreadRef, TileId, TurnId,
+    CardId, Generation, MessageId, PersonId, Revision, RunId, ScopeSet, Seq, SharedThreadId,
+    StandingId, ThreadId, ThreadRef, TileId, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -240,6 +240,9 @@ arca::statements! { AquaTables;
     // card it had.
     STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card
         ORDER BY s.seq DESC LIMIT 1";
+    // The cards that a call of a turn waited at, each time it was made.
+    CARDS_OF_CALL = query "SELECT DISTINCT s.card_id FROM own_aqua_steps s
+        WHERE s.turn_id = :turn AND s.call_id = :call AND s.card_id IS NOT NULL";
     // Of a turn that goes on: one that ended waits for nothing. They are
     // few, and each finds its own steps, however many there ever were.
     STEP_OF_RUN = query "SELECT s.* FROM own_aqua_turns t
@@ -525,6 +528,12 @@ impl Record for SeenRow {
 impl Record for NamedRow<TurnId> {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         parsed(row, "turn_id").map(Self)
+    }
+}
+
+impl Record for NamedRow<CardId> {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        parsed(row, "card_id").map(Self)
     }
 }
 
@@ -1046,6 +1055,7 @@ pub(crate) const fn settled_as(how: Settlement) -> &'static str {
         Settlement::Allowed => "allowed",
         Settlement::Denied => "denied",
         Settlement::Unanswered => "unanswered",
+        Settlement::Gone => "gone",
     }
 }
 
@@ -1055,6 +1065,7 @@ fn settlement(row: &Row<'_>) -> Result<Settlement, StoreError> {
         Settlement::Allowed,
         Settlement::Denied,
         Settlement::Unanswered,
+        Settlement::Gone,
     ];
     let known = all.into_iter().find(|how| settled_as(*how) == word);
     known.ok_or(StoreError::Internal)

@@ -361,6 +361,78 @@ async fn two_that_were_set_aside_wait_still_after_a_stop_of_what_goes_on() {
     assert_eq!(read.iter().filter(|it| *it == "Stopped").count(), 1);
 }
 
+/// She stops what goes on, and says no to what was set aside before, or
+/// nothing. Nothing goes on there by that: no brain is asked, and the thread
+/// says in the home's own words what was not done. What she asks next is told
+/// that.
+#[tokio::test]
+async fn after_her_stop_only_her_yes_has_what_was_set_aside_go_on() {
+    let undone =
+        "Nobody answered in time, so “Keep a note” was not done. It was for “Keep a note”.";
+    let refused = "“Keep a note” was not allowed, and was not done. It was for “Keep a note”.";
+    for (outcome, is_heard_first, says_so) in [
+        (None, false, undone),
+        (None, true, undone),
+        (Some(false), false, refused),
+        (Some(false), true, refused),
+    ] {
+        let script = Scripted::default()
+            .then(keeps_a_note())
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Good night.")));
+        let home = home(script);
+        testing::resident(&home.sanctum, me()).await;
+        let (thread, id) = waits_at(&home, card(5)).await;
+        asks(&home, thread, "k2", "When does it open?").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        let ends = async || match outcome {
+            Some(allowed) => settles(&home, card(5), allowed).await,
+            None => {
+                testing::runs_out(&home.sanctum, me(), card(5)).await;
+                hears(&home, "aqua.card").await;
+            }
+        };
+        // What became of the card may be known as the other still goes on.
+        if is_heard_first {
+            ends().await;
+        }
+        home.stop(me(), thread).await.unwrap();
+        assert_eq!(carried.await, Exit::Done);
+        hears(&home, "aqua.next").await;
+        if !is_heard_first {
+            assert_eq!(said(&home, thread).await.last().unwrap(), "Stopped");
+            ends().await;
+        }
+        assert!(home.begun().is_none());
+        assert_eq!(home.fence(me(), id).await, None);
+        assert_eq!(home.runs.started().len(), 2);
+        let all = [
+            "person: Keep a note",
+            "person: When does it open?",
+            "Stopped",
+            &format!("aqua: {says_so}"),
+            "Answered",
+        ];
+        assert_eq!(said(&home, thread).await, all);
+        // It is over for good: each of the two is said to have ended, once.
+        for _ in 0..2 {
+            let owed = testing::work_ended(&home.sanctum).await.unwrap();
+            assert!(matches!(owed, Delivery::Passed(_)));
+        }
+        let owed = testing::work_ended(&home.sanctum).await.unwrap();
+        assert_eq!(owed, Delivery::Idle);
+
+        asks(&home, thread, "k3", "Good night").await;
+        home.carry().await;
+        let told = told_last(&home);
+        assert!(
+            told.contains(says_so) && !told.contains("is not finished"),
+            "{told}"
+        );
+    }
+}
+
 /// Her stop of a turn that waits at a card ends it, and her yes takes up
 /// nothing.
 #[tokio::test]
@@ -1084,7 +1156,7 @@ mod of_the_homes_own {
 
     use super::super::assistant::hears;
     use super::super::live::{
-        Kept, closes, in_time, live, live_in_a_file, opened, say, signs_in, up_to,
+        Kept, closes, in_time, live, live_by, live_in_a_file, opened, say, signs_in, up_to,
     };
     use super::super::turns::{Home, calls, ended, raw, says, until_it_waits, waiting};
 
@@ -1483,6 +1555,134 @@ mod of_the_homes_own {
         // Each was asked about on one card, and written once.
         assert_eq!(home.tools_asked(), ["file.write"; 2]);
         assert_eq!(stands(&kept).len(), 2);
+    }
+
+    /// She sets a file aside, asks something that takes its time, says yes to the
+    /// file and leaves. It is written once that is answered, and she is not asked
+    /// again, also after ten minutes. A yes is good for an hour of that and no
+    /// longer.
+    #[tokio::test]
+    async fn a_yes_is_good_until_the_turn_goes_on_that_it_was_given() {
+        const MINUTE_MS: u64 = 60 * 1_000;
+        for (minutes, is_good) in [(10, true), (59, true), (60, false)] {
+            let script = Scripted::default()
+                .then(writes_a_file("notes/list.md"))
+                .then(Ok(RunState::Running))
+                .then(ended(&says("Written.")));
+            let clock = arca::testkit::clock();
+            let (home, _teller) = live_by(clock.clone(), script);
+            let (me, _) = signs_in(&home, &alice()).await;
+            writes_files(&home, &me).await;
+            let thread = say(&home, &me, "Write the list").await;
+            home.carry().await;
+            say(&home, &me, "When does it open").await;
+            let mut carried = home.carried().unwrap();
+            assert_eq!(until_it_waits(&mut carried).await, None);
+            allows(&home.sanctum, &home.aqua, &me).await;
+            assert!(home.begun().is_none());
+            clock.advance_ms(minutes * MINUTE_MS);
+            home.answers(1, &says("At seven.")).await;
+            assert_eq!(carried.await, Exit::Done);
+            home.carry().await;
+            assert_eq!(home.tools_asked(), ["file.write"; 2], "{minutes}");
+            let ends = if is_good { "Answered" } else { "Waiting" };
+            assert_eq!(last(&home, &me, thread).await, ends, "{minutes}");
+            let asked = card_of(&home.sanctum, &me).await.is_some();
+            assert_eq!(asked, !is_good, "{minutes}");
+        }
+    }
+
+    /// She says yes to a file as it is, and it is another by the time that turn
+    /// goes on: she is asked about that one, and says no. Her first yes was for
+    /// that call and is for no later one, though the file is as it was again.
+    #[tokio::test]
+    async fn a_yes_that_nobody_used_is_for_no_later_call_of_its_turn() {
+        let script = Scripted::default()
+            .then(writes_a_file("notes/list.md"))
+            .then(Ok(RunState::Running))
+            .then(writes_a_file("notes/list.md"));
+        let (home, _teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        let thread = say(&home, &me, "Write the list").await;
+        home.carry().await;
+        say(&home, &me, "When does it open").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        let (first, _) = card_of(&home.sanctum, &me).await.expect("she is asked");
+        allows(&home.sanctum, &home.aqua, &me).await;
+        home.is_there(1);
+        home.answers(1, &says("At seven.")).await;
+        assert_eq!(carried.await, Exit::Done);
+        home.carry().await;
+        let (second, _) = card_of(&home.sanctum, &me)
+            .await
+            .expect("she is asked anew");
+        assert_ne!(second, first);
+        home.is_there(0);
+        settles_as(&home.sanctum, &home.aqua, &me, "deny").await;
+        home.carry().await;
+        assert_eq!(last(&home, &me, thread).await, "Waiting");
+        let (third, _) = card_of(&home.sanctum, &me)
+            .await
+            .expect("she is asked again");
+        assert!(third != first && third != second);
+    }
+
+    /// Two files of one turn wait for her, and she stops what goes on beside
+    /// them. Her no to one leaves the other to be answered, whichever she
+    /// answers first, and her yes to that has the turn go on: it writes that one
+    /// alone.
+    #[tokio::test]
+    async fn a_yes_after_her_stop_goes_on_though_she_said_no_to_another_file() {
+        for [is_first, is_second] in [["deny", "allow_once"], ["allow_once", "deny"]] {
+            for stops_between in [false, true] {
+                let script = Scripted::default()
+                    .then(writes_two_files())
+                    .then(Ok(RunState::Running))
+                    .then(ended(&says("One of the two.")));
+                let (home, _teller) = live(script);
+                let (me, _) = signs_in(&home, &alice()).await;
+                writes_files(&home, &me).await;
+                let thread = say(&home, &me, "Write the lists").await;
+                home.carry().await;
+                say(&home, &me, "When does it open").await;
+                let mut carried = home.carried().unwrap();
+                assert_eq!(until_it_waits(&mut carried).await, None);
+                let stops = async || {
+                    let stop = raw(&json!({ "thread": thread }), "stop");
+                    let stop = home
+                        .sanctum
+                        .gate()
+                        .admit::<aqua::ops::ThreadStop>(&me, stop);
+                    ThreadHandlers::stop(&*home.aqua, stop.await.unwrap())
+                        .await
+                        .unwrap();
+                };
+                if stops_between {
+                    stops().await;
+                    assert_eq!(carried.await, Exit::Done);
+                    hears(&home, "aqua.next").await;
+                    settles_as(&home.sanctum, &home.aqua, &me, is_first).await;
+                    home.carry().await;
+                    settles_as(&home.sanctum, &home.aqua, &me, is_second).await;
+                } else {
+                    settles_as(&home.sanctum, &home.aqua, &me, is_first).await;
+                    settles_as(&home.sanctum, &home.aqua, &me, is_second).await;
+                    stops().await;
+                    assert_eq!(carried.await, Exit::Done);
+                    hears(&home, "aqua.next").await;
+                }
+                home.carry().await;
+                let what = format!("{is_first} {stops_between}");
+                assert_eq!(last(&home, &me, thread).await, "Answered", "{what}");
+                assert_eq!(home.runs.started().len(), 3, "{what}");
+                let told = prima::json::write(&home.runs.started()[2].input);
+                assert!(told.contains("written"), "{what}: {told}");
+                assert!(card_of(&home.sanctum, &me).await.is_none(), "{what}");
+                while testing::work_ended(&home.sanctum).await.unwrap() != Delivery::Idle {}
+            }
+        }
     }
 
     /// Two files of one turn wait for her as she asks something else. She says

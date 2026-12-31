@@ -983,6 +983,43 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     }
 }
 
+/// Its person stopped its thread and did not say yes: a turn that ended at two
+/// cards asks no brain. It is over once neither waits, and until then a yes to
+/// the other has it go on, which knows what became of the first.
+#[test]
+fn what_is_left_undone_asks_no_brain_and_ends_with_the_last_card() {
+    let calls = [call("c1"), call("c2")].map(TurnEvent::BrainToolCall);
+    let (state, _) = after(asked(), calls.into_iter().chain([asked_all()]));
+    let (state, _) = after(
+        state,
+        [raised("c1", 1), raised("c2", 2), TurnEvent::SetAside],
+    );
+    let idle = |state: TurnState| TurnState {
+        phase: Phase::Idle,
+        ..state
+    };
+    let left = |calls: &[&str]| TurnEvent::LeftUndone {
+        calls: calls.iter().map(|it| id(it)).collect(),
+        outcome: Settlement::Unanswered,
+    };
+    let (waits, decided) = step(&idle(state.clone()), left(&["c1"]));
+    assert_eq!(decided, [Decision::EndTurn(EndReason::Waiting)]);
+    assert_eq!(waits.pending.len(), 1);
+    let (goes_on, decided) = step(&idle(waits.clone()), settled("c2", Settlement::Allowed));
+    assert_eq!(decided, [Decision::CallTool(call("c2"))]);
+    assert_eq!(goes_on.pending.len(), 1);
+    for (from, last) in [(waits, &["c2"][..]), (state, &["c1", "c2"][..])] {
+        let (over, decided) = step(&idle(from), left(last));
+        assert_eq!(decided, [Decision::EndTurn(EndReason::Answered)]);
+        assert!(over.pending.is_empty());
+        let refused = over.transcript.0.iter().filter(|message| {
+            matches!(message, Message::Tool { outcome: ToolOutcome::Refused(why), .. }
+                if why.reason.as_str() == "unanswered_by_person")
+        });
+        assert_eq!(refused.count(), 2);
+    }
+}
+
 fn record(decision: Decision, outcome: Option<ToolOutcome>, repeatable: bool) -> StepRecord {
     StepRecord {
         decision,
@@ -1429,6 +1466,10 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
         Just(STOP),
         Just(TurnEvent::SetAside),
+        Just(TurnEvent::LeftUndone {
+            calls: vec![id("c1")],
+            outcome: Settlement::Denied
+        }),
         Just(TurnEvent::Timeout(TimerId::Turn)),
         Just(TurnEvent::Timeout(TimerId::Brain)),
     ];
