@@ -430,19 +430,18 @@ impl Programs<'_> {
         is_one.then_some(()).ok_or(NOT_ONE)
     }
 
-    /// Whether the program `name`, as it is defined now, was given up when it was
-    /// last started and ended: it never answered its greeting. A start of it
-    /// since says nothing else before it has.
+    /// Whether the program `name` was given up when it was last started and
+    /// ended, since it never answered its greeting, and that is held against it
+    /// still: its person changed nothing of it since. A start of it now says
+    /// nothing else before it has answered.
     pub(crate) fn was_given_up(rows: &impl arca::ScopedRead, name: &str) -> Result<bool, Refusal> {
-        let Some(program) = super::rows::program(rows, name)? else {
+        let program = super::rows::program(rows, name)?;
+        let Some(program) = program.filter(|it| it.faults.count > 0) else {
             return Ok(false);
         };
         let sessions = super::rows::sessions_of(rows, &program.server)?;
-        let mut ended = sessions.iter().filter(|it| {
-            let is_its = it.way == Way::Mcp && it.epoch == program.epoch;
-            is_its && it.reason.is_some()
-        });
-        let last = ended.next().and_then(|it| it.reason.as_ref());
+        let served = sessions.iter().filter(|it| it.way == Way::Mcp);
+        let last = served.filter_map(|it| it.reason.as_ref()).next();
         Ok(last == Some(&Over::SILENT))
     }
 }
