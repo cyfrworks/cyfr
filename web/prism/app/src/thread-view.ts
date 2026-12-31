@@ -378,6 +378,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       shared: isShared(of),
       name: (person) => people.name(person),
       asks: ground.asks,
+      elsewhere: () => ground.elsewhere(),
       posture: ground.posture,
       appearance: ground.appearance,
       messages: spoken,

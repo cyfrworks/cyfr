@@ -743,7 +743,7 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 | Picture or texture edge | 4,096 px | 2,048 px, downscaled on decode |
 | Texture memory per asset; per scene | 192 MiB; 256 MiB | 64 MiB; 96 MiB |
 | Geometry memory per asset; per scene | 96 MiB; 256 MiB | 32 MiB; 96 MiB |
-| Device pixel ratio | `min(dpr, 2)` | `min(dpr, 2)`, lowered to 0.75× of that while frames exceed 24 ms |
+| Device pixel ratio | `min(dpr, 2)`, and 1 once that is too slow (§4.14, *What is too slow*) | The same |
 
 - **KTX2**, by the home's own rules ([canvas.md](canvas.md) §4.11): a 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4 and within the edge budget; `vkFormat` undefined; `KTXorientation` `rd` or absent and `KTXswizzle` `rgba` or absent; every level inside the file. A level `l` is `max(1, w >> l)` by `max(1, h >> l)` and has `⌈w_l ÷ 4⌉ × ⌈h_l ÷ 4⌉` blocks. The two encodings are checked apart:
 
@@ -795,7 +795,8 @@ The renderer holds on every engine in §2:
 - **Keyboard and insets.** The composer follows `visualViewport`; layout honors `safe-area-inset-*`. In a browser the kernel sizes the application frame to the visual viewport, because a frame sees neither.
 - **Touch.** On the board, one finger on empty space pans; on a selected node that is painted, and on the line above one that is an element, it drags; on the words of an element it scrolls and selects them. Two fingers pinch and pan. A 3D viewport takes gestures only once focused by a tap: one finger orbits, two dolly and pan. Outside the board and a focused viewport, native scrolling is untouched.
 - **No pointer lock, no element fullscreen.** Orbiting uses pointer capture. The browser frame's sandbox grants neither, and the native main WebView has both off, so the application behaves the same on every host.
-- **Linux.** WebKitGTK must render on the GPU: a software rasterizer is reported as a fault, not used silently.
+- **What is too slow.** While a scene plays or is turned, and while a world is shown, the time from each frame to the next is taken (`pace.ts`). Where the median of a second is over 34 ms, one pixel is drawn for each of the page's from then on. Where it is over 100 ms with that, slower than ten frames a second, the last picture stands in its place: up to there a picture can still be turned, and a still one is a loss. It says that this computer draws it too slowly, and offers to try again and, in the app, to open the home in the person's browser; a world offers the way back to Studio too. A scene that stands still beside it is let be. What is being made or read meanwhile, a page that was away, and frames that nothing asked for say nothing of the pace. However long it took, one frame alone is a pause, and two that follow one another are a pace: the slowest computers take longer than a second for each. 34 ms leaves a screen that is given thirty frames a second as it is.
+- **Linux.** WebKitGTK names the same graphics chip whether there is one or not, so that it renders by software is known by its pace alone, and is said as any slow drawing is.
 - **Offline.** While a home is `lost` the application shows what it last drew of it, read-only. A canvas write made offline is refused locally; nothing is queued for later.
 
 ### 4.15 Packaging, update, storage, and local homes

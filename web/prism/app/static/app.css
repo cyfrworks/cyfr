@@ -1225,6 +1225,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-world-slot :is(.cv-toggle, .cv-button) > .cv-content { min-height: 44px; }
 .cv-world-panel .acts button[aria-pressed="true"]::before { content: "✓ "; }
 .cv-world-failed { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-4); padding: var(--space-6); background: var(--surface-canvas); text-align: center; }
+/* Over a last picture it stands at the foot of it, and the picture is seen. */
+.cv-world-failed[data-over] { inset: auto 0 var(--space-5); width: fit-content; max-width: calc(100% - 2 * var(--space-5)); margin-inline: auto; padding: var(--space-4) var(--space-5); border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-overlay); box-shadow: var(--overlay-shadow); }
 .cv-world-failed > p { max-width: 26rem; }
 .cv-world-failed > .acts { justify-content: center; }
 
