@@ -5,23 +5,30 @@
 // passkey the person picks. The app opens the page with a key it made and
 // shows the key's name and code; the page shows the same two, and does nothing
 // until the person says that they match, since anybody can write a link here. A
-// first assertion names the account. When its log already lists a key of the
+// first assertion names the account, which is the app's own where the request
+// names one: no other's is changed. When its log already lists a key of the
 // app's as a device, the page adds nothing; otherwise it composes `add_key`,
 // which a second assertion, restricted to that passkey, signs. The key itself
 // signs nothing here.
 //
+// The app takes an answer until the request's time ends. From then on the page
+// asks for nothing and writes nothing (`sign_in_over`). The time is by this
+// browser's clock, which is the app's own.
+//
 // The signed entry is kept, and sent again unchanged by the next press, only
-// while its outcome is unknown (`appendOnce`).
+// while its outcome is unknown (`appendOnce`). Whoever leaves then, or is late,
+// is told whether the key is on their account, by its log, or that it may be.
 //
 // The page then leads back to the app, at a link that no request can change,
 // and offers the same link to press, since a browser may hold back one that
 // nobody pressed. What the app makes of it is its own: it reads the account's
-// log.
+// log. Its address no longer holds the request then: loaded again, or found in
+// the browser's history, it asks nobody anything.
 
 import {refuse} from "../encoding.js"
 import {doneLink, grouped, noneLink, readRequest, shortCode} from "../native_sign_in.js"
 import {parseFragment} from "../sign_in.js"
-import {appendOnce, deviceAdded, here, namedByPasskey} from "./common.js"
+import {appendOnce, deviceAdded, here, namedByPasskey, shownName} from "./common.js"
 import {$, attempt, only, say, words} from "../view.js"
 
 /** The request the page was opened with: throws `no_request` where there is none, and `bad_link` for one that does not read. */
@@ -34,53 +41,114 @@ export async function readDevice(text) {
   }
 }
 
-/**
- * The adding of `device`, which may be called again until it resolves: to the
- * account and the kid of the app's that it lists, the offered key's or
- * `known`.
- */
-export function adding(env, place, {device, known}) {
+/** Whether the app takes no answer to `request` any more at `now`. */
+export const isOver = (request, now) => now >= request.expiresAt
+
+/** The adding of `request`'s device to the account of the passkey the person picks. */
+export function adding(env, place, request) {
+  const {device, known, account: expected} = request
+  // The entry that was sent and not refused, with its account.
   let kept = null
-  return async () => {
-    const retry = kept !== null
-    if (!retry) {
-      const session = await namedByPasskey(env, place.directory)
-      const account = session.identifier
-      const listed = [device.kid, known].find((kid) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid))
-      if (listed) return {account, kid: listed}
-      kept = {account, entry: await deviceAdded(env, session, device)}
+  const inTime = () => {
+    if (isOver(request, env.now())) refuse("sign_in_over")
+  }
+  const directory = {
+    ...place.directory,
+    append(account, entry) {
+      inTime()
+      return place.directory.append(account, entry)
     }
-    const {account, entry} = kept
-    await appendOnce(place.directory, account, entry, retry, () => (kept = null))
-    return {account, kid: device.kid}
+  }
+  return {
+    /**
+     * May be called again until it resolves: to the account and the kid of the
+     * app's that it lists, the offered key's or `known`.
+     */
+    async add() {
+      inTime()
+      const retry = kept !== null
+      if (!retry) {
+        const session = await namedByPasskey(env, place.directory)
+        const account = session.identifier
+        if (expected && account !== expected) refuse("other_account", {name: await shownName(place, expected).catch(() => null)})
+        inTime()
+        const listed = [device.kid, known].find((kid) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid))
+        if (listed) return {account, kid: listed}
+        kept = {account, entry: await deviceAdded(env, session, device)}
+      }
+      const {account, entry} = kept
+      await appendOnce(directory, account, entry, retry, () => (kept = null))
+      // The app takes nothing any more, though the key is on the account by now.
+      inTime()
+      return {account, kid: device.kid}
+    },
+
+    /** Whether the entry that was sent put the key on its account: `null` where the log cannot be read. */
+    async landed() {
+      if (!kept) return false
+      try {
+        const {state} = await place.directory.read(kept.account)
+        return state.keys.some((key) => key.kid === device.kid)
+      } catch (_error) {
+        return null
+      }
+    }
   }
 }
 
 export async function run(doc, env) {
   let request
   let place
+  /** Ends at `section`, with the way back to the app. */
+  const ends = (section, link) => {
+    env.readdress("device")
+    const back = $(doc, "return")
+    back.setAttribute("href", link)
+    back.hidden = false
+    only(doc, section)
+    back.focus()
+  }
   try {
     request = await readDevice(env.location.hash.slice(1))
+    if (isOver(request, env.now())) return ends("over", noneLink(request))
     place = await here(env)
   } catch (error) {
     say(doc, "refused-text", words(error))
     only(doc, "refused")
     return
   }
+  const code = grouped(shortCode(request.device.kid))
   $(doc, "device-name").textContent = request.name
-  $(doc, "device-code").textContent = grouped(shortCode(request.device.kid))
+  $(doc, "device-code").textContent = code
   only(doc, "ask")
 
-  const goBack = (section, link) => {
-    const back = $(doc, "return")
-    back.setAttribute("href", link)
-    back.hidden = false
-    only(doc, section)
-    back.focus()
-    env.navigate(link)
-  }
   const add = adding(env, place, request)
+  /** Ends with nobody signed in: at `section`, or, where the key is on the account or may be, where that is said. */
+  const leaves = async (section) => {
+    const landed = await add.landed()
+    if (landed === false) return ends(section, noneLink(request))
+    $(doc, "left-text").textContent = `${landed ? "This device is on your account all the same" : "This device may be on your account all the same"}. If you do not want it there, remove Device ${code}.`
+    ends("left", noneLink(request))
+    $(doc, "devices").focus()
+  }
   const match = $(doc, "match")
-  match.addEventListener("click", () => attempt(doc, match, "ask-error", async () => goBack("added", doneLink(request, await add()))))
-  $(doc, "cancel").addEventListener("click", () => goBack("cancelled", noneLink(request)))
+  match.addEventListener("click", () =>
+    attempt(doc, match, "ask-error", async () => {
+      try {
+        const link = doneLink(request, await add.add())
+        ends("added", link)
+        env.navigate(link)
+      } catch (error) {
+        if (error.reason !== "sign_in_over") throw error
+        await leaves("over")
+      }
+    })
+  )
+  const cancel = $(doc, "cancel")
+  cancel.addEventListener("click", () =>
+    attempt(doc, cancel, "ask-error", async () => {
+      await leaves("cancelled")
+      if (!$(doc, "cancelled").hidden) env.navigate(noneLink(request))
+    })
+  )
 }

@@ -576,9 +576,38 @@
   var device_exports = {};
   __export(device_exports, {
     adding: () => adding,
+    isOver: () => isOver,
     readDevice: () => readDevice,
     run: () => run
   });
+
+  // native_sign_in.js
+  var VERSION = 1;
+  var ATTEMPT_BYTES = 32;
+  var KEY_BYTES2 = 32;
+  var MAX_NAME_BYTES = 64;
+  var HOLDERS = ["chip", "software"];
+  var FIELDS = ["v", "attempt", "key", "kid", "code", "name", "holder_kind", "expires_at"];
+  var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
+  var grouped = (code) => code.match(/.{4}/g).join(" ");
+  var isName = (name) => typeof name === "string" && name !== "" && utf8(name).length <= MAX_NAME_BYTES && !/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(name);
+  async function readRequest(map) {
+    if (!isObject(map)) invalid("request");
+    fields(map, FIELDS, ["account", "known"]);
+    check(map, "v", (v) => v === VERSION);
+    binary(map, "attempt", ATTEMPT_BYTES);
+    const device = await keyOf({ pub: binary(map, "key", KEY_BYTES2) });
+    check(map, "kid", (kid2) => kid2 === device.kid);
+    check(map, "code", (code) => code === shortCode(device.kid));
+    check(map, "name", isName);
+    check(map, "holder_kind", (kind) => HOLDERS.includes(kind));
+    check(map, "expires_at", isMs);
+    if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier);
+    if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
+    return { attempt: map.attempt, name: map.name, device, expiresAt: map.expires_at, account: map.account, known: map.known };
+  }
+  var doneLink = ({ attempt: attempt2 }, { account, kid: kid2 }) => `run.cyfr.app:/account/done?attempt=${attempt2}&account=${account}&kid=${kid2}`;
+  var noneLink = ({ attempt: attempt2 }) => `run.cyfr.app:/account/none?attempt=${attempt2}`;
 
   // sign_in.js
   var PROTOCOL2 = "cyfr-sign-in/v1";
@@ -588,7 +617,7 @@
   var BY_PURPOSE = { sign_in: [], confirm: ["subject"] };
   var OPTIONAL = { sign_in: [], confirm: ["record", "title"] };
   var MAX_TITLE_BYTES = 255;
-  function readRequest(map) {
+  function readRequest2(map) {
     if (!isObject(map)) refuse("invalid_field", { field: "request" });
     protocol(map, PROTOCOL2);
     if (!Object.hasOwn(map, "purpose")) refuse("missing_field", { field: "purpose" });
@@ -654,31 +683,6 @@
       return refuse("invalid_fragment");
     }
   }
-
-  // native_sign_in.js
-  var VERSION = 1;
-  var ATTEMPT_BYTES = 32;
-  var KEY_BYTES2 = 32;
-  var MAX_NAME_BYTES = 64;
-  var HOLDERS = ["chip", "software"];
-  var FIELDS = ["v", "attempt", "key", "kid", "code", "name", "holder_kind"];
-  var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
-  var grouped = (code) => code.match(/.{4}/g).join(" ");
-  async function readRequest2(map) {
-    if (!isObject(map)) invalid("request");
-    fields(map, FIELDS, ["known"]);
-    check(map, "v", (v) => v === VERSION);
-    binary(map, "attempt", ATTEMPT_BYTES);
-    const device = await keyOf({ pub: binary(map, "key", KEY_BYTES2) });
-    check(map, "kid", (kid2) => kid2 === device.kid);
-    check(map, "code", (code) => code === shortCode(device.kid));
-    check(map, "name", (name) => isText(name) && utf8(name).length <= MAX_NAME_BYTES);
-    check(map, "holder_kind", (kind) => HOLDERS.includes(kind));
-    if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
-    return { attempt: map.attempt, name: map.name, device, known: map.known };
-  }
-  var doneLink = ({ attempt: attempt2 }, { account, kid: kid2 }) => `run.cyfr.app:/account/done?attempt=${attempt2}&account=${account}&kid=${kid2}`;
-  var noneLink = ({ attempt: attempt2 }) => `run.cyfr.app:/account/none?attempt=${attempt2}`;
 
   // registry.js
   var PROTOCOL3 = "cyfr-registry-request/v2";
@@ -1056,6 +1060,7 @@
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
+    sign_in_over: "This sign-in ran out of time. Start it again in the CYFR app.",
     no_request: "The CYFR app opens this page when you sign in there.",
     bad_config: "This page is not set up correctly. Try again later.",
     gone: "This account no longer exists.",
@@ -1097,6 +1102,7 @@
     if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link;
+    if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account.`;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (refusedPasskey(error)) return WORDS.cancelled;
     if (error?.name === "InvalidStateError") return WORDS.already_held;
@@ -1363,11 +1369,11 @@
       const key = { kid: kid2, kind, ...added.get(kid2), current: kid2 === current2 };
       return { ...key, label: keyLabel(key) };
     });
-    const labels = toldApart(keys2, ({ label }) => label, ({ kid: kid2 }) => shortCode(kid2));
+    const labels = toldApart(keys2, ({ label }) => label, ({ kid: kid2 }) => grouped(shortCode(kid2)));
     return keys2.map((key, at) => ({ ...key, label: labels[at] }));
   }
   function keyLabel({ kid: kid2, kind, maker, at, current: current2 }, locale = void 0) {
-    const what = kind === "device" ? `Device ${shortCode(kid2)}` : maker ? `${maker} passkey` : "Passkey";
+    const what = kind === "device" ? `Device ${grouped(shortCode(kid2))}` : maker ? `${maker} passkey` : "Passkey";
     return `${what}${current2 ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`;
   }
 
@@ -1375,53 +1381,113 @@
   async function readDevice(text) {
     if (text === "") refuse("no_request");
     try {
-      return await readRequest2(parseFragment(text));
+      return await readRequest(parseFragment(text));
     } catch (_error) {
       return refuse("bad_link");
     }
   }
-  function adding(env2, place, { device, known }) {
+  var isOver = (request, now) => now >= request.expiresAt;
+  function adding(env2, place, request) {
+    const { device, known, account: expected } = request;
     let kept = null;
-    return async () => {
-      const retry = kept !== null;
-      if (!retry) {
-        const session = await namedByPasskey(env2, place.directory);
-        const account2 = session.identifier;
-        const listed3 = [device.kid, known].find((kid2) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid2));
-        if (listed3) return { account: account2, kid: listed3 };
-        kept = { account: account2, entry: await deviceAdded(env2, session, device) };
+    const inTime = () => {
+      if (isOver(request, env2.now())) refuse("sign_in_over");
+    };
+    const directory2 = {
+      ...place.directory,
+      append(account, entry) {
+        inTime();
+        return place.directory.append(account, entry);
       }
-      const { account, entry } = kept;
-      await appendOnce(place.directory, account, entry, retry, () => kept = null);
-      return { account, kid: device.kid };
+    };
+    return {
+      /**
+       * May be called again until it resolves: to the account and the kid of the
+       * app's that it lists, the offered key's or `known`.
+       */
+      async add() {
+        inTime();
+        const retry = kept !== null;
+        if (!retry) {
+          const session = await namedByPasskey(env2, place.directory);
+          const account2 = session.identifier;
+          if (expected && account2 !== expected) refuse("other_account", { name: await shownName(place, expected).catch(() => null) });
+          inTime();
+          const listed3 = [device.kid, known].find((kid2) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid2));
+          if (listed3) return { account: account2, kid: listed3 };
+          kept = { account: account2, entry: await deviceAdded(env2, session, device) };
+        }
+        const { account, entry } = kept;
+        await appendOnce(directory2, account, entry, retry, () => kept = null);
+        inTime();
+        return { account, kid: device.kid };
+      },
+      /** Whether the entry that was sent put the key on its account: `null` where the log cannot be read. */
+      async landed() {
+        if (!kept) return false;
+        try {
+          const { state } = await place.directory.read(kept.account);
+          return state.keys.some((key) => key.kid === device.kid);
+        } catch (_error) {
+          return null;
+        }
+      }
     };
   }
   async function run(doc, env2) {
     let request;
     let place;
+    const ends = (section, link2) => {
+      env2.readdress("device");
+      const back = $(doc, "return");
+      back.setAttribute("href", link2);
+      back.hidden = false;
+      only(doc, section);
+      back.focus();
+    };
     try {
       request = await readDevice(env2.location.hash.slice(1));
+      if (isOver(request, env2.now())) return ends("over", noneLink(request));
       place = await here(env2);
     } catch (error) {
       say(doc, "refused-text", words(error));
       only(doc, "refused");
       return;
     }
+    const code = grouped(shortCode(request.device.kid));
     $(doc, "device-name").textContent = request.name;
-    $(doc, "device-code").textContent = grouped(shortCode(request.device.kid));
+    $(doc, "device-code").textContent = code;
     only(doc, "ask");
-    const goBack2 = (section, link2) => {
-      const back = $(doc, "return");
-      back.setAttribute("href", link2);
-      back.hidden = false;
-      only(doc, section);
-      back.focus();
-      env2.navigate(link2);
-    };
     const add = adding(env2, place, request);
+    const leaves = async (section) => {
+      const landed = await add.landed();
+      if (landed === false) return ends(section, noneLink(request));
+      $(doc, "left-text").textContent = `${landed ? "This device is on your account all the same" : "This device may be on your account all the same"}. If you do not want it there, remove Device ${code}.`;
+      ends("left", noneLink(request));
+      $(doc, "devices").focus();
+    };
     const match = $(doc, "match");
-    match.addEventListener("click", () => attempt(doc, match, "ask-error", async () => goBack2("added", doneLink(request, await add()))));
-    $(doc, "cancel").addEventListener("click", () => goBack2("cancelled", noneLink(request)));
+    match.addEventListener(
+      "click",
+      () => attempt(doc, match, "ask-error", async () => {
+        try {
+          const link2 = doneLink(request, await add.add());
+          ends("added", link2);
+          env2.navigate(link2);
+        } catch (error) {
+          if (error.reason !== "sign_in_over") throw error;
+          await leaves("over");
+        }
+      })
+    );
+    const cancel = $(doc, "cancel");
+    cancel.addEventListener(
+      "click",
+      () => attempt(doc, cancel, "ask-error", async () => {
+        await leaves("cancelled");
+        if (!$(doc, "cancelled").hidden) env2.navigate(noneLink(request));
+      })
+    );
   }
 
   // pages/devices.js
@@ -1633,7 +1699,7 @@
     return request;
   }
   function readSigned(text, now) {
-    return current(readRequest(parseFragment(text)), now);
+    return current(readRequest2(parseFragment(text)), now);
   }
   async function goBack(request, env2, answered) {
     current(request, env2.now());
@@ -1955,7 +2021,7 @@
     let request = null;
     let creation;
     try {
-      if (params.get("request")) request = readRequest(parseFragment(params.get("request")));
+      if (params.get("request")) request = readRequest2(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
     } catch (error) {

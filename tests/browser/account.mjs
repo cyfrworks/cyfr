@@ -234,10 +234,11 @@ export async function refusedPasskey(page, keys, home, { timeoutMs = STEP_MS } =
 // picks, at `directory`'s `/account/device`, opened as the app opens it
 // (`cyfr-native-sign-in/v1`): the name and the code the page shows, the section
 // it ends on (`added`) or the error it says, and the link it leads back with.
-// `known` is the kid of a key the app already holds.
-export async function addDevice(page, keys, { directory, device, known, attempt = randomBytes(32).toString("base64url"), timeoutMs = STEP_MS }) {
+// `account` and `known` are the account of an app that has one, and the kid of
+// the key it already holds.
+export async function addDevice(page, keys, { directory, device, account, known, attempt = randomBytes(32).toString("base64url"), timeoutMs = STEP_MS }) {
   const { fragment } = await import("../../web/account/src/sign_in.js");
-  const request = { v: 1, attempt, key: device.pub, kid: device.kid, code: shortCode(device.kid), name: device.name, holder_kind: "software", ...(known && { known }) };
+  const request = { v: 1, attempt, key: device.pub, kid: device.kid, code: shortCode(device.kid), name: device.name, holder_kind: "software", expires_at: Date.now() + 600_000, ...(account && { account }), ...(known && { known }) };
   await keys.attach(page);
   await openAfresh(page, `${directory.origin}/account/device#${fragment(request)}`);
   const asked = await settle(page, ["ask"], { timeoutMs });
