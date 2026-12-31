@@ -382,15 +382,18 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
     // Of all it is a proof of, what puts the parts together. Each part has
     // suites of its own, and the whole of it runs at each full check.
     ("slice", false, &["crates/cyfrd/", "tests/slice-proof/"]),
-    // The same of the desktop app: its shell, and what its proof stands on.
+    // The same of the desktop app: its shell; its host and the kernel, which
+    // keep two homes apart; and what its proof stands on.
     (
         "desktop",
         false,
         &[
+            "apps/prism/host/",
             "apps/prism/platform/proof/linux/",
             "apps/prism/shell/",
             "tests/prism-app-proof/",
             "tests/slice-proof/stack.mjs",
+            "web/prism/kernel/",
             "web/prism/test/browser.mjs",
         ],
     ),
@@ -1041,11 +1044,11 @@ mod tests {
             ("crates/primary/src/lib.rs", ""),
             (
                 "web/prism/kernel/src/shell.ts",
-                "homes prism-kernel prism-rings update",
+                "desktop homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/gen/allow/thread.ts",
-                "homes prism-kernel update",
+                "desktop homes prism-kernel update",
             ),
             (
                 "contracts/vectors/transport_security.json",
@@ -1054,11 +1057,11 @@ mod tests {
             ("contracts/vectors/host_control.json", "compose"),
             (
                 "web/prism/kernel/src/bytes.ts",
-                "harness homes prism-kernel prism-rings update",
+                "desktop harness homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/kernel/src/hpke.ts",
-                "harness homes prism-kernel prism-rings update",
+                "desktop harness homes prism-kernel prism-rings update",
             ),
             ("scripts/rings.sh", "prism-rings tooling"),
             ("scripts/measure/hosting/hostd/main.go", "hostd tooling"),
@@ -1128,7 +1131,7 @@ mod tests {
             ),
             (
                 "web/prism/kernel/static/index.html",
-                "codex homes prism-kernel prism-rings update",
+                "codex desktop homes prism-kernel prism-rings update",
             ),
             (
                 "web/prism/package-lock.json",
@@ -1262,8 +1265,8 @@ mod tests {
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
             // The native client is a part of no proof here, and has a suite.
-            ("apps/prism/host/src/realm.rs", "prism-native"),
-            ("apps/prism/host/src/gen/catalog.rs", "prism-native"),
+            ("apps/prism/host/src/realm.rs", "desktop prism-native"),
+            ("apps/prism/host/src/gen/catalog.rs", "desktop prism-native"),
             (
                 "apps/prism/shell/capabilities/main.json",
                 "desktop prism-native",
@@ -1358,7 +1361,10 @@ mod tests {
         // by a path alone (tests/lane.rs).
         assert_eq!(with(&["contracts/vectors/x.json"], true)[2], WIRED);
         let two = of(&["web/prism/kernel/src/main.ts", "web/prism/app/x.ts"]);
-        assert_eq!(two[2], "homes prism-app prism-kernel prism-rings update");
+        assert_eq!(
+            two[2],
+            "desktop homes prism-app prism-kernel prism-rings update"
+        );
     }
 
     /// The tracked files `specs` match, by git, whose patterns they are.

@@ -101,7 +101,11 @@ async function hand(of, does, ...rest) {
 const sees = (what) => hand("prism", "sees", what);
 const presses = (role, name) => hand("prism", "presses", role, name);
 const types = (role, name, words) => hand("prism", "types", role, name, words);
-const scrolls = () => hand("prism", "scrolls");
+/** Answers the card that stands with `label`, once its end has been read. */
+async function answers(label) {
+  await hand("prism", "scrolls");
+  await presses("button", label);
+}
 /** Has the app show the home at `host`, which is the one of the two that it does not. */
 async function goes(host) {
   await presses("button", "Your CYFRs");
@@ -117,10 +121,12 @@ async function picture(name) {
   await writeFile(join(pictures, file), stdout);
 }
 
+/** The account page at `path`, and no other whose path begins so. */
+const at = (path) => ({ test: (url) => new URL(url).pathname === path, toString: () => path });
 /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
 async function tab(where, credentials = []) {
-  const [at] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", desk]))).split(" ");
-  const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
+  const [address] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", desk]))).split(" ");
+  const page = await until("the browser's DevTools", () => theirs(`${address}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
   open.add(page);
   await page.devtools("WebAuthn.enable");
   const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
@@ -143,7 +149,7 @@ async function pressed(page, where, id) {
 async function slice() {
   // ── somebody with an account ────────────────────────────────
   await ada("xdg-open", `https://${ACCOUNTS}/account/new`);
-  const NEW = /\/account\/new/;
+  const NEW = at("/account/new");
   const { page: begins, passkeys } = await tab(NEW);
   await begins.waitFor(NEW, "the name's field", () => document.getElementById("name")?.checkVisibility());
   await begins.call(NEW, (name) => {
@@ -167,7 +173,7 @@ async function slice() {
   said("the app opens and asks its person to sign in");
   await presses("button", "Sign in");
   await sees("Go on in your browser");
-  const DEVICE = /\/account\/device/;
+  const DEVICE = at("/account/device");
   const { page: signs } = await tab(DEVICE, held);
   await signs.waitFor(DEVICE, "the question", () => document.getElementById("match")?.checkVisibility());
   const [called, code] = await signs.call(DEVICE, () => ["device-name", "device-code"].map((id) => document.getElementById(id).textContent.trim()));
@@ -204,8 +210,7 @@ async function slice() {
   await types("entry", "Hosts it may be sent to", "api.openai.com");
   await ada("--pipe", "--wait", "xdotool", "key", "Return");
   await sees("Store this credential");
-  await scrolls();
-  await presses("button", "Sign");
+  await answers("Sign");
   await hand("polkit", "sees", "To sign what CYFR shows you, confirm that it is you");
   await picture("is-it-you");
   await ada("--pipe", "--wait", "xdotool", "type", "lovelace");
@@ -220,7 +225,7 @@ async function slice() {
   await sees("Use a credential");
   await picture("a-card");
   said("a message begins a turn, whose card stands on the system surface");
-  await presses("button", "Allow once");
+  await answers("Allow once");
   await sees("You said: Hello there");
   await picture("the-run-goes-on");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
@@ -245,7 +250,7 @@ async function slice() {
   // asks for something.
   await presses("button", "Send");
   await sees("Use a credential");
-  await presses("button", "Always allow");
+  await answers("Always allow");
   await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
   await goes("work.test");
   await home.release();
@@ -253,7 +258,7 @@ async function slice() {
   assert.match(await shows(), /Live · work\.test/);
   await sees("https://home.test");
   await picture("a-card-of-the-other-home");
-  await presses("button", "Allow once");
+  await answers("Allow once");
   await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
@@ -268,13 +273,17 @@ async function slice() {
   said("neither home holds a word of the other");
 
   // ── closed, and opened again ────────────────────────────────
+  // At the home that is not the first of its list, where it opens by itself.
+  await goes("work.test");
   await ada("--pipe", "--wait", "xdotool", "key", "alt+F4");
   await until("the app's end", async () => (await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }))) === "");
   await opens();
-  await sees("Live · home.test");
-  await sees("You said: Hello there");
+  await sees("Live · work.test");
   await picture("opened-again");
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
+
+  for (const each of [home, work]) await each.rested();
+  said("each home's teller ended by nothing but its own rest");
 }
 
 try {
@@ -285,6 +294,7 @@ try {
   process.exitCode = 1;
   console.error(why);
   await picture("failed").catch(() => {});
+  for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
   console.error(await text(run("docker", ["exec", desk, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })));
 } finally {
   for (const page of open) await page.close();

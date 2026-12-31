@@ -110,6 +110,19 @@ async function certificates(folder, names, authority) {
   };
 }
 
+/** What each end of the container `name` is with, from now on, in order. It is listened for: of what is over, Docker keeps the last of the whole machine's alone. */
+function endsOf(name) {
+  const ends = [];
+  const told = spawn("docker", ["events", "--since", "1m", "--filter", `container=${name}`, "--filter", "event=die", "--format", '{{index .Actor.Attributes "exitCode"}}'], { stdio: ["ignore", "pipe", "ignore"] });
+  told.once("error", () => {});
+  createInterface({ input: told.stdout }).on("line", (code) => ends.push(Number(code)));
+  // Nothing waits for it, and it goes with whoever listens.
+  told.unref();
+  told.stdout.unref();
+  process.once("exit", () => told.kill());
+  return ends;
+}
+
 /** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. The home is at the name `host`, by the id `id`, and asks the account directory at the name `directory`: the world's, or one that whoever asks for another starts beside. Of two, the second takes the first one's `authority`. */
 export async function stack({ kept = false, host = "home.test", id = HOME, directory = "dir.test", authority } = {}) {
   const built = await build();
@@ -232,6 +245,7 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
     // Its standard input is its keeper's, and stays open. It is given its
     // own settings and nothing of this container's.
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
+    const ends = endsOf(`${name}-teller`);
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
       // It ends by itself while nobody asks it anything, and is there again as a deployment has it.
@@ -286,7 +300,8 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
         const stands = await text(docker("inspect", "-f", "{{.State.Status}}, exit {{.State.ExitCode}}{{if .State.OOMKilled}}, out of memory{{end}}", `${name}-${role}`));
         const log = await whole.log(role);
         const lines = log.toString().split("\n").length - 1;
-        return `${role}: ${stands}; it wrote ${lines} lines, ${log.length} bytes; ${heldIn(log, wanted).join(", ") || "no secret"} in them`;
+        const before = role === "teller" && ends.length > 0 ? `, having ended with ${ends.join(", ")}` : "";
+        return `${role}: ${stands}${before}; it wrote ${lines} lines, ${log.length} bytes; ${heldIn(log, wanted).join(", ") || "no secret"} in them`;
       },
       /** All a part wrote. */
       async log(role) {
@@ -294,6 +309,12 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
         const { code, stdout, stderr } = await run("docker", ["logs", `${name}-${role}`], { check: false });
         if (code !== 0) throw new Error(`the log of ${role} was not collected: exit ${code}`);
         return Buffer.concat([stdout, stderr]);
+      },
+      /** Fails unless each end the teller had was one by itself, for want of anything asked of it. It is started again whatever it ended by, so nothing else need show that it dies over and over. */
+      async rested() {
+        const starts = async () => Number(await text(docker("inspect", "-f", "{{.RestartCount}}", `${name}-teller`)));
+        await until("an end of the teller for each time it was started again", async () => ends.length >= (await starts()));
+        if (ends.some((code) => code !== 0)) throw new Error(`the teller ended with ${ends.join(", ")}, and was to end with 0 alone`);
       },
       /** The world's requests so far, and what is done to it. */
       asked: () => steer("/asked"),
