@@ -153,13 +153,13 @@ export function hung(ink: Ink, of: Landmark, box: { x: number; y: number; w: num
     const [least, most] = [Math.min(0, ...values), Math.max(0, ...values)];
     const up = (value: number) => y + h - ((value - least) / (most - least || 1)) * h;
     if (as === "pie") {
-      const sum = values.reduce((total, value) => total + Math.max(0, value), 0) || 1;
+      const sum = values.reduce((total, value) => total + value, 0);
       let turn = -Math.PI / 2;
       values.forEach((value, nth) => {
         ink.globalAlpha = 1 - (nth % 5) * 0.17;
         ink.beginPath();
         ink.moveTo(x + w / 2, y + h / 2);
-        ink.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2, turn, (turn += (Math.max(0, value) / sum) * Math.PI * 2));
+        ink.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2, turn, (turn += (value / sum) * Math.PI * 2));
         ink.fill();
       });
       ink.globalAlpha = 1;

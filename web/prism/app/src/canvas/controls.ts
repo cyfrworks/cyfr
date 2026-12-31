@@ -294,7 +294,7 @@ export const CHART_EDGE = 2048;
 function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number], { ledger, palette }: Drawing): { content: Child[]; plot?: Plot; end?: () => void } {
   const series = drawnSeries(chart);
   const title = chart.title !== undefined && el("h3", {}, chart.title);
-  if (series.every(({ values }) => values.length === 0)) return { content: [title, el("p", { class: "cv-placeholder" }, "This chart has no figures yet.")] };
+  const why = undrawn(chart);
   const along = chart.along ?? [];
   const surface = el("canvas", { role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
   const full = el("p", { class: "cv-placeholder", hidden: "" }, "This chart is not drawn: this screen has no memory left for it. Its figures are below.");
@@ -305,9 +305,7 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
     el("thead", {}, el("tr", {}, el("th", {}, ""), ...series.map(({ label }) => el("th", { scope: "col" }, label)))),
     el("tbody", {}, ...Array.from({ length: Math.max(along.length, ...series.map(({ values }) => values.length)) }, (_, nth) => el("tr", {}, el("th", { scope: "row" }, along[nth] ?? String(nth + 1)), ...series.map(({ values }) => el("td", {}, values[nth] === undefined ? "" : figure(values[nth], chart.decimals, chart.unit)))))),
   );
-  // A slice is a part of a whole: of a figure below nothing, or of nothing at all, there is none.
-  const parts = series.map(({ values }) => values[0] ?? 0);
-  if (chart.drawn_as === "pie" && (parts.some((part) => part < 0) || parts.every((part) => part === 0))) return { content: [title, el("p", { class: "cv-placeholder" }, "These figures cannot be drawn as a pie."), figures] };
+  if (why) return { content: [title, el("p", { class: "cv-placeholder" }, why.says), why.parts.length > 0 && figures] };
   const ground = el("div", { class: "cv-plot" }, surface, el("div", { class: "cv-read" }, full, figures));
   // Where nothing else says how high it is, it has the shape it has on the board, `wide` by `high` within its margins and under its title.
   ground.style.aspectRatio = `${wide} / ${high}`;
@@ -349,6 +347,19 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
 
 /** The series of a chart as they are drawn: each by its label, or its key, with the figures it has. */
 const drawnSeries = (chart: Kinds["chart"]): { label: string; values: readonly number[] }[] => (chart.series ?? []).map(({ key, label, values }) => ({ label: label ?? key, values: values ?? [] }));
+
+/**
+ * Why a chart is not drawn, wherever it is looked at, and the parts whose
+ * figures are read in its place. A slice is a part of a whole: of a figure
+ * below nothing, or of nothing at all, there is none.
+ */
+export function undrawn(chart: Kinds["chart"]): { says: string; parts: { label: string; says: string }[] } | undefined {
+  const series = drawnSeries(chart);
+  if (series.every(({ values }) => values.length === 0)) return { says: "This chart has no figures yet.", parts: [] };
+  const parts = series.map(({ values }) => values[0] ?? 0);
+  if (chart.drawn_as !== "pie" || (parts.every((part) => part >= 0) && parts.some((part) => part > 0))) return undefined;
+  return { says: "These figures cannot be drawn as a pie.", parts: series.map(({ label, values }) => ({ label, says: values[0] === undefined ? "" : figure(values[0], chart.decimals, chart.unit) })) };
+}
 
 /** The colours of a chart's series, or of a pie's parts, by turn. */
 const SERIES = ["blue", "orange", "green", "purple", "teal", "pink", "red", "gray"];
