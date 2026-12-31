@@ -23,13 +23,7 @@ const { homes, routed } = readHomes();
 async function shows(context, home) {
   const page = await context.newPage();
   page.setDefaultTimeout(WITHIN);
-  const open = () => page.goto(`${home.origin}/`);
-  try {
-    await open();
-  } catch (error) {
-    if (!error.message.includes("net::ERR_NETWORK_CHANGED")) throw error;
-    await open();
-  }
+  await page.goto(`${home.origin}/`);
   const [application, button] = [page.locator("iframe[src^='/_app/']"), page.getByRole("main").getByRole("button", { name: "Sign in", exact: true })];
   await application.or(button).first().waitFor({ state: "visible" });
   const is = (await application.count()) > 0 ? "application" : "sign-in";
