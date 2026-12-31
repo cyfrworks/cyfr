@@ -51,9 +51,9 @@ export function isText(value) {
 
 /**
  * The change a confirm request signs, in its own words, once the record it
- * carries is found to be the one it signs: `what`, its title and the
- * resource the record's preview names, when it names one ("Add the program
- * antigravity"); and `facts`, each `[label, lines]`.
+ * carries is found to be the one it signs: `what`, its title ("Add the
+ * program"), with nothing behind it that somebody named; and `facts`, each
+ * `[label, lines]`.
  * Every value is the record's, which the request beside it can neither
  * change, add to nor hide. Resolves to null for a request that carries no
  * record, as a CYFR older than its carriage sends it; throws
@@ -67,12 +67,20 @@ export async function named(request) {
   const facts = isObject(preview) ? factsOf(preview) : null
   const named = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : []
   if (!facts || !named.every(isText)) refuse("invalid_field", {field: "record"})
-  return {what: [request.title, ...named].join(" "), facts}
+  // What it is done to is said where no detail says it, as on the card of the CYFR that asks.
+  const unsaid = named.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on))
+  return {what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])]}
 }
 
-// A preview's facts (crates/prima/src/confirm.rs): where the change was asked
-// (the athanor's name isolated, so no character of it reorders the address
-// after it), then each detail by the labels the preview carries and in their order, or
+// A CYFR's private address (Prima's link names it), which its own computer
+// alone reaches it at and no person ever typed.
+const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
+
+/** What a person calls the CYFR at `audience`: its address, or that it is on their own computer at a private one. */
+export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR on this computer" : audience)
+
+// A preview's facts (crates/prima/src/confirm.rs): the CYFR
+// where the change was asked, then each detail by the labels the preview carries and in their order, or
 // by its own name in a record stored without labels. Null for a preview
 // whose labels are not one for each detail, or a value that is not text.
 function factsOf({athanor, home, details = {}, labels}) {
@@ -81,7 +89,7 @@ function factsOf({athanor, home, details = {}, labels}) {
   const pairs = labels === undefined ? names.map((name) => [name, name]) : labels
   if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null
   if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null
-  const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
+  const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
   return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 

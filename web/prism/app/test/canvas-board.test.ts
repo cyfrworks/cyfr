@@ -2542,7 +2542,13 @@ test("a screen that comes to be held in a hand holds a hand's ledger, and a scen
   // Its person asks for it again, and there is room now.
   ledger.limit = 192 * MiB;
   const sets = drawing.count("set");
-  yard.button("Draw it again").click();
+  // A press on it is its own. Where the scene takes hold of the pointer, as for a press on what is drawn, the click is the scene's.
+  const [slot, again] = [yard.classed("cv-content")[0] as Page, yard.button("Draw it again")];
+  const took: number[] = [];
+  Object.assign(slot, { setPointerCapture: (pointer: number) => took.push(pointer) });
+  for (const [pointerId, target] of [[1, again], [2, slot]] as const) for (const type of ["pointerdown", "pointercancel"]) slot.dispatch(type, { pointerId, pointerType: "mouse", clientX: 100, clientY: 100, target });
+  assert.deepEqual(took, [2]);
+  again.click();
   await settle(8);
   assert.deepEqual([ledger.of("yard"), words(yard, "cv-scene-note"), drawing.count("set"), (yard.classed("cv-poster")[0] as Page).hidden], [PLATE_BYTES, [""], sets + 1, true]);
 });

@@ -90,6 +90,7 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits { says: says() },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused { says: says() },
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},
