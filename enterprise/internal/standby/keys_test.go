@@ -17,6 +17,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+	"github.com/cyfrworks/cyfr/enterprise/internal/transfer"
 )
 
 // These are of what opens a home on the node that stood by for it: when it goes, and what leads out
@@ -63,14 +64,10 @@ func TestTheKeysLeaveAMachineThatIsTrustedNoMore(t *testing.T) {
 			if err := a.rows.Untrust(b.key.ID()); err != nil {
 				t.Fatal(err)
 			}
-			eventually(t, "it is said where the home is", func() bool {
-				why := a.listed(home).Why
-				return strings.Contains(why, "is not trusted here") && strings.Contains(why, "typed there")
-			}, a)
+			eventually(t, "nothing is said of it any more", func() bool { return a.listed(home).Why == "" }, a)
 			b.starts()
 			b.over(home, store.StandbyCleared, "")
 			b.gone(home)
-			eventually(t, "nothing is said of it any more", func() bool { return a.listed(home).Why == "" }, a)
 			a.is()
 		})
 	}
@@ -163,10 +160,58 @@ func TestTheHomesOwnNodeSaysWhatIsLeftAtTheOther(t *testing.T) {
 	says("is barred there", "home remove "+home+"`, typed there")
 	a.again()
 	says("is barred there", "home remove "+home+"`, typed there")
+	// It is there also while the home's own node is asked whether it has the home, and after that.
+	nobody.Store(false)
+	asks(t, b, home)
+	time.Sleep(100 * time.Millisecond)
+	says("is barred there", "home remove "+home+"`, typed there")
 	if err := b.Node.Remove(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "nothing is said of it any more", func() bool { return a.listed(home).Why == "" }, a, b)
+}
+
+// asks has the operator of a node on which the home is barred, and another's by its claim, type `node
+// unbar`. The other one is asked, and says that it has the home: it is barred here again.
+func asks(t *testing.T, s *side, home string) {
+	t.Helper()
+	if is, err := s.Unbar(t.Context(), home); err != nil || len(is.Elsewhere) != 1 {
+		t.Fatalf("%+v, %v", is, err)
+	}
+	if err := s.transfers.Ask(home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "that one has said that it has the home", func() bool {
+		all, err := s.transfers.List()
+		return err == nil && len(all) > 0 && !slices.ContainsFunc(all, func(one transfer.Listed) bool { return !one.State.Finished() })
+	}, s)
+	if is := s.state(home); is != store.Barred {
+		t.Errorf("it is %s", is)
+	}
+}
+
+// The home's own node is away for a moment as the other one is cleared, where the home is barred for
+// that. It is there again, well, and nobody has had the home open since: both know of the same opening.
+// It is asked by that one, and says that it has the home. Nothing leads to its being taken.
+func TestAHomeStaysWithANodeThatWasAwayForAMoment(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	was := a.is().Teller.Keyring
+	keeps(t, a, b, home)
+	a.stops()
+	b.Standbys.Answers = 100 * time.Millisecond
+	if err := b.clear(home); err != nil {
+		t.Fatal(err)
+	}
+	b.has(home, store.Barred, was)
+	a.starts()
+	asks(t, b, home)
+	if claim := claimOf(t, bucket, home); claim.Owner != a.key.ID() {
+		t.Errorf("its claim is %+v", claim)
+	}
+	if is := a.is(); is.Home != home || is.Teller.Keyring != was {
+		t.Errorf("it answers %+v, and its teller had %q", is, was)
+	}
 }
 
 // The home's own node dismissed the other one, which could not delete its copy yet, and has it stand by
