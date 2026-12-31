@@ -57,7 +57,7 @@ const SIZES = [[1440, 900], [900, 860], [720, 640], [400, 640], [360, 640]];
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
-  const page = keep(await browser());
+  const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
   const { sign } = person(page, KERNEL);
   const shoot = async (name) => {
@@ -124,6 +124,22 @@ await proof(async (keep) => {
   await page.waitFor(APP, "no card waiting", () => !document.querySelector(".host-waits").checkVisibility());
   await page.waitFor(APP, "the page to have the keyboard", () => document.activeElement === document.querySelector("main.page"));
   step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there, and the page has the keyboard once it was answered");
+
+  // What the app draws too slowly may be quick in a browser: there is a way there, which the host asks about as about any other page.
+  await page.call(APP, () => {
+    const asks = globalThis.requestAnimationFrame.bind(globalThis);
+    let ms = 0;
+    globalThis.requestAnimationFrame = (run) => asks(() => run((ms += 120)));
+    [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === "Voxel").click();
+  });
+  await page.waitFor(APP, "the world as a still picture", () => document.querySelector(".cv-world-failed").checkVisibility());
+  await shoot("too-slow");
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".cv-world-failed button")].filter((made) => made.checkVisibility()).map((made) => made.textContent)), ["Try 3D again", "Open in your browser", "Back to Studio"]);
+  await page.call(APP, click, ".cv-world-failed button", "Open in your browser");
+  const { host: its } = new URL(home.origin);
+  await page.waitFor(KERNEL, "the host's question", (host) => document.querySelector("header aside").textContent.includes(`Open ${host} in a new tab?`), its);
+  await page.call(KERNEL, click, "header aside button", "Cancel");
+  step("what is drawn too slowly here is opened in the person's browser from where it stands");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);

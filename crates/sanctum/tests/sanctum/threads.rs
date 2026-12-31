@@ -6,7 +6,7 @@
 
 use arca::testkit::delivered;
 use arca::{Lane, OutboxRecord, RecordKind, WriteTx};
-use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId};
+use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId, Stage};
 use sanctum::ops::{
     SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,

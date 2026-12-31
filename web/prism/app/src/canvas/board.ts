@@ -57,6 +57,8 @@ export interface CanvasOptions {
   showMessage?(message: string): void;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with what they point at. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
+  /** Answers what opens this home in its person's browser, where that is not where they are. */
+  elsewhere?(): (() => void) | undefined;
   /**
    * What is picked out changed. `by` says whose doing it is: the person's
    * own hand, which picks out what goes with their next words, or the
@@ -274,6 +276,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     palette,
     posture: options.posture,
     picked: (_scene, node, pick, revision) => choose(node, pick, undefined, false, revision),
+    elsewhere: options.elsewhere,
     clock,
     ...(options.extensions ? { extensions: options.extensions } : {}),
     ...(options.load ? { load: options.load } : {}),
@@ -349,6 +352,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     askAqua: (node) => drawing.askAqua(pointing(store.revision, [node])),
     showMessage: (message) => options.showMessage?.(message),
     leave: leaves,
+    elsewhere: options.elsewhere,
     clock,
     nextFrame,
     ...(options.loadWorld ? { load: options.loadWorld } : {}),

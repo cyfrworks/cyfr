@@ -186,5 +186,8 @@ async fn a_home_that_stalled_is_ended_when_its_lease_is_believed_no_more() {
     clock.pass_ms(stalled - 1);
     assert_eq!(lease.renew().await, Ok(()));
     clock.pass_ms(stalled);
-    assert_eq!(lease.renew().await, Err(LeaseLost::RanOut));
+    assert_eq!(
+        lease.renew().await,
+        Err(LeaseLost::StoodStill { held: STALLED })
+    );
 }

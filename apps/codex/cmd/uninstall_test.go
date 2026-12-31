@@ -816,6 +816,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				machine.localCache = machine.localData
 				app := filepath.Join(local, "CYFR", "prism.exe")
 				s.write(app, "the app")
 				c.parts = append(c.parts, [2]string{"the CYFR app, " + app, ", which you remove in Windows' Settings, under Apps, Installed apps\n"})
@@ -830,6 +831,15 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 				}
 				part := [2]string{what, ". " + lost + " This command removes it:\n    " + removal(data, false) + "\n"}
 				c.parts = append(c.parts, part)
+				if c.system != "windows" {
+					cache, err := machine.localCache()
+					if err != nil {
+						t.Fatal(err)
+					}
+					cache = filepath.Join(cache, "run.cyfr.app")
+					s.write(filepath.Join(cache, "contexts", "salt"), "salt")
+					c.parts = append(c.parts, [2]string{"the CYFR app's cache, in " + cache, removes(removal(cache, false))})
+				}
 			}
 			parts := installedParts(c.system, machine.there)
 			if len(parts) != len(c.parts) {

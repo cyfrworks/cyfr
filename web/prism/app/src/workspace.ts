@@ -72,6 +72,8 @@ export function workspace(transport: Transport): void {
   let live = false;
   /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
   let hasBar = true;
+  /** The home's address, once the host has said it. */
+  let origin = "";
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
   /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
@@ -105,6 +107,7 @@ export function workspace(transport: Transport): void {
         shown?.handed?.();
       }
       session = home.epoch;
+      origin = home.origin;
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -177,6 +180,7 @@ export function workspace(transport: Transport): void {
     get bar() {
       return hasBar;
     },
+    elsewhere: () => (hasBar || !origin ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {

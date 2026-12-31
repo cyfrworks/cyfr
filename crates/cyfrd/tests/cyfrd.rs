@@ -485,5 +485,5 @@ fn a_home_that_lost_its_file_writes_nothing_and_ends() {
     assert_eq!(started.line(), None, "it does not say that it closed");
     let (code, said) = started.ended();
     assert_eq!(code, 70);
-    assert!(said.contains("another's"), "{said}");
+    assert!(said.contains("another opening's"), "{said}");
 }
