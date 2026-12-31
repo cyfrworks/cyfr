@@ -362,6 +362,27 @@ pub(crate) fn at(host: &impl Display, port: u16) -> String {
     }
 }
 
+/// Whether `token` is one that a bridge can use `with` a chat of `platform`.
+fn is_fit(chats: &Chats, platform: Platform, with: Credential, token: &EntryRow) -> bool {
+    let is_one = token.live() && token.kind == CredentialKind::Chat;
+    let needs = chats.get(&platform).filter(|_| is_one);
+    needs.is_some_and(|needs| unmet(needs, with, token).is_none())
+}
+
+/// Whether `bridged` goes by a token that stands where `token` does, and
+/// `token` is fit for each use it has of that.
+pub(crate) fn goes_by(chats: &Chats, bridged: &Bridged, token: &EntryRow) -> bool {
+    let uses = [
+        (Some(bridged.bot), Credential::Bot),
+        (bridged.opener, Credential::Opener),
+    ];
+    let mut uses = uses
+        .into_iter()
+        .filter(|(named, _)| *named == Some(token.id))
+        .peekable();
+    uses.peek().is_some() && uses.all(|(_, with)| is_fit(chats, bridged.platform, with, token))
+}
+
 /// The token `with` that `athanor`'s chat `bridged` goes by, if it is one its
 /// bridge can use as it is now. Its person may have stored another in its
 /// place since they paired the chat.
@@ -375,11 +396,11 @@ pub(crate) fn token_carried(
         Credential::Bot => Some(bridged.bot),
         Credential::Opener => bridged.opener,
     };
-    let (Some(needs), Some(named)) = (chats.get(&bridged.platform), named) else {
+    let Some(named) = named else {
         return Ok(None);
     };
     let token = credential(rows, athanor, named, CredentialKind::Chat)?;
-    Ok(token.filter(|token| unmet(needs, with, token).is_none()))
+    Ok(token.filter(|token| is_fit(chats, bridged.platform, with, token)))
 }
 
 /// Whether `channel` has every token it goes by. One that is no bridge's goes

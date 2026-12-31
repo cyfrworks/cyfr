@@ -1229,7 +1229,7 @@ fn is_confirmed(
     }
     let defining = defining(core, tx, &change.basis, decl, asked);
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
-    let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
+    let replacing = crate::handlers::replacing(core, tx, &change.basis, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
     let (lent, lending) = crate::handlers::lending(&rows, found, decl, asked)?;
     // No operation is of more than one of the four.
