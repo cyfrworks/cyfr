@@ -15,12 +15,18 @@
 #              once for each architecture on that architecture's own runner,
 #              pushed by its digest alone, and scanned and started as it was
 #              pushed
+#   app        the desktop app's packages (desktop.yml), for each system that
+#              apps/prism/package/released.json lets in, compiled where no
+#              signing key is, signed on a second machine, and checked and
+#              opened on a third
 #   suites     what a merge to main is held to (suites.yml, in full.yml's
 #              words), on those very images, by those digests; and beside
 #              them the checks that have workflows of their own
+#   updates    what an installed app updates by, signed once every check of the
+#              release has passed, on a machine that compiles and opens nothing
 #   merge      each image's two digests made one manifest, by its digest alone
 #   release    release.json, which names each image by its digest, checked and
-#              signed, the archive of its schema, and the CLI; right before it
+#              signed, the archive of its schema, the app and the CLI; right before it
 #              signs, it asks again what `version` asked of the commit, and
 #              whether the last release is still the one the suites opened. It
 #              publishes last of all, and is made once
@@ -36,11 +42,15 @@
 # a run of a release that is out is refused.
 #
 # Started by hand it makes a candidate of main's: all of the above up to the
-# checks, and none of what publishes. The run's summary names its images.
+# checks, and none of what publishes. The run's summary names its images. Its
+# app is signed for updates as a release's is, so that the key is tried before a
+# tag, and that is handed to nobody.
 #
-# A release has no desktop app and no installer of one: it is the images,
-# `cyfr` for five systems, what `cyfr up` lays down, install.sh, and
-# release.json, which names them.
+# A release is the images, `cyfr` for five systems, what `cyfr up` lays down,
+# install.sh, release.json, which names them, and the desktop app for the
+# systems that apps/prism/package/released.json lets in. What an installed app
+# updates by, latest.json, is a file of the release like any other, so that an
+# app finds an update only once all of the release is there.
 name: Release
 # A release tag is MAJOR.MINOR.PATCH, or the same with a SemVer
 # pre-release (0.6.0-alpha.1). GitHub's filter patterns admit more than
@@ -153,6 +163,30 @@ jobs:
       - name: The tag carries its release note
         if: github.event_name == 'push'
         run: scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"
+
+      # For one system at the least, and with a key for its updates that is
+      # the release's own.
+      - name: There is a desktop app to release
+        env:
+          FOR_RELEASE: 'true'
+        run: python3 -I scripts/release/app.py systems
+
+  # The desktop app, by the very jobs that make it for whoever starts them by
+  # hand. Apple's keys go to them by name, and to no other job here.
+  app:
+    needs: [version]
+    if: github.repository == 'cyfrworks/cyfr'
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release: true
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
   # The home's image, which every CYFR runs, and the Locus image, which
   # serves its runtime, its builds and its programs: every deploy pulls both,
@@ -375,12 +409,58 @@ jobs:
       - *image-proved
       - *image-digest
 
+  # What an installed app updates to, signed by the key that each app out there
+  # trusts, and by nothing else: so only what every check has passed, and where
+  # no program of others' was compiled or run. A candidate's is signed as well,
+  # so that a wrong key is found before a tag, and is not handed on: whoever is
+  # signed in to GitHub could fetch it.
+  updates:
+    needs: [app, suites, codex-ci, keeper-ci, license-lint, security]
+    if: github.repository == 'cyfrworks/cyfr'
+    environment: signing
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      app: ${{ steps.app.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # By its number: a name is given again to what another job of this run
+      # puts in its place.
+      - name: Download the app's packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.app.outputs.packages }}
+          path: app
+          merge-multiple: true
+
+      - name: Sign what an update is
+        env:
+          FOR_RELEASE: 'true'
+          UPDATES_KEY: ${{ secrets.UPDATES_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release/app.py sign app
+          python3 -I scripts/release/app.py held app
+
+      - name: Upload the app
+        id: app
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: app/*
+          if-no-files-found: error
+          retention-days: 30
+
   # Each image's multi-arch manifest, made from this run's proved digests
   # alone, pushed by its own digest and attested by it. No name leads to it
   # yet. The first job that publishes: it needs every check itself, and that a
   # tag started the run, as each one after it does.
   merge:
-    needs: [images, hosting, suites, codex-ci, keeper-ci, license-lint, security]
+    needs: [images, hosting, updates, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     timeout-minutes: 5
     permissions:
@@ -458,7 +538,7 @@ jobs:
   # The signature is the first of it that is public, and the last thing asked
   # before it is whether the commit may still be released.
   release:
-    needs: [version, merge, suites, codex-ci, keeper-ci, license-lint, security]
+    needs: [version, merge, updates, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
     # It pulls two images and compiles cyfr for five systems.
     timeout-minutes: 20
@@ -513,6 +593,13 @@ jobs:
           name: proved-against
           path: ${{ runner.temp }}/proved
 
+      - name: Download the desktop app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.updates.outputs.app }}
+          path: ${{ runner.temp }}/release/app
+          merge-multiple: true
+
       # What `cyfr up` lays down, whose stack names each image as
       # <version>@<digest>; the script refuses a malformed digest and an
       # image line left unpinned.
@@ -555,6 +642,13 @@ jobs:
           schema=$(jq -r .schema_fingerprint "$RUNNER_TEMP/release/release.json")
           python3 -I scripts/release/schema-archive.py make . "$GITHUB_REF_NAME" "$REGISTRY/cyfr@$cyfr" "$schema" "$RUNNER_TEMP/release/cyfr-schema.tar.gz"
 
+      # Each package by its name, what an update is by its signature, which the
+      # test key's is not, and latest.json by all of them.
+      - name: The desktop app is what a release has of it
+        env:
+          FOR_RELEASE: 'true'
+        run: python3 -I scripts/release/app.py held "$RUNNER_TEMP/release/app"
+
       # The version job's answer may be old. GitHub keeps it when only the
       # failed jobs of a run are run again, up to 30 days later, and the run of
       # full.yml may have gone again and be red by then, or another release be
@@ -582,8 +676,13 @@ jobs:
 
       # The tag's written note, published as the release's notes in place of
       # a list of commits: GoReleaser's changelog step reads --release-notes.
+      # Under it stands what the release has of the desktop app, and for which
+      # systems it has none, and why.
       - name: Write the release note
-        run: scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"
+        run: |
+          set -euo pipefail
+          scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"
+          { echo; python3 -I scripts/release/app.py note "$RUNNER_TEMP/release/app"; } >> "$RUNNER_TEMP/release/notes.md"
 
       - name: Set out the browser kernel from the release image
         run: python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" "$RUNNER_TEMP/release/prism-kernel.js"

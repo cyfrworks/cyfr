@@ -3,13 +3,14 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Checks a package a person installs CYFR from on Linux, on the system it is
-# checked on: apps/prism/package/linux/check.sh PACKAGE
+# checked on: apps/prism/package/linux/check.sh PACKAGE TRUSTS
 #
 # The .deb or .rpm installs with what it asks for from the system's own
 # archive, is of this tree's version, and brings nothing that anybody but root
 # may change. A person who is not root then opens a link of the app's scheme,
 # as a browser does: the app opens a window, and the engine holds the page's
-# process in namespaces of its own, under a filter of system calls. Removed, it
+# process in namespaces of its own, under a filter of system calls. It trusts
+# the key TRUSTS for its updates (scripts/release/app.py). Removed, it
 # leaves nothing but what the person's own folder has of it.
 #
 # It needs root, and installs a display, a session bus and what it looks with.
@@ -19,9 +20,9 @@
 # Exit 0, 1 when any of it is not so, 64 on usage.
 set -euo pipefail
 
-usage() { echo "usage: $0 PACKAGE, as root" >&2; exit 64; }
-if [ "$#" -ne 1 ] || [ ! -f "$1" ] || [ "$(id -u)" -ne 0 ]; then usage; fi
-package=$(realpath "$1")
+usage() { echo "usage: $0 PACKAGE TRUSTS, as root" >&2; exit 64; }
+if [ "$#" -ne 2 ] || [ -z "$2" ] || [ ! -f "$1" ] || [ "$(id -u)" -ne 0 ]; then usage; fi
+package=$(realpath "$1") trusts=$2
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 refuse() { echo "refused: $*" >&2; exit 1; }
 quietly() { "$@" >"$work/said" 2>&1 || { cat "$work/said" >&2; return 1; }; }
@@ -88,6 +89,7 @@ quietly desktop-file-validate /usr/share/applications/run.cyfr.app.desktop || re
 if [ -d /run/systemd/system ]; then
   quietly pkaction --action-id run.cyfr.app.sign || refuse "polkit does not know what it is to ask the person"
 fi
+grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 
 # Opened by its link, on a display and a session bus of the person's own.
 link='run.cyfr.app:/account/none?attempt=package-check'

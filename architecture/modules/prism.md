@@ -7,6 +7,7 @@
 ## 1. Purpose and non-goals
 
 Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; mobile targets, plugins, and the packages for handhelds are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
+Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(platform key stores, lock watch, user presence, mobile targets, embedded documents, plugins, the packages for handhelds, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
 
 | Layer | What it is | Holds | Trusts |
 |---|---|---|---|
@@ -18,6 +19,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 **Owns**
 
 - **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, asset reads, the system surface, packaging, and update *(state machines, the network to homes and to the account service, and shell window/command boundaries are built, and each desktop's key store, lock watch, and user presence (§4.9); mobile targets and the packages for handhelds are Not built yet)*.
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, the packages for handhelds, and updater are Not built yet)*.
 - **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
 - **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
 - **The `HostBridge` seam** between them (§3.1).
@@ -36,7 +38,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 | Property | Value |
 |---|---|
-| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, an NSIS installer (`.exe`), `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(mobile packages and targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, an NSIS installer (`.exe`), `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(mobile packages and targets: Not built yet; handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
 | Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
@@ -664,7 +666,7 @@ The application implements the workspace on the generated client: the thread lis
 - **Android switches by restarting** *(Not built yet — mobile builds are refused at compile time)*. One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
 - **A draft for each home.** What the person has typed and not sent would otherwise end with the realm. The application hands it to the host as `draft`: the words of each thread, and whether they are for the person's own Aqua alone, without the files that go with them. Where the host holds less than all of them, those written longest ago are left out, whatever became of them since. The host keeps the newest for that home, in memory alone, and gives it back in the first `home` message of that home's next generation and to no other. It is dropped when the home is removed, at sign-out, and when the process ends, an Android switch included. A browser host, whose page ends at every visit to the account's pages, keeps it in the tab's session storage as well, with the ID of the session it was written in: a visit, a reload, and a home that comes back as another release lose none of it. There it is dropped once nothing is unsent, as the session ends, when the next page is of another session or of none, and as a link that sets up a home or invites to it is opened. It ends with the tab, but where a browser opens a closed tab again it is there for the same session. What is typed into a form of the kernel's is never in it.
 - **One renderer.** There is one WebGL2 context and one allocation ledger at a time, on every device.
-- **How long a switch takes** is measured on the reference devices and recorded with the release (§6.4); no figure is promised here.
+- **How long a switch takes** is measured on the devices of [VERIFICATION.md](../VERIFICATION.md) §8.1 and recorded with the release; no figure is promised here.
 
 ### 4.13 The canvas renderer
 
@@ -808,8 +810,9 @@ The renderer holds on every engine in §2:
 ### 4.15 Packaging, update, storage, and local homes
 
 *(The packages for handhelds, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
+*(The packages for handhelds, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet.)*
 
-**How a package is made.** `desktop.yml`, started by hand, builds `web/prism` once, on Linux, and hands every system's app that one build by its digest *(embedding it: Not built yet)*. It makes a package in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: each package is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
+**How a package is made.** `desktop.yml`, which `release.yml` calls for a release and anybody who may starts by hand, builds `web/prism` once, on Linux, and hands every system's app that one build by its digest *(embedding it: Not built yet)*. It makes a package in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: each package is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
 
 **Linux.** Three jobs like those make a `.deb` and an `.rpm` for each processor, amd64 and arm64. No job has a key, since neither package is signed: whoever fetches one holds it to the release's `checksums.txt`. The second makes both with the systems' own tools (`package/linux/package.sh`). A package repository of CYFR's own, by which the system updates the app and checks who made it, is *(Not built yet)*.
 
@@ -841,6 +844,10 @@ The renderer holds on every engine in §2:
 - **Digests.** Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
 - **Homes.** The list of homes is a host page, and the switcher (§4.12). Each is called by its host until its person names it, and its origin stands beside every name. Removing one ends its realm if it is shown, locks its session, and drops its draft and what it called this device. The home goes on listing the device until its person removes it there: taking a device off a home is signed for (`pairing.remove`). Signing out of the account hides every home until the same account signs in again and confirms it.
 - **A home on this computer** is started by `cyfr up`, whose setup link its person pastes into the app; the device's first `hello` there brings the setup token. The app starts no home itself *(a `cyfr` CLI carried by desktop packages, which only the host runs, is Not built yet)*.
+- **What a release has.** Each file is called what `app_packages.json` has it for the app too, `CYFR-VERSION-SYSTEM` and an ending: the `.dmg`, the `.exe`, the `.deb` and the `.rpm`, and for a Mac the `.app.tar.gz`, which holds the very app of the image and is what an update is. A test's has `-test` after the version. A last job takes the packages of every system once each was checked, by the number GitHub gave them as they were made, and refuses what is not whole (`scripts/release/app.py`). `apps/prism/package/released.json` says of each system `true`, or why a release has no app for it, which the release's note repeats: a release makes and checks those alone, so one that is not ready stops no other. What an update is, on Linux a package too, is signed under its name and its version, and `latest.json`, in the form Tauri's updater reads, has each signature. A release is a draft, which nobody else sees, until every file of it is up, so an app finds an update only once the whole of it is there.
+- **The updater is the host's.** The application can neither start an update nor name its source. Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
+- **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
+- **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
 
 **The application's storage.** The application keeps nothing between launches or between generations, and each platform is held to that in its own way. On a desktop and on iOS *(Not built yet)* the store below is made new for each generation and destroyed with it:
 
@@ -1040,25 +1047,13 @@ Full-stack proofs on the real stack: `scripts/stack-smoke.sh --browsers` starts 
 | Keyboard and screen reader | Every page, card, and canvas node operates by keyboard; a card is announced as a modal dialog labeled by its question; the outline reaches every node. |
 | Text | A 10,000-line transcript selects and copies natively; Chinese and Japanese composition loses and duplicates nothing in the composer or a canvas form. |
 | Handheld | At 360 px width nothing scrolls sideways; the composer stays above the keyboard. |
-| Frame time | On each engine's reference device, orbiting the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms. |
+| Frame time | On each engine's device of [VERIFICATION.md](../VERIFICATION.md) §8.1, orbiting the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms. |
 | Recovery | Reloading or returning from the background restores the same thread, canvas, and pending card; a lost context returns within 2 s without a reload. |
 | Offline | A dropped socket shows at once on close and within 10 s on a silent stall, and resumes without a reload. |
 
 ### 6.4 Native platform gate
 
-A platform ships the native client only while all five rows hold for it. Each row is measured on the packaged, signed program, never a development build, and a simulator or emulator closes none of them.
-
-**Reference devices** (**Default**): two Linux machines in three configurations—one on integrated graphics (Intel N100 class, 8 GB, Mesa) under X11 and again under Wayland, and one on NVIDIA's proprietary driver under Wayland; macOS on an 8 GB Apple-silicon laptop; Windows on integrated graphics (Iris Xe class, 8 GB); an iPhone with 4 GB and Face ID; an Android 12 phone with 6 GB and a class-3 fingerprint sensor.
-
-**Evidence kept with the release for every row:** the package's digest, the device model, the operating system and engine versions, the renderer string the engine reports, the frame-time trace, the time a switch of home took, and a screen recording of each biometric and return-link step.
-
-| # | Row | Passes when |
-|---|---|---|
-| 1 | **Linux WebKitGTK, 200,000 triangles** | After 10 s of warm-up, a scripted 60 s orbit holds §6.3's frame-time row in all three Linux configurations, with a hardware renderer reported; first frame within 2 s of the bytes; a pick resolves within 50 ms. |
-| 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
-| 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
-| 4 | **Input methods and accessibility** | §6.3's text and keyboard rows hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
-| 5 | **Trusted path and returns** | `tests/trusted-path-proof` *(Not built yet)* and `tests/prism-app-proof` *(Not built yet)* pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+When a system gets the native client, and what only a person can show of it, is [VERIFICATION.md](../VERIFICATION.md) §8.1.
 
 ## 7. Test doubles and integration contracts
 
