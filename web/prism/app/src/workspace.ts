@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
-import { type View, button, el, focuses, uncovers } from "./dom.ts";
+import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
@@ -60,6 +60,12 @@ export function workspace(transport: Transport): void {
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
+  /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
+  let hasBar = true;
+  /** How many cards wait for their person, which is all the host says of them. */
+  let cardsWait = 0;
+  /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
+  let pressed: HTMLElement | undefined;
   let shown: View | undefined;
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
@@ -76,7 +82,11 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { draft, page, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, entry, signed, refused, restarted }) {
+      if (bar !== undefined) {
+        hasBar = bar;
+        ways();
+      }
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
       if (handed && home.epoch !== session) {
@@ -118,7 +128,15 @@ export function workspace(transport: Transport): void {
       }
     },
     sysState(isOpen, waiting) {
+      const isDone = !isOpen && !asking.hidden;
       asking.hidden = !isOpen;
+      cardsWait = waiting;
+      ways();
+      // A browser forgets what had the keyboard on this page while the host asks. Whoever came there from the strip is back at what they pressed, or on the page where that is gone.
+      if (isDone && pressed) {
+        if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
+        pressed = undefined;
+      }
       const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
@@ -146,6 +164,9 @@ export function workspace(transport: Transport): void {
       return { args: kept.args as never, why: kept.why, taken: () => void (handed === kept && (handed = undefined)) };
     },
     posture,
+    get bar() {
+      return hasBar;
+    },
   };
   const threads = new Threads(ground, known);
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
@@ -162,8 +183,20 @@ export function workspace(transport: Transport): void {
     return { place, element };
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
+  // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and at the foot what is always there.
+  const opens = (way: HTMLElement, asked: Promise<unknown>) => {
+    pressed = way;
+    asked.catch(says);
+  };
+  const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
+  const hosts = ([["Security", "security"], ["Your CYFRs", "homes"]] as const).map(([label, act]) => {
+    const element: HTMLElement = button(label, () => opens(element, kernel.form(act)), { title: label });
+    element.replaceChildren(symbol(act), label);
+    return element;
+  });
+  const own = el("nav", { class: "host-ways", "aria-label": "CYFR app", hidden: "" }, ...hosts);
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
-  const strip = el("div", { class: "strip" }, brand, listed, threads.element, rail);
+  const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail, own);
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
@@ -207,6 +240,13 @@ export function workspace(transport: Transport): void {
     if (top === 0) return;
     shown.element.style.minHeight = `${tall}px`;
     main.scrollTop = top;
+  }
+
+  /** Shows the ways to what is the host's own, once it is known that it does not show them itself. */
+  function ways(): void {
+    own.hidden = hasBar;
+    waits.hidden = hasBar || cardsWait === 0;
+    waits.replaceChildren(symbol("waiting"), cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`);
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */

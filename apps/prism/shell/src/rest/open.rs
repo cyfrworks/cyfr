@@ -9,17 +9,24 @@ use prism_host::bridge::Reply;
 use prism_host::links::Page;
 use prism_host::prima::GateRejection;
 use prism_host::realm::Asker;
+use tauri::Manager as _;
 
 use super::undone;
 use crate::Shell;
 
-/// Opens an address of the host's own.
-pub(crate) fn address(address: &str) {
-    let address = address.to_owned();
+/// Opens an address of the host's own, whose link comes back: in the system's
+/// own window for one, or else in the browser.
+pub(crate) fn address(shell: &Shell, address: &str) {
+    if shell.opens(address) {
+        return;
+    }
+    let (app, address) = (shell.app().clone(), address.to_owned());
     tauri::async_runtime::spawn_blocking(move || {
         if opened(&address).is_err() {
-            // What it says of itself is nobody's to read in a log.
+            // The address says whose it is, and is for no log.
             eprintln!("no browser could be opened");
+            let shell = app.state::<Shell>();
+            shell.with(|homes, now| homes.not_returned(now));
         }
     });
 }

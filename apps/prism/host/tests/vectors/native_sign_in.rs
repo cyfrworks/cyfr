@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use prima::b64;
+use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::sign_in::parse_fragment;
@@ -19,7 +20,7 @@ use prism_host::links::Return;
 use prism_host::outside::Draw;
 use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, Directory, Failure, KEPT_MS, Pending, Reconciled, SignIn,
-    Step, code_of, reconcile,
+    Step, code_of, device_name, reconcile,
 };
 use serde_json::{Value as Json, json};
 
@@ -65,6 +66,10 @@ impl Scripted {
 impl Holder for Scripted {
     fn kind(&self) -> HolderKind {
         self.kind
+    }
+
+    fn key(&self) -> Option<PublicKey> {
+        self.held.lock().unwrap().own
     }
 
     fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
@@ -163,6 +168,8 @@ fn a_code_is_the_first_of_its_keys_name() {
         "limits",
         "account",
         "codes",
+        "names",
+        "no_names",
         "requests",
         "returns",
         "refused",
@@ -176,6 +183,16 @@ fn a_code_is_the_first_of_its_keys_name() {
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
     assert_eq!(limits["kept_ms"], KEPT_MS);
     assert_eq!(limits["attempt_bytes"], 32);
+    let longest = usize::try_from(integer(&limits["name_bytes"])).unwrap();
+    assert!(is_name(&"x".repeat(longest)) && !is_name(&"x".repeat(longest + 1)));
+    for case in vectors.cases("names") {
+        let sent = text(&case["sent"]);
+        assert_eq!(device_name(text(&case["written"])), sent, "{}", case["why"]);
+        assert!(is_name(sent), "{}", case["why"]);
+    }
+    for case in vectors.cases("no_names") {
+        assert!(!is_name(text(&case["name"])), "{}", case["why"]);
+    }
     for case in vectors.cases("codes") {
         let key = PublicKey(bytes(&case["key"]));
         assert_eq!(key.kid(), kid(&case["kid"]));
@@ -208,7 +225,7 @@ fn the_account_pages_are_opened_with_one_request() {
             head: Digest::of(b"seen"),
             signed_in: false,
         });
-        let mut sign_in = SignIn::new(holder, text(&case["origin"]), account, known);
+        let mut sign_in = SignIn::new(holder, text(&case["origin"]), account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
         let acts = sign_in.start(text(&request["name"]), &draw, integer(&case["at"]));
         let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
@@ -315,7 +332,7 @@ impl Device {
         let attempts = prima::testkit::cases(&device["attempts"]).iter().map(bytes);
         Self {
             draw: Drawn::new(attempts),
-            sign_in: SignIn::new(holder.clone(), ORIGIN, account, own),
+            sign_in: SignIn::new(holder.clone(), ORIGIN, account),
             holder,
             kept: None,
         }
@@ -324,15 +341,13 @@ impl Device {
     /// Another process of the app, started with `link`.
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        let own = self.holder.held.lock().unwrap().own;
-        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account, own);
+        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account);
         self.sign_in.started(self.kept.clone(), link, at)
     }
 
     /// How the device is left.
     fn stands(&self) -> Json {
         let held = self.holder.held.lock().unwrap();
-        assert_eq!(held.own, self.sign_in.known());
         json!({"signed_in": self.sign_in.is_signed_in(),
             "key": held.own.map(|key| key.kid().to_string()),
             "pending": held.pending.is_some()})

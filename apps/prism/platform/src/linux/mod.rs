@@ -5,6 +5,9 @@
 //! system's own prompt by polkit.
 
 use std::path::Path;
+use std::sync::Arc;
+
+use prism_host::outside::Clock;
 
 use crate::Platform;
 
@@ -12,6 +15,6 @@ mod publish;
 
 pub use publish::move_new;
 
-pub fn open(_folder: &Path) -> Platform {
+pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
     crate::absent::open()
 }

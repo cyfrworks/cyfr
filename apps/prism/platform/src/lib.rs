@@ -14,7 +14,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use prism_host::keys::{Holder, Presence};
+use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
+use prism_host::outside::Clock;
 
 mod absent;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
@@ -30,11 +32,15 @@ pub struct Platform {
     pub holder: Arc<dyn Holder>,
     pub watch: Arc<dyn LockWatch>,
     pub presence: Arc<dyn Presence>,
+    /// None where a page is opened in the default browser, and its link
+    /// starts the program.
+    pub sessions: Option<Arc<dyn Sessions>>,
 }
 
-/// This device's own. What it keeps of a sealed key is a file of `folder`.
-pub fn open(folder: &Path) -> Platform {
-    system::open(folder)
+/// This device's own. What it keeps of a key is in `folder`, and `clock` is
+/// the host's: how long a person's presence lasts is counted by it.
+pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
+    system::open(folder, clock)
 }
 
 /// Gives the file at `from` the name `to` on the same disk, where nothing has

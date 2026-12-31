@@ -120,6 +120,27 @@ impl Close {
             Self::Closing => "closing",
         }
     }
+
+    /// Why the home closes, by its code. None for a code that is no home's.
+    pub fn of(code: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|close| close.code() == code)
+    }
+}
+
+/// What stands before the seconds in the reason of a `Close::TryAgain`.
+const RATE_LIMITED: &str = "rate_limited; retry_after_s=";
+
+/// The reason a home closes with where a device tried too often: it may come
+/// again in `seconds`.
+pub fn rate_limited(seconds: u64) -> String {
+    format!("{RATE_LIMITED}{seconds}")
+}
+
+/// In how many seconds a device may come again, where `reason` says so.
+pub fn retry_after_s(reason: &str) -> Option<u64> {
+    let seconds = reason.strip_prefix(RATE_LIMITED)?;
+    let is_number = seconds.bytes().all(|b| b.is_ascii_digit());
+    is_number.then(|| seconds.parse().ok())?
 }
 
 /// Why a document is no message of the side it came from.

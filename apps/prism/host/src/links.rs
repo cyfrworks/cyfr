@@ -13,11 +13,22 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use prima::Secret;
 use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::task::BoxFuture;
 
 use crate::outside::Draw;
 
 /// The private-use scheme every package registers (RFC 8252 §7.1).
 pub const SCHEME: &str = "run.cyfr.app";
+
+/// The system's own window for a page that a person signs in at, where it has
+/// one. The link that ends it is handed to whoever opened it, and no other
+/// program hears of that.
+pub trait Sessions: Send + Sync {
+    /// Opens `address`, and comes to the link under `SCHEME` that the person
+    /// came back by, or to none where they closed it. Dropped before that, it
+    /// is taken away.
+    fn open<'a>(&'a self, address: &'a str) -> BoxFuture<'a, Option<String>>;
+}
 
 /// The most characters an address has that a person types or the
 /// application asks to have opened.
