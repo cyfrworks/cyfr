@@ -3,56 +3,93 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Makes the disk image a person installs CYFR from on a Mac, of the app that
-# `tauri.sh build --no-bundle` compiled, and prints its path:
-#   apps/prism/package/mac/package.sh
+# `tauri.sh build --bundles app --no-sign` made:
+#   apps/prism/package/mac/package.sh CYFR.app.tar IMAGE.dmg
 #
 # App and image are each signed, notarised and stapled. An app is asked about
 # again once it was dragged out of its image, by a Mac that may be offline, so
 # the image's own ticket is not enough for it.
 #
-# From the environment, by the names Tauri reads them by:
+# From the environment:
 #   APPLE_CERTIFICATE            the Developer ID certificate and its key, a
 #                                .p12 in base64
 #   APPLE_CERTIFICATE_PASSWORD   what opens it
-#   APPLE_SIGNING_IDENTITY       the name it has to have
-#   APPLE_API_KEY                the ID of the App Store Connect key the
-#                                notary is asked with
+#   APPLE_SIGNING_IDENTITY       its name
+#   APPLE_API_KEY                the App Store Connect key the notary is asked
+#                                with, a .p8 in base64
+#   APPLE_API_KEY_ID             its ID
 #   APPLE_API_ISSUER             whose it is
-# and by one of its own:
-#   NOTARY_KEY                   that key, a .p8 in base64
 #
-# It compiles nothing, so no build script of a dependency's runs beside them.
-# Nor may one have run on this machine before it: what it left there could read
-# them (desktop.yml compiles on another). Of what it is given it prints nothing:
-# Tauri is never asked to be verbose, since it would then print the
-# certificate's password.
+# What it is given goes to Apple's own tools and to nothing else. It runs
+# nothing of the app, and belongs on a machine where nothing of it was compiled
+# or run before: what that left there could read the keys (desktop.yml).
 set -euo pipefail
 
+[ "$#" -eq 2 ] || { echo "usage: $0 CYFR.app.tar IMAGE.dmg" >&2; exit 64; }
 for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
-  APPLE_API_KEY APPLE_API_ISSUER NOTARY_KEY; do
-  # Tauri leaves out what it has no key for, and says so in a warning.
+  APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
   [ -n "${!name:-}" ] || { echo "$name is not set" >&2; exit 64; }
 done
+packed=$1 image=$2
+retry=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/scripts/ci/retry.sh
 
-prism=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-images=$prism/target/release/bundle/dmg
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-export APPLE_API_KEY_PATH=$work/notary.p8
-base64 -d <<<"$NOTARY_KEY" >"$APPLE_API_KEY_PATH"
-unset NOTARY_KEY
+keychain=$work/signing.keychain-db
+clean() {
+  # It is off the search list with that, too.
+  [ ! -e "$keychain" ] || security delete-keychain "$keychain"
+  rm -rf "$work"
+}
+trap clean EXIT
 
-rm -rf "$images"
-"$prism/package/tauri.sh" bundle --bundles app,dmg >&2
-image=$(ls "$images"/*.dmg)
+base64 -d <<<"$APPLE_API_KEY" >"$work/notary.p8"
+base64 -d <<<"$APPLE_CERTIFICATE" >"$work/certificate.p12"
+password=$(openssl rand -hex 24)
+security create-keychain -p "$password" "$keychain"
+security set-keychain-settings "$keychain"
+security unlock-keychain -p "$password" "$keychain"
+security import "$work/certificate.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
+security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+searched=()
+while IFS= read -r line; do searched+=("$(sed 's/^ *"//; s/"$//' <<<"$line")"); done < <(security list-keychains -d user)
+security list-keychains -d user -s "$keychain" "${searched[@]}"
 
-notary() { xcrun notarytool "$@" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"; }
-answer=$(notary submit "$image" --wait --timeout 25m --output-format json)
-if [ "$(jq -r .status <<<"$answer")" != Accepted ]; then
-  echo "the notary did not accept the image" >&2
-  notary log "$(jq -r .id <<<"$answer")" >&2
-  exit 1
-fi
-xcrun stapler staple "$image" >&2
-echo "$image"
+sign() { codesign --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --force --timestamp "$@"; }
+
+notary() {
+  xcrun notarytool "$@" --key "$work/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+}
+
+# notarise SENT WHAT: asks the notary about SENT, and staples its ticket to WHAT
+notarise() {
+  local answer id
+  answer=$(notary submit "$1" --wait --timeout 25m --output-format json)
+  id=$(jq -er .id <<<"$answer")
+  if [ "$(jq -r .status <<<"$answer")" != Accepted ]; then
+    echo "the notary did not accept ${2##*/}:" >&2
+    notary log "$id" >&2
+    exit 1
+  fi
+  echo "the notary accepted ${2##*/}: $id"
+  "$retry" xcrun stapler staple -q "$2"
+}
+
+# What is dragged to where, as the image shows it.
+mkdir "$work/shown"
+app=$work/shown/CYFR.app
+tar -xf "$packed" -C "$work/shown"
+xattr -cr "$app"
+# Whoever installs it reads it, not its maker alone.
+chmod -R u=rwX,go=rX "$work/shown"
+ln -s /Applications "$work/shown/Applications"
+
+sign --options runtime "$app"
+ditto -c -k --keepParent "$app" "$work/CYFR.zip"
+notarise "$work/CYFR.zip" "$app"
+
+mkdir -p "$(dirname "$image")"
+"$retry" hdiutil create -quiet -ov -volname CYFR -srcfolder "$work/shown" -format UDZO "$image"
+sign "$image"
+notarise "$image" "$image"
+chmod 0644 "$image"

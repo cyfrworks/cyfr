@@ -3,8 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Runs Tauri's command on the shell, for every system a package is made on:
-#   apps/prism/package/tauri.sh build --no-bundle -- --locked
-#   apps/prism/package/tauri.sh bundle --bundles app,dmg
+#   apps/prism/package/tauri.sh build --bundles app --no-sign -- --locked
 #
 # The app has the version a release of this tree has, which
 # tauri.conf.json therefore does not name. The command is the one the lockfile

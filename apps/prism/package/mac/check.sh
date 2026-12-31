@@ -17,6 +17,7 @@ set -euo pipefail
 
 [ "$#" -eq 2 ] || { echo "usage: $0 IMAGE TEAM" >&2; exit 64; }
 image=$1 team=$2
+[[ $team =~ ^[A-Z0-9]{10}$ ]] || { echo "$0: TEAM is no team's ID" >&2; exit 64; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 refuse() { echo "refused: $*" >&2; exit 1; }
 

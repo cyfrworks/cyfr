@@ -6,7 +6,7 @@
 
 ## 1. Purpose and non-goals
 
-Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, embedded documents, plugins, packaging, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
+Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, embedded documents, plugins, every package but macOS's, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
 
 | Layer | What it is | Holds | Trusts |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 **Owns**
 
-- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, packaging, and updater are Not built yet)*.
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, every package but macOS's, and updater are Not built yet)*.
 - **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
 - **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
 - **The `HostBridge` seam** between them (§3.1).
@@ -754,7 +754,7 @@ The renderer holds on every engine in §2:
 
 *(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
-**How a package is made.** `desktop.yml`, started by hand, makes one in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the program and its digest. The second takes the program by that digest, packs it, and signs, notarises, and staples app and image (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
+**How a package is made.** `desktop.yml`, started by hand, makes one in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
 
 | Platform *(updates, and every package but macOS's: Not built yet)* | Package and signing | Update |
 |---|---|---|
