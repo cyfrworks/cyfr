@@ -86,8 +86,11 @@ function standing(ground: Ground, page: Page, me: Me): Drawn {
 
 export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
-  const { kernel } = ground;
+  const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
+  const others = page.list(async () => ({ items: (await people.others())() }), (_, __, called) => row(called, false), "Nobody else is here.", (one) => one);
+  // Whoever comes, goes or is called something else is so in the list too.
+  people.says(others.element, () => void others.again());
   const decisions = page.list(
     async (before) => {
       // That something was read is recorded as well, for each time. It is no decision, and what is one would be lost among them.
@@ -101,5 +104,5 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(stands.element, part("Decisions", el("p", { class: "quiet" }, "What was asked of this CYFR as you, and what came of it. Which file, person or page it was about is not kept here."), decisions.element));
+  page.add(stands.element, part("Who else is here", others.element), part("Decisions", el("p", { class: "quiet" }, "What was asked of this CYFR as you, and what came of it. Which file, person or page it was about is not kept here."), decisions.element));
 }
