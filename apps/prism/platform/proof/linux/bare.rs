@@ -8,7 +8,7 @@ use std::env;
 use std::process::Command;
 use std::sync::Arc;
 
-use prism_host::keys::HolderError;
+use prism_host::keys::{HolderError, PresenceKind};
 use prism_host::lock::DeviceState;
 use prism_host::outside::SystemClock;
 
@@ -19,7 +19,7 @@ pub const NOTHING: &str = "nothing";
 
 pub fn proof() {
     println!("A computer without any of it");
-    step("has no key made and is locked, and says why");
+    step("has no key made, is locked and has nobody to ask, and says why");
     let mut program = Command::new(env::current_exe().unwrap());
     let nowhere = "unix:path=/nowhere";
     let program = program
@@ -38,4 +38,5 @@ pub fn holds() {
     let made = platform.holder.create_pending(&attempt());
     assert_eq!(made, Err(HolderError::Unavailable));
     assert_eq!(platform.holder.key(), None);
+    assert_eq!(platform.presence.available(), PresenceKind::None);
 }

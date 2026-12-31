@@ -21,6 +21,7 @@ use crate::Platform;
 
 mod keyring;
 mod login;
+mod prompt;
 
 /// How long a service has to answer what no person is asked for.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
@@ -28,12 +29,12 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 /// Where a service says that there is no such object.
 const NOWHERE: &str = "/";
 
-pub fn open(folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
+pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     let watch = login::Watch::default();
     Platform {
         holder: Arc::new(keyring::Keyring::new(watch.clone(), folder)),
         watch: Arc::new(watch),
-        presence: crate::absent::open().presence,
+        presence: Arc::new(prompt::Prompt(clock)),
         sessions: None,
     }
 }

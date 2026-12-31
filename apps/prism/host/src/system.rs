@@ -43,7 +43,7 @@ use prima::{CardId, Class, GateRejection, b64};
 use zeroize::Zeroizing;
 
 use crate::commands::Command;
-use crate::keys::{Attended, CardFace, ConfirmRecord, PresenceError, Standing};
+use crate::keys::{Attended, CardFace, ConfirmRecord, HolderError, PresenceError, Standing};
 use crate::lock::Keys;
 use crate::outside::{Draw, Millis, Steady, Tries};
 use crate::refusals::{Fault, refused};
@@ -1095,7 +1095,9 @@ impl Surface {
 
     /// What the prompt for the decision `number` came to. A presence signs
     /// the card's record and is settled with it; the decision is gone
-    /// before the key is asked, so it is consumed once whatever comes.
+    /// before the key is asked, so it is consumed once whatever comes. A card
+    /// nothing signed is shown again, and says why where its person did not
+    /// put it off themselves.
     pub fn decided(
         &mut self,
         number: u64,
@@ -1117,10 +1119,15 @@ impl Surface {
                 return Vec::new();
             }
         };
-        let signed = presence
-            .ok()
-            .filter(|it| now < decision.deadline && it.is_for(card.id, card.revision))
-            .and_then(|attended| keys.confirm(attended, &decision.record, now).ok());
+        let is_its = |it: &Attended| now < decision.deadline && it.is_for(card.id, card.revision);
+        let (signed, why) = match presence.map(|it| Some(it).filter(is_its)) {
+            Ok(Some(attended)) => match keys.confirm(attended, &decision.record, now) {
+                Ok(signed) => (Some(signed), None),
+                Err(error) => (None, unopened(error)),
+            },
+            Ok(None) => (None, None),
+            Err(error) => (None, unattended(error)),
+        };
         drop(decision);
         if signed.is_some() {
             return vec![Act::Settle(Settle {
@@ -1133,7 +1140,9 @@ impl Surface {
                 title: card.title.clone(),
             })];
         }
-        self.shown_again(now)
+        let mut acts = self.shown_again(now);
+        acts.extend(why.and_then(|why| self.say(None, why)));
+        acts
     }
 
     fn shown_again(&mut self, now: Steady) -> Vec<Act> {
@@ -1218,6 +1227,44 @@ fn ended(card: &Card, stage: &Stage) -> Why {
             | Stage::Deciding(_)
             | Stage::Working => Why::SettledElsewhere,
         },
+    }
+}
+
+/// Why nobody was shown to be there. One who put it off knows.
+fn unattended(error: PresenceError) -> Option<GateRejection> {
+    let (reason, message) = match error {
+        PresenceError::Cancelled => return None,
+        PresenceError::Failed => (
+            "not_recognized",
+            "Your computer could not tell that it is you. Nothing was signed.",
+        ),
+        PresenceError::LockedOut => (
+            "locked_out",
+            "Your computer takes no more tries for now. Nothing was signed.",
+        ),
+        PresenceError::Unavailable => (
+            "no_presence",
+            "This computer has no way to ask whether it is you. Nothing was signed: \
+             open this CYFR in your browser and sign there.",
+        ),
+    };
+    Some(refused(Class::Unavailable, reason, message))
+}
+
+/// Why the key did not sign for a person who was there. What ended the
+/// decision itself is said by that.
+fn unopened(error: HolderError) -> Option<GateRejection> {
+    match error {
+        HolderError::Locked
+        | HolderError::SignedOut
+        | HolderError::OtherRecord
+        | HolderError::PresenceExpired
+        | HolderError::Cancelled => None,
+        HolderError::Absent | HolderError::Unavailable => Some(refused(
+            Class::Unavailable,
+            "key_not_opened",
+            "This computer could not open its key. Nothing was signed.",
+        )),
     }
 }
 
