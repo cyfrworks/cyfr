@@ -34,3 +34,6 @@ windows.workspace = true
 
 [dev-dependencies]
 prism-host = { workspace = true, features = ["testkit"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_Shutdown"] }

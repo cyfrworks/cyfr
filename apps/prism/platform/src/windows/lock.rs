@@ -6,20 +6,17 @@
 //!
 //! A message says when to look and not what is so: the session is asked how it
 //! stands at each call. Of a sleep there is nothing to ask. So the state is
-//! `Suspended` by the message that comes before one, until the one that says
-//! that the machine is awake.
+//! `Suspended` by the message that comes before one, until a moment after the
+//! one that says that the machine runs again: that one says nothing of who is
+//! there, nor whether Windows asks them to sign in by then.
 
-#![expect(unsafe_code, reason = "Windows' messages have no safe way in")]
-
-use std::cell::Cell;
-use std::ptr;
+use std::cell::{Cell, OnceCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
 use prism_host::lock::{DeviceState, LockWatch, WatchError};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::RegisterSuspendResumeNotification;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK,
@@ -27,65 +24,78 @@ use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSSessionInfoEx,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
-    GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
-    RegisterClassW, SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_POWERBROADCAST,
-    WM_WTSSESSION_CHANGE, WNDCLASSW,
+    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GWLP_WNDPROC,
+    GetMessageW, HWND_MESSAGE, KillTimer, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SetTimer,
+    SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_POWERBROADCAST, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
 };
-use windows::core::{PCWSTR, PWSTR, Result, w};
+use windows::core::{Error, PCWSTR, PWSTR, Result, w};
 
-const CLASS: PCWSTR = w!("CYFR device watch");
+/// A window that nobody sees, of a class Windows has.
+const CLASS: PCWSTR = w!("STATIC");
+const NAME: PCWSTR = w!("CYFR device watch");
+
+/// How long after a wake the session is asked how it stands, and how long
+/// after it did not say.
+const ASKS_AFTER_MS: u32 = 2_000;
 
 type On = Box<dyn Fn(DeviceState) + Send + Sync>;
 
-#[derive(Default)]
 pub struct Watch {
     is_asleep: Arc<AtomicBool>,
+    session: fn() -> DeviceState,
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Self {
+            is_asleep: Arc::default(),
+            session,
+        }
+    }
 }
 
 impl LockWatch for Watch {
     fn state(&self) -> DeviceState {
-        state(&self.is_asleep)
+        state(&self.is_asleep, self.session)
     }
 
+    /// It lasts for as long as the program does.
     #[expect(
         clippy::disallowed_methods,
         reason = "the messages' own thread, which lasts for as long as the program does"
     )]
     fn watch(&self, on: On) -> std::result::Result<(), WatchError> {
-        let hears = Hears {
-            is_asleep: self.is_asleep.clone(),
-            last: Cell::new(self.state()),
-            on,
-        };
+        let (is_asleep, session) = (self.is_asleep.clone(), self.session);
+        let last = self.state();
         let (tell, told) = mpsc::channel();
         thread::spawn(move || {
-            let hears = Box::leak(Box::new(hears));
-            let begun = listens(hears);
+            let begun = window().and_then(|window| {
+                HEARS.with(|hears| {
+                    hears.get_or_init(|| Hears {
+                        window,
+                        is_asleep,
+                        session,
+                        last: Cell::new(last),
+                        on,
+                    });
+                });
+                notices(window)
+            });
             let is_begun = begun.is_ok();
             let _ = tell.send(begun);
-            if !is_begun {
-                return;
+            if is_begun {
+                // What changed until here was told to nobody.
+                heard(Hears::looks);
+                messages();
             }
-            // What changed until here was told to nobody.
-            hears.looks();
-            let mut message = MSG::default();
-            // SAFETY: `message` is written to, and Windows waits for one of this
-            // thread's.
-            while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-                // SAFETY: it is a message this thread was just handed.
-                unsafe { DispatchMessageW(&message) };
-            }
-            // Nothing is heard of a sleep any more, so there may be one.
-            hears.is_asleep.store(true, Ordering::Release);
-            hears.looks();
         });
         let begun = told.recv().map_err(|why| WatchError(why.to_string()))?;
         begun.map_err(|why| WatchError(why.to_string()))
     }
 }
 
-fn state(is_asleep: &AtomicBool) -> DeviceState {
+fn state(is_asleep: &AtomicBool, session: fn() -> DeviceState) -> DeviceState {
     if is_asleep.load(Ordering::Acquire) {
         DeviceState::Suspended
     } else {
@@ -96,6 +106,10 @@ fn state(is_asleep: &AtomicBool) -> DeviceState {
 /// How this process' session stands now. One that Windows says nothing of is
 /// unknown, and one that is shown nowhere, since its person or another left
 /// it for another session, is locked.
+#[expect(
+    unsafe_code,
+    reason = "Windows is asked for what it keeps in memory of its own"
+)]
 fn session() -> DeviceState {
     let (mut said, mut size) = (PWSTR::null(), 0);
     // SAFETY: both are written to.
@@ -128,29 +142,79 @@ fn session() -> DeviceState {
     }
 }
 
-/// What the thread that hears the messages has.
+thread_local! {
+    /// What the thread that hears the messages has, and no other.
+    static HEARS: OnceCell<Hears> = const { OnceCell::new() };
+}
+
+fn heard(then: impl FnOnce(&Hears)) {
+    // Of a thread that ends there is nobody left to tell.
+    let _ = HEARS.try_with(|hears| hears.get().map(then));
+}
+
 struct Hears {
+    window: HWND,
     is_asleep: Arc<AtomicBool>,
+    session: fn() -> DeviceState,
     /// What was told last.
     last: Cell<DeviceState>,
     on: On,
 }
 
+/// However its thread ends: nothing is heard of a sleep any more, so there may
+/// be one.
+impl Drop for Hears {
+    fn drop(&mut self) {
+        self.is_asleep.store(true, Ordering::Release);
+    }
+}
+
 impl Hears {
-    fn looks(&self) {
-        let state = state(&self.is_asleep);
+    fn tells(&self, state: DeviceState) {
         if self.last.replace(state) != state {
             (self.on)(state);
         }
     }
 
+    fn looks(&self) {
+        let state = state(&self.is_asleep, self.session);
+        self.tells(state);
+        if state == DeviceState::Unknown {
+            self.looks_later();
+        }
+    }
+
+    #[expect(unsafe_code, reason = "a timer of Windows' own")]
+    fn looks_later(&self) {
+        // SAFETY: it is this thread's own window. One timer takes the place of
+        // the one before.
+        unsafe { SetTimer(Some(self.window), 1, ASKS_AFTER_MS, None) };
+    }
+
+    #[expect(unsafe_code, reason = "a timer of Windows' own")]
+    fn looks_no_later(&self) {
+        // SAFETY: it is this thread's own window. Where no timer runs there is
+        // nothing to end.
+        let _ = unsafe { KillTimer(Some(self.window), 1) };
+    }
+
     fn hears(&self, message: u32, what: WPARAM) {
-        match (message, u32::try_from(what.0)) {
+        let what = u32::try_from(what.0).unwrap_or_default();
+        match (message, what) {
+            // One that is over by now was a lock all the same.
+            (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK)
+                if self.last.get() == DeviceState::Unlocked =>
+            {
+                self.tells(DeviceState::Locked);
+            }
             (WM_WTSSESSION_CHANGE, _) => {}
-            (WM_POWERBROADCAST, Ok(PBT_APMSUSPEND)) => {
+            (WM_POWERBROADCAST, PBT_APMSUSPEND) => {
+                self.looks_no_later();
                 self.is_asleep.store(true, Ordering::Release);
             }
-            (WM_POWERBROADCAST, Ok(PBT_APMRESUMEAUTOMATIC)) => {
+            (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => return self.looks_later(),
+            (WM_TIMER, _) => {
+                self.looks_no_later();
                 self.is_asleep.store(false, Ordering::Release);
             }
             _ => return,
@@ -159,26 +223,16 @@ impl Hears {
     }
 }
 
-/// Makes the window that Windows sends the messages to, which nobody sees.
-fn listens(hears: &'static Hears) -> Result<()> {
-    // SAFETY: without a name it is the program's own.
-    let program = unsafe { GetModuleHandleW(None) }?.into();
-    let class = WNDCLASSW {
-        lpfnWndProc: Some(heard),
-        hInstance: program,
-        lpszClassName: CLASS,
-        ..WNDCLASSW::default()
-    };
-    // SAFETY: Windows copies the class. Where it is not taken, no window of it
-    // is made, which is said there.
-    unsafe { RegisterClassW(&class) };
+/// Makes the window that Windows sends the messages to.
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn window() -> Result<HWND> {
     let (plain, style) = (WINDOW_EX_STYLE::default(), WINDOW_STYLE::default());
-    // SAFETY: the class is this program's own, and nothing is handed on to it.
+    // SAFETY: the class is Windows' own, and nothing is handed on to it.
     let window = unsafe {
         CreateWindowExW(
             plain,
             CLASS,
-            None,
+            NAME,
             style,
             0,
             0,
@@ -186,14 +240,24 @@ fn listens(hears: &'static Hears) -> Result<()> {
             0,
             Some(HWND_MESSAGE),
             None,
-            Some(program),
+            None,
             None,
         )
     }?;
-    // SAFETY: it is this thread's own window. `heard` alone reads this, and
-    // what it names is there for good.
-    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, ptr::from_ref(hears) as isize) };
-    // SAFETY: the window is there, for as long as this thread is.
+    let received = received as *const () as isize;
+    // SAFETY: it is this thread's own window, and `received` is of the kind
+    // Windows calls for one.
+    let before = unsafe { SetWindowLongPtrW(window, GWLP_WNDPROC, received) };
+    if before == 0 {
+        return Err(Error::from_thread());
+    }
+    Ok(window)
+}
+
+/// Has Windows send `window` its notices, for as long as it is there.
+#[expect(unsafe_code, reason = "Windows' notices have no safe way in")]
+fn notices(window: HWND) -> Result<()> {
+    // SAFETY: the window is there for as long as its thread is.
     unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) }?;
     // SAFETY: the same window. What this hands back would end the notices, and
     // nothing does.
@@ -201,14 +265,24 @@ fn listens(hears: &'static Hears) -> Result<()> {
     Ok(())
 }
 
-extern "system" fn heard(window: HWND, message: u32, what: WPARAM, more: LPARAM) -> LRESULT {
-    // SAFETY: Windows calls this for a window of the class.
-    let hears = unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) } as *const Hears;
-    // SAFETY: it is null until `listens` has said it, and from then on what is
-    // there for good. This is the thread that has it.
-    if let Some(hears) = unsafe { hears.as_ref() } {
-        hears.hears(message, what);
+/// Hands on what this thread is sent, for as long as it is not told to end.
+#[expect(unsafe_code, reason = "Windows' messages have no safe way in")]
+fn messages() {
+    let mut message = MSG::default();
+    // SAFETY: `message` is written to, and Windows waits for one of this
+    // thread's.
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+        // SAFETY: it is a message this thread was just handed.
+        unsafe { DispatchMessageW(&message) };
     }
+}
+
+#[expect(
+    unsafe_code,
+    reason = "what a window does with a message has no safe way in"
+)]
+extern "system" fn received(window: HWND, message: u32, what: WPARAM, more: LPARAM) -> LRESULT {
+    heard(|hears| hears.hears(message, what));
     // SAFETY: it is what Windows handed over.
     unsafe { DefWindowProcW(window, message, what, more) }
 }
