@@ -94,13 +94,13 @@ impl Storage for Mem {
             .extend(contents);
         Ok(n)
     }
+    /// An empty path is in no folder the manifest names, so the home refuses it.
     async fn list(&self, prefix: &str) -> Result<Vec<String>, Error> {
         self.check("list", prefix)?;
-        let dir = if prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{}/", prefix.trim_end_matches('/'))
-        };
+        if prefix.is_empty() {
+            return Err(Error::Refused(refusal("storage_denied")));
+        }
+        let dir = format!("{}/", prefix.trim_end_matches('/'));
         let mut names: Vec<String> = Vec::new();
         for path in self.files.borrow().keys() {
             if let Some(rest) = path.strip_prefix(&dir) {
@@ -437,9 +437,9 @@ fn an_uncertain_edit_write_is_uncertain() {
 
 #[test]
 fn list_delete_and_exists_pass_to_storage() {
-    let mem = Mem::with(&[("a.txt", "a"), ("d/b.txt", "b")]);
-    assert_eq!(run(ops::list(&mem, None)).unwrap(), ["a.txt", "d/"]);
-    assert_eq!(run(ops::list(&mem, Some("d/"))).unwrap(), ["b.txt"]);
+    let mem = Mem::with(&[("a.txt", "a"), ("data/c.txt", "c"), ("data/d/b.txt", "b")]);
+    assert_eq!(run(ops::list(&mem, None)).unwrap(), ["c.txt", "d/"]);
+    assert_eq!(run(ops::list(&mem, Some("data/d/"))).unwrap(), ["b.txt"]);
     assert_eq!(shown(run(ops::exists(&mem, "a.txt"))), "Ok(true)");
     assert_eq!(shown(run(ops::delete(&mem, "a.txt"))), "Ok(true)");
     assert_eq!(shown(run(ops::delete(&mem, "a.txt"))), "Ok(false)");
@@ -448,11 +448,11 @@ fn list_delete_and_exists_pass_to_storage() {
 
 fn project() -> Mem {
     Mem::with(&[
-        ("README.md", "Hello\n"),
-        ("src/lib.rs", "fn a() {}\n// TODO one\n"),
-        ("src/deep/x.rs", "line\nTodo two\nend\n"),
-        ("src/deep/y.txt", "nothing\n"),
-        ("img/logo.png", "TODO in a binary\n"),
+        ("data/README.md", "Hello\n"),
+        ("data/src/lib.rs", "fn a() {}\n// TODO one\n"),
+        ("data/src/deep/x.rs", "line\nTodo two\nend\n"),
+        ("data/src/deep/y.txt", "nothing\n"),
+        ("data/img/logo.png", "TODO in a binary\n"),
     ])
 }
 
@@ -462,24 +462,24 @@ fn search_globs_under_a_base() {
     assert_eq!(
         run(ops::search(&mem, None, None)).unwrap(),
         [
-            "README.md",
-            "img/logo.png",
-            "src/deep/x.rs",
-            "src/deep/y.txt",
-            "src/lib.rs"
+            "data/README.md",
+            "data/img/logo.png",
+            "data/src/deep/x.rs",
+            "data/src/deep/y.txt",
+            "data/src/lib.rs"
         ]
     );
     assert_eq!(
         run(ops::search(&mem, Some("**/*.rs"), None)).unwrap(),
-        ["src/deep/x.rs", "src/lib.rs"]
+        ["data/src/deep/x.rs", "data/src/lib.rs"]
     );
     assert_eq!(
-        run(ops::search(&mem, Some("*.rs"), Some("src"))).unwrap(),
-        ["src/lib.rs"]
+        run(ops::search(&mem, Some("*.rs"), Some("data/src"))).unwrap(),
+        ["data/src/lib.rs"]
     );
     assert_eq!(
-        run(ops::search(&mem, Some("deep/?.rs"), Some("src/"))).unwrap(),
-        ["src/deep/x.rs"]
+        run(ops::search(&mem, Some("deep/?.rs"), Some("data/src/"))).unwrap(),
+        ["data/src/deep/x.rs"]
     );
 }
 
@@ -487,7 +487,7 @@ fn search_globs_under_a_base() {
 fn a_listing_failure_fails_a_search_and_a_grep() {
     let mem = project().failing(
         "list",
-        "src/deep/",
+        "data/src/deep/",
         Error::Refused(refusal("storage_denied")),
     );
     assert!(shown(run(ops::search(&mem, None, None))).contains("storage_denied"));
@@ -507,8 +507,8 @@ fn grep_finds_lines_case_blind_with_context() {
     assert_eq!(
         found,
         [
-            ("src/deep/x.rs", 2, "Todo two"),
-            ("src/lib.rs", 2, "// TODO one")
+            ("data/src/deep/x.rs", 2, "Todo two"),
+            ("data/src/lib.rs", 2, "// TODO one")
         ]
     );
     let ctx: Vec<(u32, &str)> = r.matches[0]
@@ -525,26 +525,26 @@ fn grep_finds_lines_case_blind_with_context() {
 fn grep_narrows_by_path_and_include_and_skips_unreadable_files() {
     let mem = project().failing(
         "read",
-        "src/lib.rs",
+        "data/src/lib.rs",
         Error::Refused(refusal("storage_denied")),
     );
-    mem.put("src/deep/z.rs", &[0xff, b'T', b'O', b'D', b'O']);
+    mem.put("data/src/deep/z.rs", &[0xff, b'T', b'O', b'D', b'O']);
     let r = run(ops::grep(
         &mem,
         "TODO",
-        Some("src"),
+        Some("data/src"),
         Some("*.rs"),
         None,
         None,
     ))
     .unwrap();
     let files: Vec<&str> = r.matches.iter().map(|m| m.file.as_str()).collect();
-    assert_eq!(files, ["src/deep/x.rs"]);
+    assert_eq!(files, ["data/src/deep/x.rs"]);
 }
 
 #[test]
 fn grep_says_truncated_only_when_a_match_was_left_out() {
-    let mem = Mem::with(&[("a", "x\nx\n"), ("b", "x\n")]);
+    let mem = Mem::with(&[("data/a", "x\nx\n"), ("data/b", "x\n")]);
     let exact = run(ops::grep(&mem, "x", None, None, Some(3), None)).unwrap();
     assert_eq!((exact.matches.len(), exact.truncated), (3, false));
     let cut = run(ops::grep(&mem, "x", None, None, Some(2), None)).unwrap();
@@ -559,7 +559,7 @@ fn tree_draws_as_before() {
     let t = run(ops::tree(&mem, None, None)).unwrap();
     assert_eq!(
         t.tree,
-        ".\n\
+        "data/\n\
          ├── README.md\n\
          ├── img\n\
          │   └── logo.png\n\
@@ -570,41 +570,47 @@ fn tree_draws_as_before() {
              └── lib.rs"
     );
     assert_eq!(t.count, 8);
-    let shallow = run(ops::tree(&mem, Some("src"), Some(1))).unwrap();
+    let shallow = run(ops::tree(&mem, Some("data/src"), Some(1))).unwrap();
     assert_eq!(
         (shallow.tree.as_str(), shallow.count),
-        ("src\n├── deep\n└── lib.rs", 2)
+        ("data/src\n├── deep\n└── lib.rs", 2)
     );
     let none = run(ops::tree(&mem, None, Some(0))).unwrap();
-    assert_eq!((none.tree.as_str(), none.count), (".", 0));
+    assert_eq!((none.tree.as_str(), none.count), ("data/", 0));
+    // A path that is given is taken as it is, an empty one too.
+    let empty = run(ops::tree(&mem, Some(""), Some(0))).unwrap();
+    assert_eq!((empty.tree.as_str(), empty.count), (".", 0));
 }
 
 #[test]
 fn tree_fails_on_its_root_and_draws_an_unlistable_subdirectory_empty() {
     let denied = Error::Refused(refusal("storage_denied"));
-    let root = project().failing("list", "src", denied.clone());
-    assert!(shown(run(ops::tree(&root, Some("src"), None))).contains("storage_denied"));
-    let sub = project().failing("list", "src/deep/", denied);
-    let t = run(ops::tree(&sub, Some("src"), None)).unwrap();
-    assert_eq!((t.tree.as_str(), t.count), ("src\n├── deep\n└── lib.rs", 2));
+    let root = project().failing("list", "data/src", denied.clone());
+    assert!(shown(run(ops::tree(&root, Some("data/src"), None))).contains("storage_denied"));
+    let sub = project().failing("list", "data/src/deep/", denied);
+    let t = run(ops::tree(&sub, Some("data/src"), None)).unwrap();
+    assert_eq!(
+        (t.tree.as_str(), t.count),
+        ("data/src\n├── deep\n└── lib.rs", 2)
+    );
 }
 
 #[test]
 fn answers_past_256000_bytes_are_too_large() {
     // A search answer is `["n",…]`: 1 byte plus each name's length and 3.
-    // 21,332 names of 9 bytes and one of 12 make 256,000 exactly.
+    // 15,058 names of 14 bytes and one of 10 make 256,000 exactly.
     let mem = Mem::default();
-    for i in 0..21_332 {
-        mem.put(&format!("f{i:08}"), b"");
+    for i in 0..15_058 {
+        mem.put(&format!("data/f{i:08}"), b"");
     }
-    mem.put(&"z".repeat(12), b"");
+    mem.put("data/zzzzz", b"");
     let names = run(ops::search(&mem, None, None)).unwrap();
     assert_eq!(
         serde_json::to_string(&names).unwrap().len(),
         MAX_ANSWER_BYTES
     );
-    mem.files.borrow_mut().remove(&"z".repeat(12));
-    mem.put(&"z".repeat(13), b"");
+    mem.files.borrow_mut().remove("data/zzzzz");
+    mem.put("data/zzzzzz", b"");
     assert_eq!(
         shown(run(ops::search(&mem, None, None))),
         format!("Err(Failure::TooLarge({}))", MAX_ANSWER_BYTES + 1)
@@ -615,7 +621,7 @@ fn answers_past_256000_bytes_are_too_large() {
 fn a_tree_and_a_grep_past_the_bound_are_too_large() {
     let mem = Mem::default();
     for i in 0..20_000 {
-        mem.put(&format!("f{i:08}"), b"needle\n");
+        mem.put(&format!("data/f{i:08}"), b"needle\n");
     }
     assert!(shown(run(ops::tree(&mem, None, None))).starts_with("Err(Failure::TooLarge("));
     assert!(
