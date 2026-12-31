@@ -7,6 +7,7 @@
 
 import {Refusal, b64, directoryOrigin, jcs, refuse, sha256, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
+import {grouped, shortCode} from "../native_sign_in.js"
 import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
@@ -131,9 +132,6 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
 export const toldApart = (items, text, code) =>
   items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
 
-/** A key's short code, as a device shows it: the first 16 hex digits of its kid. */
-export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16)
-
 /** When each listed key was added, the `at` of the entry that listed it last, and a passkey's maker where that entry named one this page knows. */
 function addedAt(entries) {
   const added = new Map()
@@ -155,7 +153,7 @@ export function listing({state, entries}, current = null) {
     const key = {kid, kind, ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
-  const labels = toldApart(keys, ({label}) => label, ({kid}) => shortCode(kid))
+  const labels = toldApart(keys, ({label}) => label, ({kid}) => grouped(shortCode(kid)))
   return keys.map((key, at) => ({...key, label: labels[at]}))
 }
 
@@ -165,6 +163,6 @@ export function listing({state, entries}, current = null) {
  * (`shownTime/2`).
  */
 export function keyLabel({kid, kind, maker, at, current}, locale = undefined) {
-  const what = kind === "device" ? `Device ${shortCode(kid)}` : maker ? `${maker} passkey` : "Passkey"
+  const what = kind === "device" ? `Device ${grouped(shortCode(kid))}` : maker ? `${maker} passkey` : "Passkey"
   return `${what}${current ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`
 }

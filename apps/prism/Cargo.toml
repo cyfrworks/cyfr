@@ -68,6 +68,11 @@ windows = { version = "0.62.2", default-features = false, features = ["Security_
 zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
+# What a person installs carries no symbols. Nor does it name a path of the
+# machine it was compiled on, which is package/tauri.sh's to see to.
+[profile.release]
+strip = "symbols"
+
 [profile.dev]
 debug = "line-tables-only"
 

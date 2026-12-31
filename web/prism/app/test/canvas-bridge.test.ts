@@ -29,12 +29,25 @@ test("every message names the epoch of this realm's one home, and what is posted
   const asked = kernel.call("thread.list", {});
   assert.deepEqual(posted, []);
   host({ t: "home", home: home(), draft: "half a sentence" });
-  assert.deepEqual(homes, [[home(), { draft: "half a sentence", restarted: false }]]);
+  assert.deepEqual(homes, [[home(), { bar: false, draft: "half a sentence", restarted: false }]]);
   assert.equal(posted.length, 1);
   const { epoch, msg } = posted.at(-1) as unknown as { epoch: number; msg: { t: string; id: number; op: string } };
   assert.deepEqual([epoch, msg.t, msg.op], [3, "op", "thread.list"]);
   host({ epoch: 3, msg: { t: "ret", id: msg.id, ok: { threads: { threads: [] } } } });
   assert.deepEqual(await asked, { threads: { threads: [] } });
+});
+
+test("what is unread is said again in a new session, and once in one", () => {
+  const { kernel, posted, host } = bridged();
+  host({ t: "home", home: home() });
+  kernel.unread(true);
+  host({ t: "home", home: home({ name: "Renamed" }) });
+  assert.deepEqual(posted, [{ epoch: 3, msg: { t: "unread", unread: true } }]);
+  host({ t: "home", home: home({ epoch: 4 }) });
+  assert.deepEqual(posted.slice(1), [{ epoch: 4, msg: { t: "unread", unread: true } }]);
+  kernel.unread(false);
+  host({ t: "home", home: home({ epoch: 5 }) });
+  assert.deepEqual(posted.slice(2), [{ epoch: 4, msg: { t: "unread", unread: false } }]);
 });
 
 test("startup requests wait for a live home and cancelled requests never leave the queue", async () => {
@@ -79,12 +92,12 @@ test("nothing is delivered under an epoch that is over, and a new session's mess
   assert.equal((posted.at(-1) as { epoch: number }).epoch, 4);
 });
 
-test("a home that restarted is told as such, its draft comes with the first word of it alone, and what the host asks is counted and never said", () => {
+test("a home that restarted is told as such, its draft and whether its host has a bar come with the first word of it alone, and what the host asks is counted and never said", () => {
   const { homes, states, host } = bridged();
-  host({ t: "home", home: home(), draft: "kept" });
+  host({ t: "home", home: home(), bar: true, draft: "kept" });
   host({ t: "home", home: home({ state: "lost" }), draft: "not the first" });
   host({ t: "home", home: home({ activation: "act_2" }) });
-  assert.deepEqual(homes.map(([{ state, activation }, more]) => [state, activation, more]), [["live", "act_1", { draft: "kept", restarted: false }], ["lost", "act_1", { restarted: false }], ["live", "act_2", { restarted: true }]]);
+  assert.deepEqual(homes.map(([{ state, activation }, more]) => [state, activation, more]), [["live", "act_1", { bar: true, draft: "kept", restarted: false }], ["lost", "act_1", { restarted: false }], ["live", "act_2", { restarted: true }]]);
   host({ t: "sys_state", open: true, waiting: 2 });
   assert.deepEqual(states, [[true, 2]]);
 });

@@ -34,7 +34,7 @@ not.
 | Step | What holds |
 |---|---|
 | `account` | `@pair-a` is made, and sets up both homes by their setup links |
-| `page` | a device the account does not list is refused (`4401`). Its key is added at `/account/add`, which shows the device's short code, and it then waits at each home. X lets it in on its person's word there, and Y knows nothing of that until its person says so at Y |
+| `page` | a device the account does not list is refused (`4401`). Its key is added at `/account/device`, which shows the device's name and short code and leads back to its app, and it then waits at each home. X lets it in on its person's word there, and Y knows nothing of that until its person says so at Y |
 | `device_confirm` | a chat app's token, asked for in the browser at X, waits for a signature. The device reads the card by its reference and signs it, and the token is made once. Another key's signature is refused, and Y shows the same device nothing of X's card (`not_found`) |
 | `renewal` | the device's certificate is renewed on its open channel: for the same client, and longer. The channel goes on |
 | `remove_key` | the key is removed at the devices page. Both homes close the device's channel (`4403`) and list it as removed, and X refuses its hello |
