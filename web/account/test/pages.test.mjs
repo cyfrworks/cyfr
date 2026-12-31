@@ -743,7 +743,7 @@ describe("/account/device and /account/devices", () => {
       const here = await listed(run, press, page.env, prepare)
       assert.deepEqual(here.name, ["Calls itself ", name], "the device said it, and not the page")
       assert.match(here.label, new RegExp(`^Device ${code}, added `))
-      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR.`, "no sentence has the name")
+      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR, and every browser and device it let in is signed out. You can let a device of yours in again there, under Security.`, "no sentence has the name")
       const elsewhere = await listed(run, press, {...page.env, storage: memoryStorage()}, prepare)
       assert.deepEqual([elsewhere.name, elsewhere.label], [undefined, here.label], "no other browser knows it")
     }
@@ -1511,7 +1511,7 @@ describe("/account/devices adds a passkey", () => {
       }
     })
     await press()
-    assert.equal(error(), "This device or password manager already has your passkey. Make the new one on another.")
+    assert.equal(error(), "What you chose has your passkey already. Press Add a passkey again and choose another device or a security key, or use your recovery code.")
     assert.deepEqual(ceremonies(browser), ["create"])
     assert.deepEqual(browser.calls[0].create.exclude.map(b64), [identity.keys.passkey_1.credential_id, third.credential_id], "exactly the passkeys, no device")
     assert.deepEqual(env.wire.posts, [])
@@ -1715,7 +1715,7 @@ describe("/account/recover", () => {
     const short = [identity.keys.passkey_2.kid, third.kid].map((kid) => kid.slice(7, 23).match(/.{4}/g).join(" "))
     assert.deepEqual(alike.map((label) => label.match(/^Passkey, added .* \(([0-9a-f ]{19})\)$/)?.[1]), short)
     rows[1].children[1].click()
-    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR.`)
+    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, and every browser and device it let in is signed out. You can let a device of yours in again there, under Security.`)
   })
 
   test("an answer the page cannot read keeps the entry, and Try again finds it landed", async () => {
@@ -3297,7 +3297,7 @@ describe("ways on", () => {
     const row = doc.getElementById("keys").children[0]
     const [label, ask] = row.children
     ask.click()
-    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR.`, "Remove", "Keep"])
+    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, and every browser and device it let in is signed out. You can let a device of yours in again there, under Security.`, "Remove", "Keep"])
     row.children[3].click()
     assert.deepEqual(row.children, [label, ask])
     assert.equal(net.logs.get(account.identifier).length, 2)
@@ -3613,7 +3613,7 @@ describe("ways on", () => {
   test("no page sends anybody to an app or a box, but the one that the app opens, which leads back there", () => {
     const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
     for (const page of ["new", "sign", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page), /\bapp\b|\bbox\b|approve/i, page)
-    assert.ok(html("devices").includes('To remove the passkey you are using, use another one or <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
+    assert.ok(html("devices").includes('The passkey you are using cannot remove itself. Add one on another device or a security key first, and open this page with that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("device").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Your device is on your account<\/h1>\s*<p>Go back to the CYFR app to finish\.<\/p>/)
     assert.match(html("device"), /<a class="button primary" id="return" hidden>Return to the CYFR app<\/a>/)
   })
