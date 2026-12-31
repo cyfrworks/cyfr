@@ -31,4 +31,5 @@ zbus.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
 prism-host = { workspace = true, features = ["testkit"] }

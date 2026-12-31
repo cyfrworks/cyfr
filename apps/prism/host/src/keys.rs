@@ -94,6 +94,22 @@ impl Seed {
     }
 }
 
+/// More of the stack than any store's work with a seed takes.
+const STACK_BYTES: usize = 65_536;
+
+/// What `work` comes to, which is a store's with a seed. A value that is moved
+/// or set down leaves itself behind on this thread's stack, where nobody owns
+/// it any more: all that is there is overwritten as the store is done.
+pub(crate) fn leaving_no_seed<T>(work: impl FnOnce() -> T) -> T {
+    #[inline(never)]
+    fn apart<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+    let done = apart(work);
+    zeroize::zeroize_stack::<STACK_BYTES>();
+    done
+}
+
 /// Why a holder did not do what it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolderError {
