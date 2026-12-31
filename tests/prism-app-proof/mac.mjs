@@ -236,7 +236,8 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
       const said = [`handed on: ${relay.handed.join(", ") || "nothing"}`];
       for (const [page, where] of pagesOpen) said.push(`the browser shows at ${where}: ${await page.call(where, () => `${location.href.split("#").map((part, nth) => (nth ? part.length : part)).join(" ")} ${document.body.innerText}`).catch(String)}`);
       said.push(`the app says: ${await readFile(join(scratch, "said"), "utf8").catch(String)}`);
-      said.push((await text(run("log", ["show", "--last", "3m", "--style", "compact", "--predicate", '(process == "prism" AND subsystem == "run.cyfr.app") OR (process == "prism" AND subsystem == "com.apple.WebKit" AND category IN {"Process", "Loading", "ProcessSwapping"})'], { check: false }))).split("\n").slice(-40).join("\n"));
+      said.push((await text(run("log", ["show", "--last", "3m", "--style", "compact", "--predicate", '(process == "prism" AND subsystem == "run.cyfr.app") OR (process == "prism" AND subsystem == "com.apple.WebKit" AND category IN {"Process", "Loading", "ProcessSwapping", "ResourceLoading"} AND NOT (eventMessage CONTAINS "ccessibility"))'], { check: false }))).split("\n").slice(-70).join("\n"));
+      said.push(await text(run("sh", ["-c", "ps -axo pid,ppid,etime,comm | grep -E 'WebKit|prism' | grep -v grep; sample prism 1 -mayDie 2>/dev/null | sed -n '/Thread_/,/^$/p' | head -45"], { check: false })));
       return said.join("\n");
     },
     async leaves() {
