@@ -76,14 +76,14 @@ function limits({ kernel }: Ground, page: Page): HTMLElement {
 }
 
 /** How a person's place here stands, in words. */
-const STANDS = { live: "in use", archived: "put away", purging: "being erased" } as const;
+const STANDS = { live: "active", archived: "put away", purging: "being erased" } as const;
 
 /** How `me` stands here, and an administrator what everybody is held to. */
 function standing(ground: Ground, page: Page, me: Me): Drawn {
   const { people } = ground;
   const called = el("p", { class: "quiet" });
   people.says(called, () => void (called.textContent = people.mine === undefined ? "This CYFR has no name for you yet. Others here see you as someone without one." : `Others here see you as ${people.mine}.`));
-  const yours = part("Your standing", called, facts({ "You administer this CYFR": me.administrator ? "Yes" : "No", "What is kept here for you takes": bytes(me.bytes), "Your place here is": STANDS[me.state] }));
+  const yours = part("Your standing", called, facts({ "You administer this CYFR": me.administrator ? "Yes" : "No", "Kept here for you": bytes(me.bytes), "Your standing here": STANDS[me.state] }));
   return { parts: [yours, me.administrator && limits(ground, page)] };
 }
 

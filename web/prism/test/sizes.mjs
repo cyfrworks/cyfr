@@ -55,7 +55,9 @@ await proof(async (keep) => {
     document.querySelector(".host-ways").hidden = false;
     const waits = document.querySelector(".host-waits");
     waits.hidden = false;
-    waits.replaceChildren(waits.firstElementChild, "1", Object.assign(document.createElement("span"), { textContent: " card waiting" }));
+    const words = document.createElement("span");
+    words.append("1", Object.assign(document.createElement("span"), { textContent: " card waiting" }));
+    waits.replaceChildren(waits.firstElementChild, words);
   };
   const sized = async (width, height) => {
     await page.resize(width, height + bar);
@@ -133,17 +135,27 @@ await proof(async (keep) => {
   assert.deepEqual(await page.call(APP, () => [document.querySelector(".said figure pre"), [...document.querySelectorAll("figure button")].map((made) => made.textContent)]), [null, ["Save", "Show"]]);
   step("a file shown in a thread is read to the end of each line at each size, and is put away again");
 
-  if (pictures) {
-    for (const size of SIZES) {
-      await sized(...size);
-      await page.call(APP, click, ".rail button", "Settings");
-      await page.call(APP, click, ".sections button", "This CYFR");
-      await page.waitFor(APP, "who else is here", () => [...document.querySelectorAll(".row button")].some((made) => made.textContent === "Begin a thread"));
-      await picture("this-cyfr", size);
-      await page.call(APP, click, ".rail button", "Threads");
-      await page.waitFor(APP, "the thread again", () => document.querySelector(".page h1")?.textContent === "@bob");
+  for (const size of SIZES) {
+    await sized(...size);
+    await page.call(APP, click, ".rail button", "Settings");
+    if (size[0] < 720) await page.call(APP, () => document.querySelector(".settings-sections-toggle").click());
+    await page.call(APP, click, ".sections button", "This CYFR");
+    await page.waitFor(APP, "who else is here", () => [...document.querySelectorAll(".row button")].some((made) => made.textContent === "Begin a thread"));
+    await picture("this-cyfr", size);
+    // Beside the page the sections are no higher than it, and the last of them is come to by scrolling them.
+    if (size[0] >= 720) {
+      assert.deepEqual(await page.call(APP, () => {
+        const sections = document.querySelector(".settings-nav");
+        sections.scrollTop = sections.scrollHeight;
+        const { top, bottom } = [...sections.querySelectorAll("button")].at(-1).getBoundingClientRect();
+        return [sections.clientHeight <= innerHeight, top >= 0 && bottom <= innerHeight];
+      }), [true, true], size.join(" x "));
     }
+    await page.call(APP, click, ".rail button", "Threads");
+    await page.waitFor(APP, "the thread again", () => document.querySelector(".page h1")?.textContent === "@bob");
   }
+  step("the sections of the settings are all come to at each size");
+
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
 }, 120_000);

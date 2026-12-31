@@ -470,21 +470,16 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .threads { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--space-1); min-height: 0; padding: var(--space-1) var(--space-2) var(--space-3); overflow: auto; overscroll-behavior: contain; }
 /* The threads scroll in what the way to begin one leaves them. */
 .thread-groups { position: relative; flex: 0 1 auto; min-height: calc(2.5 * var(--control-height)); overflow: auto; overscroll-behavior: contain; }
-/* An edge of the list stays where the list is cut, and takes no room of it. Where more is beyond, what is next to it fades and a mark points there; a thread with something new out of sight has a way to it. */
+/* An edge of the list stays where the list is cut, and takes no room of it. Where more is beyond, a line and its shadow lie on what goes under it. */
 .thread-edge { position: sticky; z-index: 1; display: grid; justify-items: center; height: 0; pointer-events: none; }
-.thread-rows { display: grid; align-content: start; gap: var(--space-1); }
+/* The rows keep clear of the edges by as much as the mark of the keyboard's place is wide. */
+.thread-rows { display: grid; align-content: start; gap: var(--space-1); padding-block: 4px; }
 .thread-edge.above { top: 0; }
 .thread-edge.below { bottom: 0; }
-.thread-edge[data-more]::before { content: ""; position: absolute; inset-inline: 0; height: 28px; background: linear-gradient(var(--edge-to), var(--surface-shell) 15%, transparent); }
-.thread-edge.above { --edge-to: to bottom; }
-.thread-edge.below { --edge-to: to top; }
-.thread-edge.above[data-more]::before { top: 0; }
-.thread-edge.below[data-more]::before { bottom: 0; }
-.thread-edge[data-more]::after { position: absolute; color: var(--ink-secondary); font-size: 11px; line-height: 12px; }
-.thread-edge.above[data-more]::after { content: "▲"; top: 0; }
-.thread-edge.below[data-more]::after { content: "▼"; bottom: 0; }
-/* Where the way to something new stands beyond an edge, it says that the list goes on there. */
-.thread-new:not([hidden]) + .thread-groups .thread-edge.above::after, .thread-groups:has(+ .thread-new:not([hidden])) .thread-edge.below::after { content: none; }
+.thread-edge[data-more]::before { content: ""; position: absolute; inset-inline: 0; height: 10px; }
+.thread-edge.above[data-more]::before { top: 0; border-block-start: 1px solid var(--border-strong); background: linear-gradient(color-mix(in srgb, var(--ink-primary) 22%, transparent), transparent); }
+.thread-edge.below[data-more]::before { bottom: 0; border-block-end: 1px solid var(--border-strong); background: linear-gradient(transparent, color-mix(in srgb, var(--ink-primary) 22%, transparent)); }
+/* The way to something new beyond an edge stands outside the list's own room, over no row of it. */
 .threads > .thread-new { align-self: center; min-height: 22px; padding: 0 var(--space-2); border-color: transparent; border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-shell); font-size: 11px; font-weight: var(--weight-bold); line-height: 1; white-space: nowrap; }
 .threads > :not(.thread-groups) { flex: none; }
 .thread-group { display: grid; gap: 2px; padding-block-start: var(--space-3); }
@@ -743,6 +738,7 @@ figure { margin: var(--space-2) 0 0; }
 /* A file's text is read in the width of its message, to the end of each line: a line too long for it is broken, and none is cut. */
 .said figure pre { max-height: 24rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .file { display: block; }
+.file button + button { margin-inline-start: var(--space-2); }
 .news { flex: none; width: 10px; height: 10px; margin-inline-start: auto; border-radius: 50%; background: var(--accent); }
 .rail .news { display: none; }
 :is(.thread-link, .thread-history):has(.news) { font-weight: 700; }
@@ -990,7 +986,17 @@ select + .filled { margin-block-start: var(--space-2); }
 
 .settings { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 100%; }
 .settings > .sheet { border-inline-start: 1px solid var(--border-default); }
-.settings-nav { position: sticky; inset-block-start: 0; align-self: start; min-width: 0; max-height: 100%; padding: 0 var(--space-2) var(--space-4); overflow: auto; }
+/* The sections are no higher than the page that shows them, and scroll in that. */
+.page:has(> .settings) { container-type: size; }
+/* Where the sections are more than the window is high, the edge they go under has a shadow on it, which what stands at either end covers. */
+.settings-nav {
+  position: sticky; inset-block-start: 0; align-self: start; min-width: 0; max-height: 100cqb; padding: 0 var(--space-2) var(--space-4); overflow: auto;
+  background:
+    linear-gradient(var(--surface-raised) 40%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--surface-raised) 60%) bottom / 100% 24px no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--ink-primary) 22%, transparent), transparent) top / 100% 10px no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--ink-primary) 22%, transparent)) bottom / 100% 10px no-repeat scroll;
+}
 .settings-nav-title { display: flex; align-items: center; min-height: var(--head); margin: 0; padding-inline: var(--space-2); font-size: 16px; font-weight: var(--weight-semibold); }
 .settings-sections-toggle { display: none; }
 .sections, .section-group { display: grid; gap: var(--space-1); }
@@ -1305,7 +1311,7 @@ select + .filled { margin-block-start: var(--space-2); }
   .new-thread { margin-block-start: 0; }
   .threads { padding-block-end: var(--space-1); }
   .strip > .host-waits { flex-direction: row; min-height: 36px; font-size: 13px; }
-  .host-waits span { display: none; }
+  .host-waits span span { display: none; }
 }
 
 @media (max-width: 1023px) {
