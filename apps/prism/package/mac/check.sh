@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Checks the disk image a person installs CYFR from, as their Mac does and
+# before it: apps/prism/package/mac/check.sh IMAGE TEAM
+#
+# Image and app are signed by TEAM's Developer ID, notarised and stapled, and
+# Gatekeeper accepts both. Every program in the app is for Apple silicon, is
+# held to the hardened runtime and is given no entitlement. The app has this
+# tree's version, and opens.
+#
+# Exit 0, 1 when any of it is not so, 64 on usage.
+set -euo pipefail
+
+[ "$#" -eq 2 ] || { echo "usage: $0 IMAGE TEAM" >&2; exit 64; }
+image=$1 team=$2
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
+refuse() { echo "refused: $*" >&2; exit 1; }
+
+# A Developer ID Application certificate of the team's, by the mark Apple puts
+# in each, and in the one it is issued by.
+signer="=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+signer+=" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\""
+
+codesign --verify --strict -R "$signer" "$image" || refuse "the image is not signed by the team"
+xcrun stapler validate -q "$image" || refuse "the image has no ticket"
+spctl --assess --type open --context context:primary-signature "$image" || refuse "Gatekeeper refuses the image"
+
+work=$(mktemp -d)
+clean() {
+  hdiutil detach -quiet "$work/image" || hdiutil detach -quiet -force "$work/image" || true
+  rm -rf "$work/installed"
+  rmdir "$work/image" "$work" || true
+}
+mkdir "$work/image"
+trap clean EXIT
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$image"
+[ "$(readlink "$work/image/Applications")" = /Applications ] || refuse "there is nowhere to drag the app to"
+
+# Dragged out, as a person installs it.
+mkdir "$work/installed"
+app=$work/installed/CYFR.app
+ditto "$work/image/CYFR.app" "$app"
+codesign --verify --deep --strict -R "$signer" "$app" || refuse "the app is not signed by the team"
+xcrun stapler validate -q "$app" || refuse "the app has no ticket"
+spctl --assess --type execute "$app" || refuse "Gatekeeper refuses the app"
+
+programs=0
+while IFS= read -r -d '' file; do
+  [[ $(file -b "$file") == Mach-O* ]] || continue
+  programs=$((programs + 1))
+  name=${file#"$app/"}
+  [ "$(lipo -archs "$file")" = arm64 ] || refuse "$name is not for Apple silicon alone"
+  codesign --verify --strict -R "$signer" "$file" || refuse "$name is not signed by the team"
+  signature=$(codesign -d --verbose=2 "$file" 2>&1)
+  grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" || refuse "$name has no hardened runtime"
+  grep -q '^Timestamp=' <<<"$signature" || refuse "$name has no timestamp"
+  given=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
+  [ -z "$given" ] || refuse "$name is given entitlements: $given"
+done < <(find "$app" -type f -print0)
+[ "$programs" -ge 1 ] || refuse "the app holds no program"
+
+told() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
+version=$("$root/scripts/release/version.sh")
+[ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
+[ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"
+
+program=$app/Contents/MacOS/$(told CFBundleExecutable)
+"$program" &
+running=$!
+for _ in {1..10}; do
+  sleep 1
+  kill -0 "$running" 2>/dev/null || refuse "the app ended as it opened"
+done
+kill "$running"
+wait "$running" 2>/dev/null || true
+echo "checked ${image##*/}: $version, $programs program(s)"

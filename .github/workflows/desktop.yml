@@ -3,8 +3,14 @@
 
 name: Desktop app
 
-# Prism's desktop app as a person is given it, built on the system it is for.
-# It is started by hand, on any branch, and publishes nothing.
+# Prism's desktop app as a person is given it, built, signed and checked on the
+# system it is for. It is started by hand and publishes nothing: what it makes
+# is kept with the run for a day.
+#
+# The repository's signing secrets are given to the one step that signs, on
+# main and on a branch na/<name> of this repository. That step compiles
+# nothing, so no dependency's build script is handed them, and nothing a pull
+# request can start comes here.
 
 on:
   workflow_dispatch:
@@ -23,9 +29,11 @@ env:
 jobs:
   mac:
     name: The app for macOS
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/na/')
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-latest
-    timeout-minutes: 45
+    # Apple's notary is asked twice, and mostly answers in minutes.
+    timeout-minutes: 75
     # No cache, read or written: what a person installs is built of its
     # sources and their pins.
     steps:
@@ -36,5 +44,47 @@ jobs:
       - name: Set up the Rust release rust-toolchain.toml names
         uses: ./.github/actions/rust
 
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up what the app is packed by
+        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+
       - name: Compile the app
-        run: cargo build --manifest-path apps/prism/Cargo.toml --locked --release -p prism
+        run: apps/prism/package/tauri.sh build --no-bundle -- --locked
+
+      - name: Compile its package, signed and notarised
+        id: package
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # Tauri has the key's ID by the name this repository has the key by.
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          NOTARY_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          image=$(apps/prism/package/mac/package.sh)
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+
+      - name: Check it as a person's Mac does, and that it opens
+        env:
+          IMAGE: ${{ steps.package.outputs.image }}
+          # Public: it stands in every signature.
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          apps/prism/package/mac/check.sh "$IMAGE" "$TEAM"
+          shasum -a 256 "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Set the package aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cyfr-macos-arm64
+          path: ${{ steps.package.outputs.image }}
+          if-no-files-found: error
+          retention-days: 1
