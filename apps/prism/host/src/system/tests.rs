@@ -896,6 +896,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         name: "alice".into(),
         origin: "https://alice.example".into(),
         state: State::Live,
+        note: None,
         waiting: 0,
         shown: false,
     }];

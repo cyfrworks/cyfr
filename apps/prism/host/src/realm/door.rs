@@ -118,8 +118,7 @@ impl Homes {
                         self.ends(home, State::SignedOut, now, acts);
                     }
                     let is_refused = matches!(door, Door::Refused { .. });
-                    let home = home.clone();
-                    acts.push(Act::Door { home, door });
+                    self.came(home, door, now, acts);
                     if is_refused {
                         self.check_account(now, acts);
                     }
@@ -127,7 +126,7 @@ impl Homes {
                 }
                 channel::Out::Revoked => {
                     self.ends(home, State::SignedOut, now, acts);
-                    acts.push(Act::Revoked { home: home.clone() });
+                    self.ended_by(home, now, acts);
                     self.check_account(now, acts);
                     continue;
                 }

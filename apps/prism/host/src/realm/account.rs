@@ -12,11 +12,11 @@ use prima::identity::grammar::Home;
 
 use super::{Act, Homes};
 use crate::bridge::FormEnd;
-use crate::kept::Unread;
+use crate::kept::{Kept, Unread};
 use crate::links::{Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::Now;
-use crate::signin::{self, Directory, Failure, Pending, Step};
+use crate::signin::{self, Directory, Failure, Step};
 use crate::system::page::{Page, SignInAct, SignInPage};
 use crate::wire::Raw;
 
@@ -50,26 +50,24 @@ impl Homes {
         self.sign_in.is_signed_in()
     }
 
-    /// The process started, with the record `kept` of a pending key and the
-    /// link it was started with. Whoever is signed out is asked to sign in,
+    /// The process started, with what the one before `kept` and the link it
+    /// was started with. Whoever is signed out is asked to sign in,
     /// and told so where that is because nothing that was kept reads.
-    pub fn begin(
-        &mut self,
-        kept: Result<Option<Pending>, Unread>,
-        link: Option<&str>,
-        now: Now,
-    ) -> Vec<Act> {
+    pub fn begin(&mut self, kept: Result<Kept, Unread>, link: Option<&str>, now: Now) -> Vec<Act> {
         if kept.is_err() {
             self.step = SignInPage::Failed {
                 why: "unread".to_owned(),
             };
         }
+        self.kept = kept.unwrap_or_default();
+        let pending = self.kept.pending.clone();
         let mut acts = Vec::new();
-        let done = self
-            .sign_in
-            .started(kept.unwrap_or_default(), link, now.wall);
+        let done = self.sign_in.started(pending, link, now.wall);
         self.signed(done, now, &mut acts);
         self.check_account(now, &mut acts);
+        if self.is_signed_in() {
+            self.come_back(now, &mut acts);
+        }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
         // its process.
@@ -99,8 +97,8 @@ impl Homes {
         self.sign_in_page = Some(self.present(page, now, acts));
     }
 
-    /// What the sign-in says is to be done: its page is presented here, and
-    /// the rest is the caller's. The keys follow it whatever it said.
+    /// What the sign-in says is to be done. The keys follow it whatever it
+    /// said.
     pub(super) fn signed(&mut self, done: Vec<signin::Act>, now: Now, acts: &mut Vec<Act>) {
         self.keys.follow(&self.sign_in);
         for act in done {
@@ -114,13 +112,15 @@ impl Homes {
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    acts.push(Act::SignIn(act));
+                    self.come_back(now, acts);
                 }
-                signin::Act::Keep(_)
-                | signin::Act::Forget
-                | signin::Act::Remember(_)
-                | signin::Act::Open(_)
-                | signin::Act::Read(_) => acts.push(Act::SignIn(act)),
+                signin::Act::Keep(pending) => self.keeps(|kept| kept.pending = Some(pending), acts),
+                signin::Act::Forget => self.keeps(|kept| kept.pending = None, acts),
+                signin::Act::Remember(account) => {
+                    self.keeps(|kept| kept.account = Some(account), acts);
+                }
+                signin::Act::Open(address) => acts.push(Act::Open(address)),
+                signin::Act::Read(account) => acts.push(Act::Read(account)),
             }
         }
     }
@@ -248,8 +248,12 @@ impl Homes {
             self.leave_home(&home, now, &mut acts);
         }
         self.homes.clear();
+        self.adding = None;
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);
+        if self.sign_in.account().is_none() {
+            self.keeps(Kept::leave_account, &mut acts);
+        }
         self.ask_to_sign_in(now, &mut acts);
         acts
     }

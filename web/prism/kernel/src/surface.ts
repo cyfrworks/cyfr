@@ -7,7 +7,7 @@
 // answer counts, by its own guard, and which calls a form may make: nothing
 // here is more than a wish.
 
-import { account } from "../../shared/src/names.ts";
+import { account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
@@ -47,6 +47,18 @@ const STANDS: Record<HomeRow["state"], string> = {
   locked: "locked, as this computer is",
   mismatch: "of another version than this app",
   signed_out: "signed out",
+};
+
+/** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */
+const NOTES: Record<string, [said: string, does?: "again" | "browser"]> = {
+  waits: ["It waits for you to let this computer in."],
+  refused: ["It did not let this computer in.", "again"],
+  ended: ["It lets this computer in no more.", "again"],
+  no_home: ["What answers there is no CYFR.", "again"],
+  other_directory: ["Whoever uses it has their account elsewhere. This app cannot sign in there.", "again"],
+  app_older: ["This app is older than it. Update this app.", "browser"],
+  home_older: ["It is older than this app. Update it with “cyfr update”, where it runs.", "browser"],
+  unlike: ["It and this app do not match. Update both.", "browser"],
 };
 
 /** What each question is called, and its yes. */
@@ -184,19 +196,36 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     }
   }
 
-  function homes(mine: Presented, form: FormDialog, { homes }: Extract<HostPage, { page: "homes" }>): void {
+  function homes(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "homes" }>): void {
+    type Act = Extract<Submission, { page: "homes" }>["act"];
+    const does = (act: Act) => sends(mine, { page: "homes", act });
     const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "https://" });
-    /** Has the host show `home`: one is opened at a time. */
-    const opens = async (home: string) => {
-      if (mine.taken) return;
-      const outcome = await sends(mine, { page: "homes", act: { show: { home } } });
-      if ("refusal" in outcome) form.status.textContent = outcome.refusal.message;
+    // What is asked of one home takes the list's place, and the list its own again: neither is the end of the page.
+    const aside = (title: string, sentence: string, fields: HTMLElement[], act: () => Act, sends: string, closes: string) => {
+      // The list told again is shown again, though it is as it was.
+      const told = mine.page ?? "";
+      delete mine.page;
+      void form.ask(title, sentence, fields, () => does(act()), { sends, closes }).then(({ state }) => {
+        if (state !== "closed" || mine !== now) return;
+        mine.page = told;
+        homes(mine, form, page);
+      });
     };
-    const rows = homes.map(({ home, name, origin, state, waiting, shown }) =>
-      el("div", { class: "row" },
-        el("p", {}, el("strong", {}, name), ` ${origin}, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`),
-        ...(shown ? [el("span", {}, "Open now")] : [guard.button("Open", () => void opens(home))])));
-    void form.ask("Your CYFRs", homes.length > 0 ? "" : "None is here yet.", [...rows, el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, { page: "homes", act: { add: { address: address.value.trim() } } }), { sends: "Add", closes: "Close" });
+    const row = ({ home, name, origin, state, note, waiting, shown }: HomeRow) => {
+      const [is, of] = Object.entries(note ?? {})[0] ?? [];
+      const [said, may] = NOTES[is ?? ""] ?? [];
+      const says = (of as { says?: string } | undefined)?.says;
+      const goes = (label: string, act: Act) => guard.button(label, () => mine.taken || void does(act).then((outcome) => void ("refusal" in outcome && (form.status.textContent = outcome.refusal.message))));
+      const opens = may === "browser" ? goes("Open in browser", { browse: { home } }) : may === "again" ? goes("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : goes("Open", { show: { home } });
+      const called = line({ required: "", maxlength: "80", value: name });
+      return el("div", { class: "row" },
+        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
+        opens,
+        guard.button("Rename", () => aside(`Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => ({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
+        guard.button("Remove", () => aside(`Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => ({ remove: { home } }), "Remove", "Keep")));
+    };
+    const first = "Run “cyfr up” on the computer where your CYFR is to live, and paste the link it prints.";
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => does({ add: { address: address.value.trim() } }), { sends: "Add", closes: "Close" });
   }
 
   /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */

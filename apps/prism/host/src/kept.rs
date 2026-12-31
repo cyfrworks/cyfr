@@ -17,7 +17,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 
 use crate::signin::{Account, Pending};
-use crate::system::page::{MAX_LISTED, MAX_NAME_CHARS};
+use crate::system::page::MAX_NAME_CHARS;
 use crate::wire::{Fields, Unfit, text};
 
 const VERSION: u64 = 1;
@@ -77,6 +77,8 @@ impl KeptHome {
 pub struct Kept {
     pub account: Option<Account>,
     pub pending: Option<Pending>,
+    /// The home its person was at last.
+    pub shown: Option<Home>,
     homes: Vec<KeptHome>,
 }
 
@@ -84,22 +86,25 @@ impl Kept {
     /// The record `bytes` are.
     pub fn read(bytes: &[u8]) -> Result<Self, Unread> {
         let value = json::read(bytes).map_err(|_| Unread)?;
-        Self::of(&value).map_err(|_| Unread)
+        Self::read_value(&value).map_err(|_| Unread)
     }
 
-    fn of(value: &Value) -> Result<Self, Unfit> {
+    fn read_value(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "kept")?;
-        fields.only("kept", &["v", "homes"], &["account", "pending"])?;
+        fields.only("kept", &["v", "homes"], &["account", "pending", "shown"])?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
-            if !kept.put(KeptHome::read(home)?) {
+            let home = KeptHome::read(home)?;
+            if kept.has(&home.account, &home.home) {
                 return Err(Unfit("homes"));
             }
+            kept.homes.push(home);
         }
         Ok(kept)
     }
@@ -117,6 +122,9 @@ impl Kept {
         if let Some(pending) = &self.pending {
             members.insert("pending".to_owned(), pending.to_json());
         }
+        if let Some(shown) = &self.shown {
+            members.insert("shown".to_owned(), shown.as_str().into());
+        }
         json::write(&Value::Object(members))
     }
 
@@ -130,20 +138,53 @@ impl Kept {
         signed_in(before).is_some() && signed_in(self) != signed_in(before)
     }
 
-    /// Puts a home in the record. One that is there already under its
-    /// account is not put there twice, and nobody has more than the switcher
-    /// lists.
-    fn put(&mut self, home: KeptHome) -> bool {
-        let of = |it: &&KeptHome| it.account == home.account;
-        let is_there = self
-            .homes
-            .iter()
-            .any(|it| it.is_of(&home.account, &home.home));
-        let fits = !is_there && self.homes.iter().filter(of).count() < MAX_LISTED;
-        if fits {
-            self.homes.push(home);
+    /// The homes of this account, in the order they were added.
+    pub fn homes_of(&self, account: &Identifier) -> impl Iterator<Item = &KeptHome> {
+        self.homes.iter().filter(move |it| it.account == *account)
+    }
+
+    fn of(&mut self, account: &Identifier, home: &Home) -> Option<&mut KeptHome> {
+        self.homes.iter_mut().find(|it| it.is_of(account, home))
+    }
+
+    pub fn has(&self, account: &Identifier, home: &Home) -> bool {
+        self.homes.iter().any(|it| it.is_of(account, home))
+    }
+
+    /// What the home calls this device, where it has let it in.
+    pub fn client(&self, account: &Identifier, home: &Home) -> Option<&Id> {
+        let mut homes = self.homes.iter();
+        homes.find(|it| it.is_of(account, home))?.client.as_ref()
+    }
+
+    /// Keeps a home, with what it calls this device now.
+    pub fn put(&mut self, account: Identifier, home: &Home, name: &str, client: Option<Id>) {
+        match self.of(&account, home) {
+            Some(kept) => kept.client = client,
+            None => self.homes.push(KeptHome {
+                account,
+                home: home.clone(),
+                name: name.to_owned(),
+                client,
+            }),
         }
-        fits
+    }
+
+    pub fn rename(&mut self, account: &Identifier, home: &Home, name: &str) {
+        if let Some(kept) = self.of(account, home) {
+            name.clone_into(&mut kept.name);
+        }
+    }
+
+    pub fn remove(&mut self, account: &Identifier, home: &Home) {
+        self.homes.retain(|it| !it.is_of(account, home));
+    }
+
+    /// The device is on the account no more: nothing of it is kept.
+    pub fn leave_account(&mut self) {
+        if let Some(account) = self.account.take() {
+            self.homes.retain(|it| it.account != account.identifier);
+        }
     }
 }
 
@@ -159,10 +200,11 @@ mod tests {
         let digest = format!("sha256:{}", "7".repeat(64));
         json!({
             "v": 1,
-            "account": {"identifier": ALICE, "seq": 3, "head": digest, "signed_in": true},
+            "account": {"identifier": ALICE, "handle": "alice", "seq": 3, "head": digest, "signed_in": true},
             "pending": {
                 "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
             },
+            "shown": "https://alice.example",
             "homes": [
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1"},
                 {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},

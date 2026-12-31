@@ -431,6 +431,18 @@ impl Surface {
         self.shown.is_some()
     }
 
+    /// The number of a page that `is_it` knows, where one is presented or is
+    /// about to be.
+    pub fn page(&self, is_it: impl Fn(&Page) -> bool) -> Option<u64> {
+        let shown = self.shown.iter().map(|it| &it.item);
+        shown
+            .chain(&self.waiting)
+            .find_map(|item| match &item.subject {
+                Subject::Page { number, page } if is_it(page) => Some(*number),
+                Subject::Page { .. } | Subject::Card(_) | Subject::Question { .. } => None,
+            })
+    }
+
     /// How many cards of `home` wait for their person.
     pub fn waiting(&self, home: &Home) -> usize {
         let shown = self.shown.iter().map(|it| &it.item);

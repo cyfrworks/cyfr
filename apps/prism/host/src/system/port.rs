@@ -41,7 +41,7 @@ impl From<&Account> for AccountFace {
     fn from(account: &Account) -> Self {
         Self {
             id: account.identifier.to_string(),
-            name: account.name.clone(),
+            name: account.handle.clone(),
         }
     }
 }

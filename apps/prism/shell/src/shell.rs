@@ -14,7 +14,7 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
-use prism_host::kept::Unread;
+use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
@@ -23,7 +23,7 @@ use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Account, Pending, SignIn};
+use prism_host::signin::{Account, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -34,13 +34,16 @@ use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
 use crate::links::Early;
-use crate::rest::{account, copy, grants, homes, open, pick, save};
+use crate::rest::{copy, grants, open, pick, save};
 use crate::store::Store;
 use crate::{computer, windows};
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The directory the app's account is of, whose pages a sign-in opens.
+const DIRECTORY: &str = "https://cyfr.run";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -133,7 +136,7 @@ impl Shell {
             eprintln!("{why}");
         }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let directory = Address::parse(account::PAGES).expect("an address");
+        let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);
         let runtime = tauri::async_runtime::handle().inner().clone();
         let program = Arc::new(Told(app.clone()));
@@ -172,10 +175,6 @@ impl Shell {
         &self.app
     }
 
-    pub(crate) fn network(&self) -> &Network {
-        &self.network
-    }
-
     /// Opens an address of the host's own in the system's own window for it,
     /// and answers whether there is one. The one before is taken away: its
     /// return is waited for no more.
@@ -197,11 +196,7 @@ impl Shell {
         true
     }
 
-    pub(crate) fn store(&self) -> &Store {
-        &self.store
-    }
-
-    pub(crate) fn begin(&self, pending: Result<Option<Pending>, Unread>) {
+    pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -216,7 +211,7 @@ impl Shell {
         });
         let mut early = self.app.state::<Early>().begin().into_iter();
         let first = early.next();
-        self.with(|homes, now| homes.begin(pending, first.as_deref(), now));
+        self.with(|homes, now| homes.begin(kept, first.as_deref(), now));
         for link in early {
             self.with(|homes, now| homes.returned(&link, now));
         }
@@ -337,13 +332,12 @@ impl Shell {
                 }
             }
             Act::Redeem(code) => self.network.hand_in(code),
-            Act::SignIn(act) => account::carry(self, act),
+            Act::Keep(kept) => self.store.keep(*kept),
+            Act::Open(address) => open::address(self, &address.0),
+            Act::Visit(home) => open::home(&home),
+            Act::Read(account) => self.network.read(&account),
             Act::Provider(page) => grants::provider(self, &page),
             Act::NotFinished => grants::not_finished(self),
-            Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Door { home, door } => homes::door(self, &home, &door),
-            Act::Revoked { home } => homes::revoked(self, &home),
-            Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {

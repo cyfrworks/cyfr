@@ -57,7 +57,7 @@ pub fn run() {
             rest::begin(app.handle())?;
             let shell = Shell::new(app.handle().clone(), clock, platform, store, account);
             app.manage(shell);
-            app.state::<Shell>().begin(kept.map(|kept| kept.pending));
+            app.state::<Shell>().begin(kept);
             Ok(())
         })
         .build(tauri::generate_context!())
