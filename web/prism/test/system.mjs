@@ -154,6 +154,13 @@ async function run(keep, pictures) {
     return [seen.length, dialog.querySelector(".more").textContent];
   });
   assert.deepEqual(await foot(), [4, "More below. Read to the end first."]);
+  /** Where *Deny* stands in the window, and what the guard holds back. */
+  const stood = () => call(() => {
+    const deny = [...document.querySelectorAll("dialog[open] button")].find((made) => made.textContent === "Deny");
+    return [Math.round(deny.getBoundingClientRect().y), document.body.getAttribute("data-held")];
+  });
+  const before = await stood();
+  assert.equal(before[1], "", "the guard is over");
   await picture("card-long");
   await press("Allow once");
   assert.notEqual((await asked()).at(-1)[1].token, "long", "it was not read to its end");
@@ -163,12 +170,23 @@ async function run(keep, pictures) {
   });
   await page.waitFor(PAGE, "the card read", () => document.querySelector("dialog[open] .more").textContent === "");
   assert.deepEqual(await foot(), [4, ""]);
+  assert.deepEqual(await stood(), before, "no answer moved as the word that there is more went, and none waits anew");
   await picture("card-long-read");
   await sleep(450);
   await press("Allow once");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "allow_once", token: "long" }]);
   await says({ t: "close", token: "long", why: "answered" });
-  step("a card longer than the window keeps its answers in view, and takes no approving one before it was read to its end");
+  // What a card would send is part of what is read: a long one makes the card long, and is no box of its own to scroll.
+  const payload = Array.from({ length: 60 }, (_, at) => `line ${at + 1} of what would be sent`).join("\n");
+  await says({ t: "card", showing: { token: "sent", seq: 4, home: alice }, card: { ...card, kind: "ask", title: "Send an email", payload, verdicts: ["deny", "allow_once"] } });
+  await arms("sent");
+  assert.deepEqual(await foot(), [3, "More below. Read to the end first."]);
+  assert.deepEqual(await call(() => {
+    const [dialog, pre] = [document.querySelector("dialog[open]"), document.querySelector("dialog[open] pre")];
+    return [pre.scrollHeight <= pre.clientHeight + 1, dialog.scrollHeight > dialog.clientHeight, pre.tabIndex];
+  }), [true, true, 0]);
+  await says({ t: "close", token: "sent", why: "replaced" });
+  step("a card longer than the window keeps its answers in view and still, takes no approving one before it was read to its end, and counts what it would send as part of it");
 
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
@@ -225,7 +243,8 @@ async function run(keep, pictures) {
   assert.deepEqual(await stands(), []);
   step("a question that is closed before the host takes an answer stands until the host has it go");
 
-  for (const [nth, { page: signIn }] of pages.filter(({ page }) => page.page === "sign_in").entries()) {
+  const signIns = pages.filter(({ page }) => page.page === "sign_in");
+  for (const [nth, { page: signIn }] of signIns.entries()) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
@@ -238,7 +257,7 @@ async function run(keep, pictures) {
   }
   await sleep(450);
   await press("Use another account");
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: "sign-in-5" }]);
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: `sign-in-${signIns.length - 1}` }]);
   step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
 
   const answers = {

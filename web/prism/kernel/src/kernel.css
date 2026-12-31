@@ -96,7 +96,14 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
   background: light-dark(#ffffff, #212327);
 }
 /* A card that was not read to its end says so over its answers, and what approves looks as what waits does. */
-.answers .more { order: -1; flex-basis: 100%; margin: 0; text-align: right; color: var(--quiet); font-size: 0.85rem; }
-.answers .more:empty { display: none; }
+.answers .more { display: none; order: -1; flex-basis: 100%; min-height: 1.45em; margin: 0; text-align: right; color: var(--quiet); font-size: 0.85rem; }
+/* A card that began longer than its window keeps the line for it, so that no answer moves as the word goes. */
+[data-long] .answers .more { display: block; }
+/* What a card would send is as long as it is, and read in the card's own length. */
+dialog.system pre { max-height: none; }
+/* In a low window, or with large type, the line above and the answers go with what is read, which has the room. */
+@media (max-height: 32rem) {
+  .whose, .answers { position: static; }
+}
 [data-unread] .approve { opacity: 0.45; cursor: default; }
 [hidden] { display: none; }

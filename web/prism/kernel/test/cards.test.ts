@@ -296,6 +296,33 @@ test("a card longer than its window takes no approval before its end was before 
   assert.deepEqual(settles(), ["allow_once"]);
 });
 
+test("a long card whose end comes before its person without scrolling is read, and what does not count yet says so to who cannot see it", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").length;
+  [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
+  layer.take(line);
+  await settle();
+  wait(GUARD_MS);
+  // Dimmed is said to a screen reader too, by the sentence over the answers; what says no is not.
+  const said = (label: string) => [button(label).getAttribute("aria-disabled"), button(label).getAttribute("aria-describedby")];
+  assert.deepEqual([said("Allow once"), said("Always allow"), said("Deny")], [["true", "card-more"], ["true", "card-more"], [null, null]]);
+  assert.equal(dialog.getAttribute("data-long"), "");
+  // A press that does not count is answered by that sentence, said anew.
+  const more = dialog.querySelectorAll("p").find((made) => made.getAttribute("id") === "card-more") as FakeElement;
+  button("Allow once").click();
+  assert.deepEqual([settles(), more.textContent], [0, ""]);
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.equal(more.textContent, "More below. Read to the end first.");
+  // The window grows, or the type shrinks: all of it is in view, and nothing scrolls. It is seen as time passes.
+  dialog.scrollHeight = 400;
+  layer.passes();
+  assert.deepEqual([more.textContent, dialog.getAttribute("data-unread"), said("Allow once")], ["", null, [null, null]]);
+  // The line for the word stays, so that no answer moved as the word went.
+  assert.equal(dialog.getAttribute("data-long"), "");
+  button("Allow once").click();
+  assert.equal(settles(), 1);
+});
+
 test("what says no to a long card waits for no reading", async () => {
   const { layer, dialog, button, home, wait } = layered();
   [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
