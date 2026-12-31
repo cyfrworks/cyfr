@@ -50,8 +50,17 @@ pub(crate) fn begin() {
     eprintln!("the program could not start itself again: {why}");
 }
 
+/// `arguments` without the press that is the last of them, where one is.
+pub(crate) fn apart(mut arguments: Vec<OsString>) -> (Vec<OsString>, Option<String>) {
+    let press = arguments.last().and_then(|last| of(last));
+    if press.is_some() {
+        arguments.pop();
+    }
+    (arguments, press)
+}
+
 /// The press that `argument` carries, where it is one.
-pub(crate) fn of(argument: &OsStr) -> Option<String> {
+fn of(argument: &OsStr) -> Option<String> {
     read(OsStr::new(argument.to_str()?.strip_prefix(BESIDE)?))
 }
 

@@ -59,25 +59,27 @@ impl Early {
 struct Start {
     /// The one argument, beside a press.
     link: Option<String>,
-    /// What lets a window come to the front, where an argument has to carry it
-    /// (`crate::press`).
+    /// What lets a window come to the front, where an argument has to carry
+    /// it: on Linux (`crate::press`).
+    #[cfg(not(target_os = "macos"))]
     press: Option<String>,
 }
 
 impl Start {
     /// The start by `arguments`, which begin with the program's own name.
     fn of(arguments: impl IntoIterator<Item = OsString>) -> Self {
-        let mut arguments: Vec<OsString> = arguments.into_iter().skip(1).collect();
+        let arguments: Vec<OsString> = arguments.into_iter().skip(1).collect();
         #[cfg(target_os = "linux")]
-        let press = arguments.last().and_then(|last| crate::press::of(last));
-        #[cfg(not(target_os = "linux"))]
-        let press = None;
-        if press.is_some() {
-            arguments.pop();
-        }
+        let (arguments, press) = crate::press::apart(arguments);
         let one = <[OsString; 1]>::try_from(arguments).ok();
         let link = one.and_then(|[link]| link.into_string().ok());
-        Self { link, press }
+        Self {
+            link,
+            #[cfg(target_os = "linux")]
+            press,
+            #[cfg(windows)]
+            press: None,
+        }
     }
 }
 
