@@ -135,8 +135,11 @@ async function desktop({ home, work, image, packages, pictures }) {
   // Every window that comes to be on the screen, whoever's it is and however short.
   await ada("--unit=screen-watch", "sh", "-c", "exec xev -root -event substructure >/tmp/screen");
 
-  /** They go to the app's window, as by a desktop's list of windows. */
-  const activates = () => ada("--pipe", "--wait", "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync");
+  /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
+  const activates = () => until("the app's window", async () => {
+    const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
+    return went.code === 0;
+  });
   const desk = {
     /** Installs a package as the system does, over the one that is there. */
     installs: (file) => root(`dpkg --install ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
@@ -154,7 +157,7 @@ async function desktop({ home, work, image, packages, pictures }) {
     /** They open it, and are at its window then, unless the screen is locked: an app that nobody pressed for takes the keyboard from no other. */
     async opens() {
       await ada("--unit=prism", "/usr/bin/prism");
-      if (!(await isLocked())) await until("the app's window", () => activates().then(() => true, () => false));
+      if (!(await isLocked())) await activates();
     },
     async closes() {
       // They go to its window, which has not the keyboard where it opened under the locker.
