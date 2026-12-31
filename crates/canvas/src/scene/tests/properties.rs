@@ -535,18 +535,24 @@ proptest! {
         }
     }
 
-    /// Whatever a hand did goes back one batch at a time, the newest first, to
-    /// how it all began.
+    /// Whatever goes back whole at once goes back one batch at a time too, the
+    /// newest first, to how it all began.
     #[test]
     fn one_batch_after_another_is_undone_the_newest_first(batches in batches()) {
         let mut board = begun();
         let begun = board.revision();
         let mut stood = vec![board.timeless()];
         for (_, _, ops) in batches {
-            let at = board.revision();
-            board.does(By::hand(person(1)), at, named(&board, &json!(ops)));
-            if board.revision() > at {
-                stood.push(board.timeless());
+            let mut next = board.clone();
+            next.hand(named(&board, &json!(ops)));
+            let at = next.revision();
+            if at == board.revision() {
+                continue;
+            }
+            let left = next.clone().hand(json!([{ "undo": at }])).changed_or_applied();
+            if left.is_empty() {
+                stood.push(next.timeless());
+                board = next;
             }
         }
         for (at, before) in (begun + 1..).zip(&stood[..stood.len() - 1]).collect::<Vec<_>>().into_iter().rev() {
