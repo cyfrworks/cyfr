@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What carries one home's traffic: its `/sync` socket, its HTTP door and
-//! the proofs of the device's key, all under the home's session and its exact
-//! `Origin`. Whoever implements it tells the `Program` what comes back.
+//! What carries one home's traffic: its two sockets, its HTTP door and the
+//! session they go under, at the home's exact `Origin`. Whoever implements it
+//! tells the `Program` what comes back.
 
 use prima::CardId;
 use prima::identity::grammar::Home;
@@ -13,13 +13,42 @@ use crate::outside::Now;
 use crate::realm::{Act, Homes};
 use crate::wire::{Raw, Text};
 
-/// What a post is of, so that its answer finds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Each socket there is with a home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Line {
+    /// The device's channel, which the home knows the device by its key over.
+    Device,
+    /// `/sync`, under the session.
+    Sync,
+}
+
+impl Line {
+    /// Where the home has it.
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::Device => "/device/websocket",
+            Self::Sync => "/sync",
+        }
+    }
+}
+
+/// One opening of a line. What comes by any but the last is passed over, and
+/// no two of a process have one number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Socket {
+    pub line: Line,
+    pub nth: u64,
+}
+
+/// What a post is of, so that its answer finds it. No two of a process are
+/// the same: what one person's home answers late is nothing of the next one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Errand {
-    /// A call too large for a frame, or one the catalog sends here.
-    Call(u64),
-    /// A piece of an asset.
-    Piece(u64),
+    /// A call too large for a frame, or one the catalog sends here, of the
+    /// home as it was enrolled then.
+    Call { enrolled: u64, number: u64 },
+    /// A piece of an asset, for one generation of the application.
+    Piece { generation: u64, piece: u64 },
 }
 
 /// One post at a home's HTTP door.
@@ -34,16 +63,35 @@ pub struct Post {
     pub confirmation: Option<CardId>,
 }
 
+/// It notices a line that died without a close. Where nothing came over the
+/// device's channel for `sync::SILENCE_MS`, it asks the home whether it is
+/// there, and closes the channel where nothing comes for `channel::STEP_MS`
+/// after that: before the home takes the device for gone, and its session with
+/// it. On `/sync` the home asks, and the host listens.
+///
+/// Whoever answers at a home and is not vouched for by anybody the system
+/// trusts is told nothing. `Homes::untrusted` is told of that, in the place of
+/// the page or of the socket that there is not.
 pub trait Transport: Send + Sync {
-    /// Opens the home's socket. One that is open already is closed first.
-    fn dial(&self, home: &Home);
-    fn send(&self, home: &Home, text: &str);
-    fn close(&self, home: &Home);
+    /// Reads the page on which the home names its people's directory
+    /// (`prima::device::login`). `Homes::looked` is told.
+    fn look(&self, home: &Home);
+    /// Opens a socket, in the place of any there is of its line.
+    fn dial(&self, home: &Home, socket: Socket);
+    /// Sends over a socket. One that is not there any more takes nothing.
+    fn send(&self, home: &Home, socket: Socket, text: &str);
+    fn close(&self, home: &Home, socket: Socket);
+    /// Posts a ticket for the session it is of, which everything but the
+    /// device's channel goes under from then on. `Homes::redeemed` is told, by
+    /// `number`.
+    fn redeem(&self, home: &Home, number: u64, ticket: &str);
     fn post(&self, home: &Home, post: &Post);
-    /// Gives a post up: its answer is not waited for.
+    /// Gives a post up: its answer is not waited for, and its connection goes
+    /// with it.
     fn abort(&self, home: &Home, errand: Errand);
-    /// Proves the device's key to the home once more, with nobody there.
-    fn renew(&self, home: &Home);
+    /// Drops all there is of the home, its session with it, once what was sent
+    /// is on its way. A ticket that is on its way brings no session any more.
+    fn leave(&self, home: &Home);
 }
 
 /// What the host is told, and what it says is to be done.
@@ -58,23 +106,30 @@ pub trait Program: Send + Sync {
 /// What is to be done over the network, for one home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Net {
-    Dial,
-    Send(Text),
-    Close,
+    Look,
+    Dial(Socket),
+    Send(Socket, Text),
+    Close(Socket),
+    Redeem { number: u64, ticket: Text },
     Post(Post),
     Abort(Errand),
-    Renew,
+    Leave,
 }
 
 impl Net {
     pub fn carry(&self, home: &Home, by: &dyn Transport) {
         match self {
-            Self::Dial => by.dial(home),
-            Self::Send(Text(text)) => by.send(home, text),
-            Self::Close => by.close(home),
+            Self::Look => by.look(home),
+            Self::Dial(socket) => by.dial(home, *socket),
+            Self::Send(socket, Text(text)) => by.send(home, *socket, text),
+            Self::Close(socket) => by.close(home, *socket),
+            Self::Redeem {
+                number,
+                ticket: Text(ticket),
+            } => by.redeem(home, *number, ticket),
             Self::Post(post) => by.post(home, post),
             Self::Abort(errand) => by.abort(home, *errand),
-            Self::Renew => by.renew(home),
+            Self::Leave => by.leave(home),
         }
     }
 }

@@ -260,7 +260,7 @@ impl Desk {
 
     fn locks(&mut self) -> Vec<String> {
         self.watch.enter(DeviceState::Locked);
-        assert!(!self.keys.changed(DeviceState::Locked));
+        assert!(!self.keys.is_unlocked());
         let now = self.now();
         let acts = self.surface.locked(now);
         self.heard(acts)
@@ -755,7 +755,7 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::SignIn(SignInPage::Start);
+    let page = || Page::SignIn(SignInPage::Start { account: None });
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -848,7 +848,7 @@ fn a_surface_that_is_gone_answers_nothing() {
 #[test]
 fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
-    desk.page(Page::SignIn(SignInPage::Start));
+    desk.page(Page::SignIn(SignInPage::Start { account: None }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
 }
@@ -1226,6 +1226,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         name: "alice".into(),
         origin: "https://alice.example".into(),
         state: State::Live,
+        note: None,
         waiting: 0,
         shown: false,
     }];
@@ -1262,7 +1263,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 #[test]
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     let before = desk.token.clone();
@@ -1418,7 +1419,7 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1453,7 +1454,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));

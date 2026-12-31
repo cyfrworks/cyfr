@@ -16,7 +16,7 @@ use hyper::{HeaderMap, Request, StatusCode, Uri};
 use prima::b64;
 use prima::chat::{Base, BridgeError, Came, Socket};
 use prima::task::BoxFuture;
-use prima::websocket::{Closed, Incoming, Kind, Reader, frame};
+use prima::websocket::{Closed, Incoming, Kind, Reader, accept_of, frame};
 use sanctum::Relayed;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_until};
@@ -24,7 +24,6 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_unti
 use crate::AsyncConn;
 use crate::io::{Io, Whole};
 use crate::site::only;
-use crate::socket::accept_of;
 
 /// How long a platform may say nothing before it is asked whether it is
 /// there, and how long it then has to answer.

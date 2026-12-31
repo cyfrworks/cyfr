@@ -18,7 +18,7 @@ use prism_host::sync::State;
 use prism_host::system::card::Card;
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Notice, Page,
+    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
     SignInAct, SignInPage, Submit,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
@@ -81,6 +81,25 @@ fn state(json: &Json) -> State {
     named.expect("a home stands so")
 }
 
+/// What there is to say of a home, which is written as `json`.
+fn note(json: &Json) -> Note {
+    let (name, of) = json.as_object().unwrap().iter().next().unwrap();
+    let says = || string(&of["says"]);
+    match name.as_str() {
+        "waits" => Note::Waits { says: says() },
+        "later" => Note::Later { says: says() },
+        "untrusted" => Note::Untrusted {},
+        "refused" => Note::Refused { says: says() },
+        "ended" => Note::Ended {},
+        "no_home" => Note::NoHome {},
+        "other_directory" => Note::OtherDirectory {},
+        "app_older" => Note::AppOlder {},
+        "home_older" => Note::HomeOlder {},
+        "unlike" => Note::Unlike {},
+        other => panic!("{other}"),
+    }
+}
+
 /// The page the host has, which is written as `json`.
 fn page_of(json: &Json) -> Page {
     match text(&json["page"]) {
@@ -90,12 +109,15 @@ fn page_of(json: &Json) -> Page {
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
                 state: state(&it["state"]),
+                note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
         },
         "sign_in" => Page::SignIn(match text(&json["step"]) {
-            "start" => SignInPage::Start,
+            "start" => SignInPage::Start {
+                account: json.get("account").map(account),
+            },
             "waiting" => SignInPage::Waiting {
                 name: string(&json["name"]),
                 code: string(&json["code"]),
@@ -105,6 +127,7 @@ fn page_of(json: &Json) -> Page {
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                account: json.get("account").map(account),
             },
             other => panic!("{other}"),
         }),
@@ -169,9 +192,11 @@ fn submit_json(submit: &Submit) -> Json {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
+            HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
         }}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
+            SignInAct::Another => json!({"another": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
             SignInAct::Confirm => json!({"confirm": {}}),
         }}),
@@ -624,7 +649,7 @@ impl Desk {
             ("presence", presence) => self.decided(presence),
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
-                assert!(!self.keys.changed(DeviceState::Locked));
+                assert!(!self.keys.is_unlocked());
                 self.surface.locked(now)
             }
             ("over", home) => {
