@@ -28,6 +28,8 @@ export async function x11({ name, root, ada, text, hand }) {
       const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
       return went.code === 0;
     }),
+    /** Does what they do in their browser, which came in front as it was asked for its page. */
+    atBrowser: (does) => does(),
     has: {
       /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
       async opens() {
@@ -89,8 +91,12 @@ export async function wayland({ root, ada, text }) {
     unasked,
     pictures: ["grim", "-"],
     activates: () => goesTo("prism"),
-    /** No program comes in front there for being asked something, unless whoever asks hands it the right to. */
-    toBrowser: () => goesTo("google-chrome"),
+    /** Does what they do in their browser. No program comes in front here for being asked something, unless whoever asks hands it the right to: they go there, and put it away once it is done. */
+    async atBrowser(does) {
+      await goesTo("google-chrome");
+      await does();
+      await ada("--pipe", "--wait", "swaymsg", `[app_id="google-chrome"] move scratchpad`);
+    },
     has: {
       /** They open it by a key of the desktop's, which hands it the right to the front. */
       opens: () => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect --unit=prism --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),
