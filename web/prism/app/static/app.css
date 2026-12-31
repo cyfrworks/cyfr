@@ -1020,13 +1020,14 @@ select + .filled { margin-block-start: var(--space-2); }
 /* The board is the whole of it. What acts on it floats over its head: its bar, what went wrong, and the outline while it is asked for. */
 .cv { display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; min-height: 0; isolation: isolate; }
 .cv > :not(.cv-body) { z-index: 2; justify-self: start; max-width: calc(100% - var(--covered, 0px) - 2 * var(--space-3)); margin-inline: calc(var(--covered, 0px) + var(--space-3)) var(--space-3); }
-.cv-bar { grid-area: 1 / 1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-block-start: var(--space-3); padding: 3px; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
-.cv-bar button { min-width: 32px; min-height: 32px; padding: 2px 10px; border-color: transparent; background: transparent; font-size: 13px; }
+/* All of it is one line beside the messages on a screen of 1,280. */
+.cv-bar { grid-area: 1 / 1; display: flex; flex-wrap: wrap; align-items: center; margin-block-start: var(--space-3); padding: 3px; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+.cv-bar button { min-width: 32px; min-height: 32px; padding: 2px 8px; border-color: transparent; background: transparent; font-size: 13px; }
 .cv-bar button:is(:hover, [aria-expanded="true"]):not(.pane-toggle), .cv-bar .pane-toggle { background: var(--surface-subtle); }
 .cv-bar .pane-toggle { margin-inline-end: var(--space-1); }
 /* The way to put a note of one's own on the board: a small word in the bar, and what it opens floats under it. */
 .cv-add { position: relative; }
-.cv-add > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 10px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
+.cv-add > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
 .cv-add:is(:hover, [open]) > summary { background: var(--surface-subtle); }
 .cv-add > .form-panel { position: absolute; z-index: 4; inset-block-start: 100%; inset-inline-end: 0; width: 18rem; margin-top: var(--space-1); padding: var(--space-3); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
 .cv-add textarea { width: 100%; }
@@ -1039,7 +1040,6 @@ select + .filled { margin-block-start: var(--space-2); }
   .cv-zoom, :is(.outline-toggle, .cv-undo) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   :is(.outline-toggle, .cv-undo) .glyph { display: block; }
   .cv-bar :is(.outline-toggle, .cv-undo) { display: grid; place-items: center; padding: 0; }
-  .cv-bar { gap: 0; }
   .cv-bar button { padding-inline: var(--space-1); }
   .cv-follow { padding-inline: var(--space-1); font-size: 12px; }
 }
@@ -1068,7 +1068,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-resume { z-index: 2; }
 .cv-acts { z-index: 3; }
 .cv-plane { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
-/* The words of a node are selected once it was pressed. Until then a mouse on them holds the node, as it does on the line above. */
+/* The words of a node are selected by a double click. Until then a mouse on them holds the node, as it does on the line above. */
 .cv-plane .cv-strip, .cv-plane .cv-node:not(.cv-selects, .cv-locked, .cv-form, .cv-slider, .cv-toggle, .cv-button) > .cv-content { cursor: grab; -webkit-user-select: none; user-select: none; }
 /* A home sizes a node by its words: twenty units a line, eight between its parts, sixteen around them. */
 .cv-node { position: absolute; display: flex; flex-direction: column; font-size: 14px; line-height: 20px; }

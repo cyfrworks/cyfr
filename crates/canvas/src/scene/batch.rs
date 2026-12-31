@@ -48,6 +48,35 @@ pub(crate) struct Done {
     pub(crate) touched: BTreeSet<NodeId>,
     /// The assets it brought in.
     pub(crate) brought: BTreeSet<String>,
+    /// Of those that are gone again by an undo: the revision that had removed
+    /// each before, or 0.
+    pub(crate) again: BTreeMap<NodeId, u64>,
+}
+
+#[cfg(any(test, feature = "testkit"))]
+impl Done {
+    /// The document with what its rows would have of what went.
+    pub(crate) fn keeps_gone(&self, doc: &mut Doc) {
+        (doc.gone, doc.went) = (self.doc.gone.clone(), self.doc.went.clone());
+        for (id, was) in self.doc.before() {
+            let now = self.doc.get(id);
+            if was.map(|it| it.made) == now.map(|it| it.made) {
+                continue;
+            }
+            if let Some(was) = was {
+                let went = self.again.get(id).copied().unwrap_or(self.revision);
+                doc.went.insert((id.clone(), was.made), went);
+            }
+            if let Some(now) = now {
+                doc.went.remove(&(id.clone(), now.made));
+                doc.gone.remove(id);
+            } else {
+                let (at, by) = (self.revision, self.by);
+                doc.gone
+                    .insert(id.clone(), crate::scene::doc::Gone { at, by });
+            }
+        }
+    }
 }
 
 /// Who writes, and what each write of theirs is made from.
@@ -136,7 +165,7 @@ pub(crate) fn asks_names(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<St
     let puts = || pieces.iter().flat_map(|it| &it.puts);
     // One that comes back shows what it did as it went.
     let restored = puts().filter_map(|put| match put {
-        Put::Restore { nodes } => Some(nodes),
+        Put::Restore { nodes, .. } => Some(nodes),
         _ => None,
     });
     let restored = restored.flatten().filter_map(|it| {
@@ -194,7 +223,7 @@ fn undoes(doc: Doc, undone: u64, writing: Writing, kept: Kept) -> Result<Outcome
         return Err(no::NOT_YOURS);
     }
     let mut draft = Draft::new(doc, writing.by, undo::since(undone), writing.sources);
-    draft.undoes(&pieces)?;
+    draft.undoes(undone, &pieces)?;
     if draft.pieces.is_empty() {
         draft.stops = std::mem::take(&mut draft.replaced);
         return Ok(draft.changed());
@@ -420,7 +449,7 @@ impl Draft {
             return Err(self.is_told_or(container.unwrap_or(&id), "kind", no::NOT_HELD));
         }
         self.touches(&id, "place")?;
-        self.moves(&id, inside, order);
+        self.moves(&id, inside, order, self.mark_since(None));
         Ok(())
     }
 
@@ -773,6 +802,7 @@ impl Draft {
             pieces,
             touched,
             brought: self.brings,
+            again: self.again,
             doc: self.doc,
         })))
     }

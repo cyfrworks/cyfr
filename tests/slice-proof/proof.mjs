@@ -14,9 +14,9 @@
 // key; ask their Aqua something and let the key be used; stop a turn before
 // its answer, after it and as it comes; look up the weather with a reagent;
 // have their Aqua keep a note, place a tile and draw a canvas form;
-// answer the form; pair a chat with their bot on Telegram, on
-// Discord and on WhatsApp, are refused one whose token may not go where it
-// has to, and are answered in each. Then the home's memory, its folder and
+// answer the form; draw notes of their own and take each back; pair a chat
+// with their bot on Telegram, on Discord and on WhatsApp, are refused one
+// whose token may not go where it has to, and are answered in each. Then the home's memory, its folder and
 // all that every part wrote are searched for the key, the bots' tokens and
 // the secret WhatsApp's posts are signed with, in every form `scan.mjs`
 // lists. The home closes and opens again: the chats go on, the canvas
@@ -224,16 +224,21 @@ async function clickAppButton(selector, label) {
   }, selector, label);
   assert.ok(button, `the ${label} button is present`);
   assert.ok(button.visible, `the ${label} button is visible`);
+  await clickAppAt(button, label);
+}
 
+/** Clicks at a place in the application, going there as a hand does. */
+async function clickAppAt(place, label) {
   const point = await page.call(KERNEL, ({ x, y }) => {
     const frame = document.querySelector('iframe[src^="/_app/"]');
     if (!frame) return null;
     const { left, top } = frame.getBoundingClientRect();
     const at = { x: left + frame.clientLeft + x, y: top + frame.clientTop + y };
     return document.elementFromPoint(at.x, at.y) === frame ? at : null;
-  }, button);
+  }, place);
   assert.ok(point, `the ${label} button is visible through the Prism frame`);
 
+  for (const back of [24, 16, 8, 0]) await page.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y + back });
   const input = { ...point, button: "left", clickCount: 1 };
   await page.devtools("Input.dispatchMouseEvent", { type: "mousePressed", ...input });
   await page.devtools("Input.dispatchMouseEvent", { type: "mouseReleased", ...input });
@@ -250,6 +255,12 @@ async function meetingForm(title) {
       acted: form.querySelector(".cv-acted")?.textContent ?? "",
     };
   });
+}
+
+/** Has the canvas say what the person's notes on it are, once they are `wanted`, and answers what it says was not done. */
+async function notesAre(wanted) {
+  await page.waitFor(APP, `the notes ${wanted}`, (wanted) => JSON.stringify([...document.querySelectorAll(".cv-note .cv-text")].map((note) => note.textContent).sort()) === JSON.stringify(wanted), wanted);
+  return page.call(APP, () => [...document.querySelectorAll(".cv-notices li")].map((said) => said.textContent));
 }
 
 /** What is said to the Aqua to be found again: noted by it, and remembered of its person. */
@@ -461,6 +472,35 @@ try {
   assert.equal(sentForm.replies.length, 1);
   assert.match(sentForm.replies[0], /sent the form "Which day do we meet\?" on this thread's canvas\. You drew it, as the item "meeting"\. They answered:\n"Day": \["Tuesday"\]$/);
   step("Aqua puts a tile in the thread and draws a form on its canvas. One submission is recorded and wakes Aqua with the person's choice");
+
+  // Notes of their own, and the last of them removed. Each press of Undo takes back one thing, the last first: the note comes back, and then goes as it came.
+  await page.call(APP, click, ".tabs button", "On the canvas");
+  const notes = ["Bring the plans", "Call the mill", "Order the glue"];
+  for (const [nth, note] of notes.entries()) {
+    await clickAppButton(".cv-add > summary", "Add a note");
+    await page.call(APP, () => document.querySelector(".cv-add textarea").focus());
+    await page.type(note);
+    await clickAppButton(".cv-add button", "Add");
+    await notesAre(notes.slice(0, nth + 1));
+    await page.call(APP, () => void (document.querySelector(".cv-add").open = false));
+  }
+  const line = await page.call(APP, (last) => {
+    const note = [...document.querySelectorAll(".cv-note")].find((made) => made.textContent.includes(last));
+    const { left, top, width, height } = note.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  }, notes[2]);
+  await clickAppAt(line, notes[2]);
+  await page.waitFor(APP, "the note picked out", (last) => document.querySelector(".cv-note.cv-picked")?.textContent.includes(last), notes[2]);
+  await clickAppButton(".cv-note.cv-picked .cv-remove", "Remove");
+  await notesAre(notes.slice(0, 2));
+  for (const left of [3, 2, 1, 0]) {
+    await page.waitFor(APP, "Undo to be pressed", () => !document.querySelector(".cv-undo").disabled);
+    await clickAppButton(".cv-undo", "Undo");
+    assert.deepEqual(await notesAre(notes.slice(0, left)), [], "nothing is said to be left");
+  }
+  assert.equal(await page.call(APP, says, ".cv-form[data-node=meeting] h3", question), true);
+  await page.call(APP, click, ".tabs button", "Messages");
+  step("Undo, pressed again and again, brings back a note that was removed and then takes back each that was added, the last first");
 
   // ── 7. chats ────────────────────────────────────────────────
   await store("chat", "Telegram bot", TELEGRAM, "api.telegram.org");

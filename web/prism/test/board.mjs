@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The board of a thread in this machine's Chrome, under a mouse that goes
-// from place to place as a hand moves it: what is dragged and by what, where
+// from place to place as a hand moves it: what is dragged and by what, when
 // words are selected instead, what stays a control's own, where a new note
 // comes to stand, and what "Fit" shows.
 //
@@ -67,22 +67,23 @@ await proof(async (keep) => {
   let mouse = { x: 640, y: 700 };
   let held = 0;
   const send = (type, more = {}) => page.devtools("Input.dispatchMouseEvent", { type, ...mouse, button: held ? "left" : "none", buttons: held, ...more });
-  /** Goes to a place as a hand does: `by` pixels at a time. `each` is asked after every step. */
-  const goes = async (to, each, by = 3) => {
-    const from = mouse;
+  /** Goes to a place as a hand does: `by` pixels at a time, from one whole pixel to another, as every mouse stands on one. `each` is asked after every step. */
+  const goes = async (place, each, by = 3) => {
+    const [from, to] = [mouse, { x: Math.round(place.x), y: Math.round(place.y) }];
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / by));
     for (let nth = 1; nth <= steps; nth++) {
-      mouse = { x: from.x + ((to.x - from.x) * nth) / steps, y: from.y + ((to.y - from.y) * nth) / steps };
+      mouse = { x: Math.round(from.x + ((to.x - from.x) * nth) / steps), y: Math.round(from.y + ((to.y - from.y) * nth) / steps) };
       await send("mouseMoved");
       await each?.();
     }
   };
-  const presses = async () => ((held = 1), await send("mousePressed", { button: "left", clickCount: 1 }));
-  const lets = async () => ((held = 0), await send("mouseReleased", { button: "left", clickCount: 1 }));
+  const presses = async (clickCount = 1) => ((held = 1), await send("mousePressed", { button: "left", clickCount }));
+  const lets = async (clickCount = 1) => ((held = 0), await send("mouseReleased", { button: "left", clickCount }));
+  const clicks = async (clickCount) => (await presses(clickCount), await lets(clickCount));
   const drags = async (from, by) => {
     await goes(from);
     await presses();
-    await goes({ x: from.x + by.x, y: from.y + by.y });
+    await goes({ x: mouse.x + by.x, y: mouse.y + by.y });
     await lets();
   };
   /** What the home was asked to write, and what was done with a control. */
@@ -97,6 +98,18 @@ await proof(async (keep) => {
     return set.rect;
   };
   const selected = () => page.call(APP, () => getSelection().toString());
+
+  // The whole bar is one line at this width, beside the messages and with them over the board.
+  const beside = () => page.call(APP, () => document.querySelector('[aria-label="Keep beside the canvas"]').click());
+  const rows = () => page.call(APP, () => {
+    const parts = [...document.querySelectorAll(".cv-bar > :not(:empty), .cv-bar > .outline-toggle")].map((part) => part.getBoundingClientRect()).filter(({ width }) => width > 0);
+    return [parts.length > 8, new Set(parts.map(({ top, height }) => Math.round(top + height / 2))).size];
+  });
+  assert.deepEqual(await rows(), [true, 1], "beside the messages");
+  await beside();
+  assert.deepEqual(await rows(), [true, 1], "with the messages over it");
+  await beside();
+  step("everything in the board's bar is on one line at 1280 wide");
 
   // From the middle of a note over the gap to the line above it, which is there all the way, and by that line.
   await goes(await place(of("todo")));
@@ -129,6 +142,22 @@ await proof(async (keep) => {
   }
   step("a note is dragged by its words, and again by its words");
 
+  // Clicked, it is picked out, and its very words still move it: once the click is long over, and at once, which a browser takes for the second click of two.
+  for (const [how, nth, by] of [["once it was clicked", 1, { x: 44, y: 12 }], ["at once after a click", 2, { x: -36, y: -16 }]]) {
+    const had = written();
+    await goes(await place(of("todo", " .cv-text"), 0.4));
+    await clicks();
+    await page.waitFor(APP, "the note picked out", () => document.querySelector('[data-node="todo"].cv-picked') !== null);
+    const from = mouse;
+    await presses(nth);
+    await goes({ x: from.x + by.x, y: from.y + by.y });
+    await lets(nth);
+    await until(`the drag at the home, ${how}`, () => written() === had + 1);
+    at = await stands("todo", at, by, how);
+    assert.equal(await selected(), "", `no word is selected ${how}`);
+  }
+  step("a note that was clicked is dragged by its words too");
+
   // The keyboard is the board's after a drag, as after any press on it: the arrows pan it.
   const looks = () => page.call(APP, () => new DOMMatrix(getComputedStyle(document.querySelector(".cv-plane")).transform).e);
   const key = async (key) => {
@@ -140,33 +169,45 @@ await proof(async (keep) => {
   await key("ArrowRight");
   step("the arrow keys pan the board once something was dragged on it");
 
-  // Pressed, its words are words: a drag selects them, they are copied, and nothing moves.
+  // A double click selects all its words, a drag then selects some of them, wherever in a word it begins, they are copied, and nothing moves.
   let had = written();
   await goes(await place(of("todo", " .cv-text")));
-  await presses();
-  await lets();
-  await page.waitFor(APP, "the note picked out", () => document.querySelector('[data-node="todo"].cv-picked') !== null);
+  await clicks(1);
+  await clicks(2);
+  await page.waitFor(APP, "all its words selected", () => getSelection().toString().trim() === "Order the rooms by Friday");
   const across = await page.call(APP, () => {
     const words = document.createRange();
     words.selectNodeContents(document.querySelector('[data-node="todo"] .cv-text'));
     const [first] = words.getClientRects();
     return { x: first.x, y: first.y + first.height / 2, width: first.width };
   });
-  await drags({ x: frame.x + across.x + 1, y: frame.y + across.y }, { x: across.width + 4, y: 0 });
-  const chosen = await selected();
-  assert.ok(chosen.length > 8 && "Order the rooms by Friday".startsWith(chosen.trim()), `"${chosen}" is selected`);
+  // Each a moment after the one before: at once it were the third click of three.
+  let chosen;
+  for (const from of [14, 34, across.width / 2]) {
+    await sleep(600);
+    await drags({ x: frame.x + across.x + from, y: frame.y + across.y }, { x: 34, y: 0 });
+    chosen = await selected();
+    assert.ok(chosen.length > 1 && chosen.length < 12 && "Order the rooms by Friday".includes(chosen), `"${chosen}" is selected from ${from}`);
+  }
   await page.call(APP, () => document.addEventListener("copy", () => void (globalThis.copied = getSelection().toString()), { once: true }));
   await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: 2, commands: ["copy"] });
   await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: 2 });
   assert.equal(await page.call(APP, () => globalThis.copied), chosen);
   assert.equal(written(), had, "nothing was moved");
-  step("the words of a note that was pressed are selected and copied, and it stays where it is");
+  // Clicked once more, its words move it again.
+  await sleep(600);
+  await clicks();
+  await drags(await place(of("todo", " .cv-text"), 0.4), { x: 20, y: 20 });
+  await until("the drag at the home", () => written() === had + 1);
+  at = await stands("todo", at, { x: 20, y: 20 }, "clicked once more");
+  assert.equal(await selected(), "", "nothing is selected any more");
+  had = written();
+  step("a double click on a note selects its words, which are copied, and a click has them move it again");
 
   // A text and a table, by their words. A row that is pressed is still a row.
   await drags(await place(of("plan", " p"), 0.3), { x: 20, y: -30 });
   await until("the text at the home", () => written() === had + 1);
   await stands("plan", { x: 240, y: 0 }, { x: 20, y: -30 }, "a text by its words");
-  assert.equal(await selected(), "", "what was selected is not any more");
   await drags(await place(of("costs", " tbody tr td")), { x: 30, y: 10 });
   await until("the table at the home", () => written() === had + 2);
   await stands("costs", { x: 240, y: 140 }, { x: 30, y: 10 }, "a table by a row");
@@ -283,14 +324,14 @@ await proof(async (keep) => {
     return [...document.querySelectorAll(".cv-plane > .cv-node")].flatMap((made) => [made, ...made.querySelectorAll(".cv-strip, .cv-status:not(:empty)")].map((part) => [`${made.dataset.node} ${part.className}`, part.getBoundingClientRect()])).filter(([, is]) => is.top < bar.bottom || is.left < bar.left || is.right > stage.right || is.bottom > stage.bottom).map(([id]) => id);
   };
   for (const how of ["beside the messages", "with the messages over it"]) {
-    if (how !== "beside the messages") await page.call(APP, () => document.querySelector('[aria-label="Keep beside the canvas"]').click());
+    if (how !== "beside the messages") await beside();
     await page.call(APP, click, ".cv-bar button", "Fit");
     assert.deepEqual([await page.call(APP, () => document.querySelectorAll(".cv-plane > .cv-node").length), await page.call(APP, under)], [11, []], how);
   }
   step("Fit shows everything, with the line above each item, beneath the bar, and beside the messages wherever they are");
 
   // Under a finger: words are read and scrolled, and what is picked out goes by the line above it.
-  await page.call(APP, () => document.querySelector('[aria-label="Keep beside the canvas"]').click());
+  await beside();
   await page.call(APP, click, ".cv-bar button", "Fit");
   const near = await page.call(APP, () => new DOMMatrix(getComputedStyle(document.querySelector(".cv-plane")).transform).a);
   const finger = async (from, by) => {
@@ -311,6 +352,33 @@ await proof(async (keep) => {
   const { set } = (await until("the text at the home", () => written() === had + 1 && asked("canvas.apply").at(-1))).ops[0];
   assert.deepEqual([set.node, Math.abs(set.rect.x - was.x - 36 / near) <= 1, Math.abs(set.rect.y - was.y - 24 / near) <= 1], ["plan", true, true]);
   step("a finger on the words of an item picks it out, and moves it by the line above it");
+
+  // Picked out before by the line above it, or by a mouse, its words are a finger's all the same: while it is held down on them they may be selected, which this Chrome does under no finger.
+  const bare = async () => {
+    await finger(await place(".cv-stage", 0.97, 0.97), { x: 0, y: 0 });
+    await page.call(APP, () => getSelection().removeAllRanges());
+    await page.waitFor(APP, "nothing picked out", () => document.querySelector(".cv-plane .cv-picked") === null);
+  };
+  for (const [how, picks] of [
+    ["the line above it", async () => finger(await place(of("plan", " > .cv-strip"), 0.3), { x: 0, y: 0 })],
+    ["a mouse", async () => (await goes(await place(of("plan", " p"), 0.3)), await clicks())],
+  ]) {
+    await bare();
+    await picks();
+    await page.waitFor(APP, `the text picked out by ${how}`, isPicked, "plan");
+    await page.devtools("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await place(of("plan", " p"), 0.3)] });
+    await page.waitFor(APP, `words that may be selected once ${how} had picked them out`, () => getComputedStyle(document.querySelector('[data-node="plan"] p')).userSelect === "auto");
+    await page.devtools("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await bare();
+  await goes(await place(of("plan", " > .cv-strip"), 0.3));
+  await clicks();
+  await sleep(600);
+  await goes(await place(of("plan", " p"), 0.3));
+  await clicks(1);
+  await clicks(2);
+  await page.waitFor(APP, "all its words selected by a mouse that had pressed the line above it", () => getSelection().toString().trim() === "Measure the boards, then saw.");
+  step("a finger on the words of an item may select them, and a mouse does by a double click, whatever had picked it out");
 
   // The words and the way on, in the panel beside the board: the way keeps its width.
   home.say({ turn: { id: "t1", state: "failed", why: "key_missing" } });

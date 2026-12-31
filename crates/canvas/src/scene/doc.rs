@@ -72,9 +72,17 @@ pub(crate) struct Mark {
     /// Of a parameter whose value alone was written since: when anything else
     /// of it was written last, and by whom.
     pub(crate) shaped: Option<(u64, By)>,
+    /// Of what an undo put back: the revision that had written it.
+    pub(crate) back: Option<u64>,
 }
 
 impl Mark {
+    /// Which revision wrote what is there. An undo writes nothing of its own:
+    /// what it puts back is what it was.
+    pub(crate) fn wrote(&self) -> u64 {
+        self.back.unwrap_or(self.at)
+    }
+
     /// When whatever a person is shown of it but its value was written last,
     /// and by whom.
     pub(crate) fn shaped(&self) -> (u64, By) {
@@ -84,25 +92,30 @@ impl Mark {
 
 /// `[57, "hand", "usr_…", 12]`: when, through what, by whom, and since when it
 /// has been there. With `[12, "aqua", "usr_…"]` after that where its value
-/// alone was written since.
+/// alone was written since, or null there where `41` comes after it: an undo
+/// put back what revision 41 had written.
 #[derive(Serialize, Deserialize)]
 struct MarkRow(
     u64,
     ByThrough,
     PersonId,
     u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")] Option<(u64, ByThrough, PersonId)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    Option<Option<(u64, ByThrough, PersonId)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] Option<u64>,
 );
 
 impl From<MarkRow> for Mark {
-    fn from(MarkRow(at, through, person, made, shaped): MarkRow) -> Self {
+    fn from(MarkRow(at, through, person, made, shaped, back): MarkRow) -> Self {
         let by = By { person, through };
+        let shaped = shaped.flatten();
         let shaped = shaped.map(|(at, through, person)| (at, By { person, through }));
         Self {
             at,
             by,
             made,
             shaped,
+            back,
         }
     }
 }
@@ -114,9 +127,11 @@ impl From<Mark> for MarkRow {
             by,
             made,
             shaped,
+            back,
         } = mark;
         let shaped = shaped.map(|(at, by)| (at, by.through, by.person));
-        Self(at, by.through, by.person, made, shaped)
+        let shaped = (shaped.is_some() || back.is_some()).then_some(shaped);
+        Self(at, by.through, by.person, made, shaped, back)
     }
 }
 
@@ -352,8 +367,9 @@ impl Node {
 
     /// Has it hold `value` as `what`, or nothing, written at `mark`. An entry
     /// that is new to its list comes at `place` in it, or last. What was not
-    /// there is not taken out, and has no mark of that. Answers the node it no
-    /// longer holds on to for that.
+    /// there is not taken out, and has no mark of that. An undo leaves its own
+    /// on what a batch had put there and taken out again. Answers the node it
+    /// no longer holds on to for that.
     pub(crate) fn writes(
         &mut self,
         what: &str,
@@ -367,7 +383,8 @@ impl Node {
         self.assets.extend(assets.map(str::to_owned));
         let is_there = value.is_some();
         let was = write(Arc::make_mut(&mut held.props), what, value, place);
-        if is_there || was.is_some() {
+        let is_back = mark.back.is_some() && held.marks.contains_key(what);
+        if is_there || was.is_some() || is_back {
             held.marks.insert(what.to_owned(), mark);
         }
         for asset in was.iter().flat_map(|it| kinds::assets(what, it)) {
@@ -389,6 +406,18 @@ impl Node {
         }
         self.holds.extend(now);
         let_go
+    }
+
+    /// Which revision wrote each thing that is there of it, and where it is.
+    pub(crate) fn written(&self) -> Digest {
+        let held = self.bag.held();
+        let there = kinds::each(&held.props).map(|(what, _)| what);
+        let there: BTreeSet<String> = there.chain(["place".to_owned()]).collect();
+        let written = there.into_iter().map(|what| {
+            let wrote = held.marks.get(&what).map_or(0, Mark::wrote);
+            format!("{what} {wrote}\n")
+        });
+        Digest::of(written.collect::<String>().as_bytes())
     }
 
     /// Folds what it keeps of what was taken out, as `Held::folds` does.
@@ -649,6 +678,11 @@ pub(crate) struct Doc {
     pub(crate) assets: BTreeMap<String, Asset>,
     /// As far as anyone asks of them.
     pub(crate) gone: BTreeMap<NodeId, Gone>,
+    /// Which revision removed each node that is not there, by its id and when
+    /// it was made. An undo removes nothing of its own: a node it has gone
+    /// again went by the one that had removed it before, or by 0 where none
+    /// had.
+    pub(crate) went: BTreeMap<(NodeId, u64), u64>,
     /// What a change found, in the order they were made: of each node, what
     /// the first since the last mark did.
     log: Vec<(NodeId, Option<Node>)>,

@@ -60,10 +60,13 @@ pub(crate) fn load(
     let mut doc = Doc::new(revision, nodes, assets.into_iter().map(|it| it.asset));
     if with_gone {
         let gone: Vec<GoneRow> = rows.many(GONE, of())?;
-        doc.gone = gone
-            .into_iter()
-            .map(|GoneRow(id, gone)| (id, gone))
-            .collect();
+        for GoneRow((id, made), gone, went) in gone {
+            let last = doc.gone.get(&id).is_none_or(|it| it.at < gone.at);
+            if last && !doc.has(&id) {
+                doc.gone.insert(id.clone(), gone);
+            }
+            doc.went.insert((id, made), went);
+        }
     }
     Ok(doc)
 }
@@ -225,24 +228,10 @@ fn save_node(
 ) -> Result<(), StoreError> {
     let now = done.doc.get(id);
     let (person, revision) = (done.by.person.to_string(), done.revision);
-    match (was, now) {
-        (Some(_), Some(node)) => put_node(rows, thread, node, false)?,
-        (None, Some(node)) => {
-            put_node(rows, thread, node, true)?;
-            rows.run(DROP_GONE, node_of(thread, id))?;
-        }
-        (Some(_), None) => {
-            rows.run(DROP_NODE, node_of(thread, id))?;
-            let gone = [
-                ("thread_id", Value::Text(thread)),
-                ("node", Value::Text(id.as_str())),
-                ("revision", integer(revision)),
-                ("person_id", Value::Text(&person)),
-                ("by_hand", flag(done.by.is_hand())),
-            ];
-            rows.run(ADD_GONE, gone)?;
-        }
-        (None, None) => {}
+    match now {
+        Some(node) => put_node(rows, thread, node, was.is_none())?,
+        None if was.is_some() => rows.run(DROP_NODE, node_of(thread, id)).map(drop)?,
+        None => {}
     }
     // One of the same id that was removed and added is another, and what
     // people did with the one is not what they did with the other.
@@ -250,6 +239,22 @@ fn save_node(
         return Ok(());
     }
     let [of_thread, of_node] = node_of(thread, id);
+    if let Some(was) = was {
+        let went = done.again.get(id).copied();
+        let gone = [
+            ("thread_id", Value::Text(thread)),
+            of_node,
+            ("made", integer(was.made)),
+            ("revision", integer(revision)),
+            ("person_id", Value::Text(&person)),
+            ("by_hand", flag(done.by.is_hand())),
+            ("went", went.map_or(Value::Null, integer)),
+        ];
+        rows.run(ADD_GONE, gone)?;
+    }
+    if let Some(now) = now {
+        rows.run(DROP_GONE, [of_thread, of_node, ("made", integer(now.made))])?;
+    }
     if let Some(was) = was.filter(|it| it.used.is_some()) {
         let goes = [
             of_thread,
@@ -287,6 +292,17 @@ fn save_log(rows: &impl ScopedTx, thread: &str, done: &Done) -> Result<(), Store
             ("through", integer(through)),
         ];
         rows.run(TRIM_LOG, through)?;
+    }
+    // What undoes a removal goes by who removed it last, as long as it is kept.
+    if let Some(through) = done
+        .revision
+        .checked_sub(UNDONE as u64)
+        .filter(|it| *it > 0)
+    {
+        let through = [
+            ("thread", Value::Text(thread)),
+            ("through", integer(through)),
+        ];
         rows.run(TRIM_GONE, through)?;
     }
     Ok(())

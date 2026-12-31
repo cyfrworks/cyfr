@@ -3,7 +3,7 @@
 
 //! What is so after any batches at all.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use serde_json::json;
@@ -384,7 +384,7 @@ impl Undone<'_> {
     fn is_back(&self, put: &Put) -> bool {
         let puts = self.pieces.iter().flat_map(|it| &it.puts);
         let mut goes = puts.filter_map(|put| match put {
-            Put::Remove { nodes } => Some(nodes),
+            Put::Remove { nodes, .. } => Some(nodes),
             _ => None,
         });
         match put {
@@ -404,8 +404,8 @@ impl Undone<'_> {
                 let inside = inside.as_ref().map(|it| &it.id);
                 now.is_some_and(|it| it.inside.as_ref() == inside)
             }
-            Put::Restore { nodes } => nodes.iter().all(|it| self.now.has(&it.node.id)),
-            Put::Remove { nodes } => nodes
+            Put::Restore { nodes, .. } => nodes.iter().all(|it| self.now.has(&it.node.id)),
+            Put::Remove { nodes, .. } => nodes
                 .iter()
                 .all(|it| Self::of(self.now, &it.id, it.made).is_none()),
         }
@@ -432,11 +432,11 @@ impl Undone<'_> {
                     let mark = self.there.get(&node.id).and_then(|it| it.mark(what));
                     is_apart(node.id.as_str()) && mark.is_some_and(|it| it.at <= at)
                 }
-                Put::Remove { nodes } => nodes.iter().all(|it| {
+                Put::Remove { nodes, .. } => nodes.iter().all(|it| {
                     let there = Self::of(self.there, &it.id, it.made);
                     is_apart(it.id.as_str()) && there.is_some_and(|it| it.changed <= at)
                 }),
-                Put::Restore { nodes } => nodes
+                Put::Restore { nodes, .. } => nodes
                     .iter()
                     .all(|it| is_apart(it.node.id.as_str()) && !self.there.has(&it.node.id)),
                 Put::Place { .. } => false,
@@ -480,6 +480,179 @@ fn is_undone(board: &mut Board, stood: &mut Vec<Doc>, at: u64) -> Result<(), Tes
         Came::Refused(why) => prop_assert!(false, "undo {}: {}", at, why),
     }
     Ok(())
+}
+
+/// What stands of a note, by which revision wrote each of it, or which one it
+/// went by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stands {
+    There { text: u64, place: u64 },
+    Gone(u64),
+}
+
+/// What one revision was about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum About {
+    Text,
+    Place,
+    Whole,
+}
+
+/// Each note there ever was, by its name and when it was made.
+type Notes = BTreeMap<(&'static str, u64), Stands>;
+
+/// Two notes under the hands of two people, and beside the board what really
+/// stood there after each revision.
+struct Hands {
+    board: Board,
+    stood: Vec<Notes>,
+    /// Whose each revision is, and which note and what of it it was about.
+    did: Vec<(usize, (&'static str, u64), About)>,
+    /// What each window would take back, the last last: two of either person.
+    windows: [Vec<u64>; 4],
+}
+
+impl Hands {
+    fn new() -> Self {
+        let mut board = Board::default();
+        let group = |id: &str| json!({ "add": { "node": id, "is": { "group": {} } } });
+        board
+            .hand(json!([group("g"), group("h"), note("a"), note("b")]))
+            .applied();
+        let begun = Stands::There { text: 1, place: 1 };
+        let notes = ["a", "b"].map(|name| ((name, 1), begun));
+        Self {
+            board,
+            stood: vec![Notes::new(), notes.into()],
+            did: vec![(2, ("a", 1), About::Whole); 2],
+            windows: Default::default(),
+        }
+    }
+
+    /// Which of its name is there now.
+    fn there(notes: &Notes, name: &str) -> Option<(&'static str, u64)> {
+        let mut there = notes
+            .iter()
+            .filter(|(_, it)| matches!(it, Stands::There { .. }));
+        there.find(|((of, _), _)| *of == name).map(|(of, _)| *of)
+    }
+
+    /// Holds what the board has to what really stands, and keeps that.
+    fn stands(
+        &mut self,
+        now: Notes,
+        did: (usize, (&'static str, u64), About),
+    ) -> Result<(), TestCaseError> {
+        for name in ["a", "b"] {
+            let there = Self::there(&now, name);
+            let node = self.board.doc.get(&id(name));
+            prop_assert_eq!(node.map(|it| it.made), there.map(|(_, made)| made));
+            let Some((node, of)) = node.zip(there) else {
+                continue;
+            };
+            let Stands::There { text, place } = now[&of] else {
+                continue;
+            };
+            let inside = (place != of.1).then(|| ["g", "h"][(place % 2) as usize]);
+            let said = if text == of.1 {
+                name.to_owned()
+            } else {
+                format!("r{text}")
+            };
+            prop_assert_eq!(node.text("text"), Some(said.as_str()));
+            prop_assert_eq!(node.inside.as_ref().map(NodeId::as_str), inside);
+        }
+        self.stood.push(now);
+        self.did.push(did);
+        Ok(())
+    }
+
+    /// The person of `window` does something of their own to the note `name`,
+    /// which every window of theirs may take back.
+    fn does(&mut self, window: usize, name: &'static str, what: u8) -> Result<(), TestCaseError> {
+        let (who, at) = (window / 2, self.board.revision() + 1);
+        let mut now = self.stood[at as usize - 1].clone();
+        let there = Self::there(&now, name);
+        let of = there.unwrap_or((name, at));
+        let stands = now.entry(of).or_insert(Stands::Gone(0));
+        let (op, about) = match (&mut *stands, what) {
+            (Stands::There { text, .. }, 0..3) => {
+                *text = at;
+                let to = json!({ "note": { "text": format!("r{at}") } });
+                (json!({ "set": { "node": name, "to": to } }), About::Text)
+            }
+            (Stands::There { place, .. }, 3..5) => {
+                *place = at;
+                let into = ["g", "h"][(at % 2) as usize];
+                let into = json!({ "inside": into });
+                (
+                    json!({ "place": { "node": name, "at": into } }),
+                    About::Place,
+                )
+            }
+            (Stands::There { .. }, _) => {
+                *stands = Stands::Gone(at);
+                (json!({ "remove": name }), About::Whole)
+            }
+            (Stands::Gone(_), _) => {
+                *stands = Stands::There {
+                    text: at,
+                    place: at,
+                };
+                (note(name), About::Whole)
+            }
+        };
+        let by = By::hand(person(who as u8));
+        self.board.does(by, at - 1, json!([op])).applied();
+        for window in [who * 2, who * 2 + 1] {
+            self.windows[window].push(at);
+        }
+        self.stands(now, (who, of, about))
+    }
+
+    /// The person of `window` takes back the revision `undone`: it is,
+    /// exactly where what stands is what that one left.
+    fn undoes(&mut self, window: usize, undone: u64) -> Result<(), TestCaseError> {
+        let (who, at) = (window / 2, self.board.revision() + 1);
+        let (_, of, about) = self.did[undone as usize];
+        let stood = |at: u64| self.stood[at as usize].get(&of).copied();
+        let before = stood(undone - 1).unwrap_or(Stands::Gone(0));
+        let (left, stands) = (stood(undone), stood(at - 1));
+        let is_free = Self::there(&self.stood[at as usize - 1], of.0).is_none_or(|it| it == of);
+        let next = match (about, stands, left, before) {
+            (About::Whole, ..) => (stands == left && is_free).then_some(before),
+            (
+                about,
+                Some(Stands::There { text, place }),
+                Some(Stands::There {
+                    text: said,
+                    place: stood,
+                }),
+                Stands::There {
+                    text: old,
+                    place: from,
+                },
+            ) => match about {
+                About::Text => (text == said).then_some(Stands::There { text: old, place }),
+                _ => (place == stood).then_some(Stands::There { text, place: from }),
+            },
+            _ => None,
+        };
+        let by = By::hand(person(who as u8));
+        let came = self.board.does(by, at - 1, json!([{ "undo": undone }]));
+        let Some(next) = next else {
+            let is_left = matches!(came, Came::Changed(_));
+            prop_assert!(is_left, "undo {undone}: {came:?}, where {stands:?} stands");
+            return Ok(());
+        };
+        let is_done = matches!(&came, Came::Applied(left) if left.is_empty());
+        prop_assert!(is_done, "undo {undone}: {came:?}, where {stands:?} stands");
+        let mut now = self.stood[at as usize - 1].clone();
+        now.insert(of, next);
+        // Another window of theirs hears of it as of something they did.
+        self.windows[window ^ 1].push(at);
+        self.stands(now, (who, of, about))
+    }
 }
 
 /// A quarter of what `PROPTEST_CASES` asks for: each case is many batches.
@@ -532,6 +705,69 @@ proptest! {
                 continue;
             }
             prop_assert_eq!(board.timeless(), before, "{:?}", ops);
+        }
+    }
+
+    /// Whatever goes back whole at once goes back one batch at a time too, the
+    /// newest first, to how it all began.
+    #[test]
+    fn one_batch_after_another_is_undone_the_newest_first(batches in batches()) {
+        let mut board = begun();
+        let begun = board.revision();
+        let mut stood = vec![board.timeless()];
+        for (_, _, ops) in batches {
+            let mut next = board.clone();
+            next.hand(named(&board, &json!(ops)));
+            let at = next.revision();
+            if at == board.revision() {
+                continue;
+            }
+            let left = next.clone().hand(json!([{ "undo": at }])).changed_or_applied();
+            if left.is_empty() {
+                stood.push(next.timeless());
+                board = next;
+            }
+        }
+        for (at, before) in (begun + 1..).zip(&stood[..stood.len() - 1]).collect::<Vec<_>>().into_iter().rev() {
+            match board.hand(json!([{ "undo": at }])) {
+                // What did nothing has nothing to undo.
+                Came::Applied(left) | Came::Changed(left) => {
+                    prop_assert!(left.is_empty(), "undo {at}: {left:?}");
+                }
+                Came::Refused(why) => prop_assert!(false, "undo {at}: {why}"),
+            }
+            prop_assert_eq!(&board.timeless(), before, "undo {}", at);
+        }
+    }
+
+    /// Two people at one board, each at two windows, who do things and press
+    /// Undo there again and again, and Aquas that take back whatever of their
+    /// person's they like: a step is undone exactly where what stands is what
+    /// it left, and never puts back what anybody took back or away.
+    #[test]
+    fn a_step_is_undone_only_where_what_it_left_still_stands(
+        steps in prop::collection::vec(
+            (0usize..4, prop::sample::select(&["a", "b"][..]), 0u8..16, any::<prop::sample::Index>()),
+            1..24,
+        ),
+    ) {
+        let mut hands = Hands::new();
+        for (window, name, what, any) in steps {
+            match what {
+                0..6 => hands.does(window, name, what)?,
+                6..14 => {
+                    if let Some(undone) = hands.windows[window].pop() {
+                        hands.undoes(window, undone)?;
+                    }
+                }
+                _ => {
+                    let own = |at: &u64| hands.did[*at as usize].0 == window / 2;
+                    let own: Vec<u64> = (2..=hands.board.revision()).filter(own).collect();
+                    if !own.is_empty() {
+                        hands.undoes(window, own[any.index(own.len())])?;
+                    }
+                }
+            }
         }
     }
 

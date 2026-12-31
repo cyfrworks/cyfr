@@ -20,11 +20,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use prima::Refusal;
 use prima::canvas::NodeId;
+use prima::digest::Digest;
 use serde_json::Value as Json;
 
 use crate::ops::canvas::OutlinedKind;
 use crate::scene::bounds;
-use crate::scene::doc::{Bag, By, Node, Weight};
+use crate::scene::doc::{Bag, By, Mark, Node, Weight};
 use crate::scene::draft::{Draft, News, Step, Stop};
 use crate::scene::kinds::{self, Grip};
 use crate::scene::undo::{Grasp, Of, Piece, Put, Snapshot, Was};
@@ -104,12 +105,12 @@ impl<'p> Said<'p> {
                         said.places.entry(&node.id).or_default().push(nth);
                         (&node.id, "place")
                     }
-                    Put::Restore { nodes } => {
+                    Put::Restore { nodes, .. } => {
                         let nodes = nodes.iter().map(|it| (&it.node.id, (nth, it)));
                         said.restores.extend(nodes);
                         continue;
                     }
-                    Put::Remove { nodes } => {
+                    Put::Remove { nodes, .. } => {
                         let nodes = nodes.iter().map(|it| (&it.id, (nth, it.made)));
                         said.removes.extend(nodes);
                         continue;
@@ -184,6 +185,17 @@ impl<'p> Said<'p> {
     fn takes(&self, node: &Node) -> Option<usize> {
         let (nth, made) = self.removes.get(&node.id)?;
         (*made == node.made).then_some(*nth)
+    }
+
+    /// Which revision had removed the node `id` before the batch brought it
+    /// back, or 0 for one that it added.
+    fn went(&self, id: &NodeId) -> u64 {
+        let puts = self.removes.get(id).map(|(nth, _)| &self.pieces[*nth].puts);
+        let went = puts.into_iter().flatten().find_map(|put| match put {
+            Put::Remove { wrote, .. } => wrote.get(id).copied(),
+            _ => None,
+        });
+        went.unwrap_or(0)
     }
 
     /// The piece that brings back the node that is the one `was`, and as what.
@@ -296,6 +308,8 @@ impl Staying {
 struct Asking<'a, 'p> {
     draft: &'a Draft,
     said: &'a Said<'p>,
+    /// The revision that is undone.
+    undone: u64,
     nth: usize,
     needs: Vec<usize>,
 }
@@ -350,19 +364,62 @@ impl<'a> Asking<'a, '_> {
         Err(Stop::News(self.draft.news(&node.id, "locked", at, by)))
     }
 
-    /// Fails if somebody wrote `what` of `node` since.
+    /// Fails if anybody wrote what is there as `what` of `node` since, or took
+    /// it out. What an undo put back is no newer than it was.
     fn is_old(&self, node: &Node, what: &str) -> Step<()> {
+        let mark = node.mark(what);
+        if mark.is_some_and(|it| !self.draft.is_newer(it.wrote())) {
+            return Ok(());
+        }
         let newer = self.draft.newer(node, what);
         newer.map_or(Ok(()), |news| Err(Stop::News(news)))
+    }
+
+    /// Fails unless what is there as `what` of `node` is what the batch left:
+    /// what the revision `left` wrote, or, where that is not kept, what
+    /// nothing was done to since.
+    fn is_as_left(&self, node: &Node, what: &str, left: Option<u64>) -> Step<()> {
+        match node.mark(what).zip(left) {
+            Some((mark, left)) if mark.wrote() == left => Ok(()),
+            Some(_) => Err(Stop::News(self.draft.stands(&node.id, what))),
+            None => {
+                let newer = self.draft.newer(node, what);
+                newer.map_or(Ok(()), |news| Err(Stop::News(news)))
+            }
+        }
+    }
+
+    /// Fails unless all of `node`, which the batch added or brought back, is
+    /// as it left it: that is what `left` says of it, and otherwise all the
+    /// batch's own.
+    fn is_whole(&mut self, node: &Node, left: Option<&Digest>) -> Step<()> {
+        self.is_unlocked(node, "place")?;
+        for what in node.bag.held().marks.keys() {
+            self.is_old(node, what)?;
+        }
+        self.is_unused(node)?;
+        if left.is_some_and(|left| *left != node.written()) {
+            let marks = node.bag.held().marks.iter();
+            let last = marks.max_by_key(|(_, mark)| mark.at);
+            let what = last.map_or("place", |(what, _)| what);
+            return Err(Stop::News(self.draft.stands(&node.id, what)));
+        }
+        Ok(())
     }
 
     /// Fails if somebody was at anything of `node` since.
     fn is_untouched(&mut self, node: &Node) -> Step<()> {
         self.is_unlocked(node, "place")?;
-        self.is_old(node, "place")?;
-        for what in node.bag.held().marks.keys() {
-            self.is_old(node, what)?;
+        let marks = node.bag.held().marks.keys().map(String::as_str);
+        let mut marks = ["place"].into_iter().chain(marks);
+        if let Some(news) = marks.find_map(|what| self.draft.newer(node, what)) {
+            return Err(Stop::News(news));
         }
+        self.is_unused(node)
+    }
+
+    /// Fails if somebody used `node` since.
+    fn is_unused(&self, node: &Node) -> Step<()> {
         let used = node.used.filter(|it| self.draft.is_newer(it.last));
         used.map_or(Ok(()), |it| {
             let news = self.draft.news(&node.id, "acted", it.last, By::hand(it.by));
@@ -377,6 +434,7 @@ impl<'a> Asking<'a, '_> {
                 what,
                 value,
                 holds,
+                left,
                 ..
             } => {
                 if let Some(node) = self.finds(was)? {
@@ -384,7 +442,7 @@ impl<'a> Asking<'a, '_> {
                         return Ok(());
                     }
                     self.is_unlocked(node, what)?;
-                    self.is_old(node, what)?;
+                    self.is_as_left(node, what, *left)?;
                     if what == "asset" {
                         self.shows(node, value.as_ref())?;
                     }
@@ -398,12 +456,15 @@ impl<'a> Asking<'a, '_> {
                 holds.iter().try_for_each(|it| self.names(it))
             }
             Put::Place {
-                node: was, inside, ..
+                node: was,
+                inside,
+                left,
+                ..
             } => {
                 let node = self.finds(was)?;
                 if let Some(node) = node {
                     self.is_unlocked(node, "place")?;
-                    self.is_old(node, "place")?;
+                    self.is_as_left(node, "place", *left)?;
                 }
                 let is_first = self.said.is_first(self.nth, put);
                 let Some(inside) = inside.as_ref().filter(|_| is_first) else {
@@ -413,8 +474,8 @@ impl<'a> Asking<'a, '_> {
                 node.zip(inside)
                     .map_or(Ok(()), |(node, inside)| self.is_outside(node, inside))
             }
-            Put::Restore { nodes } => self.has_room(nodes),
-            Put::Remove { nodes } => self.takes_its_own(nodes),
+            Put::Restore { nodes, left } => self.has_room(nodes, left),
+            Put::Remove { nodes, left, .. } => self.takes_its_own(nodes, left),
         }
     }
 
@@ -528,9 +589,10 @@ impl<'a> Asking<'a, '_> {
         Ok(())
     }
 
-    /// Fails unless each of `nodes` may come back: nobody has its id, and what
-    /// it was in and all it named are there or come back too.
-    fn has_room(&mut self, nodes: &[Snapshot]) -> Step<()> {
+    /// Fails unless each of `nodes` may come back: it is gone by the batch, or
+    /// by the revision that `left` says of it, nobody has its id, and what it
+    /// was in and all it named are there or come back too.
+    fn has_room(&mut self, nodes: &[Snapshot], left: &BTreeMap<NodeId, u64>) -> Step<()> {
         let back: BTreeSet<&NodeId> = nodes.iter().map(|it| &it.node.id).collect();
         for snapshot in nodes {
             if let Some(node) = self.draft.doc.get(&snapshot.node.id) {
@@ -538,6 +600,12 @@ impl<'a> Asking<'a, '_> {
                     return Err(self.draft.is_other(node, "there"));
                 };
                 self.needs([takes]);
+            } else {
+                let Was { id, made } = snapshot.node.clone();
+                let left = left.get(&id).unwrap_or(&self.undone);
+                if self.draft.doc.went.get(&(id, made)) != Some(left) {
+                    return Err(Stop::News(self.draft.is_gone(&snapshot.node.id)));
+                }
             }
             let id = &snapshot.node.id;
             let inside = self.said.container_of(snapshot);
@@ -557,7 +625,7 @@ impl<'a> Asking<'a, '_> {
     /// it added too. Whatever else is in one of them, or holds on to one, goes
     /// from there first, or keeps them all. One that somebody removed since is
     /// in nobody's way.
-    fn takes_its_own(&mut self, nodes: &[Was]) -> Step<()> {
+    fn takes_its_own(&mut self, nodes: &[Was], left: &BTreeMap<NodeId, Digest>) -> Step<()> {
         let doc = &self.draft.doc;
         let there = nodes.iter().filter_map(|it| {
             let node = doc.get(&it.id);
@@ -569,7 +637,9 @@ impl<'a> Asking<'a, '_> {
             return first.map_or(Ok(()), |news| Err(Stop::News(news)));
         }
         let own: BTreeSet<&NodeId> = there.iter().map(|it| &it.id).collect();
-        there.iter().try_for_each(|it| self.is_untouched(it))?;
+        for node in &there {
+            self.is_whole(node, left.get(&node.id))?;
+        }
         for node in there {
             for inside in doc
                 .within(Some(&node.id))
@@ -603,7 +673,9 @@ impl<'a> Asking<'a, '_> {
                         Grip::Firm => self.is_untouched(holder)?,
                         Grip::Loose => {
                             self.is_unlocked(holder, &what)?;
-                            self.is_old(holder, &what)?;
+                            if let Some(news) = self.draft.newer(holder, &what) {
+                                return Err(Stop::News(news));
+                            }
                         }
                     }
                     return Err(Stop::Follows);
@@ -617,12 +689,13 @@ impl<'a> Asking<'a, '_> {
 impl Draft {
     /// Puts back what `pieces` say, as far as nothing was done there since and
     /// nothing of it needs what stays. What stays is told in `replaced`.
-    pub(crate) fn undoes(&mut self, pieces: &[Piece]) -> Result<(), Refusal> {
+    pub(crate) fn undoes(&mut self, undone: u64, pieces: &[Piece]) -> Result<(), Refusal> {
         let said = Said::of(pieces);
         let asks = |nth: usize| {
             let mut asking = Asking {
                 draft: self,
                 said: &said,
+                undone,
                 nth,
                 needs: Vec::new(),
             };
@@ -723,10 +796,10 @@ impl Draft {
             match put {
                 Put::Value { node, what, .. } => news.push(self.stands(&node.id, what)),
                 Put::Place { node, .. } => news.push(self.stands(&node.id, "place")),
-                Put::Restore { nodes } => {
+                Put::Restore { nodes, .. } => {
                     news.extend(nodes.iter().map(|it| self.is_gone(&it.node.id)));
                 }
-                Put::Remove { nodes } => {
+                Put::Remove { nodes, .. } => {
                     let all: BTreeSet<&NodeId> = nodes.iter().map(|it| &it.id).collect();
                     let there = nodes.iter().filter_map(|it| self.doc.get(&it.id));
                     let is_in = |it: &&Node| it.inside.as_ref().is_some_and(|it| all.contains(it));
@@ -804,6 +877,7 @@ impl Draft {
                 what,
                 value,
                 since,
+                wrote,
                 place,
                 stands,
                 ..
@@ -825,7 +899,7 @@ impl Draft {
                 };
                 // So an undo is undone alike.
                 self.records(&node.id, what);
-                let mark = self.mark_since(*since);
+                let mark = self.mark_back(*since, *wrote);
                 self.writes(&node.id, what, value, mark, *place);
                 Ok(())
             }
@@ -833,6 +907,8 @@ impl Draft {
                 node,
                 inside,
                 order,
+                wrote,
+                ..
             } => {
                 self.still(node)?;
                 let inside = inside.as_ref().filter(|_| is_first);
@@ -844,11 +920,12 @@ impl Draft {
                     }
                 }
                 let inside = inside.map(|it| it.id.clone());
-                self.moves(&node.id, inside, *order);
+                let mark = self.mark_back(None, *wrote);
+                self.moves(&node.id, inside, *order, mark);
                 Ok(())
             }
-            Put::Restore { nodes } => self.restores(said, nodes),
-            Put::Remove { nodes } => self.removes_own(said, nodes),
+            Put::Restore { nodes, .. } => self.restores(said, nodes),
+            Put::Remove { nodes, .. } => self.removes_own(said, nodes),
         }
     }
 
@@ -864,6 +941,8 @@ impl Draft {
         if !all.all(is_own) {
             return Err(Stop::Follows);
         }
+        let went = goes.iter().map(|id| (id.clone(), said.went(id)));
+        self.again.extend(went);
         self.goes(goes, cleared);
         Ok(())
     }
@@ -887,7 +966,11 @@ impl Draft {
             let ties = ties.filter(|(what, value)| kinds::holding(what, value).is_some());
             for what in ties.map(|(what, _)| what).chain(["place".to_owned()]) {
                 if let Some(mark) = held.marks.get_mut(&what) {
-                    (mark.at, mark.by) = (self.revision, self.by);
+                    let made = Some(mark.made);
+                    *mark = Mark {
+                        shaped: mark.shaped,
+                        ..self.mark_back(made, Some(mark.wrote()))
+                    };
                 }
             }
             let node = Node {
@@ -935,7 +1018,11 @@ impl Draft {
             }
         }
         let nodes = nodes.iter().map(|it| it.node.clone()).collect();
-        self.records_alone(Put::Remove { nodes });
+        self.records_alone(Put::Remove {
+            nodes,
+            wrote: BTreeMap::new(),
+            left: BTreeMap::new(),
+        });
         Ok(())
     }
 
@@ -1029,10 +1116,10 @@ impl Draft {
                             self.doc.moves(&node.id, was.inside.clone(), was.order);
                         }
                     }
-                    Put::Restore { nodes } => {
+                    Put::Restore { nodes, .. } => {
                         nodes.iter().for_each(|it| self.doc.take(&it.node.id));
                     }
-                    Put::Remove { nodes } => {
+                    Put::Remove { nodes, .. } => {
                         for it in nodes.iter().filter_map(|it| before.get(&it.id)?.as_ref()) {
                             self.doc.put(it.clone());
                         }
