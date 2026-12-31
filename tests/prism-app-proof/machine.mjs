@@ -123,7 +123,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         const match = line.exec(await said());
         if (match) return match;
         const isOver = child.why !== undefined || child.exitCode !== null;
-        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? "ended" : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
+        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? `ended with ${child.exitCode}` : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     };

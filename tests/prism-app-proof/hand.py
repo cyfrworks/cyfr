@@ -36,6 +36,8 @@ WITHIN = 20
 # How long something has stood there before its person has read it. What the app
 # asks takes no press that comes sooner than that.
 READ = 0.7
+# The most that a program draws around its own window, in all.
+SHADOW = 100
 
 
 class Never(Exception):
@@ -191,13 +193,17 @@ class Wayland:
     def corner(self, node):
         while node.get_parent().get_role_name() != "application":
             node = node.get_parent()
-        box, windows = node.get_extents(Atspi.CoordType.WINDOW), [self.asked("get_tree")]
-        for it in windows:
-            windows += it["nodes"] + it["floating_nodes"]
-            at = it["rect"]
-            if it.get("pid") == node.get_process_id() and (at["width"], at["height"]) == (box.width, box.height):
-                return at["x"], at["y"]
-        raise Never(f"a window of {box.width} by {box.height}")
+        box, all_there, its = node.get_extents(Atspi.CoordType.WINDOW), [self.asked("get_tree")], []
+        for it in all_there:
+            all_there += it["nodes"] + it["floating_nodes"]
+            if it.get("pid") == node.get_process_id():
+                # What a program draws around its window, as a shadow, it counts too.
+                at = it["rect"]
+                its.append((box.width - at["width"], box.height - at["height"], at["x"], at["y"]))
+        wide, high, x, y = min(its, key=lambda it: abs(it[0]) + abs(it[1]), default=(SHADOW + 1, 0, 0, 0))
+        if abs(wide) > SHADOW or abs(high) > SHADOW:
+            raise Never(f"a window of {box.width} by {box.height}")
+        return x - wide // 2, y - high // 2
 
     def moves(self, what, *told):
         """Something the mouse does, at a time that only goes on."""
