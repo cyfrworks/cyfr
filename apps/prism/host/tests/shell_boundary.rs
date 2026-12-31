@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
+use prism_host::links::SCHEME;
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -157,6 +158,15 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
     let updater = members(config.pointer("/plugins/updater"));
     let may = ["endpoints", "pubkey", "requireSignedVersion", "windows"];
     assert!(updater.is_subset(&set(may)), "{updater:?}");
+}
+
+/// A package has the system hand the app the links the host reads, and those
+/// of no other scheme.
+#[test]
+fn a_package_registers_the_hosts_scheme() {
+    let links = json_of("../package/links.json");
+    let registered = json!({"plugins": {"deep-link": {"desktop": {"schemes": [SCHEME]}}}});
+    assert_eq!(links, registered);
 }
 
 #[test]
