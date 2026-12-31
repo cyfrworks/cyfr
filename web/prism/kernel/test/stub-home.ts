@@ -34,6 +34,8 @@ export interface Options {
   guest?: boolean;
   /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
   unused?: boolean;
+  /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
+  lent?: boolean;
   port?: number;
   accountPort?: number;
   /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
@@ -633,10 +635,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest } } };
       }
       default: {
-        const ok = reads(op, args);
+        const ok = lent(op, args) ?? reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
       }
     }
+  }
+
+  /** What is read where a key for another address is shared with the person: that key, and where their Aqua's model is asked. */
+  function lent(op: string, args: Json): Json | undefined {
+    if (!options.lent) return undefined;
+    if (op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
+    if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
+    return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };
   }
 
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */

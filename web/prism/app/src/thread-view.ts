@@ -18,8 +18,10 @@ import { aquaFace, brew, symbol } from "./icons.ts";
 import { apart, givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
+import type { Offered } from "./gen/share.ts";
 import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
+import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
@@ -28,7 +30,7 @@ import { TODAY, first } from "./first.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { UNSEATED } from "./stopped.ts";
-import { type Way, unanswered } from "./unanswered.ts";
+import { type Way, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -110,6 +112,35 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
   /** Who answers what was said here last. */
   const answered = () => thread.state.turn?.member ?? "Your Aqua";
+  /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
+  let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
+  /** Whether what is said of a turn is said anew as a name changes: it names whoever shares a key. */
+  let namesWhoShares = false;
+  /**
+   * Why a turn failed, in words for who reads them. Of a key that is missing it is said once it is known whether one is
+   * shared with them that goes elsewhere: they are not told to have one shared who have one.
+   */
+  function whyNot(last: State["turn"]): { says: string; way?: Way } | undefined {
+    if (last?.why === undefined) return undefined;
+    const runs = people.me?.administrator === true;
+    if (last.why !== "key_missing") return unanswered(last.why, runs);
+    if (keyless?.turn !== last.id) {
+      const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
+      void keyed(ground, last.member).catch(() => undefined).then((is) => {
+        if (keyless !== mine) return;
+        mine.found = is && "asked" in is && is.lent.length > 0 ? { asked: is.asked, lent: is.lent } : "none";
+        const anew = () => draw(thread.state);
+        if (mine.found === "none" || namesWhoShares) return anew();
+        namesWhoShares = true;
+        people.says(turn, anew);
+      });
+    }
+    const { found } = keyless;
+    if (found === undefined) return undefined;
+    if (found === "none") return unanswered(last.why, runs);
+    const { says, way } = lent(found.asked, found.lent, (person) => people.name(person));
+    return { says: `${says} Then ask again.`, way };
+  }
   /** The thread where what was asked here of the person's Aqua alone is answered, followed for how that goes. */
   let elsewhere: { of: Asked; thread: Thread } | undefined;
   /** To where it is answered. It is said here no more then. */
@@ -441,7 +472,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.spoke();
     }
     showHistory(state);
-    const failed = state.turn?.why && unanswered(state.turn.why, people.me?.administrator === true);
+    const failed = whyNot(state.turn);
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
     const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";

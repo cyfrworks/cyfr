@@ -218,17 +218,20 @@ await proof(async (keep) => {
   step("what is drawn too slowly here is opened in the person's browser from where it stands");
 
   // ── nothing was said yet, and its Aqua has no key ─────────
+  const LENT = "It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   const FIRST = {
     runs: ["This CYFR is yours to run", "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."],
     guest: ["Welcome", "It begins on an OpenAI model and has no key for that yet. Whoever runs this CYFR can share one with you, or you can add your own."],
+    lent: ["Welcome", `${LENT} Then write below.`],
   };
   const UNANSWERED = {
-    runs: "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.",
-    guest: "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.",
+    runs: ["Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.", "Add a credential"],
+    guest: ["Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.", "Add a credential"],
+    lent: [`Your Aqua could not answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */
   const keyless = async (who) => {
-    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true, guest: who === "guest" }));
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true, guest: who !== "runs", lent: who === "lent" }));
     const at = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
     await at.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
     await at.resize(1440, 900);
@@ -241,7 +244,7 @@ await proof(async (keep) => {
       const seen = (made) => made.checkVisibility();
       return told?.checkVisibility() ? [told.querySelector("strong").textContent, [...told.querySelectorAll("p")].filter(seen).map((made) => made.textContent)[1], [...told.querySelectorAll("button")].filter(seen).map((made) => made.textContent).slice(0, 2)] : undefined;
     };
-    await at.waitFor(APP, "what stands first", first);
+    await at.waitFor(APP, "what stands first", (says) => document.querySelector(".message-empty .first")?.textContent.includes(says), FIRST[who][1]);
     assert.deepEqual(await at.call(APP, first), [...FIRST[who], ["Add a credential", "Open Your Aqua"]], who);
     await shoot(`first-${who}`, at);
     await at.call(APP, say, "Hello, where do I find Mira?");
@@ -251,7 +254,8 @@ await proof(async (keep) => {
       return told?.checkVisibility() && keys.length > 0 ? [keys.reduce((said, key) => said.replace(key, ""), told.textContent), keys] : undefined;
     };
     await at.waitFor(APP, "why it did not answer", turn);
-    assert.deepEqual(await at.call(APP, turn), [UNANSWERED[who], ["Add a credential"]], who);
+    const [says, way] = UNANSWERED[who];
+    assert.deepEqual(await at.call(APP, turn), [says, [way]], who);
     await shoot(`unanswered-${who}`, at);
     assert.deepEqual(at.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   };
@@ -259,6 +263,8 @@ await proof(async (keep) => {
   step("whoever runs the CYFR is told to add a key, before anything is said and where their Aqua could not answer");
   await keyless("guest");
   step("a guest is told that their Aqua has no key yet, that whoever runs the CYFR can share one, and that they may add their own");
+  await keyless("lent");
+  step("whoever was lent a key that is for another address is told which it is, who shares it, where their Aqua's model is asked, and the way to choose another");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);

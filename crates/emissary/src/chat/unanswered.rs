@@ -5,13 +5,13 @@
 //! has for each reason of `thread.yaml` (`web/prism/app/src/unanswered.ts`).
 //! Where Prism says one thing to whoever runs the CYFR and another to a
 //! guest, a chat has words of its own that hold for both: it cannot tell
-//! which of them reads it.
+//! which of them reads it, nor what is shared with them.
 
 /// What a chat is told of the reason `why`, if it is one there is.
 pub(super) fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. Then ask again."
+            "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. One that is shared with you works once the model’s address is the one it is for. Then ask again."
         }
         "key_elsewhere" => {
             "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
@@ -119,7 +119,7 @@ mod tests {
             assert!(says != runs && says != guest, "{why}: {says}");
             own.push((why, says));
         }
-        let key = "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. Then ask again.";
+        let key = "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
         assert_eq!(own, [("key_missing", key)]);
     }
 }

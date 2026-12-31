@@ -4,6 +4,7 @@
 // Why a person's Aqua gave no answer, in words, and what they can do next.
 // The reasons are the catalog's, and each has one entry here.
 
+import type { Offered } from "./gen/share.ts";
 import type { Unanswered } from "./gen/thread.ts";
 import type { Place } from "./places.ts";
 
@@ -50,6 +51,19 @@ const UNANSWERED: Record<Unanswered, Told> = {
   too_long: { says: "It took longer than one answer may. Ask it to go on, or for less at once." },
   fault: { says: "Something went wrong in this CYFR. Ask again. If that does not help, tell whoever looks after it." },
 };
+
+/**
+ * That it has no key where its model is asked, at `asked`, though one is shared with its person: which, by whom where
+ * `called` knows their name, and where that one goes. Said to anybody, in the place of what a missing key says: whoever
+ * reads it was given a key already, and is told what stands between that and their Aqua.
+ */
+export function lent(asked: string, shares: readonly Offered[], called: (person: string) => string | undefined): { says: string; way: Way } {
+  const [one, ...more] = shares as [Offered, ...Offered[]];
+  const by = called(one.owner);
+  const hosts = [...new Set(shares.flatMap(({ hosts }) => hosts))].join(", ");
+  const theirs = more.length > 0 ? `What is shared with you (${shares.map(({ name }) => `“${name}”`).join(", ")}) is for ${hosts}.` : `“${one.name}”, which ${by === undefined ? "is shared" : `${by} shares`} with you, is for ${hosts}.`;
+  return { says: `It has no key for ${asked}, where its model is asked. ${theirs} Choose a model at that address under Your Aqua, or get a key for ${asked}.`, way: THE_CREW };
+}
 
 /** Why it gave no answer, said to who reads it: `runs` where they run this CYFR. */
 export const unanswered = (why: Unanswered, runs: boolean): { says: string; way?: Way } => {
