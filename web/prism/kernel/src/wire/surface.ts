@@ -19,8 +19,8 @@ export type Showing = { token: string; seq: number; home: HomeFace | null };
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
 export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
-/** One home in the list of a person's own. */
-export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
+/** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. */
+export type HomeRow = { home: string; name: string; origin: string; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread";
@@ -31,7 +31,7 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that what was signed for was not done, or that what came back from a provider's page is of no connection that is open here. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that what was signed for was not done, that what came back from a provider's page is of no connection that is open here, or that a sign-in came back which this app did not ask for. */
 export type Notice =
   | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
@@ -39,7 +39,9 @@ export type Notice =
   /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
-  | { notice: "not_kept" };
+  | { notice: "not_kept" }
+  /** `accounts` is the host of the account service. */
+  | { notice: "unasked"; accounts: string };
 
 /** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =
@@ -56,8 +58,7 @@ export type HostPage =
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace }
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
   | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
-  | { page: "sign_in"; step: "waiting"; accounts: string; name: string; code: string }
-  | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
+  | { page: "sign_in"; step: "waiting"; accounts: string }
   | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
 
 /** What the host asks before it does what the application asked for. */
@@ -82,7 +83,7 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { guide: object } | { sign_out: object } }
-  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
+  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
   | { page: "works"; act: { let_go: object } };

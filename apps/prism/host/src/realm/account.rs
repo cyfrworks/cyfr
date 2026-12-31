@@ -314,7 +314,8 @@ impl Homes {
         if let Return::Done { attempt, .. } = back
             && !self.sign_in.has_begun(attempt)
         {
-            acts.extend(self.says_first(Notice::Unasked, now));
+            let accounts = self.sign_in.accounts();
+            acts.extend(self.says_first(Notice::Unasked { accounts }, now));
         }
     }
 

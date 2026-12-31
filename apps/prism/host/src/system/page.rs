@@ -145,8 +145,9 @@ pub enum Notice {
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
-    /// A sign-in came back that this app did not ask for, and was dropped.
-    Unasked,
+    /// A sign-in came back that this app did not ask for, and was dropped. The
+    /// account service is at `accounts`, whose page lists its person's devices.
+    Unasked { accounts: String },
 }
 
 /// What the host says of a newer release of the app.

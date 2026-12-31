@@ -174,7 +174,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
-            "unasked" => Notice::Unasked,
+            "unasked" => Notice::Unasked {
+                accounts: string(&json["accounts"]),
+            },
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
