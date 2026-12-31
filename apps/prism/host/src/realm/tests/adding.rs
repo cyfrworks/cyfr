@@ -441,8 +441,7 @@ fn whoever_closes_the_page_adds_nothing() {
         now,
     );
     assert!(app.homes.at(&origin("carol")).is_some());
-    let acts = app.homes.system_gone(instance, now);
-    app.done(acts);
+    app.dismisses();
     assert_eq!(app.homes.at(&origin("carol")), None);
     app.done(asked);
     assert_eq!(
@@ -451,6 +450,26 @@ fn whoever_closes_the_page_adds_nothing() {
         "an answer that comes late"
     );
     assert_eq!(app.keeps(), []);
+}
+
+/// The list ends by itself while a home is being added from it: that goes on,
+/// and the list says again what it said of it.
+#[test]
+fn a_list_that_ends_by_itself_goes_on_adding() {
+    let mut app = App::asks_to_add(Lets::Later);
+    app.adds(CAROL);
+    app.hangs_up("carol", Close::TryAgain);
+    assert_eq!(app.says_why(), "say \"not_now\"");
+    app.asking_falls();
+    app.pass(250);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.says_why(), "say \"not_now\"");
+    // The next try has begun by now, and comes to nothing too.
+    app.hangs_up("carol", Close::TryAgain);
+    app.carol().lets = Lets::In;
+    app.pass(10_000);
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    assert!(!app.homes.surface.is_open(), "the page has done its work");
 }
 
 #[test]

@@ -34,7 +34,7 @@ use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
 use crate::links::Early;
-use crate::rest::{copy, grants, open, pick, save};
+use crate::rest::{copy, dialog, grants, open, pick, save};
 use crate::store::Store;
 use crate::{computer, menu, windows};
 
@@ -44,6 +44,13 @@ pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The directory the app's account is of, whose pages a sign-in opens.
 const DIRECTORY: &str = "https://cyfr.run";
+
+/// What the person is told as what the host asks can be shown no more: beside
+/// the application, and where there is no window at all.
+const GIVEN_UP: &str = "CYFR’s own window stopped again and again on this computer. \
+     Nothing was answered for you.\n\nTry again, or open your CYFR in a browser.";
+const NO_WINDOW: &str = "CYFR cannot keep a window open on this computer, and closes.\n\n\
+     Start it again, or open your CYFR in a browser.";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -264,13 +271,11 @@ impl Shell {
         });
     }
 
-    /// The person quits, or there is no window to be had.
+    /// The person quits, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
         #[cfg(target_os = "linux")]
-        if code == 0 {
-            self.app.state::<crate::sandbox::Sandbox>().is_well();
-        }
+        self.app.state::<crate::sandbox::Sandbox>().is_well();
         self.app.exit(code);
     }
 
@@ -298,12 +303,8 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
-            Act::Quit { failed } => {
-                if failed {
-                    eprintln!("CYFR can show no window on this system.");
-                }
-                self.quit(i32::from(failed));
-            }
+            Act::Quit { failed: true } => dialog::says(&self.app, NO_WINDOW, |shell| shell.quit(1)),
+            Act::Quit { failed: false } => self.quit(0),
             Act::ToMain {
                 generation,
                 payload,
@@ -357,9 +358,14 @@ impl Shell {
             } => pick::pick(self, asker, &accept, many),
             Act::Save { asker, name } => save::ask(self, asker, name),
             Act::Write { asker, bytes } => save::write(self, asker, bytes),
-            // What waits for it waits on, and is tried again once the program
-            // is woken.
-            Act::Unmade { .. } => {}
+            // Where the application is given up, the list of homes says so. The
+            // list and all else the host asks have no page to say it on, and
+            // where there is no other window the program ends with a word.
+            Act::Unmade { webview } => {
+                if webview == SYSTEM && self.app.get_webview_window(MAIN).is_some() {
+                    dialog::says(&self.app, GIVEN_UP, |_| ());
+                }
+            }
         }
     }
 

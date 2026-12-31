@@ -64,8 +64,6 @@ pub(crate) fn make<R: Resource>(
         let name = format!("{label}-{generation}");
         window = window.data_directory(contexts(app)?.join(name));
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = generation;
     // A Mac has the program's menu whatever window there is. Elsewhere a
     // menu is a window's, and the application's has it.
     #[cfg(not(target_os = "macos"))]
@@ -93,11 +91,15 @@ pub(crate) fn make<R: Resource>(
         match event {
             // Closing the application's window quits. So does closing the
             // host's where there is no other; over the application it only
-            // puts off what is asked.
+            // puts off what is asked. The host is told of that: a window that
+            // goes by itself puts off nothing.
             WindowEvent::CloseRequested { .. }
                 if label == MAIN || app.get_webview_window(MAIN).is_none() =>
             {
                 shell.quit(0);
+            }
+            WindowEvent::CloseRequested { .. } => {
+                shell.with(|homes, now| homes.system_dismissed(generation, now));
             }
             WindowEvent::Focused(true) if label == MAIN => {
                 shell.with(|homes, now| homes.wake(now));
