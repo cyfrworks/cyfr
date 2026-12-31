@@ -19,6 +19,7 @@ use super::form::Came;
 use super::page::{Fact, Page};
 use crate::bridge::{MAX_ARGS_BYTES, MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_MESSAGE_DEPTH};
 use crate::commands::Command;
+use crate::signin::Account;
 use crate::wire::{Fields, Raw, Text, Unfit, Wiped, text as text_of, written};
 
 /// Which home asks, from the host's own record of it.
@@ -26,7 +27,23 @@ use crate::wire::{Fields, Raw, Text, Unfit, Wiped, text as text_of, written};
 pub struct HomeFace {
     pub name: String,
     pub origin: String,
-    pub account: String,
+    pub account: AccountFace,
+}
+
+/// Whose account it is. How it is said is the document's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountFace {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<&Account> for AccountFace {
+    fn from(account: &Account) -> Self {
+        Self {
+            id: account.identifier.to_string(),
+            name: account.handle.clone(),
+        }
+    }
 }
 
 /// One presentation.

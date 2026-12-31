@@ -50,16 +50,36 @@ export class FormDialog {
   /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
   #works: { publishes: boolean; lost: boolean } | undefined;
 
-  /** `shown` hears of every form as it is shown. */
-  constructor(guard: Guard, shown: () => void) {
-    [this.guard, this.#shown] = [guard, shown];
+  /** Hears that its person is done with what stands there, where that goes by another's word. */
+  readonly #leaves: (() => void) | undefined;
+  #left = false;
+
+  /**
+   * `shown` hears of every form as it is shown. Where a host behind this page decides when a form goes, `leaves` hears
+   * each time that its person is done with one: it stands as it is, with nothing typed in it and taking nothing more,
+   * until another is asked or the host has it go (`goes`).
+   */
+  constructor(guard: Guard, shown: () => void, leaves?: () => void) {
+    [this.guard, this.#shown, this.#leaves] = [guard, shown, leaves];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
-    this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.#keeps() ? this.dialog.showModal() : this.end())));
+    this.dialog.addEventListener("close", () => {
+      if (this.dialog.open) return;
+      if (this.#works) return this.works(this.#works);
+      const keeps = this.#keeps();
+      if (keeps || this.#left || (this.#leaves && this.#open)) this.dialog.showModal();
+      if (!keeps && !this.#left) this.end();
+    });
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
-    this.dialog.addEventListener("cancel", (event) => void (this.#works || this.#unread() ? event.preventDefault() : this.end()));
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
+    this.dialog.addEventListener("cancel", (event) => {
+      const stays = this.#works !== undefined || this.#unread();
+      if (stays || this.#leaves) event.preventDefault();
+      if (!stays) this.end();
+    });
+    trapFocus(this.dialog, () => this.#controls().filter(({ disabled }) => !disabled));
   }
+
+  readonly #controls = () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")];
 
   /**
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
@@ -101,6 +121,11 @@ export class FormDialog {
     if (this.#works) this.end();
   }
 
+  /** Whether its person is done with what stands there, and it has not gone yet. */
+  get left(): boolean {
+    return this.#left;
+  }
+
   /** The form that is open: whoever waited for something asks whether it still is. */
   get open(): HTMLFormElement | undefined {
     return this.#open?.form;
@@ -114,6 +139,7 @@ export class FormDialog {
    */
   ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string } = {}): Promise<Filled> {
     this.end("closed", false);
+    this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
@@ -161,7 +187,19 @@ export class FormDialog {
     this.#works = undefined;
     this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
+    if (shut && this.#leaves && this.dialog.open) {
+      this.#left = true;
+      for (const it of this.#controls()) it.disabled = true;
+      return this.#leaves();
+    }
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();
+  }
+
+  /** The host has what stands there go. */
+  goes(): void {
+    this.end("done", false);
+    this.#left = false;
+    if (this.dialog.open) this.dialog.close();
   }
 }

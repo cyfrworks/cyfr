@@ -136,7 +136,7 @@ fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
         Step::Waiting { name, code } => json!({"waiting": {"name": name, "code": code}}),
-        Step::ConfirmAccount { handle } => json!({"confirm_account": handle}),
+        Step::ConfirmAccount(account) => json!({"confirm_account": account.handle}),
         Step::Failed(why) => json!({"failed": match why {
             Failure::NotAnswered => "not_answered",
             Failure::Expired => "expired",

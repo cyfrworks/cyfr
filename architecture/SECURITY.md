@@ -472,7 +472,7 @@ Where an engine exempts peer connections from policy, a compromised application 
 | `kernel_only` and `door: http` | Generated from the catalog into both hosts; `canvas.asset` is the one `door: http` operation |
 | glTF extensions | The fourteen of [canvas.md](modules/canvas.md) §4.11, each with a loader in the bundle; no quantized or compressed geometry |
 | Build inventory | One WebAssembly module (Basis transcoder, with Zstandard unpacking built in) and up to two worker sources (the transcoder's and the picking hierarchy's) |
-| Application npm list | Its one pinned runtime dependency (`three` 0.188.0), changed only by review. What Tauri puts in a page of the app's is read by `web/prism/shared/src/native.ts` alone, which only `web/prism/app/src/host/tauri.ts` imports; the build refuses either name anywhere else |
+| Application npm list | Its one pinned runtime dependency (`three` 0.188.0), changed only by review. What Tauri puts in a page of the app's is read by `web/prism/shared/src/native.ts` alone, which only `web/prism/app/src/host/tauri.ts` and `web/prism/kernel/src/system.ts` import; the build refuses either name anywhere else |
 
 ## 10. Chat channels
 

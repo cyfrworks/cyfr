@@ -19,6 +19,7 @@ pub const SOURCES: &[(&str, &str)] = sources![
     "built.rs",
     "diff.rs",
     "digest.rs",
+    "emit/cards.rs",
     "emit/conformance.rs",
     "emit/mod.rs",
     "emit/native.rs",

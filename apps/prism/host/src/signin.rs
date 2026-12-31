@@ -204,9 +204,7 @@ pub enum Step {
         name: String,
         code: String,
     },
-    ConfirmAccount {
-        handle: String,
-    },
+    ConfirmAccount(Account),
     Failed(Failure),
 }
 
@@ -659,11 +657,11 @@ impl SignIn {
                 state
             }
         };
-        // Which account the key is of is known from here, and that signs
-        // nobody in.
         let Directory::Answered { handle, .. } = directory else {
             return Vec::new();
         };
+        // Which account the key is of is known from here, and that signs
+        // nobody in.
         let account = Account {
             identifier: account,
             handle: handle.clone(),
@@ -672,15 +670,13 @@ impl SignIn {
             signed_in: self.is_signed_in(),
         };
         self.account = Some(account.clone());
-        let mut acts = vec![Act::Forget, Act::Remember(account)];
+        let mut acts = vec![Act::Forget, Act::Remember(account.clone())];
         self.phase = Phase::Idle;
         if confirms {
             self.phase = Phase::Confirming {
                 attempt: pending.attempt,
             };
-            acts.push(Act::Show(Step::ConfirmAccount {
-                handle: handle.clone(),
-            }));
+            acts.push(Act::Show(Step::ConfirmAccount(account)));
         }
         acts
     }
