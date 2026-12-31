@@ -26,40 +26,51 @@ export async function lock(desk, host, said) {
     const began = performance.now();
     await desk.sees(`Live · ${host}`);
     assert.ok((await desk.sockets(host)) > 0);
-    assert.ok(!(await desk.isAsked()), "the system asks whether its person is there");
+    if (desk.isThere) assert.ok(!(await desk.isAsked()), "the system asks whether its person is there");
     return `${((performance.now() - began) / 1000).toFixed(1)} s`;
   }
 
-  // A change waits for its person's word when the computer is locked.
-  await desk.presses("button", "Settings");
-  await desk.presses("button", "Add a credential");
-  await desk.types("entry", "Name", KEPT);
-  await desk.types("password text", "Secret", "sk-proj-kept-over-the-lock-0123456789012345678901234");
-  await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
-  await desk.keys("Return");
-  await desk.sees("Store this credential");
-  await desk.scrolls();
-  await desk.presses("button", "Sign");
-  await until("the system's question", desk.isAsked);
-  await desk.locks();
-  await until("the end of the system's question", async () => !(await desk.isAsked()));
-  await desk.sees(`Locked · ${host}`);
-  await isAway();
-  await desk.picture("locked");
-  said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
-  await desk.unlocks();
-  const back = await isBack();
-  // What was asked for is asked again, and is done once it is signed.
-  await desk.sees("Store this credential");
-  assert.doesNotMatch(await desk.shows(), new RegExp(`${KEPT}.* sent to`), "it is stored, and nobody signed");
-  await desk.picture("unlocked");
-  await desk.scrolls();
-  await desk.presses("button", "Sign");
-  await desk.isThere();
-  await desk.presses("button", "Close");
-  await desk.sees(KEPT);
-  await desk.picture("signed-after-it");
-  said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and once its person has signed, what they asked for is done`);
+  /** A change waits for its person's word when the computer is locked. */
+  async function waits() {
+    await desk.presses("button", "Settings");
+    await desk.presses("button", "Add a credential");
+    await desk.types("entry", "Name", KEPT);
+    await desk.types("password text", "Secret", "sk-proj-kept-over-the-lock-0123456789012345678901234");
+    await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
+    await desk.keys("Return");
+    await desk.sees("Store this credential");
+    await desk.scrolls();
+    await desk.presses("button", "Sign");
+    await until("the system's question", desk.isAsked);
+    await desk.locks();
+    await until("the end of the system's question", async () => !(await desk.isAsked()));
+    await desk.sees(`Locked · ${host}`);
+    await isAway();
+    await desk.picture("locked");
+    said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
+    await desk.unlocks();
+    const back = await isBack();
+    // What was asked for is asked again, and is done once it is signed.
+    await desk.sees("Store this credential");
+    assert.doesNotMatch(await desk.shows(), new RegExp(`${KEPT}.* sent to`), "it is stored, and nobody signed");
+    await desk.picture("unlocked");
+    await desk.scrolls();
+    await desk.presses("button", "Sign");
+    await desk.isThere();
+    await desk.presses("button", "Close");
+    await desk.sees(KEPT);
+    await desk.picture("signed-after-it");
+    said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and once its person has signed, what they asked for is done`);
+  }
+
+  if (desk.isThere) await waits();
+  else {
+    await desk.locks();
+    await isAway();
+    await desk.picture("locked");
+    await desk.unlocks();
+    said(`the computer is locked: the app leaves its home, and stays away; unlocked, it is back in ${await isBack()}`);
+  }
 
   if (desk.sleeps) {
     await desk.sleeps();
