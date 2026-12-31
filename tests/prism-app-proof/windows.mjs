@@ -63,7 +63,8 @@ const WINDOWS = {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
         await run(file, ["/S"]);
       },
-      opens: () => run("cmd", ["/c", "start", "", app]),
+      /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
+      opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
       async closes() {
         await hand("goes", "prism");
         await wait(500);
