@@ -38,6 +38,11 @@ fn session(nth: u8) -> String {
 
 /// The homes of a device, and how its app stands.
 fn homes_of(keys: Keys, sign_in: SignIn) -> Homes {
+    homes_on("Laptop", keys, sign_in)
+}
+
+/// The same, on a computer that is called `written`.
+fn homes_on(written: &str, keys: Keys, sign_in: SignIn) -> Homes {
     let draw = Arc::new(FakeDraw::default());
     let release = Version::new(2, 1, 0);
     let room = assets::DESK_CACHE_BYTES;
@@ -47,7 +52,7 @@ fn homes_of(keys: Keys, sign_in: SignIn) -> Homes {
         draw,
         keys,
         sign_in,
-        "Laptop",
+        written,
         room,
     )
 }
@@ -971,6 +976,15 @@ fn a_home_that_is_removed_takes_everything_with_it() {
         app.homes.enroll(origin("bob"), "bob", "", None),
         Err(Unenrolled::Already)
     );
+    // In the clear nobody is gone to but this very computer.
+    let mut enroll = |home: &str| {
+        let home = Home::parse(home).unwrap();
+        app.homes.enroll(home, "one", "", None)
+    };
+    assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
+    assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
+    assert_eq!(enroll("http://localhost:4000"), Ok(()));
+    assert_eq!(enroll("http://h-one.localhost:4000"), Ok(()));
 
     app.did();
     let acts = app.homes.sign_out(now);
@@ -1321,6 +1335,70 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
             }
         }
     }
+}
+
+/// However its computer is called, a home reads what the device calls itself,
+/// and it is what the account pages were told.
+#[test]
+fn a_device_calls_itself_the_same_everywhere() {
+    let long = "\u{5bb6}".repeat(30);
+    for (written, name) in [
+        ("Laptop\u{200f}", "Laptop".to_owned()),
+        ("Two   words\n", "Two words".to_owned()),
+        (long.as_str(), "\u{5bb6}".repeat(21)),
+    ] {
+        let watch = Arc::new(FakeLockWatch::unlocked());
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
+        let mut homes = homes_on(written, keys, following(&holder, true));
+        let (home, now) = (origin("alice"), FakeClock::at(1_000).now());
+        homes.enroll(home.clone(), "alice", "alice", None).unwrap();
+        let door = FakeHome::new(home.clone(), holder.key());
+        let mut doors = BTreeMap::from([(home.as_str().to_owned(), door)]);
+        let acts = homes.connect(&home, None, now).unwrap();
+        at_the_doors(&mut homes, &mut doors, acts, now);
+        assert_eq!(doors[home.as_str()].device_name, name);
+
+        let mut homes = homes_on(
+            written,
+            Keys::new(holder.clone(), watch, Box::new(|_| ())),
+            following(&holder, false),
+        );
+        let shown = homes
+            .sign_in
+            .start(&homes.device, &FakeDraw::default(), now.wall);
+        let is_name = |act: &signin::Act| matches!(act, signin::Act::Show(signin::Step::Waiting { name: it, .. }) if *it == name);
+        assert!(shown.iter().any(is_name), "{shown:?}");
+    }
+}
+
+/// A ticket that was asked for before a lock is not the one after it.
+#[test]
+fn what_became_of_a_ticket_is_told_of_that_ticket_alone() {
+    let mut app = App::new();
+    let (home, now) = (origin("alice"), app.now());
+    app.doors.get_mut(home.as_str()).unwrap().is_slow = true;
+    let ticket = |app: &mut App, acts: Vec<Act>| {
+        let left = at_the_doors(&mut app.homes, &mut app.doors, acts, now);
+        let redeems = left.iter().find_map(|act| match act {
+            Act::Net {
+                net: Net::Redeem { number, .. },
+                ..
+            } => Some(*number),
+            _ => None,
+        });
+        redeems.expect("a ticket")
+    };
+    let acts = app.homes.connect(&home, None, now).unwrap();
+    let before = ticket(&mut app, acts);
+    let mut acts = Vec::new();
+    app.homes.rest(now, &mut acts);
+    acts.extend(app.homes.wake(now));
+    let after = ticket(&mut app, acts);
+    assert!(app.homes.redeemed(&home, before, true, now).is_empty());
+    let acts = app.homes.redeemed(&home, after, true, now);
+    let is_dialed = |act: &Act| matches!(act, Act::Net { net: Net::Dial(socket), .. } if socket.line == Line::Sync);
+    assert!(acts.iter().any(is_dialed), "{acts:?}");
 }
 
 /// The home ends the device: nothing goes on, and the account's log is read,

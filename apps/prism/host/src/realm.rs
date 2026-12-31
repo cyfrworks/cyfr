@@ -36,11 +36,11 @@ use crate::catalog::Catalog;
 use crate::channel::{Channel, Door};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::Page as Address;
+use crate::links::{Page as Address, is_here};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
-use crate::refusals::Fault;
+use crate::refusals::{Fault, refused};
 use crate::signin::{self, SignIn};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Older, Owner, Reading, State, Sync};
@@ -207,8 +207,36 @@ pub struct SignedOut;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unenrolled {
     Already,
+    /// It is on another computer, and nothing on the way there is sealed.
+    InTheClear,
     /// The switcher lists no more.
     TooMany,
+}
+
+impl Unenrolled {
+    /// The same, as the person who adds the home is told it.
+    pub fn rejection(self) -> GateRejection {
+        let (class, reason, message) = match self {
+            Self::Already => (
+                Class::Conflict,
+                "home_listed",
+                "This CYFR is in your list already.",
+            ),
+            Self::InTheClear => (
+                Class::InvalidArgument,
+                "home_in_the_clear",
+                "This address begins with http://, so anybody on the way there could read and \
+                 change what you do. Use the address of this CYFR that begins with https://. \
+                 Only a CYFR on this computer can be opened without it.",
+            ),
+            Self::TooMany => (
+                Class::Conflict,
+                "homes_full",
+                "Your list holds no more CYFRs. Remove one first.",
+            ),
+        };
+        refused(class, reason, message)
+    }
 }
 
 /// What a call of the host's own is for.
@@ -336,7 +364,7 @@ pub struct Homes {
     /// Whether the person closed the last page of the host's own that there
     /// was, and did not send anything from it.
     dismissed: bool,
-    /// What this device is called, as the account pages show it.
+    /// What this device calls itself, to the account pages and to every home.
     device: String,
     grants: Grants,
     main: Main,
@@ -402,7 +430,7 @@ impl Homes {
             sign_in_page: None,
             step: SignInPage::Start,
             dismissed: false,
-            device: device.to_owned(),
+            device: signin::device_name(device),
             grants: Grants::default(),
             main: Main::None,
             tries: Tries::default(),
@@ -479,6 +507,9 @@ impl Homes {
     ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
+        }
+        if !home.as_str().starts_with("https://") && !is_here(&home) {
+            return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
             return Err(Unenrolled::TooMany);

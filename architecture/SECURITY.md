@@ -68,7 +68,7 @@ Every actor inside CYFR authenticates through a specific mechanism and resolves 
 | Actor | Authenticated by | Acts as |
 |---|---|---|
 | Person in Prism's browser host | Session cookie minted via signed sign-in | Themselves |
-| Person in Prism's native host *(no release ships it; platform key stores and live transport: Not built yet)* | Device certificate plus per-connection proof on the device channel, and the session it unlocks there, kept in host memory | Themselves |
+| Person in Prism's native host *(no release ships it; platform key stores and live transport: Not built yet)* | Per-connection proof of the device's key on the device channel, and the session it unlocks there, kept in host memory | Themselves |
 | Schedule, webhook, or feed | Persisted standing row | Owning person, within the standing's ceiling |
 | Paired or external chat channel | Platform signature plus pairing row, or external channel token (`channel.create`) | Owning person, strictly within the Aqua-only channel ceiling (§10) |
 | Reagent run | Attempt keys and attempt fence | Owning person, within the manifest and what they allowed |
@@ -356,7 +356,7 @@ Ingress rules:
 | Request category | `Origin` policy |
 |---|---|
 | **Browser:** authenticated by a session (`/sync`, `/api/v2/call`, `POST /auth/oauth/callback`)—a browser's cookie, or the session a native host holds in memory—or host endpoints exchanging one-use codes for sessions (`/auth/sign-in`, `/auth/setup`, `/auth/invite`, `POST /auth/device/complete`) | Required; must match this home's exact origin (missing `Origin` refused). A native host presents the home's exact `Origin` itself |
-| **Machine:** authenticated by external channel token (`/api/v2/call`, `/sync`), device certificate/hello, link secret, or webhook/chat signature (`/hooks/…`, `/chat/…`) | Optional (bridges, webhooks, and devices omit it); if present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's origin |
+| **Machine:** authenticated by external channel token (`/api/v2/call`, `/sync`), device proof/hello, link secret, or webhook/chat signature (`/hooks/…`, `/chat/…`) | Optional (bridges, webhooks, and devices omit it); if present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's origin |
 | **Navigation:** browser top-level `GET` (`/auth/oauth/callback`, shell pages) | Absent; static read-only kernel document (no cookie read) |
 
 - **One credential per request.** Requests bearing a bearer channel token ignore any attached session cookie so machine and browser authority never blend. Signature-verified routes and the static client routes (`/_k/`, `/_app/`) never read cookies at all.
