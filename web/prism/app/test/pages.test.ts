@@ -5663,28 +5663,75 @@ test("what was always allowed is said to go on with another version, which is ch
   }
 });
 
-test("an entry that is not in use shows what its newest version says of itself, under its number", async () => {
+test("a version that may be chosen shows what it says of itself before it is, beside the one in use too", async () => {
   const headings = (made: Page) => made.tagged("h2").map(({ textContent }) => textContent).filter((said) => said.includes("of itself"));
-  const { ground: on } = await ground(versioned("r:alice.weather", undefined));
-  const made = await shown(entry(on, "r:alice.weather"));
+  const opens = async (named: string, active: string | undefined, more: Json = {}) => {
+    const { ground: on, kernel } = await ground(versioned("r:alice.weather", active, more));
+    return { made: await shown(entry(on, named)), kernel };
+  };
+  // None is in use: the newest, until another is asked for.
+  const { made } = await opens("r:alice.weather", undefined);
   assert.deepEqual(headings(made), ["What 0.2.0 says of itself"]);
-  assert.ok(made.textContent.includes("As of 0.2.0"));
-  // It is not in use for that: there is nothing to run, nor to change.
   assert.deepEqual([form(made, "Run"), form(made, "Change its defaults")], [undefined, undefined]);
-  const { ground: used } = await ground(versioned("r:alice.weather", "0.1.1"));
-  assert.deepEqual(headings(await shown(entry(used, "r:alice.weather"))), ["What it says of itself"]);
+  rowOf(made, "0.1.1").button("What it says of itself").click();
+  await turns();
+  assert.deepEqual([headings(made), made.textContent.includes("As of 0.1.1"), made.textContent.includes("As of 0.2.0")], [["What 0.1.1 says of itself"], true, false]);
+
+  // One is in use: the one that is offered stands beside it, and one that is not is a press away.
+  const offered = await opens("r:alice.weather", "0.1.1", { offered: "0.2.0" });
+  assert.deepEqual(headings(offered.made), ["What 0.2.0 says of itself", "What it says of itself"]);
+  assert.ok(offered.made.textContent.includes("As of 0.2.0") && offered.made.textContent.includes("As of 0.1.1"));
+  const used = await opens("r:alice.weather", "0.2.0");
+  assert.deepEqual(headings(used.made), ["What it says of itself"]);
+  assert.throws(() => rowOf(used.made, "0.2.0").button("What it says of itself"));
+  rowOf(used.made, "0.1.1").button("What it says of itself").click();
+  await turns();
+  assert.deepEqual(headings(used.made), ["What 0.1.1 says of itself", "What it says of itself"]);
+  // The one the page was come to by is the one that is considered.
+  assert.deepEqual(headings((await opens("r:alice.weather:0.1.1", "0.2.0")).made), ["What 0.1.1 says of itself"]);
 });
 
-test("a version from a registry shows the digest its maker gave beside the one it is stored under, and whether its signature was checked", async () => {
+test("the page of a run says how it stands as its events say it, also where it waits for its person", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const named = fixtureId("exec", 1);
+  let state = "running";
+  const { ground: on, kernel } = await ground({ "run.get": () => ({ run: { run: { run: named, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: 1, state }, uncertain: [] } }) });
+  const view = run(on, named);
+  const made = await shown(view);
+  const stands = () => made.tagged("dd").map(({ textContent }) => textContent).find((said) => ["running", "parked", "completed"].includes(said));
+  const says = async (next: string) => {
+    state = next;
+    kernel.says(named, { state: { state } }, 1);
+    at.mock.timers.tick(1000);
+    await turns();
+  };
+  for (const next of ["parked", "running", "completed"]) {
+    await says(next);
+    assert.equal(stands(), next);
+  }
+  // What it went through before comes all at once as the page opens, and is read once.
+  const asked = kernel.asked("run.get").length;
+  for (const before of ["admitted", "running", "parked"]) kernel.says(named, { state: { state: before } }, 1);
+  at.mock.timers.tick(1000);
+  await turns();
+  assert.equal(kernel.asked("run.get").length, asked + 1);
+  kernel.says(named, { state: { state: "running" } }, 2);
+  view.end?.();
+  at.mock.timers.tick(1000);
+  await turns();
+  assert.equal(kernel.asked("run.get").length, asked + 1);
+});
+
+test("a version from a registry shows its release’s digest beside the one it is stored under, and whether its signature was checked", async () => {
   const [here, theirs] = [fixtureDigest(1), fixtureDigest(2)];
   const versions = [true, false].map((signed, at) => ({ version: `0.${2 - at}.0`, digest: here, origin: "pulled", pulled: { digest: theirs, signed }, stored_at: 1 }));
   const { ground: on } = await ground(versioned("r:alice.weather", "0.1.0", { versions: [...versions, { version: "0.0.1", digest: here, origin: "forked", stored_at: 1 }] }));
   const made = await shown(entry(on, "r:alice.weather"));
   const [signed, unchecked, own] = ["0.2.0", "0.1.0", "0.0.1"].map((version) => rowOf(made, version).textContent) as [string, string, string];
-  for (const row of [signed, unchecked]) assert.ok(row.includes(`Stored here as ${here.slice(0, 19)}…`) && row.includes(`Published by its maker as ${theirs}`), row);
-  assert.ok(signed.includes("Signed with the key of its namespace."));
-  assert.ok(unchecked.includes("No key was named for its namespace, so no signature was looked for.") && !/unsigned/i.test(unchecked));
-  assert.ok(!own.includes("Published by its maker") && !own.includes("namespace"), own);
+  for (const row of [signed, unchecked]) assert.ok(row.includes(`Stored here as ${here.slice(0, 19)}…`) && row.includes(`The release’s digest: ${theirs}`), row);
+  assert.ok(signed.includes("As it came, it was signed with the key its namespace was held to."));
+  assert.ok(unchecked.includes("As it came, its namespace was held to no key, so no signature was looked for.") && !/unsigned/i.test(unchecked));
+  assert.ok(!own.includes("The release’s digest") && !own.includes("namespace"), own);
 });
 
 test("changing the defaults says that the release chooses the version no more, where it did", async () => {
@@ -6599,9 +6646,9 @@ for (const [name, op, open, recovered] of details) {
     available = true;
     made.button("Try again").click();
     await settle();
-    const asked = kernel.asked(op);
-    assert.equal(asked.length, 2);
-    assert.deepEqual(asked[0], asked[1]);
+    // The very same is asked once more, whatever else is read once it is answered.
+    const asked = kernel.asked(op).map((args) => JSON.stringify(args));
+    assert.deepEqual([asked[1], asked.filter((args) => args === asked[0]).length], [asked[0], 2]);
     assert.equal(made.classed("trouble")[0]?.textContent, "");
     assert.ok(made.textContent.includes(recovered));
     assert.throws(() => made.button("Try again"));

@@ -26,7 +26,7 @@ function runReason({ call_refusal, reason }: Run): string | undefined {
   return call_refusal === undefined ? reason : CALL_REFUSAL_WORDS[call_refusal];
 }
 
-/** How long after the home said that a run began or ended the list is read: once for all that it says until then. */
+/** How long after the home said that runs changed they are read: once for all that it says until then. */
 const AGAIN_MS = 1_000;
 
 /** The runs of a person, the last first, read anew as they begin and end until `ends` are called. `afresh` is called whenever they are read from the last one on. */
@@ -159,13 +159,17 @@ export function run(ground: Ground, named: string): View {
   };
   const asks = () => read((sentence) => page.say(sentence));
   let over = false;
+  let waits: ReturnType<typeof setTimeout> | undefined;
   const events = reading(kernel, "this run", "run.events", { run: named }, {
     item(event) {
       emptyEvents.hidden = true;
       if ("said" in event) return said.append(el("li", {}, JSON.stringify(event.said)));
       said.append(el("li", {}, erred(event.state) ? ERRED : event.state.state));
       over = OVER.includes(event.state.state);
+      clearTimeout(waits);
+      // How it stands above is how it stands below. What it went through before is said in one go as the page opens, and is read once.
       if (over) void read();
+      else waits = setTimeout(() => void read(), AGAIN_MS);
       return undefined;
     },
     reread() {
@@ -180,5 +184,5 @@ export function run(ground: Ground, named: string): View {
   page.actions(button("All runs", () => go({ page: "automation" }), { class: "back-link" }));
   page.add(about, given, part("Events", emptyEvents, said, events.element), returned);
   void read();
-  return { element: page.element, end() { asked++; events.end(); } };
+  return { element: page.element, end() { asked++; clearTimeout(waits); events.end(); } };
 }

@@ -411,6 +411,11 @@ test("what was typed of a source and not saved stands there again as its person 
   const [edit, add] = [form(made, "Edit a.txt"), form(made, "New file")];
   assert.deepEqual([edit.open, edit.tagged("textarea")[0]?.value, edit.textContent.includes(NOTE)], [true, "a\nmine", true]);
   assert.deepEqual([add.open, add.tagged("input")[0]?.value, add.tagged("textarea")[0]?.value, add.textContent.includes(NOTE)], [true, "new.txt", "new", true]);
+  // It is in no build before it is saved.
+  form(made, "Build this").open = true;
+  form(made, "Build this").button("Build this").click();
+  await rest();
+  assert.match(form(made, "Build this").textContent, /What you typed in a\.txt is not saved/);
   // It is saved over what it was opened as, with the ends of lines the file has.
   edit.button("Save").click();
   await rest();

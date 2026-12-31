@@ -11,7 +11,7 @@ import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
 import type { Origin } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
+import { type Ground, Missing, Page, bytes, facts, part, pill, row, turns, when } from "./parts.ts";
 import { got, published, unversioned } from "./published.ts";
 import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
@@ -222,13 +222,20 @@ export function entry(ground: Ground, named: string, file?: string): View {
     }
     return (used?.manifest as { defaults?: Record<string, unknown> } | undefined)?.defaults ?? {};
   };
-  /** What an entry that is not in use says of itself in its newest version, before that is chosen. */
-  const newest = async ({ entry, described, versions }: Inspected, say: (sentence: string) => void): Promise<Inspected["described"]> => {
-    const [latest] = versions;
-    if (described || !latest) return described;
-    const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, latest.version) }), "What it says of itself could not be read. Open the page again to see it.", say);
-    return answer && "entry" in answer ? answer.entry.described : undefined;
+  /** What a version that may be chosen says of itself, before it is. */
+  const considered = el("div", {});
+  const considering = turns();
+  /** Shows what `version` says of itself, or nothing. Resolves to whether it is there. */
+  const considers = async ({ entry, described: known }: Inspected, version: string | undefined, say: (sentence: string) => void): Promise<boolean> => {
+    const isMine = considering();
+    const answer = version !== undefined && version !== known?.version && await page.does(() => kernel.call("entry.inspect", { entry: at(entry, version) }), `What ${version} says of itself could not be read.`, (sentence) => void (isMine() && say(sentence)));
+    const described = answer ? ("entry" in answer ? answer.entry.described : undefined) : known?.version === version ? known : undefined;
+    if (!isMine()) return false;
+    considered.replaceChildren(...(described ? [part(`What ${version} says of itself`, facts(described.manifest))] : []));
+    return described !== undefined;
   };
+  /** The version that is considered as the page is read: the one it was come to by, else the one that is offered, else the newest where none is in use. */
+  const candidate = ({ active, offered, described, versions }: Inspected) => (described && described.version !== active ? described.version : (offered ?? (active === undefined ? versions[0]?.version : undefined)));
   /** Reads the entry and draws its page. Why it could not is said in sight where its person `isAsked` for. */
   const read = async (isAsked = true) => {
     const mine = ++readings;
@@ -237,10 +244,13 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.", say);
     if (!isLast()) return;
     if (answer && "entry" in answer) {
-      const offered = await defaults(answer.entry, say);
-      const says = await newest(answer.entry, say);
+      // That one of these could be read does not take back that the other could not.
+      const adds = (sentence: string) => void (sentence !== "" && say(sentence));
+      const offered = await defaults(answer.entry, adds);
       if (!isLast()) return;
-      about.replaceChildren(...drawn(answer.entry, offered, says));
+      await considers(answer.entry, candidate(answer.entry), adds);
+      if (!isLast()) return;
+      about.replaceChildren(...drawn(answer.entry, offered));
       shown = true;
     } else if (!shown) {
       about.replaceChildren(button("Try again", () => read()));
@@ -330,7 +340,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     return sure("Publish this", run, { look, reads: "Reading what would be public…" });
   }
 
-  function drawn(inspected: Inspected, defaults: Record<string, unknown>, says: Inspected["described"]): HTMLElement[] {
+  function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
     const { entry, active, offered, follows, origin, described, versions, changes, unused } = inspected;
     const using = active ? at(entry, active) : undefined;
     // One that is not built yet says what to do itself, and of a tincture there is nothing to do first.
@@ -345,10 +355,11 @@ export function entry(ground: Ground, named: string, file?: string): View {
         el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
         el("span", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
-        // Whole, since it is there to be compared with what its maker says.
-        pulled && el("span", { class: "metadata-detail" }, "Published by its maker as ", el("code", {}, pulled.digest)),
-        pulled && el("span", { class: "metadata-detail" }, pulled.signed ? "Signed with the key of its namespace." : "No key was named for its namespace, so no signature was looked for."),
+        // Whole, since it is there to be compared with the one its publisher was shown.
+        pulled && el("span", { class: "metadata-detail" }, "The release’s digest: ", el("code", {}, pulled.digest)),
+        pulled && el("span", { class: "metadata-detail" }, pulled.signed ? "As it came, it was signed with the key its namespace was held to." : "As it came, its namespace was held to no key, so no signature was looked for."),
       ),
+      version !== active && button("What it says of itself", async () => void ((await considers(inspected, version, (sentence) => page.say(sentence))) && considered.scrollIntoView({ block: "nearest" }))),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && uses(version),
       isMine(origin) && !isLocal(entry) && publishes(at(entry, version), version),
@@ -372,7 +383,8 @@ export function entry(ground: Ground, named: string, file?: string): View {
       file = undefined;
       parts.push(reader);
     }
-    if (says) parts.push(part(described ? "What it says of itself" : `What ${says.version} says of itself`, facts(says.manifest)));
+    parts.push(considered);
+    if (described && described.version === active) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) {
       const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
         `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and the name of a host, with a path if it needs one, and no port." : "No version here does."}`));
