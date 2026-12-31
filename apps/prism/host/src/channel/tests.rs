@@ -258,6 +258,40 @@ fn a_home_that_did_not_let_the_device_in_this_time_is_told_of_and_tried_again() 
     assert!(rig.did().is_empty());
 }
 
+/// Nobody vouches for who answers: that is told each time, of a home that let
+/// the device in before too, and nothing is said to them.
+#[test]
+fn who_is_not_vouched_for_is_told_of_every_home() {
+    let told = format!("{:?}", Door::Untrusted);
+    // As the page is read, and as the socket opens.
+    let mut rig = Rig::new(false);
+    for _ in 0..2 {
+        rig.told(|channel, device, now| {
+            let now = channel.due().unwrap_or(now);
+            assert_eq!(
+                [channel.start(None, device, now), channel.tick(device, now)].concat(),
+                [Out::Look]
+            );
+            channel.untrusted(now)
+        });
+        assert_eq!(rig.did(), [told.as_str()]);
+    }
+    let mut rig = Rig::new(true);
+    rig.told(|channel, device, now| {
+        assert_eq!(channel.start(None, device, now), [Out::Dial]);
+        channel.untrusted(now)
+    });
+    assert_eq!(rig.did(), [told.as_str()]);
+    assert!(rig.home.heard.is_empty());
+    // The home is as it was once somebody does.
+    let (waited, did) = rig.waits();
+    assert!(waited <= 250);
+    assert_eq!(did, ["dial", "unlocked"]);
+    // A channel that is there is none that did not open.
+    rig.told(|channel, _, now| channel.untrusted(now));
+    assert!(rig.did().is_empty());
+}
+
 /// What lets a new person in is good once. Where it was not heard what came of
 /// it, the home is asked first whether it knows the device by now.
 #[test]

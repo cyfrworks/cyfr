@@ -129,7 +129,7 @@ impl App {
     }
 
     /// The row of the home at `origin`, whether or not the list is open.
-    fn row_of(&self, origin: &str) -> Json {
+    pub(super) fn row_of(&self, origin: &str) -> Json {
         let list = serde_json::to_value(self.homes.switcher()).unwrap();
         let mut rows = list["homes"].as_array().unwrap().iter();
         rows.find(|it| it["origin"] == origin).unwrap().clone()
@@ -310,6 +310,34 @@ fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
         assert!(!app.homes.surface.is_open(), "{reason}");
         assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     }
+}
+
+/// Its certificate ran out, or somebody answers in its place.
+#[test]
+fn a_home_that_nobody_vouches_for_is_told_so_and_stays_what_it_is() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.adds(CAROL);
+    let kept = app.kept.clone();
+    let untrusted = |app: &mut App| {
+        let at = app.homes.at(&origin("carol")).unwrap();
+        let socket = app.homes.homes[at].socket(Line::Device);
+        let now = app.now();
+        let mut acts = app.homes.closed(&origin("carol"), socket, None, now);
+        acts.extend(app.homes.wake(now).into_iter().filter(|act| {
+            // It is dialed, and does not open.
+            !matches!(act, Act::Net { net: Net::Dial(_), home } if *home == origin("carol"))
+        }));
+        let socket = app.homes.homes[at].socket(Line::Device);
+        acts.extend(app.homes.untrusted(&origin("carol"), Some(socket), now));
+        app.done(acts);
+    };
+    untrusted(&mut app);
+    assert_eq!(app.row_of(CAROL)["note"], json!({"untrusted": {}}));
+    assert_eq!(app.kept, kept, "it knows the device still");
+    // It has another certificate, and nobody had to do anything here.
+    app.pass(10_000);
+    app.finds("carol", ACT, 1);
+    assert_eq!(app.row_of(CAROL).get("note"), None);
 }
 
 /// A setup link is good once. The home let its person in by it, and its word

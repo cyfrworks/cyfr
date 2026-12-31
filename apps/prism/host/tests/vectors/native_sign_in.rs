@@ -287,6 +287,7 @@ fn a_log_settles_which_key_the_device_holds() {
             Reconciled::Listed(_) => "listed",
             Reconciled::ListedAsKnown(_) => "listed_as_known",
             Reconciled::Absent => "absent",
+            Reconciled::Closed => "closed",
             Reconciled::NotTrusted => "not_trusted",
             Reconciled::Unreachable => "unreachable",
         };

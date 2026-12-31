@@ -41,11 +41,11 @@ impl Service {
         let request = request.ok_or(Unread::Unreachable)?;
         let within = WITHIN;
         let answer = self.way.asks(request, Bounds { bytes, within }).await;
-        answer.ok_or(Unread::Unreachable)
+        answer.map_err(|_| Unread::Unreachable)
     }
 
-    /// Every entry of `account`'s log. An account the directory has none of
-    /// has no entry.
+    /// Every entry of `account`'s log. One the directory has none of cannot be
+    /// read: it is asked for accounts alone that there are.
     async fn log(&self, account: &str) -> Result<Vec<Value>, Unread> {
         let home = self.directory.home();
         let below = &self.directory.as_str()[home.as_str().len()..];
@@ -56,7 +56,6 @@ impl Service {
             let page = match answer.status {
                 StatusCode::OK => Page::read(&answer.body, account, from),
                 StatusCode::GONE if is_closed(&answer.body) => return Err(Unread::Closed),
-                StatusCode::NOT_FOUND if from == 0 => return Ok(all),
                 _ => None,
             };
             let page = page.ok_or(Unread::Unreachable)?;
@@ -91,12 +90,7 @@ impl Service {
         let account = account.to_string();
         let reads = async {
             let log = self.log(&account).await?;
-            // An account there is none of is called nothing.
-            let handle = if log.is_empty() {
-                String::new()
-            } else {
-                self.handle(&account).await?
-            };
+            let handle = self.handle(&account).await?;
             Ok(Directory::Answered { log, handle })
         };
         match reads.await {

@@ -22,11 +22,12 @@ use hyper::rt::{Read, ReadBufCursor, Write};
 use hyper::{Method, Request, StatusCode};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Handle;
+use tokio::task::AbortHandle;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use zeroize::Zeroizing;
 
-use crate::dial::{Place, Stream, Trust};
+use crate::dial::{Place, Stream, Trust, Unmet};
 
 /// The most the head of an answer spans.
 pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;
@@ -152,6 +153,19 @@ pub(crate) enum As {
     Session,
 }
 
+/// A connection that requests go by, one after another. It ends with whoever
+/// asks by it, whatever is still on its way.
+struct Connection {
+    sender: http1::SendRequest<Whole>,
+    runs: AbortHandle,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.runs.abort();
+    }
+}
+
 /// The way to one place, with what is kept for it: its session, what TLS
 /// remembers of it, and the connections that are open. None of it is part of
 /// any other's, and all of it goes with it.
@@ -161,7 +175,7 @@ pub(crate) struct Way {
     tls: Mutex<Option<TlsConnector>>,
     /// The cookie as its home gave it, which alone gets it back.
     session: Mutex<Option<Zeroizing<String>>>,
-    idle: Mutex<Vec<http1::SendRequest<Whole>>>,
+    idle: Mutex<Vec<Connection>>,
     runtime: Handle,
 }
 
@@ -178,17 +192,22 @@ impl Way {
     }
 
     /// A new connection to it.
-    pub(crate) async fn dials(&self) -> Option<Stream> {
+    pub(crate) async fn dials(&self) -> Result<Stream, Unmet> {
         let tls = if self.place.is_secure() {
             let mut held = held(&self.tls);
             if held.is_none() {
                 *held = self.trust.connector();
             }
-            Some(held.clone()?)
+            held.clone()
         } else {
             None
         };
-        self.place.dials(tls).await
+        let dialed = self.place.dials(tls).await;
+        if matches!(dialed, Err(Unmet::Untrusted)) {
+            self.trust.begins_anew();
+            *held(&self.tls) = None;
+        }
+        dialed
     }
 
     /// The request for `target`, as whom it is made by.
@@ -210,16 +229,21 @@ impl Way {
         Some(request)
     }
 
-    /// What is answered to a request, or none where no whole answer came
-    /// within its bounds.
-    pub(crate) async fn asks(&self, mut request: Request<Whole>, bounds: Bounds) -> Option<Answer> {
+    /// What is answered to a request, whole and within its bounds.
+    pub(crate) async fn asks(
+        &self,
+        mut request: Request<Whole>,
+        bounds: Bounds,
+    ) -> Result<Answer, Unmet> {
         let plain = HeaderValue::from_static("identity");
         request.headers_mut().insert(ACCEPT_ENCODING, plain);
         let answers = self.answers(request, bounds.bytes);
-        timeout(bounds.within, answers).await.ok()?
+        let answered = timeout(bounds.within, answers).await;
+        answered.unwrap_or(Err(Unmet::Silent))
     }
 
     /// Posts `body`, which is of the type `typed`, and what goes `beside` it.
+    /// None where no whole answer came.
     pub(crate) async fn posts(
         &self,
         (target, by): (&str, As),
@@ -235,32 +259,32 @@ impl Way {
         for (name, value) in beside {
             headers.insert(name, HeaderValue::from_str(&value).ok()?);
         }
-        self.asks(request, bounds).await
+        self.asks(request, bounds).await.ok()
     }
 
-    async fn answers(&self, mut request: Request<Whole>, most: usize) -> Option<Answer> {
+    async fn answers(&self, mut request: Request<Whole>, most: usize) -> Result<Answer, Unmet> {
         loop {
             let kept = { held(&self.idle).pop() };
             let is_new = kept.is_none();
-            let mut sender = match kept {
-                Some(sender) => sender,
+            let mut by = match kept {
+                Some(by) => by,
                 None => self.connects().await?,
             };
-            if sender.ready().await.is_err() {
+            if by.sender.ready().await.is_err() {
                 if is_new {
-                    return None;
+                    return Err(Unmet::Silent);
                 }
                 continue;
             }
-            match sender.try_send_request(request).await {
+            match by.sender.try_send_request(request).await {
                 Ok(response) => {
                     let (head, body) = response.into_parts();
-                    let body = whole(body, most).await?;
+                    let body = whole(body, most).await.ok_or(Unmet::Silent)?;
                     let mut idle = held(&self.idle);
-                    if idle.len() < MAX_IDLE && !sender.is_closed() {
-                        idle.push(sender);
+                    if idle.len() < MAX_IDLE && !by.sender.is_closed() {
+                        idle.push(by);
                     }
-                    return Some(Answer {
+                    return Ok(Answer {
                         status: head.status,
                         headers: head.headers,
                         body,
@@ -270,21 +294,20 @@ impl Way {
                 // this went by it: it goes by another.
                 Err(mut why) => match why.take_message() {
                     Some(unsent) if !is_new => request = unsent,
-                    _ => return None,
+                    _ => return Err(Unmet::Silent),
                 },
             }
         }
     }
 
-    /// A connection that requests go by, one after another, until whoever
-    /// asks by it lets it go.
-    async fn connects(&self) -> Option<http1::SendRequest<Whole>> {
+    async fn connects(&self) -> Result<Connection, Unmet> {
         let stream = Io(self.dials().await?);
         let mut speaks = http1::Builder::new();
         let speaks = speaks.max_buf_size(MAX_HEAD_BYTES).handshake(stream);
-        let (sender, connection) = speaks.await.ok()?;
-        self.runtime.spawn(async move { drop(connection.await) });
-        Some(sender)
+        let (sender, connection) = speaks.await.map_err(|_| Unmet::Silent)?;
+        let runs = self.runtime.spawn(async move { drop(connection.await) });
+        let runs = runs.abort_handle();
+        Ok(Connection { sender, runs })
     }
 
     /// Lets the connections go that are kept. What was lost on the way there

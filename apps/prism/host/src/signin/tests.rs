@@ -649,6 +649,39 @@ fn a_log_that_lists_the_device_no_more_signs_its_person_out() {
     assert!(device.sign_in.check().is_empty());
 }
 
+/// That an account is closed is signed by nobody, and it may be open again: it
+/// signs its person out, and what the device has stays.
+#[test]
+fn an_account_that_is_closed_ends_the_sign_in_and_nothing_else() {
+    let mut device = Device::signed_out();
+    device.sign_in.account.as_mut().unwrap().signed_in = true;
+    let (known, before) = (device.sign_in.known(), device.holder.holds());
+    device.sign_in.check();
+    let acts = device.sign_in.read(&Directory::Closed, 1);
+    let [Act::Remember(kept)] = &acts[..] else {
+        panic!("{acts:?}");
+    };
+    assert!(!kept.signed_in && !device.sign_in.is_signed_in());
+    assert_eq!(
+        (device.sign_in.known(), device.holder.holds()),
+        (known, before)
+    );
+    assert_eq!(device.sign_in.due(), None);
+    // Nor does a key go that is offered as it closes: the log is read again
+    // once it can be, and may list it.
+    let pending = device.start(2);
+    device.log.add(device.offered(&pending));
+    let back = device.done(&pending, pending.kid);
+    device.sign_in.returned(&back, 3);
+    let acts = device.sign_in.read(&Directory::Closed, 4);
+    assert_eq!(acts, [Act::Show(Step::Failed(Failure::Unreachable))]);
+    assert_eq!(device.holder.holds(), Holds::Pending);
+    let due = device.sign_in.due().unwrap();
+    assert_eq!(device.sign_in.tick(due), [Act::Read(device.log.account())]);
+    assert!(is_confirming(&device.read(due)));
+    assert_eq!(device.sign_in.known_kid(), Some(pending.kid));
+}
+
 #[test]
 fn what_is_kept_reads_back() {
     let mut device = Device::signed_out();
