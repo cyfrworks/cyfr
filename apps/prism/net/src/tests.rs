@@ -22,7 +22,7 @@ use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
 use prism_host::prima::{CardId, GateRejection};
 use prism_host::testkit::{
-    CATALOG_DIGEST, FakeHolder, FakeHome, FakeLockWatch, directory, following, signed_in,
+    CATALOG_DIGEST, FakeHolder, FakeHome, FakeLockWatch, FakeLog, directory, following, signed_in,
 };
 use prism_host::transport::Telling;
 use rustls::client::WebPkiServerVerifier;
@@ -389,7 +389,7 @@ impl App {
             watch,
             did: Mutex::default(),
         });
-        let network = Network::new(app.clone(), Handle::current());
+        let network = Network::new(app.clone(), directory(), Handle::current());
         assert!(app.network.set(network).is_ok());
         let ticks = Arc::downgrade(&app);
         tokio::spawn(async move {
@@ -823,5 +823,94 @@ fn a_place_in_the_clear_is_this_computer_or_none() {
         "http://localhost.example",
     ] {
         assert!(place(home).is_none(), "{home}");
+    }
+}
+
+// ----- The account service.
+
+/// What the account service answers, in its order.
+async fn serves(service: &House, answers: &[(&str, String)]) {
+    for (status, body) in answers {
+        service.says_next(Says::Bytes(answer(status, "", body)));
+    }
+}
+
+#[tokio::test]
+async fn an_accounts_log_is_read_whole_with_its_name() {
+    let house = House::opens(key(), None).await;
+    let below = Address::parse(&format!("{}/accounts", house.home.as_str())).unwrap();
+    let service = Service {
+        way: house.way(),
+        directory: below,
+    };
+    let mut log = FakeLog::new(1);
+    log.add(key());
+    let (account, entries) = (log.account(), log.values());
+    let page = |from: u64, entries: &[json::Value], next: Json| {
+        let entries: Vec<Json> = entries
+            .iter()
+            .map(|it| serde_json::from_str(&json::write(it)).unwrap())
+            .collect();
+        let page = json!({"identifier": account.to_string(), "from": from,
+            "entries": entries, "next": next});
+        ("200 OK", page.to_string())
+    };
+    let named = json!({"protocol": "cyfr-handle/v1", "registry": "localhost",
+        "directory": directory().as_str(), "identifier": account.to_string(), "handle": "alice"});
+    let nameless = json!({"errors": [{"code": "HANDLE_NOT_FOUND", "message": "none"}]});
+    let (one, two) = (
+        page(0, &entries[..1], 0.into()),
+        page(1, &entries[1..], Json::Null),
+    );
+    let whole = page(0, &entries, Json::Null);
+    let read = |handle: &str| Some((entries.clone(), handle.to_owned()));
+    let name = ("200 OK", named.to_string());
+    let gone = r#"{"error":"gone"}"#.to_owned();
+    for (answers, came) in [
+        (vec![one.clone(), two, name.clone()], read("alice")),
+        (
+            vec![whole.clone(), ("404 Not Found", nameless.to_string())],
+            read(&account.to_string()),
+        ),
+        // It has no such account, which the host takes for no log.
+        (
+            vec![("404 Not Found", "{}".to_owned())],
+            Some((Vec::new(), String::new())),
+        ),
+        // A page of another place, one after it that is lost, and what is no
+        // registry's word.
+        (vec![page(1, &entries, Json::Null)], None),
+        (
+            vec![one, ("500 Internal Server Error", String::new())],
+            None,
+        ),
+        (
+            vec![whole.clone(), ("404 Not Found", "<html>".to_owned())],
+            None,
+        ),
+        (vec![("302 Found", String::new())], None),
+        (vec![("410 Gone", "<html>".to_owned())], None),
+    ] {
+        serves(&house, &answers).await;
+        let read = match service.reads(&account).await {
+            Directory::Answered { log, handle } => Some((log, handle)),
+            Directory::Closed | Directory::Unreachable => None,
+        };
+        assert_eq!(read, came, "{answers:?}");
+        assert!(held(&house.says).is_empty());
+    }
+    serves(&house, &[("410 Gone", gone)]).await;
+    assert!(matches!(service.reads(&account).await, Directory::Closed));
+    // Each was asked where it is, by nobody that says who they are.
+    let asked = house.asked();
+    let at = format!("GET /accounts/directory/v1/{account}?after=");
+    assert_eq!(asked[0].line, format!("{at}-1"));
+    assert_eq!(asked[1].line, format!("{at}0"));
+    assert_eq!(
+        asked[2].line,
+        format!("GET /v1/identities/{account}/handle")
+    );
+    for asked in asked {
+        assert!(asked.header("cookie").is_none() && asked.header("origin").is_none());
     }
 }

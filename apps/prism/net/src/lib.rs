@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod dial;
+mod directory;
 mod http;
 mod socket;
 
@@ -38,6 +39,7 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 use dial::{Place, Trust};
+use directory::Service;
 use http::{As, Bounds, Way, held};
 use socket::{Came, Open};
 
@@ -102,6 +104,8 @@ struct Shared {
     program: Arc<dyn Program>,
     runtime: Handle,
     trust: Arc<Trust>,
+    /// The account service, where it may be gone to at all.
+    account: Option<Arc<Service>>,
     /// By where each is.
     homes: Mutex<BTreeMap<String, Reached>>,
 }
@@ -237,25 +241,32 @@ async fn calls(way: &Way, post: Post) -> Option<Answer> {
 }
 
 impl Network {
-    /// What it carries runs on `runtime`.
-    pub fn new(program: Arc<dyn Program>, runtime: Handle) -> Self {
-        Self::by(program, runtime, Trust::of_the_system())
-    }
-
-    fn by(program: Arc<dyn Program>, runtime: Handle, trust: Trust) -> Self {
+    /// `directory` is the one the app's account is of. What it carries runs on
+    /// `runtime`.
+    pub fn new(program: Arc<dyn Program>, directory: Address, runtime: Handle) -> Self {
+        let trust = Arc::new(Trust::of_the_system());
+        let account = Place::of(&directory.home()).map(|place| {
+            let way = Way::to(place, trust.clone(), runtime.clone());
+            Arc::new(Service { way, directory })
+        });
         Self(Arc::new(Shared {
             program,
             runtime,
-            trust: Arc::new(trust),
+            trust,
+            account,
             homes: Mutex::default(),
         }))
     }
 
     /// Reads an account's log. `Homes::account_read` is told what came.
-    pub fn read(&self, _account: &Identifier) {
-        let shared = self.0.clone();
+    pub fn read(&self, account: &Identifier) {
+        let (shared, account) = (self.0.clone(), *account);
         self.0.runtime.spawn(async move {
-            let tells = |homes: &mut Homes, now| homes.account_read(&Directory::Unreachable, now);
+            let came = match &shared.account {
+                Some(service) => service.reads(&account).await,
+                None => Directory::Unreachable,
+            };
+            let tells = move |homes: &mut Homes, now| homes.account_read(&came, now);
             shared.tell(tells).await;
         });
     }

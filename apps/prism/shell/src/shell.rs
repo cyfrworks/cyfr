@@ -125,7 +125,8 @@ impl Shell {
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let sign_in = SignIn::new(holder, kept.directory.clone(), kept.account.clone());
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let network = Network::new(Arc::new(Told(app.clone())), runtime);
+        let program = Arc::new(Told(app.clone()));
+        let network = Network::new(program, kept.directory.clone(), runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,

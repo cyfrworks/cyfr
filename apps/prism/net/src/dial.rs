@@ -45,7 +45,7 @@ pub(crate) struct Place {
     pub(crate) origin: String,
     /// The host, and its port where that is not the scheme's own.
     pub(crate) authority: String,
-    host: String,
+    pub(crate) host: String,
     port: u16,
     /// Who has to be there. None on this computer, where nobody says.
     name: Option<ServerName<'static>>,
