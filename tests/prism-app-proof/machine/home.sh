@@ -32,8 +32,10 @@ mount --bind "$at/locus" /locus
 mount --bind "$at/locus/public" /run/cyfr-locus
 
 # The world's names lead to an address of this home's alone, and from there to
-# the host.
-world=127.0.1.$((nth + 1))
+# the host. It is a private one, which a home sends to where its operator says
+# so, and not the machine's own, which it never sends to.
+world=10.0.3.$((nth + 1))
+ip address add "$world/32" dev lo
 { echo '127.0.0.1 localhost'; sed "s/^/$world /" "$told/names"; } >"$at/hosts"
 mount --bind "$at/hosts" /etc/hosts
 socat "TCP-LISTEN:443,bind=$world,fork,reuseaddr" "TCP:10.0.2.2:$(cat "$told/outside")" &

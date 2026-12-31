@@ -91,17 +91,17 @@ func said(_ of: AXUIElement, _ role: String) -> String {
   return its.split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
-/// The programs that go by `name`: the app, one by what it is called, or `*`, whoever else has a window on the screen, since what the system itself asks is no program's that it lists.
+/// The programs that have windows and go by `name`: the app, one by what it is called, or `*`, whoever else has a window on the screen, since what the system itself asks is no program's that it lists. It is asked of the windows, which say so at once: what else tells which programs run is told anew only to one that is an application.
 func programs(_ name: String) -> [pid_t] {
-  let listed = NSWorkspace.shared.runningApplications
-  let app = listed.filter { $0.bundleIdentifier == "run.cyfr.app" }.map(\.processIdentifier)
+  func owners(_ of: CGWindowListOption, _ takes: (String) -> Bool) -> Set<pid_t> {
+    let windows = CGWindowListCopyWindowInfo([of, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
+    return Set(windows.filter { takes($0["kCGWindowOwnerName"] as? String ?? "") }.compactMap { $0["kCGWindowOwnerPID"] as? pid_t })
+  }
+  let app = owners(.optionAll) { $0 == "CYFR" }
   switch name {
-  case "prism": return app
-  case "*":
-    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-    let owners = (windows as? [[String: Any]] ?? []).compactMap { $0["kCGWindowOwnerPID"] as? pid_t }
-    return Set(owners).subtracting(app).sorted()
-  default: return listed.filter { $0.localizedName == name }.map(\.processIdentifier)
+  case "prism": return app.sorted()
+  case "*": return owners(.optionOnScreenOnly) { _ in true }.subtracting(app).sorted()
+  default: return owners(.optionAll) { $0 == name }.sorted()
   }
 }
 
