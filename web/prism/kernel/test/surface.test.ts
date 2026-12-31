@@ -223,6 +223,33 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
+test("the way on has the focus where it gives nothing away, a field where there is one, and nothing that calls off what is under way", () => {
+  const facts = [{ label: "Address", value: "example.com", untrusted: true }];
+  const page = (is: Json) => ({ t: "page", page: is });
+  const signIn = (is: Json) => page({ page: "sign_in", ...is });
+  for (const [message, has] of [
+    [signIn({ step: "start" }), "Sign in"],
+    [signIn({ step: "failed", why: "expired" }), "Try again"],
+    [signIn({ step: "start", account: alice.account }), "Sign in"],
+    // Whose account it is, is said by whoever read it: Return neither says so nor calls the sign-in off.
+    [signIn({ step: "confirm_account", account: alice.account }), "the dialog"],
+    [signIn({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }), "the dialog"],
+    [page({ page: "homes", homes: [] }), "a field"],
+    // What is only read.
+    [page({ page: "notice", notice: "not_finished" }), "Close"],
+    [page({ page: "works" }), "Close"],
+    // What could give something away.
+    [{ t: "ask", ask: "open_link", facts }, "Cancel"],
+    [{ t: "ask", ask: "download", facts }, "Cancel"],
+    [{ t: "card", card: line }, "Deny"],
+  ] as [Json, string][]) {
+    const { shows, form, document } = surfaced();
+    shows(message);
+    const it = document.activeElement;
+    assert.equal(it === form() ? "the dialog" : it?.tagName.toLowerCase() === "input" ? "a field" : it?.textContent, has, JSON.stringify(message));
+  }
+});
+
 test("an app that has an account says which, and begins with another where its person asks for that", async () => {
   const { shows, button, form, answered, says } = surfaced();
   for (const [page, begins] of [[{ step: "start" }, "Sign in"], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {

@@ -214,13 +214,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const held = (its: AccountFace | undefined) => (its ? [el("p", { class: "account" }, account(its.id, its.name)), goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } })] : []);
     switch (page.step) {
       case "start":
-        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page.account), () => act({ start: {} }), { sends: "Sign in", closes: "Close" });
+        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page.account), () => act({ start: {} }), { sends: "Sign in", closes: "Close", onward: true });
       case "failed":
-        return void form.ask("You are not signed in", FAILED[page.why], held(page.account), () => act({ start: {} }), { sends: "Try again", closes: "Close" });
+        return void form.ask("You are not signed in", FAILED[page.why], held(page.account), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
       case "waiting":
         return void form.ask("Go on in your browser", "Its page shows the same name and the same code as here. Go on there only if both are the same.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
       case "confirm_account":
-        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, account(page.account.id, page.account.name))], () => act({ confirm: {} }), { sends: "This is me" });
+        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, account(page.account.id, page.account.name))], () => act({ confirm: {} }), { sends: "This is me", callsOff: true });
     }
   }
 
