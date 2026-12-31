@@ -22,7 +22,7 @@ use prism_host::system::page::{
     SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
@@ -115,6 +115,7 @@ fn page_of(json: &Json) -> Page {
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
+            account: json.get("account").map(account),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -138,10 +139,12 @@ fn page_of(json: &Json) -> Page {
         }
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
+                accounts: string(&json["accounts"]),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
             "waiting" => SignInPage::Waiting {
+                accounts: string(&json["accounts"]),
                 name: string(&json["name"]),
                 code: string(&json["code"]),
             },
@@ -169,6 +172,10 @@ fn page_of(json: &Json) -> Page {
             "late" => Notice::Late {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
+            },
+            "lost" => Notice::Lost {
+                title: string(&json["title"]),
+                again: json["again"].as_bool().unwrap(),
             },
             "undone" => Notice::Undone {
                 title: string(&json["title"]),
@@ -227,6 +234,7 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
             HomesAct::Guide => json!({"guide": {}}),
+            HomesAct::SignOut => json!({"sign_out": {}}),
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
@@ -294,7 +302,6 @@ fn a_host_counts_as_the_vector_says() {
     let limits = vectors.section("limits");
     let counts = json!({
         "guard_ms": GUARD_MS,
-        "decision_ms": DECISION_MS,
         "token_bytes": TOKEN_BYTES,
         "name_chars": MAX_NAME_CHARS,
         "address_chars": MAX_ADDRESS_CHARS,
@@ -364,6 +371,7 @@ fn what_was_typed_and_a_token_are_never_printed() {
         let showing = Showing {
             token: TOKEN.to_owned(),
             seq: 1,
+            rests: false,
             home: None,
         };
         let mut desk = Desk::new(&vectors());
@@ -608,7 +616,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 16] = [
+        const HAPPENS: [&str; 18] = [
             "card",
             "page",
             "ask",
@@ -620,7 +628,9 @@ impl Desk {
             "resumes",
             "own",
             "presence",
+            "reaches",
             "locks",
+            "leaves",
             "over",
             "answers",
             "changes",
@@ -681,18 +691,30 @@ impl Desk {
             ("own", card) => {
                 let home = Home::parse(text(&step["home"])).unwrap();
                 let card = CardId::parse(text(card)).unwrap();
-                let again = step.get("again").is_some();
-                self.surface.own(&home, card, again, now)
+                let waits = Waits {
+                    again: step.get("again").is_some(),
+                    filled: step.get("filled").is_some(),
+                };
+                self.surface.own(&home, card, waits, now)
             }
             ("presence", presence) => self.decided(presence),
+            ("reaches", is) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                self.surface.reaches(&home, is.as_bool().unwrap(), now)
+            }
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(now)
+                self.surface.locked(true, now)
+            }
+            ("leaves", stays) => {
+                let told = self.surface.leaves(self.instance, now);
+                assert_eq!(told.is_some(), stays.as_bool().unwrap());
+                told.unwrap_or_default()
             }
             ("over", home) => {
                 let home = Home::parse(text(home)).unwrap();
-                self.surface.over(&home, now)
+                self.surface.over(&home, step.get("ends").is_none(), now)
             }
             (_, _) => self.surface.withdraw(self.number, now),
         }

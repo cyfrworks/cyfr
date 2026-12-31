@@ -7,7 +7,7 @@
 // an ordinary call, and a look-alike of the kernel's own cards settles
 // nothing. What a person picks out on the canvas goes with their next words.
 
-import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
+import { Pictures, UNTYPED, fromBase64, picturedAs, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
@@ -74,6 +74,8 @@ interface Shown extends View {
   named(): void;
   /** Says anew when it was made, by the time zone there is now. */
   dated(): void;
+  /** Shows the pictures of it that were sent from here: it is known by now that they were. */
+  sent?(): void;
 }
 /** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
 interface Dated {
@@ -163,6 +165,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Where what is too large for a message goes instead. */
+  const larger = el("div", { class: "acts", hidden: "" });
+  let putting: readonly PickedFile[] | undefined;
+  function puts(files: readonly PickedFile[] | undefined): void {
+    if (files === putting) return;
+    putting = files;
+    larger.hidden = files === undefined;
+    const it = files?.length === 1 ? "it" : "them";
+    const thread = isShared(named) ? named : undefined;
+    larger.replaceChildren(...(files ? [button(`Put ${it} in Files${thread ? ` and offer ${it} here` : ""}`, () => ground.go({ page: "files", puts: { files, ...(thread !== undefined && { thread }) } }))] : []));
+  }
   /** Why nothing can be sent just now, though it can be written. */
   const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", "aria-label": "Message" });
@@ -273,20 +286,41 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     (setTimeout(sees, UNCOVERED_MS) as { unref?(): void }).unref?.();
   });
 
+  const isAtEnd = () => said.scrollHeight - said.scrollTop - said.clientHeight < 48;
+  /** Whether its person is at the end of the thread, and stays there whatever comes or gets its height later: a picture, a text, an answer that is still written. */
+  let follows = true;
+  /** Where the thread stood when that was last looked at. */
+  let top = 0;
+  function toEnd(): void {
+    said.scrollTop = said.scrollHeight;
+    [follows, top] = [true, said.scrollTop];
+  }
+  /** They leave the end by going up alone. A line may grow between a scroll and the word of it, and is then what moved the end. */
+  function scrolled(): void {
+    [follows, top] = [isAtEnd() || (follows && said.scrollTop >= top), said.scrollTop];
+    sees();
+    tellBelow();
+  }
+  /** Hears of each line, and of the thread itself, that it has another size, before that is on the screen. */
+  const sizes = new ResizeObserver(() => {
+    if (follows) toEnd();
+  });
+  sizes.observe(said);
+
   /** The last of what was said when the end of the thread was last in view. */
   let ended = 0;
   /** The way to what was said since, while its person reads further up: it stays where they are, and says so at the foot. */
-  const below = button("New ↓", () => void (said.scrollTop = said.scrollHeight), { class: "said-below", "aria-label": "New messages further down", hidden: "" });
+  const below = button("New ↓", toEnd, { class: "said-below", "aria-label": "New messages further down", hidden: "" });
   function tellBelow(): void {
     const last = thread.state.items.at(-1)?.place ?? 0;
-    if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) ended = last;
+    if (isAtEnd()) ended = last;
     below.hidden = last <= ended;
   }
 
   /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
   function sees(): void {
     if (over || isAway() || isCovered(said) || Date.now() < seesFrom || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
-    if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) kept.sees?.(thread.last);
+    if (isAtEnd()) kept.sees?.(thread.last);
   }
 
   /** Says at the way back to the messages what goes on there while they are out of sight. */
@@ -358,6 +392,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Those that wait for one that was given back stand right below it.
     unsent.replaceChildren(...(holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others]));
     trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
+    puts(last?.tooLarge);
     send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
@@ -509,15 +544,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       kept.known((known = state.thread));
       draws(known);
     }
-    // Read while it is at its end, a thread stays there. One that was scrolled back stays where it is.
-    const follows = said.scrollHeight - said.scrollTop - said.clientHeight < 48;
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as Shown) : drawItem(item)]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
     const own = [...now].filter(([place, { item }]) => !shown.has(place) && "said" in item && item.said.mine).length;
     const isSent = sending > 0 && own > 0;
     if (isSent) sending = Math.max(0, sending - own);
-    for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
+    for (const [place, held] of shown) {
+      if (now.get(place) === held) continue;
+      sizes.unobserve(held.element);
+      held.end?.();
+    }
+    for (const [place, { element }] of now) if (shown.get(place)?.element !== element) sizes.observe(element);
     shown = now;
     const here = zoneNow();
     if (zone !== here) for (const { dated } of now.values()) dated();
@@ -561,8 +599,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     composes();
     stop.hidden = !thread.working;
     tellNews();
-    // The newest line stays visible when the turn notice takes up room.
-    if (isSent || (follows && (isNew || noticeChanged))) said.scrollTop = said.scrollHeight;
+    // Read while it is at its end, a thread stays there, also as the turn notice takes up room. One that was scrolled back stays where it is.
+    if (isSent || (follows && (isNew || noticeChanged))) toEnd();
     tellBelow();
     sees();
   }
@@ -603,11 +641,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
-    const here = sentHere.get(id) ?? [];
-    const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
+    const files = attachments.map((file, nth) => drawFile(file, id, nth));
+    const sent = () => files.forEach((file) => file.sent());
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
-    const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
+    const line = el("li", { class: cls }, by, ...what, ...files.map(({ element }) => element), hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
     let whole = when(at);
     const named = () => {
       const who = mine ? "You" : signs(item, author);
@@ -616,7 +654,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
     };
     people.says(line, named);
-    if (at === undefined) return { element: line, named, dated() {} };
+    if (at === undefined) return { element: line, named, sent, dated() {} };
     // A thread is drawn with each thing that comes, and long ones are long: the words are made once, for as long as the time zone is the same.
     const made = () => ({ day: new Date(at).toDateString(), time: new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" }) });
     let { day, time } = made();
@@ -624,6 +662,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return {
       element: line,
       named,
+      sent,
       dated() {
         whole = when(at);
         ({ day, time } = made());
@@ -642,7 +681,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
-  function drawFile(file: Attached, message: string, index: number, bytesHere?: string): HTMLElement {
+  function drawFile(file: Attached, message: string, index: number): { element: HTMLElement; sent(): void } {
     const { name, media_type, size } = file;
     const element = el("figure", {});
     const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
@@ -660,12 +699,24 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       hide.replaceWith(show);
       element.replaceChildren(label);
     });
-    // A picture is shown as one, and all else as the text it is: nothing in a file is run, followed or drawn as a page.
-    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(isPicture(media_type) ? pictures.show(whole, media_type, name) : el("pre", {}, textOf(whole) ?? "It is no text and no picture this page shows. Save it to open it elsewhere."), label);
+    // A picture is shown as one, and all else, what is only called a picture too, as the text it is: nothing in a file is run, followed or drawn as a page.
+    const picture = picturedAs(media_type, name);
+    const asText = (whole: Uint8Array<ArrayBuffer>) => {
+      const text = textOf(whole);
+      return text === undefined ? el("p", {}, "It is no text and no picture this page shows. Save it to open it elsewhere.") : el("pre", {}, text);
+    };
+    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole), label);
+    label.append(show);
     element.append(label);
-    if (bytesHere !== undefined && isPicture(media_type)) shows(fromBase64(bytesHere));
-    else label.append(show);
-    return element;
+    // Whoever sent a picture from here sees it at once. What its person asked to be shown before that was known is shown, or on its way.
+    const sent = () => {
+      const here = sentHere.get(message)?.[index]?.base64;
+      if (here === undefined || !picture || show.disabled) return;
+      show.remove();
+      shows(fromBase64(here));
+    };
+    sent();
+    return { element, sent };
   }
 
   /** What `does` comes to, or nothing where it was refused, which is said. */
@@ -702,7 +753,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     sending++;
     const outcome = await desk.send(thread, again);
     if (!outcome || "why" in outcome) return void (sending = Math.max(0, sending - 1));
+    // The thread may have said it already, before the home answered or with its answer.
     if (files.length > 0) sentHere.set(outcome.message, files);
+    for (const { item, sent } of shown.values()) if ("said" in item && item.said.id === outcome.message) sent?.();
     if (outcome.asked) kept.asked?.(outcome.asked.thread);
   }
   aside.addEventListener("change", () => write({ aside: aside.checked }));
@@ -737,10 +790,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       }
       const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
       const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
-      const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
-      if (tooBig) return { files: [], why: `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.` };
-      if (desk.draft.files.length + withBytes.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
-      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
+      const [tooLarge, fits] = [withBytes.filter(({ size }) => size > FILE_BYTES), withBytes.filter(({ size }) => size <= FILE_BYTES)];
+      if (desk.draft.files.length + fits.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
+      const read = fits.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
+      const [first] = tooLarge;
+      if (first) return { files: read, why: `${tooLarge.length === 1 ? `${quoted(first.name)} is` : `${tooLarge.length} files are`} over ${bytes(FILE_BYTES)}, the most a message carries.`, tooLarge };
       return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
     });
   }
@@ -804,6 +858,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     el("div", { class: "message-log" }, said, blank, history, below),
     turn,
     trouble,
+    larger,
     el("div", { class: "composer" },
       unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
@@ -826,8 +881,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("resize", looked);
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
-  said.addEventListener("scroll", sees);
-  said.addEventListener("scroll", tellBelow);
+  said.addEventListener("scroll", scrolled);
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
@@ -874,6 +928,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       document.removeEventListener("visibilitychange", sees);
       for (const seen of SEEN) removeEventListener(seen, moved);
       tools?.reach(false, false);
+      sizes.disconnect();
       thread.end();
       elsewhere?.thread.end();
       tiles?.end();

@@ -185,6 +185,8 @@ export interface Host {
   changed(): void;
   /** Signs its person out of their account on this computer, where the account is the app's own. */
   signOut?(): Promise<Outcome>;
+  /** The desktop app's own window shows its forms, and no browser. */
+  inApp?: true;
   /** Its person is done with the form that stands there, which stands until `goes`. Where there is none to hear it, a form goes by itself. */
   leaves?(): void;
 }
@@ -254,7 +256,7 @@ export class Forms extends FormDialog {
     this.#host.alone();
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
-    const secret = hidden();
+    const secret = hidden(this.#host.inApp);
     const hosts = line({ required: "", placeholder: "api.openai.com" });
     const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
     const methods = line({ required: "" });
@@ -279,7 +281,7 @@ export class Forms extends FormDialog {
     const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
-      const [key, value] = [line({ required: "", maxlength: "64" }), hidden()];
+      const [key, value] = [line({ required: "", maxlength: "64" }), hidden(this.#host.inApp)];
       const one = { key, value };
       bundled.push(one);
       const away = this.guard.button("Take away", () => {

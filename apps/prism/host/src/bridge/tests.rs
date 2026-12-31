@@ -555,7 +555,6 @@ fn bytes_go_beside_the_answer_that_names_them() {
     said(&mut bridge, &asset(2)).unwrap();
     let file = |name: &str, bytes: &[u8]| Picked {
         name: name.to_owned(),
-        media: "text/plain".to_owned(),
         bytes: bytes.to_vec(),
     };
     let picked = Reply::Picked(vec![file("a", b"one"), file("b", b""), file("c", b"three")]);
@@ -594,6 +593,49 @@ fn bytes_go_beside_the_answer_that_names_them() {
     assert_eq!(payload.bytes, b"png");
     let ok = json!({"media": "png", "size": 3, "bytes": {"$bytes": [0, 3]}});
     assert_eq!(json_of(&payload)["msg"]["ok"], ok);
+}
+
+#[test]
+fn a_picked_file_has_the_type_that_a_browser_gives_it_by_its_ending() {
+    for (name, media) in [
+        ("cat.png", "image/png"),
+        ("CAT.PNG", "image/png"),
+        ("cat.jpg", "image/jpeg"),
+        ("cat.jpeg", "image/jpeg"),
+        ("cat.jpe", "image/jpeg"),
+        ("cat.jfif", "image/jpeg"),
+        ("cat.pjpeg", "image/jpeg"),
+        ("cat.pjp", "image/jpeg"),
+        ("cat.gif", "image/gif"),
+        ("cat.webp", "image/webp"),
+        ("notes.txt", "text/plain"),
+        ("notes.md", "text/markdown"),
+        ("a.b.pdf", "application/pdf"),
+        ("site.tar.gz", "application/gzip"),
+        (".png", "image/png"),
+        // Of these a browser says nothing.
+        ("png", ""),
+        ("cat.png.", ""),
+        ("cat.png ", ""),
+        ("cat.heic", ""),
+        ("notes", ""),
+        ("", ""),
+    ] {
+        let mut bridge = bridge();
+        said(&mut bridge, &host(1, "homes")).unwrap();
+        // Whatever is in it: the type is what its name says.
+        let file = Picked {
+            name: name.to_owned(),
+            bytes: b"any".to_vec(),
+        };
+        let payload = bridge.reply(1, &Reply::Picked(vec![file])).unwrap();
+        let picked = &json_of(&payload)["msg"]["ok"]["picked"][0];
+        assert_eq!(picked["media"], media, "{name:?}");
+    }
+    // Each ending is there once, in the letters it is looked for in.
+    let endings: Vec<&str> = TYPES.iter().map(|(ending, _)| *ending).collect();
+    assert!(endings.is_sorted_by(|one, next| one < next));
+    assert!(endings.iter().all(|it| *it == it.to_ascii_lowercase()));
 }
 
 #[test]

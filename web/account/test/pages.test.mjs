@@ -743,7 +743,7 @@ describe("/account/device and /account/devices", () => {
       const here = await listed(run, press, page.env, prepare)
       assert.deepEqual(here.name, ["Calls itself ", name], "the device said it, and not the page")
       assert.match(here.label, new RegExp(`^Device ${code}, added `))
-      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR.`, "no sentence has the name")
+      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`, "no sentence has the name")
       const elsewhere = await listed(run, press, {...page.env, storage: memoryStorage()}, prepare)
       assert.deepEqual([elsewhere.name, elsewhere.label], [undefined, here.label], "no other browser knows it")
     }
@@ -1511,7 +1511,7 @@ describe("/account/devices adds a passkey", () => {
       }
     })
     await press()
-    assert.equal(error(), "This device or password manager already has your passkey. Make the new one on another.")
+    assert.equal(error(), "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.")
     assert.deepEqual(ceremonies(browser), ["create"])
     assert.deepEqual(browser.calls[0].create.exclude.map(b64), [identity.keys.passkey_1.credential_id, third.credential_id], "exactly the passkeys, no device")
     assert.deepEqual(env.wire.posts, [])
@@ -1715,7 +1715,7 @@ describe("/account/recover", () => {
     const short = [identity.keys.passkey_2.kid, third.kid].map((kid) => kid.slice(7, 23).match(/.{4}/g).join(" "))
     assert.deepEqual(alike.map((label) => label.match(/^Passkey, added .* \(([0-9a-f ]{19})\)$/)?.[1]), short)
     rows[1].children[1].click()
-    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR.`)
+    assert.equal(rows[1].children[1].textContent, `Remove ${alike[0]}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`)
   })
 
   test("an answer the page cannot read keeps the entry, and Try again finds it landed", async () => {
@@ -3297,7 +3297,7 @@ describe("ways on", () => {
     const row = doc.getElementById("keys").children[0]
     const [label, ask] = row.children
     ask.click()
-    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR.`, "Remove", "Keep"])
+    assert.deepEqual(row.children.map((child) => child.textContent), [label.textContent, `Remove ${label.textContent}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.`, "Remove", "Keep"])
     row.children[3].click()
     assert.deepEqual(row.children, [label, ask])
     assert.equal(net.logs.get(account.identifier).length, 2)
@@ -3608,12 +3608,29 @@ describe("ways on", () => {
     }
   })
 
+  // Whatever keeps a person's passkeys gives a new one to each computer that is
+  // signed in there, the lost one among them.
+  test("each page warns whoever lost a computer before it makes a passkey, and before it replaces everything", () => {
+    const warning = "<strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too."
+    const before = (page, section, ...presses) => {
+      const [, held] = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(new RegExp(`<section id="${section}" hidden>([\\s\\S]*?)</section>`))
+      const at = held.indexOf(warning)
+      assert.ok(at >= 0, `${page}: ${section}`)
+      for (const id of presses) assert.ok(at < held.indexOf(`id="${id}"`), `${page}: before ${id}`)
+    }
+    before("devices", "list", "add-passkey")
+    before("recover", "make", "make-passkey")
+    before("recover", "account", "add-passkey", "replace")
+    const held = words(Object.assign(new Error("excluded"), {name: "InvalidStateError"}))
+    assert.ok(held.indexOf("lost or stolen") < held.indexOf("your recovery code"), "and where it leads to the recovery page")
+  })
+
   // What a page offers has to be there: a passkey is added on the devices and
   // the recovery page, and a device's key where its app leads.
   test("no page sends anybody to an app or a box, but the one that the app opens, which leads back there", () => {
     const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
     for (const page of ["new", "sign", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page), /\bapp\b|\bbox\b|approve/i, page)
-    assert.ok(html("devices").includes('To remove the passkey you are using, use another one or <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
+    assert.ok(html("devices").includes('The passkey you are using cannot remove itself. Add one below, reload this page and use that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("device").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Your device is on your account<\/h1>\s*<p>Go back to the CYFR app to finish\.<\/p>/)
     assert.match(html("device"), /<a class="button primary" id="return" hidden>Return to the CYFR app<\/a>/)
   })

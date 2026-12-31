@@ -236,7 +236,6 @@ fn reply_of(ok: &Json) -> Reply {
         "picked" => {
             let file = |it: &Json| Picked {
                 name: text(&it["name"]).to_owned(),
-                media: text(&it["media"]).to_owned(),
                 bytes: bytes(it),
             };
             Reply::Picked(cases(held).iter().map(file).collect())
