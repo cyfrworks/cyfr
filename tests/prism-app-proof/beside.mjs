@@ -140,23 +140,28 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     const { hand } = person;
     browser = spawn(system.chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS.split(":")[1]}`, `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
     let pictured = 0;
-    /** What was pressed last. */
+    /** What was pressed last, and what was typed. */
     let pressed;
+    let typed;
     const desk = {
       releases,
       /** Its homes run on processors that are emulated. */
       isEmulated: true,
       /**
        * They look for `what`. A home whose processors are emulated may be too
-       * slow for what they asked for last. Then it says so, and they press for
-       * it again.
+       * slow for what they asked for last. Then it says so, and they ask for it
+       * again: a message by writing it anew.
        */
       async sees(what, of = "prism") {
         for (let tries = 1; ; tries++) {
           try {
             return await hand("sees", of, what);
           } catch (why) {
-            if (tries === 3 || !(await hand("shows", of)).includes(SAYS.tooSlow)) throw why;
+            const shown = await hand("shows", of);
+            const isUnanswered = shown.includes(SAYS.nothingRuns);
+            if (tries === 3 || !(isUnanswered || shown.includes(SAYS.tooSlow))) throw why;
+            console.log(`          the emulated home was too slow to show "${what}", and its person asks again`);
+            if (isUnanswered) await hand("types", ...typed);
             await hand("presses", ...pressed);
           }
         }
@@ -165,7 +170,10 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         pressed = [of, role, called];
         return hand("presses", ...pressed);
       },
-      types: (role, called, words) => hand("types", "prism", role, called, words),
+      types(role, called, words) {
+        typed = ["prism", role, called, words];
+        return hand("types", ...typed);
+      },
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {
         await hand("scrolls", "prism");

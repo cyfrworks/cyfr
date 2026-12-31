@@ -26,7 +26,10 @@ export const SAYS = {
   store: "Store this credential",
   stored: "Stored",
   notDone: "That was not done",
+  // What a home says that did not do in time what was asked of it, and what one
+  // says in the thread that did not begin to answer in time.
   tooSlow: "That took too long.",
+  nothingRuns: "This CYFR cannot run anything just now.",
   // An update.
   update: "Update CYFR?",
   offer: (newer, own) => `Version ${newer} is ready. You have ${own}.`,
