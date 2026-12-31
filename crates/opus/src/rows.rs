@@ -583,11 +583,14 @@ fn post<'a>(run: &'a str, post: &'a UncertainPost) -> [(&'static str, Value<'a>)
     ]
 }
 
-struct PostState;
+struct PostState {
+    is_known: bool,
+}
 
 impl Record for PostState {
-    fn read(_row: &Row<'_>) -> Result<Self, StoreError> {
-        Ok(Self)
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let is_known = row.text("state")? == "known";
+        Ok(Self { is_known })
     }
 }
 
@@ -604,7 +607,8 @@ pub(crate) enum Known {
 }
 
 /// Writes down what is known of `of`. One that was written down is not made
-/// another.
+/// another, and what is known of it stays known: whoever could not tell what
+/// came of it takes nothing of that back.
 pub(crate) fn posted(
     rows: &impl ScopedTx,
     run: RunId,
@@ -618,7 +622,10 @@ pub(crate) fn posted(
     };
     let (run, state) = (run.to_string(), ("state", Value::Text(state)));
     let [id, op, key] = post(&run, of);
-    if rows.one::<_, PostState>(POST, [id, op, key])?.is_some() {
+    if let Some(PostState { is_known }) = rows.one(POST, [id, op, key])? {
+        if is_known && known == Known::Unknown {
+            return Ok(());
+        }
         return rows.run(SET_POST, [state, id, op, key]).map(drop);
     }
     let made: Option<Count> = rows.one(POSTS, [id])?;

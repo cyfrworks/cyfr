@@ -16,7 +16,7 @@ use sanctum::{Reader, VaultEntry};
 use super::children::{asks_for, guest};
 use super::events::deltas;
 use super::*;
-use crate::teller::{SECRET, Teller};
+use crate::teller::{KEY_FILE, SECRET, Teller};
 
 const SIGNER: &str = "r:local.signer";
 
@@ -700,18 +700,17 @@ async fn where_the_mask_cannot_be_had_nothing_is_kept() {
     assert_eq!(shown.said().await, [r#"{"text":"before"}"#]);
 }
 
+/// It is masked as it came and as it is shown: neither what nobody sees in a
+/// credential, nor what was put into one, lets any of it by.
 #[tokio::test]
 async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
     let (one, other) = SECRET.split_at(4);
-    // Neither is found by a teller that is asked before it is plain text.
-    let split = [
-        format!("no {one}\u{7}{other}"),
-        format!("no {one}\u{1b}[0m{other}"),
-    ];
     for (away, error) in [
         (false, format!("no {SECRET}")),
-        (false, split[0].clone()),
-        (false, split[1].clone()),
+        (false, format!("no {KEY_FILE}")),
+        (false, format!("no {one}\u{7}{other}")),
+        (false, format!("no {one}\u{1b}[0m{other}")),
+        (false, format!("no {one}\u{200b}{other}")),
         (true, format!("no {SECRET}")),
     ] {
         let mut shown = Shown::new().await;
@@ -723,16 +722,27 @@ async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
         } else {
             (
                 "no [REDACTED]",
-                r#"It did not finish. The reagent's own words: "no [REDACTED]""#,
+                r#"It did not finish. What was said of it: "no [REDACTED]""#,
             )
         };
-        assert_eq!(told.as_text(), Some(answered));
+        assert_eq!(told.as_text(), Some(answered), "{error:?}");
         let state = shown.home.run(shown.run).await.unwrap().state;
         let RunState::Ended(RunEnd::Failed(why)) = state else {
             panic!("{error:?}: {state:?}")
         };
         assert_eq!(why.message, kept, "{error:?}");
     }
+    // That it ran out of time is the home's own to say, with no teller there.
+    let mut shown = Shown::new().await;
+    shown.teller.goes_away(true);
+    let late = fails(&shown.runner, "Execution timeout after 30000ms");
+    shown.runner.call(Callback::Fail, &late).await.ok();
+    let state = shown.home.run(shown.run).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why))
+            if why.reason.as_str() == "run_timed_out" && why.message == "It ran out of time."),
+        "{state:?}"
+    );
 }
 
 /// The teller looks once at what a holder asks its person, and what it finds

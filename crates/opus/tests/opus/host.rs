@@ -1541,6 +1541,34 @@ async fn a_request_of_unknown_fate_stays_with_its_run_however_the_run_ends() {
     assert_eq!(view.uncertain_posts, [post("fetch", CALL_TWO)]);
 }
 
+/// A runner that closes before the answer to its request has reached it cannot
+/// say what came of that. Its home can, and goes on knowing it.
+#[tokio::test]
+async fn what_a_home_knows_of_a_request_stays_known_when_its_runner_does_not() {
+    let head = Answer::Head {
+        status: 200,
+        headers: Vec::new(),
+    };
+    let custody = FakeCustody::default().answers(Ok(head));
+    let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+    let function = "model:chat/chat@1.0.0#models";
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let answered = runner
+        .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
+        .await;
+    drop(answered);
+    let uncertain = format!(
+        r#""uncertain":[{{"key":"{CALL_ONE}","op":"fetch"}},{{"key":"n_storage","op":"storage"}}]"#
+    );
+    let outcome = completed(&runner, 200).replace(r#""uncertain":[]"#, &uncertain);
+    runner.call(Callback::Complete, &outcome).await.ok();
+    let unsure = opus::UncertainPost {
+        op: "storage".to_owned(),
+        key: "n_storage".to_owned(),
+    };
+    assert_eq!(home.run(run).await.unwrap().uncertain_posts, [unsure]);
+}
+
 /// How the run ended, when it ended because nobody held its attempt.
 async fn expired(home: &Home, run: prima::RunId) -> bool {
     let state = home.run(run).await.unwrap().state;

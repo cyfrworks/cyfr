@@ -41,6 +41,7 @@ fn of(why: &Refusal) -> Unanswered {
         | "model_said_nothing"
         | "program_said_nothing"
         | "run_failed" => Unanswered::NothingSaid,
+        "run_timed_out" => Unanswered::TooLong,
         "entry_not_found" => Unanswered::ReagentMissing,
         "entry_not_active" => Unanswered::ReagentOff,
         "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,

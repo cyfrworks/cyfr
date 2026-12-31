@@ -21,6 +21,8 @@ use tokio::sync::watch;
 
 /// What this teller holds, in the place of every credential there is.
 pub const SECRET: &str = "sk-live-7f3Aq9";
+/// Another, a key file with the line ends of Windows.
+pub const KEY_FILE: &str = "-----BEGIN KEY-----\r\nMIIEvQ7f3Aq9\r\n-----END KEY-----\r\n";
 
 pub struct Teller {
     path: PathBuf,
@@ -151,7 +153,7 @@ async fn one(mut stream: UnixStream, (asked, looked, mut sealing): Heard) {
             asked.lock().unwrap().push("mask");
             assert!(!disclosed.is_empty());
             says(&mut stream, &mut exchange, Answer::Masking.into()).await;
-            let forms = Forms::of_credentials(&[SECRET]);
+            let forms = Forms::of_credentials(&[SECRET, KEY_FILE]);
             let (mut masks, mut out, mut handed) = (forms.stream(), Vec::new(), 0);
             loop {
                 match hears(&mut stream, &mut exchange).await {
