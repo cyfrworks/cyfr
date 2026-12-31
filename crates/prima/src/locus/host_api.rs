@@ -523,13 +523,14 @@ pub enum End {
 const OUT_OF_TIME: &str = "Execution timeout";
 
 /// The sentence a runner closes a run in that used up its own time, the
-/// `timeout_ms` of its assignment. More may follow it.
+/// `timeout_ms` of its assignment, or that was over at its deadline and had
+/// waited for nobody. More may follow it.
 pub fn out_of_time(timeout_ms: u64) -> String {
     format!("{OUT_OF_TIME} after {timeout_ms}ms")
 }
 
-/// The same of a run that was over at its deadline: it waited for its person
-/// for so long that it had no more time, though it had not used up its own.
+/// The same of a run that was over at its deadline and had waited for its
+/// person, itself or for a run it called: it had not used up its own time.
 pub fn waited_too_long() -> String {
     format!("{OUT_OF_TIME}: it waited at cards for as long as a run may")
 }

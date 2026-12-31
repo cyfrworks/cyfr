@@ -1669,7 +1669,7 @@ async fn wasis_monotonic_clock_and_what_waits_on_it_stand_still_with_the_run() {
     let parent = Job::new(PROBE, "{}");
     let run = crate::held::unread(&parent, Box::new(standard)).await;
     let time = run.host.time().clone();
-    time.begins(Duration::from_secs(30), Duration::from_secs(60));
+    time.begins(Duration::from_secs(30), 60_000, 0);
     let mut guest = Guest::new(Arc::new(run));
     let waits = time.stands_still();
     let now = guest.now().expect("the time");
