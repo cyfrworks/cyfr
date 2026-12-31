@@ -822,6 +822,50 @@ fn a_home_that_is_removed_is_named_nowhere_any_more() {
 }
 
 #[test]
+fn an_account_whose_key_stays_is_not_forgotten() {
+    let mut app = after_two();
+    let (kept, page) = (written(&app), app.shown["page"].clone());
+    let forget = json!({"page": "sign_in", "act": {"forget": {}}});
+    app.holder.lock(true);
+    app.submits(&forget);
+    assert_eq!(app.says_why(), "say \"key_not_deleted\"");
+    assert_eq!((written(&app), &app.shown["page"]), (kept, &page));
+    assert_eq!(app.holder.holds(), Holds::Own);
+    // The same press again, once the key can be deleted.
+    app.holder.lock(false);
+    app.submits(&forget);
+    assert_eq!(app.holder.holds(), Holds::Nothing);
+    assert!(!written(&app).contains("bob"));
+}
+
+/// Whoever leaves from a page that stands there would never read what waits
+/// behind it.
+#[test]
+fn what_could_not_be_written_is_told_before_the_page_that_stands_there() {
+    let notice = json!({"page": "notice", "notice": "not_kept"});
+    let fails = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.was_kept(false, now);
+        app.done(acts);
+    };
+    let mut app = after_two();
+    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+    let mut list = App::asks_to_add(Lets::In);
+    for app in [&mut app, &mut list] {
+        let page = app.shown["page"].clone();
+        fails(app);
+        assert_eq!(app.shown["page"], notice);
+        app.closes();
+        assert_eq!(app.shown["page"], page, "it is there again");
+    }
+    // What is asked of a person is not taken from before them.
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    fails(&mut app);
+    assert_ne!(app.shown["page"], notice);
+}
+
+#[test]
 fn what_could_not_be_written_is_told_once_and_tried_again() {
     let mut app = App::live();
     let keeps = |acts: &[Act]| acts.iter().any(|act| matches!(act, Act::Keep(_)));

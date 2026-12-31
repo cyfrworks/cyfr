@@ -909,6 +909,19 @@ impl SignIn {
         vec![Act::Remember(account.clone())]
     }
 
+    /// Destroys every key there is, for a person who has the account forgotten
+    /// here. Where one stays the account does too, to be forgotten again.
+    pub fn drops_keys(&self) -> Result<(), HolderError> {
+        for gone in [self.holder.destroy_device(), self.holder.destroy_pending()] {
+            if let Err(why) = gone
+                && why != HolderError::Absent
+            {
+                return Err(why);
+            }
+        }
+        Ok(())
+    }
+
     /// The account's log lists the device's key no more, or its person has
     /// the account forgotten here: the device is nobody's.
     pub fn removed(&mut self) -> Vec<Act> {

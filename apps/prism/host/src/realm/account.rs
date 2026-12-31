@@ -10,13 +10,16 @@
 
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::{Class, GateRejection};
 
 use super::{Act, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
+use crate::keys::HolderError;
 use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
+use crate::refusals::refused;
 use crate::signin::{self, Account, Directory, Failure, Step};
 use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
@@ -51,6 +54,17 @@ fn page_of(step: Step, account: Option<&Account>, others: bool) -> SignInPage {
             others,
         },
     }
+}
+
+/// Why an account is not forgotten: a key of it is here still.
+fn not_forgotten(why: HolderError) -> GateRejection {
+    let message = if why == HolderError::Locked {
+        "Nothing was forgotten: this app’s key is locked away on this computer. Unlock the \
+         computer or its keyring, then try again."
+    } else {
+        "Nothing was forgotten: this app’s key could not be deleted from this computer. Try again."
+    };
+    refused(Class::Unavailable, "key_not_deleted", message)
 }
 
 /// The trial of the device's key after a start.
@@ -221,6 +235,14 @@ impl Homes {
                 .sign_in
                 .start_another(&self.device, &*self.draw, now.wall),
             SignInAct::Forget => {
+                if let Err(why) = self.sign_in.drops_keys() {
+                    if let Some(page) = self.sign_in_page {
+                        let why = not_forgotten(why);
+                        let shown = self.surface.finish(page, why, now.steady);
+                        self.surfaced(shown, now, acts);
+                    }
+                    return;
+                }
                 let done = self.sign_in.removed();
                 return acts.extend(self.signed_out(done, now));
             }
