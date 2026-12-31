@@ -17,7 +17,7 @@ import { symbol } from "../icons.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { LENSES } from "../themes.ts";
-import { Camera, Gestures, LEGIBLE, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
+import { Camera, Gestures, LEGIBLE, STILL, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
 import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
@@ -217,7 +217,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let goes = false;
   /** What of the first selected node was picked out, and the revision it was picked at. */
   let picked: { revision: number; pick?: Pick; row?: string } | undefined;
-  /** The node whose words a mouse selects: it was pressed, and not moved since. The words of any other move it. */
+  /** The node whose words a mouse selects: it was pressed twice, or by a finger, and not moved since. The words of any other move it. */
   let read: NodeId | undefined;
   const selects = (node: NodeId) => node === read && selected.length === 1 && selected[0] === node;
   let marquee: Placed | undefined;
@@ -450,6 +450,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   }
 
   function chosen(): void {
+    if (read !== undefined && !selects(read)) read = undefined;
     for (const [node, { made }] of mounted) dress(node, made);
     goes = selected.length > 0;
     options.pointed?.(view.pointing(), "hand");
@@ -1057,10 +1058,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * and on a scrollbar, under a finger, and on words that are selected or
    * cannot be moved. A mouse on any other words takes hold of their node.
    */
-  const keeps = (event: PointerEvent, node: NodeId | undefined): boolean => {
+  const keeps = (event: MouseEvent, node: NodeId | undefined): boolean => {
     if (!native(event.target)) return false;
     const of = node === undefined ? undefined : store.view(node);
-    if (!of || event.pointerType === "touch" || event.button !== 0 || of.locked || selects(of.node) || (ACTED as readonly string[]).includes(kindOf(of)) || quiet(event.target)) return true;
+    if (!of || (event as PointerEvent).pointerType === "touch" || event.button !== 0 || of.locked || selects(of.node) || (ACTED as readonly string[]).includes(kindOf(of)) || quiet(event.target)) return true;
     // Whatever is in line with the words has no size of its own, and no scrollbar.
     const { clientWidth, clientHeight } = event.target as HTMLElement;
     return clientWidth > 0 && (event.offsetX > clientWidth || event.offsetY > clientHeight);
@@ -1072,19 +1073,22 @@ export function canvasView(options: CanvasOptions): CanvasView {
     [dragging, pressed] = [undefined, undefined];
   };
 
+  /** Where a pointer went down last, and whether that was a finger. */
+  let went = { at: { x: 0, y: 0 }, touch: false };
   stage.addEventListener("pointerdown", (event: PointerEvent) => {
+    const [where, touch] = [at(event), event.pointerType === "touch"];
+    went = { at: where, touch };
     // A second finger joins the first wherever it comes down, on a node's own words too.
     const on = nodeOf(event.target);
     if (!gestures.active && keeps(event, on)) {
       if (on === undefined || selected.includes(on) || quiet(event.target)) return;
-      read = on;
+      // A finger on words never moves their node: they are its own once it was there.
+      if (touch) read = on;
       return choose(on, undefined, undefined, event.shiftKey);
     }
     // A second finger ends what the first one held: the board is pinched, and nothing is moved.
     if (gestures.active) dropped();
-    const where = at(event);
     const node = on ?? under(camera.toBoard(where, size));
-    const touch = event.pointerType === "touch";
     const below: Under = node === undefined ? "empty" : selected.includes(node) ? "selected" : "node";
     // Until it moves, a mouse on words is theirs too: a row of a table that is pressed hears of it.
     if (touch || !native(event.target)) stage.setPointerCapture(event.pointerId);
@@ -1093,6 +1097,26 @@ export function canvasView(options: CanvasOptions): CanvasView {
     // A mouse moves the node it went down on: it is picked at once.
     if (node !== undefined && !touch && below === "node") choose(node, undefined, undefined, event.shiftKey);
     if (first) pressed = { node, add: event.shiftKey, from: new Map(selected.flatMap((one) => (store.view(one)?.rect && !store.view(one)?.locked ? [[one, { rect: store.view(one)?.rect as Placed, made: store.view(one)?.made as number }]] : []))) };
+  });
+
+  /** Whether what a mouse let go of just now is a press, and was not drawn across the board or its words. */
+  const isPress = (event: MouseEvent): boolean => {
+    const to = at(event);
+    return !went.touch && Math.hypot(to.x - went.at.x, to.y - went.at.y) < STILL;
+  };
+  // A double click selects all that an item says. From then on its words are the mouse's, until they are pressed once and not drawn across.
+  stage.addEventListener("dblclick", (event: MouseEvent) => {
+    const on = nodeOf(event.target);
+    if (on === undefined || !isPress(event) || !native(event.target) || keeps(event, on)) return;
+    read = on;
+    choose(on);
+    const says = mounted.get(on)?.made.element.querySelector(".cv-content");
+    if (says) getSelection()?.selectAllChildren(says);
+  });
+  stage.addEventListener("click", (event: MouseEvent) => {
+    if (read === undefined || event.detail !== 1 || nodeOf(event.target) !== read || !isPress(event)) return;
+    read = undefined;
+    chosen();
   });
 
   stage.addEventListener("pointermove", (event: PointerEvent) => {
@@ -1146,10 +1170,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       chosen();
     } else if (ended === "press") {
       if (pressed?.node === undefined) clear();
-      else {
-        read = cancelled ? undefined : pressed.node;
-        choose(pressed.node, undefined, undefined, pressed.add);
-      }
+      else choose(pressed.node, undefined, undefined, pressed.add);
     }
     if (ended !== "none") [dragging, marquee, pressed] = [undefined, undefined, undefined];
     sync();

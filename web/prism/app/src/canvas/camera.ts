@@ -128,7 +128,7 @@ export type Motion =
 export type Ended = "press" | "pan" | "drag" | "marquee" | "pinch" | "none";
 
 /** A pointer moved less than this is a press. */
-const STILL = 4;
+export const STILL = 4;
 
 /**
  * Reads pointers on the board. One finger on empty space pans and on a

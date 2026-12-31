@@ -980,7 +980,10 @@ const drags = (stage: Page, target: Page, from: [number, number], to: [number, n
   for (const [type, [x, y]] of [["pointerdown", from], ["pointermove", to], ["pointerup", to]] as const) pointer(stage, type, x, y, { target, ...more });
 };
 
-test("a mouse on the words of a node moves it, again and again, until the node was pressed: then the words are the mouse's", async () => {
+test("a mouse on the words of a node moves it, again and again, also once it was clicked, and selects them by a double click", async (t) => {
+  const all: Page[] = [];
+  Object.assign(globalThis, { getSelection: () => ({ selectAllChildren: (of: Page) => void all.push(of) }) });
+  t.after(() => Reflect.deleteProperty(globalThis, "getSelection"));
   const kinds: NodeView["is"][] = [{ note: { text: "Words" } }, { markdown: { text: "Words" } }, { table: { columns: [{ key: "a" }], rows: [{ key: "r", cells: ["Words"] }] } }, { chart: { title: "Words", series: [{ key: "a", values: [1] }] } }, { image: { asset: "gone" } }];
   for (const is of kinds) {
     const { home, stage, node, made } = await canvas([view("one", is, at(100, 100, 200, 100))], { answers: { "canvas.apply": { changed: { revision: 4, newer: [], more: 0 } } } });
@@ -991,17 +994,35 @@ test("a mouse on the words of a node moves it, again and again, until the node w
     drags(stage, words(), [150, 150], [130, 170]);
     await settle();
     assert.deepEqual([sent(), node("one").classList.contains("cv-selects"), made.pointing()?.nodes], [[140, 80], false, ["one"]], Object.keys(is)[0]);
-    // Pressed, and not moved.
-    drags(stage, words(), [150, 150], [151, 150]);
-    assert.equal(node("one").classList.contains("cv-selects"), true);
+    // Clicked, and not moved.
+    const clicks = (nth = 1) => {
+      drags(stage, words(), [150, 150], [151, 150]);
+      pointer(stage, "click", 151, 150, { target: words(), detail: nth });
+      if (nth === 2) pointer(stage, "dblclick", 151, 150, { target: words(), detail: nth });
+    };
+    const selects = () => node("one").classList.contains("cv-selects");
+    clicks();
+    assert.equal(selects(), false);
     drags(stage, words(), [150, 150], [190, 170]);
     await settle();
-    assert.equal(sent().length, 2);
-    // By what is no word of it, it is still moved, and its words move it again.
+    assert.deepEqual(sent().slice(2), [140]);
+    // Clicked twice, the words are the mouse's, until they are clicked once more.
+    clicks();
+    clicks(2);
+    assert.deepEqual([selects(), all.at(-1) === node("one").classed("cv-content")[0]], [true, true]);
+    drags(stage, words(), [150, 150], [190, 170]);
+    pointer(stage, "click", 190, 170, { target: words(), detail: 1 });
+    await settle();
+    assert.deepEqual([sent().length, selects()], [3, true]);
+    clicks();
+    assert.equal(selects(), false);
+    // By what is no word of it, it is moved all the same, and its words move it again.
+    clicks();
+    clicks(2);
     drags(stage, node("one").classed("cv-strip")[0] as Page, [150, 90], [160, 90]);
     drags(stage, words(), [150, 150], [170, 150]);
     await settle(4);
-    assert.deepEqual([sent().slice(2), node("one").classList.contains("cv-selects")], [[110, 130], false]);
+    assert.deepEqual([sent().slice(3), selects()], [[110, 130], false]);
   }
 });
 
