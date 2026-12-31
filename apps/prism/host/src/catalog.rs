@@ -22,6 +22,9 @@ pub struct Operation {
     /// It goes over HTTP, and never over `/sync` (`door: http`).
     pub http: bool,
     pub replay: Replay,
+    /// Its person signs for it (`fresh`): a call that names no card only asks
+    /// for one, and what names it is done once.
+    pub signed: bool,
 }
 
 /// One stream a client may read.

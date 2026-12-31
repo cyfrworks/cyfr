@@ -13,7 +13,7 @@ import type { Attached, Author, PlacedTile, ThreadEvent, TurnChange } from "./ge
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { zone } from "./starting.ts";
-import { UNOPENED, stopped } from "./stopped.ts";
+import { UNOPENED, isWithSession, stopped } from "./stopped.ts";
 import { givenAt } from "../../shared/src/names.ts";
 
 /** Something said. */
@@ -202,12 +202,12 @@ export class Thread {
         reread: () => this.#clear(),
         end: (reason, message) => {
           this.#stop = undefined;
-          if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#clear({ trouble: undefined });
+          if (isWithSession(reason) || reason === "activation_changed") return this.#clear({ trouble: undefined });
           if (reason === "refused") return this.#set({ trouble: message ?? UNOPENED, isUnopened: true });
           this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" ? { isOver: true } : {}) });
         },
       },
-      { retryActivation: false },
+      { resumes: false },
     );
   }
 

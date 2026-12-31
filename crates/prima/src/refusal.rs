@@ -112,6 +112,24 @@ impl GateRejection {
     pub fn card(&self) -> Option<CardId> {
         self.card
     }
+
+    /// The same where the call's owner had no say in it: they were never handed
+    /// it, or had done it and were only read again. Trouble met there is no word
+    /// of theirs: the home had no room for the call just then.
+    #[must_use]
+    pub fn unhanded(mut self) -> Self {
+        if self.refusal.stage == Stage::Handler && self.refusal.class.is_trouble() {
+            self.refusal.stage = Stage::Room;
+        }
+        self
+    }
+
+    /// Whether it says nothing of what became of the call, which can be made
+    /// again as it was. What its owner refused, for whatever reason, is refused
+    /// so again.
+    pub fn says_nothing(&self) -> bool {
+        self.refusal.class.is_trouble() && self.refusal.stage != Stage::Handler
+    }
 }
 
 /// An owner raises no card for its caller's own call: the Gate did before
@@ -246,6 +264,29 @@ impl Class {
         Self::Internal,
     ];
 
+    /// Whether it is trouble of the home's own, which may pass, and no word on
+    /// what was asked.
+    pub const fn is_trouble(self) -> bool {
+        match self {
+            Self::Unauthenticated
+            | Self::RateLimited
+            | Self::NotOwner
+            | Self::Unavailable
+            | Self::Corrupt
+            | Self::Timeout
+            | Self::Cancelled
+            | Self::Internal => true,
+            Self::Forbidden
+            | Self::ConfirmationRequired
+            | Self::SetupRequired
+            | Self::InvalidArgument
+            | Self::NotFound
+            | Self::Conflict
+            | Self::Stale
+            | Self::Uncertain => false,
+        }
+    }
+
     /// The status a refusal answers with over HTTP.
     pub const fn http_status(self) -> u16 {
         match self {
@@ -340,6 +381,13 @@ impl From<&Refusal> for GuestError {
         }
     }
 }
+
+/// Why a call is not answered whose first, under the same key, is being
+/// answered still.
+pub const STILL_AT_WORK: Reason = Reason::new("call_in_progress");
+/// Why a call is not made whose card its person refused, on whichever of
+/// their devices.
+pub const CARD_REFUSED: Reason = Reason::new("card_refused");
 
 /// The refusal's name for a program: lowercase words joined by `_`. Its
 /// owner declares it as a constant.
@@ -472,6 +520,35 @@ mod tests {
                 GuestCase::Uncertain => GuestError::Uncertain(sentence.into()),
             };
             assert_eq!(GuestError::from(&refusal), expected);
+        }
+    }
+
+    /// What a step met before its owner had a call is the home's own, and what
+    /// the owner says is the last word on it.
+    #[test]
+    fn trouble_says_nothing_of_a_call_unless_its_owner_says_so() {
+        for class in Class::ALL {
+            let refusal = Refusal::new(class, Reason::new("a_reason"), "A sentence.");
+            let of = |refusal: Refusal| GateRejection {
+                refusal,
+                card: None,
+                read: ScopeSet::new(),
+            };
+            let owners = of(refusal.clone());
+            assert!(!owners.says_nothing(), "{class:?}");
+            let unhanded = owners.unhanded();
+            assert_eq!(unhanded.says_nothing(), class.is_trouble(), "{class:?}");
+            // What is no trouble is theirs, whoever found it.
+            let stage = if class.is_trouble() {
+                Stage::Room
+            } else {
+                Stage::Handler
+            };
+            assert_eq!(unhanded.stage(), stage, "{class:?}");
+            // A step that says which it is stays that step.
+            let once = of(refusal.at(Stage::Once)).unhanded();
+            assert_eq!(once.stage(), Stage::Once);
+            assert_eq!(once.says_nothing(), class.is_trouble(), "{class:?}");
         }
     }
 

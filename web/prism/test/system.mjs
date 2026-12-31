@@ -7,8 +7,9 @@
 // and not before the host's guard is over, is set aside, and says what
 // became of it, a page keeps what was typed in
 // it, what its person is done with stands until the host has it go, the
-// kernel's own forms read and call their home by the host, and all
-// of it is laid out in the app's window.
+// kernel's own forms read and call their home by the host, one that the
+// host closes says nothing more, and all of it is laid out in the app's
+// window and leaves no error that nobody caught.
 //
 //   node build.mjs && node test/system.mjs [FOLDER FOR PICTURES]
 
@@ -128,11 +129,17 @@ async function run(keep, pictures) {
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");
-  const lists = { "homes-first": { page: "homes", homes: [] }, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
+  const first = pages.find(({ why }) => why === "the list of whoever has no CYFR yet");
+  const lists = { "homes-first": first.page, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
     await arms(name);
     await picture(name);
+    if (page === first.page) {
+      // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
+      await press("How to install cyfr");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token: name }]);
+    }
     await says({ t: "close", token: name, why: "replaced" });
   }
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
@@ -304,6 +311,12 @@ async function run(keep, pictures) {
     await until(`the form ${form}`, async () => (await answer(more), await call((shown) => document.querySelector("dialog[open]").innerText.includes(shown), shown)));
     await arms(token);
     await sleep(450);
+    // Where what came of a press is said stays in the window with the answers, however long the form is.
+    assert.deepEqual(await call(() => {
+      const says = document.querySelector("dialog[open] .answers .status");
+      const { top, bottom } = says.getBoundingClientRect();
+      return [says.getAttribute("role"), top >= 0 && bottom <= innerHeight, bottom - top, says.checkVisibility()];
+    }), ["status", true, 0, true], form);
     await picture(`form-${form}`);
     return token;
   };
@@ -331,8 +344,27 @@ async function run(keep, pictures) {
   await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
   await arms("done");
   await picture("invited");
+  step("each of the kernel's forms fits the app's window");
+
+  const security = await opens("security", "Sign out of this app");
+  const key = "Let back in";
+  await call((label) => [...document.querySelectorAll("dialog[open] .row button")].find((made) => made.textContent === label).scrollIntoView({ block: "center" }), key);
+  await sleep(450);
+  await press(key);
+  await until("what the row asks", async () => (await asked()).at(-1)[1].op === "pairing.readmit");
+  // Its home wants a signature: the host has the form go, whose call is answered to nobody, and asks the card.
+  const { card: signs } = exchanges.flatMap(({ steps }) => steps).find(({ card }) => card?.kind === "fresh_confirmation");
+  await says({ t: "close", token: security, why: "answered" });
+  await says({ t: "card", showing: { token: "signs", seq: 40, home: alice }, card: signs });
+  await arms("signs");
+  assert.deepEqual(await call(() => [[...document.querySelectorAll("dialog[open] h2")].map((made) => made.textContent), document.activeElement.className]), [[signs.title], "safe"]);
+  await press("Sign");
+  assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "sign", token: "signs" }]);
+  step("a form that the host closes for its card leaves the card alone there, with the focus on its safe answer, and is signed for");
+
   assert.deepEqual(await call(() => window.host.refused), [], "nothing the document does is against its policy");
-  step("each of the kernel's forms fits the app's window, and the document's policy refuses none of it");
+  assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico/.test(trouble)), [], "no error of Prism's own");
+  step("the document's policy refuses nothing of all this, and no error is left that nobody caught");
 }
 
 await proof((keep) => run(keep, process.argv[2]));

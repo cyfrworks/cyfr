@@ -23,6 +23,17 @@ const BANNER = `// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 // Built from web/account/src by web/account/build.mjs.`;
 
+/** Of a wire's vectors, which are far more than a page needs, the build takes the limits. */
+const LIMITS = {
+  name: "limits",
+  setup({ onLoad }) {
+    onLoad({ filter: /contracts\/vectors\/[a-z_]+\.json$/ }, async ({ path }) => {
+      const { limits } = JSON.parse(await readFile(path, "utf8"));
+      return { contents: JSON.stringify({ limits }), loader: "json" };
+    });
+  },
+};
+
 /** What the source builds to: each file's bytes, by its name. */
 const built = async () => {
   const { outputFiles } = await build({
@@ -41,6 +52,7 @@ const built = async () => {
     banner: { js: BANNER },
     outdir: DIST,
     write: false,
+    plugins: [LIMITS],
   });
   return new Map(outputFiles.map(({ path, contents }) => [basename(path), Buffer.from(contents)]));
 };

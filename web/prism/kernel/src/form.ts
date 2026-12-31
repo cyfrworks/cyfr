@@ -14,8 +14,8 @@ import { refused } from "./wire/rejection.ts";
 /** What is said while the home is out of reach. */
 export const RECONNECTS = "Reconnecting…";
 
-/** What is said while something that was signed for is being done. */
-export const AT_WORK = "Your CYFR is doing what you signed for";
+/** What is said while something that was asked for is being done, and the page it was asked from is gone. */
+export const AT_WORK = "Your CYFR is doing what you asked for";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -156,7 +156,8 @@ export class FormDialog {
     const close = this.guard.button(closes, () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
     const send = el("button", { type: "submit", class: "approve" }, sends);
     const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
-    const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
+    // What came of a press stands with the answers, which stay in sight however long the form is.
+    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more));
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
     // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.

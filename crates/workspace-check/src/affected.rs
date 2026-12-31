@@ -207,6 +207,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             ".github/",
             "Dockerfile*",
             "apps/codex/.goreleaser.yml",
+            // What a release has of the desktop app.
+            "apps/prism/package/released.json",
             "docker-compose.yml",
             "scripts/",
             "tests/apt-key-*",
@@ -218,6 +220,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "tests/compose-proof/tailscale-standin/proof.sh",
             "tests/contain-test.sh",
             "tests/containerd-image-store-test.sh",
+            "contracts/vectors/app_packages.json",
             "contracts/vectors/release_manifest.json",
             "tests/handle-proof/front.sh",
             "tests/heavy-check-test.sh",

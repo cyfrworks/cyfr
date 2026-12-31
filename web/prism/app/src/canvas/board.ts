@@ -20,7 +20,7 @@ import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, STILL, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, calledAmong, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import { type Spoken, itemsOf } from "./landmarks.ts";
@@ -491,7 +491,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function notice({ node, by, says }: Notice): void {
     const of = node === undefined ? undefined : store.view(node);
-    const line = el("li", {}, `${of ? `${called(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
+    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
     notices.append(line);
     clock.after(NOTICE_MS, () => line.remove());
   }
@@ -939,12 +939,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const of = propsOf(drawn, "inspector")?.of ?? (propsOf(drawn, "slider") ?? propsOf(drawn, "toggle"))?.moves?.node;
       if (of !== undefined && change.nodes.has(of)) old.add(node);
     }
-    status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
+    const isReading = store.standing === "reading";
+    status.textContent = store.away ? (isReading ? "Out of reach." : "Out of reach. What you see is as it was.") : isReading ? "Reading…" : "";
     trouble.textContent = store.trouble ?? "";
     undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.
     const ended = store.standing === "over" || store.standing === "fault";
-    again.hidden = !ended;
+    // Out of reach it cannot be read, and what went with its session is read again by itself.
+    again.hidden = store.away || store.trouble === undefined;
     element.classList.toggle("cv-readonly", ended || store.away);
     if (store.standing === "live" && !fitted && size.width > 0 && !world.isShown) fit();
     viewports.changed(change);

@@ -117,13 +117,15 @@ impl From<Answer> for Came {
     }
 }
 
-/// A call its person signed for, now that it was made again.
+/// A form's call that outlasted what the form asked it from: its person signed
+/// for it, or its session or its document ended before it was answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Done {
     pub op: String,
     pub args: Raw,
-    /// What its card was called.
-    pub title: String,
+    /// What its card was called, where it had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(flatten)]
     pub came: Came,
 }

@@ -7,6 +7,7 @@
 import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 import { focused, focuses } from "./dom.ts";
+import { isWithSession } from "./stopped.ts";
 
 /** An asset's bytes, whole. */
 export interface AssetBytes {
@@ -59,11 +60,11 @@ export interface Listener<Item> {
   end(reason: string, message?: string): void;
 }
 
-/** Who follows a stream past what the home replays: `reread` drops what was read, which the stream then says anew. */
+/** Who follows a stream past what the home replays, and past the session it was read in: `reread` drops what was read, which the stream then says anew. */
 export interface Follower<Item> {
   item(item: Item, seq: string): void;
   reread(): void;
-  /** It is over, and not for having fallen behind. One the home refused says why. */
+  /** It is over, and neither for having fallen behind nor with its session. One the home refused says why. */
   end(reason: string, message?: string): void;
 }
 
@@ -83,13 +84,22 @@ export class Kernel {
   #next = 1;
   readonly #asked = new Map<number, { resolve(answer: unknown): void; reject(why: Refused): void }>();
   readonly #streams = new Map<number, { on: Listener<unknown>; unspent: number }>();
+  /** What reads again whatever ended with its session, once there is another. */
+  readonly #resumes = new Set<() => void>();
   readonly #bridge: HostBridge;
   readonly #told: Told;
 
   constructor(transport: Transport, told: Told = {}) {
     this.#told = told;
     this.#bridge = new HostBridge(transport, {
-      home: (home, more) => told.home?.(home, more),
+      home: (home, more) => {
+        told.home?.(home, more);
+        if (home.state !== "live") return;
+        // Whoever was told of the home may have stopped reading.
+        const resumes = [...this.#resumes];
+        this.#resumes.clear();
+        for (const reads of resumes) reads();
+      },
       heard: (message) => this.#heard(message),
       closed: (refusal) => {
         for (const id of [...this.#asked.keys(), ...this.#streams.keys()]) this.#heard({ t: "ret", id, refusal });
@@ -121,14 +131,16 @@ export class Kernel {
    * Reads a stream for as long as there is one. Fallen behind what the home
    * replays (`gap`), or where the home was started again
    * (`activation_changed`), it is read again from what the home still holds.
-   * A reader that restarts on the home announcement can opt out of retrying
-   * on `activation_changed`. Returns what ends the reading.
+   * One that ends with its session is read again in the next, and what was
+   * read stays until then: how the home stands is the workspace's to say. A
+   * reader that begins again on the home announcement resumes by itself, and
+   * is told of both. Returns what ends the reading.
    */
   follow<Name extends keyof Streams>(
     stream: Name,
     subject: Streams[Name]["subject"],
     on: Follower<Streams[Name]["item"]>,
-    { retryActivation = true } = {},
+    { resumes = true } = {},
   ): () => void {
     let stop: () => void;
     let over = false;
@@ -136,15 +148,20 @@ export class Kernel {
       stop = this.sub(stream, subject, {
         item: (item, seq) => on.item(item, seq),
         end: (reason, message) => {
-          if (reason !== "gap" && !(retryActivation && reason === "activation_changed")) return on.end(reason, message);
-          on.reread();
-          if (!over) read();
+          if (resumes && isWithSession(reason)) return void this.#resumes.add(again);
+          if (reason !== "gap" && !(resumes && reason === "activation_changed")) return on.end(reason, message);
+          again();
         },
       });
+    };
+    const again = () => {
+      on.reread();
+      if (!over) read();
     };
     read();
     return () => {
       over = true;
+      this.#resumes.delete(again);
       stop();
     };
   }

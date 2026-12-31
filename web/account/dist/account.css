@@ -170,6 +170,10 @@ footer {
   padding: 0 16px 24px;
 }
 
+main a:not(.button) {
+  color: var(--accent);
+}
+
 footer a {
   color: var(--muted);
 }
@@ -216,15 +220,63 @@ footer a {
   color: var(--muted);
 }
 
-.terms a {
-  color: var(--accent);
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* The ways on for the different people a page may have before it, none smaller
+   than another. One alone is the page's own. */
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.ways > div {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.ways > div:has(+ [hidden]) {
+  padding: 0;
+  border: 0;
+}
+
+.ways h2 {
+  margin: 0;
+}
+
+/* The first way with a Cancel after it: one alone has its button beside that. */
+.choice:has(.ways > div + [hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.choice .ways:has(> div + [hidden]),
+.choice .ways:has(> div + [hidden]) > div:first-child {
+  display: contents;
+}
+
+.choice .ways:has(> div + [hidden]) p {
+  flex: 0 0 100%;
+}
+
+.ways p {
+  margin: 12px 0 0;
+}
+
+/* Their buttons stand on one line, however long the words above them are. */
+.ways .actions {
+  margin-top: auto;
+  padding-top: 16px;
 }
 
 button,
@@ -249,6 +301,15 @@ a.button.primary {
   border-color: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+/* A small way beside the page's own. */
+button.text {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 button.danger {

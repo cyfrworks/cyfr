@@ -27,7 +27,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}, stands: Home["state"] = "live") {
   const body = page();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
@@ -83,7 +83,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     tells({ epoch: under, msg });
   }
   workspace(portTransport(port));
-  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }), ...first });
+  home(stands, { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }), ...first });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -128,6 +128,12 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   app.tells({ t: "sys_state", open: false, waiting: 1 });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs", "1 card waiting"]);
   app.tells({ t: "sys_state", open: false, waiting: 2 });
+  // Its whole sentence is its name, whatever a low strip draws of it: a word that is not drawn names nothing.
+  const names = () => ["textContent", "aria-label", "title"].map((name) => (name === "textContent" ? app.body.classed("host-waits")[0]?.textContent : app.body.classed("host-waits")[0]?.getAttribute(name)));
+  assert.deepEqual(names(), ["2 cards waiting", "2 cards waiting", "2 cards waiting"]);
+  app.tells({ t: "sys_state", open: false, waiting: 1 });
+  assert.deepEqual(names(), ["1 card waiting", "1 card waiting", "1 card waiting"]);
+  app.tells({ t: "sys_state", open: false, waiting: 2 });
   await app.press("2 cards waiting");
   assert.deepEqual(asked(app).at(-1), { t: "host", act: "cards" });
   app.tells({ t: "sys_state", open: false, waiting: 0 });
@@ -145,6 +151,27 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   // What it is told later says nothing of it, and changes nothing.
   app.home("live", { bar: true });
   assert.equal(ways(app).length, 1);
+});
+
+test("the way to the list of homes is pressed whatever became of the session, before the first one too, and what is asked for that waits for it", async () => {
+  const at = await opened(1200, {}, undefined, undefined, { bar: null, epoch: 0 }, "signed_out");
+  const [security, homes] = (at.body.classed("host-ways")[0] as Page).children as [Page, Page];
+  assert.deepEqual([security.inert, homes.inert], [true, false]);
+  const sent = () => at.posted.map(({ t, act, op, stream }) => act ?? op ?? stream ?? t);
+  await at.press("Your CYFRs");
+  assert.deepEqual(sent(), ["homes"]);
+  // Let in from there, the page opens as ever, though its first requests have the lower numbers.
+  at.home("live", { epoch: 1 });
+  await at.turns();
+  assert.deepEqual([at.heading(), security.inert, sent()[1]], ["Today", false, "athanor.get"]);
+  // A session that ends while the list is open leaves that unanswered: nobody is told that it may or may not have been done.
+  const opens = async (refusal: Json) => {
+    homes.click();
+    at.says({ t: "ret", id: at.posted.at(-1)?.id, refusal: { message: "Said by the host.", stage: "surface", ...refusal } });
+    await at.turns();
+    return at.body.classed("trouble").some((made) => /Said by the host/.test(made.textContent));
+  };
+  assert.deepEqual([await opens({ class: "uncertain", reason: "uncertain" }), await opens({ class: "conflict", reason: "card_open" })], [false, true]);
 });
 
 test("whoever left a section of the settings to sign is back in it, and the host is told each by its name", async () => {
@@ -410,7 +437,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
-  assert.deepEqual(list.tagged("button").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
+  assert.deepEqual(list.classed("thread-link").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
   // One athanor and no roles: there is nothing to switch and nobody above another.
   assert.ok(list.tagged("h2").some(({ textContent }) => textContent === "Your threads"));
   assert.doesNotMatch(body.textContent, /switch|workspace|role|owner|member/i);
@@ -419,11 +446,13 @@ test("it opens on today's thread, which it finds in the list and reads from the 
 test("nothing is drawn as anybody's until the home says who its person is: that it did not is shown, and it is asked again once in reach or when the person asks", async () => {
   const answers: Record<string, unknown> = { "athanor.get": undefined };
   const { body, heading, home, asked, turns, press } = await opened(1200, answers);
-  const [main, strip] = [body.classed("page")[0] as Page, body.classed("strip")[0] as Page];
+  const main = body.classed("page")[0] as Page;
+  const inert = () => (body.classed("strip")[0] as Page).children.map((part) => (part as Page).inert);
   assert.equal(heading(), undefined);
   assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
   // Nothing in the strip is pressed for nobody: no thread is begun, and none read.
-  assert.equal(strip.inert, true);
+  assert.deepEqual(inert(), [false, true, true, true, true, false]);
+  assert.deepEqual((body.classed("host-ways")[0] as Page).children.map((way) => (way as Page).inert), [true, false]);
   assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
   home("lost");
   home("live");
@@ -431,7 +460,7 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   assert.deepEqual([asked("athanor.get").length, heading()], [2, undefined]);
   delete answers["athanor.get"];
   await press("Try again", main);
-  assert.deepEqual([asked("athanor.get").length, heading(), strip.inert], [3, "Today", false]);
+  assert.deepEqual([asked("athanor.get").length, heading(), inert().includes(true)], [3, "Today", false]);
   assert.doesNotMatch(main.textContent, /No athanor\.get|did not say who you are/);
 });
 
@@ -468,27 +497,45 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
   const none = { threads: { threads: [] } };
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
+  const model = {
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } },
+  };
+  // One that was lent and goes elsewhere is said, to whoever reads it: they have one, and are not told to get one shared.
+  const LENT = "It has no key for api.openai.com, where its model is asked. “GitHub”, which @bob shares with you, is for api.github.com. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   for (const runs of [true, false]) {
-    // A key for something else, of their own or lent to them, is none for a model.
+    // A key of their own for something else is none for a model.
     for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), name: github.name, kind: github.kind, hosts: github.hosts, owner: OTHER_PERSON }]]]) {
-      const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+      const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } }, ...model });
+      const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
       assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
         "Today is your thread with your Aqua, a new one each day.",
-        "It begins on an OpenAI model and needs a key for that. Add yours, unless somebody shares one with you, or choose something else. Then write below.",
+        // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
+        lent
+          ? `${LENT} Then write below.`
+          : runs
+            ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
+            : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.",
         ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
-      assert.deepEqual(told.tagged("button").map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
       await at.press("Send");
       assert.equal(blank().hidden, true);
       const stream = at.reading().findLast(({ stream }) => stream === "thread.events");
       at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
+      await settle();
       const turn = at.body.classed("turn")[0] as Page;
-      assert.match(turn.textContent, /There was no key here for its model/);
-      assert.ok(turn.button("Add a credential"));
+      const way = lent ? "Open Your Aqua" : "Add a credential";
+      assert.equal(turn.textContent.replace(way, ""), `Your Aqua could not answer. ${lent
+        ? `${LENT} Then ask again.`
+        : runs
+          ? "There is no key here for its model. Add one from the model’s provider, then ask again."
+          : "It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."}`);
+      assert.ok(turn.button(way));
     }
   }
 });
@@ -557,7 +604,7 @@ test("that a card is open is said, with how many wait, and nothing of what it sa
   const asking = body.classed("asking")[0] as Page;
   assert.equal(asking.hidden, true);
   tells({ t: "sys_state", open: true, waiting: 0 });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "A CYFR panel is open."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "CYFR has something open. Close it to go on here."]);
   tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
   assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is asking you something."]);
   tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
@@ -592,6 +639,51 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   home("live");
   await turns();
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 2]);
+});
+
+test("a locked computer is said to be locked, nothing says that anybody is signed out, and all goes on by itself after it", async () => {
+  const at = await opened();
+  const [heldUp, strip] = [at.body.classed("held-up")[0] as Page, at.body.classed("strip")[0] as Page];
+  const subs = () => at.reading().map(({ stream }) => stream).filter((stream) => ["thread.changes", "tiles.changes"].includes(stream));
+  assert.deepEqual([heldUp.getAttribute("role"), heldUp.textContent], ["status", ""]);
+  const status = at.body.classed("home-status")[0] as Page;
+  const said = () => strip.textContent.replace(status.textContent, "");
+  const stood = said();
+  const states: [Home["state"], string][] = [
+    ["locked", "This computer is locked. Unlock it to go on."],
+    ["key_locked", "This computer’s keyring is locked. Unlock it to go on."],
+    ["signed_out", "This CYFR does not let this computer in. “Your CYFRs” says why."],
+  ];
+  for (const [nth, [state, says]] of states.entries()) {
+    const before = subs().length;
+    for (const { id } of at.reading().slice(-5)) at.says({ t: "end", id, reason: "session" });
+    at.home(state);
+    await at.turns();
+    assert.equal(heldUp.textContent, says);
+    // Whoever is locked out is signed in all the same.
+    assert.doesNotMatch(at.body.textContent, /signed? (?:out|in)/i, state);
+    assert.equal(said(), stood, state);
+    assert.equal(subs().length, before, state);
+    at.home("live", { epoch: nth + 2 });
+    await at.turns();
+    assert.deepEqual([heldUp.textContent, subs().slice(before).sort()], ["", ["thread.changes", "tiles.changes"]], state);
+  }
+});
+
+test("opened while the computer is locked the page says so at once, where it can be read out", async () => {
+  const { body, heading, home, turns } = await opened(1200, {}, undefined, undefined, {}, "locked");
+  const heldUp = body.classed("held-up")[0] as Page;
+  assert.equal(heading(), undefined);
+  assert.deepEqual([heldUp.textContent, body.classed("home-status")[0]?.textContent], ["This computer is locked. Unlock it to go on.", "Locked"]);
+  // Neither is in anything that is inert, which an assistive program passes over: only what can be pressed is.
+  const isRead = (element: Page) => {
+    for (let at: Page | undefined = element; at; at = at.parentElement) if (at.inert || at.hidden) return false;
+    return true;
+  };
+  assert.deepEqual([heldUp, body.classed("home-status")[0] as Page, body.classed("threads")[0] as Page, body.classed("rail")[0] as Page].map(isRead), [true, true, false, false]);
+  home("live");
+  await turns();
+  assert.deepEqual([heldUp.textContent, heading()], ["", "Today"]);
 });
 
 test("thread.events is subscribed again when a session reconnects", async () => {
@@ -1082,7 +1174,7 @@ test("a message to one's own Aqua alone that did not go never lends its words to
   type("what do you make of Bob?");
   await at.press("Send");
   // The box is clear, and for everyone, as it says.
-  assert.deepEqual([stands(), at.body.classed("readers")[0]?.textContent, at.body.button("Send").disabled], [["", false], "Everyone here reads this", true]);
+  assert.deepEqual([stands(), at.body.classed("readers")[0]?.textContent, at.body.button("Send").disabled], [["", false], "Everyone in this thread reads this", true]);
   type("The hedge is cut.");
   first.resolve(undefined);
   await at.turns();
@@ -1173,7 +1265,7 @@ test("how many files go with a message that is not sent is said apart from its w
   type("meanwhile");
   answered.resolve(undefined);
   await at.turns();
-  assert.deepEqual(lines(), [`For everyone here: ${long}`, "2 files: a.txt, b.txt"]);
+  assert.deepEqual(lines(), [`For everyone in this thread: ${long}`, "2 files: a.txt, b.txt"]);
 });
 
 test("a shared thread says how it goes with what was asked there of one's Aqua alone, and is the way to where that is answered, until its person goes there or sends another thing", async (t) => {
@@ -2508,6 +2600,40 @@ test("what is behind the canvas, under the list of threads, or below what their 
   said.dispatch("scroll");
   await at.turns();
   assert.deepEqual(at.told(), [{ thread: SHARED, seq: 1 }]);
+});
+
+test("a thread with something unread that is out of sight in the list has a sign at the edge it lies beyond, which leads to it", async (t) => {
+  const at = await written(t);
+  at.wrote(1);
+  await at.moves();
+  assert.deepEqual(at.marked(), ["Garden"]);
+  const [groups, garden] = [at.list.classed("thread-groups")[0] as Page, at.list.classed("thread-link").find((link) => link.classed("thread-title")[0]?.textContent === "Garden") as Page];
+  const edge = (side: string) => at.list.classed("thread-edge").find((made) => made.classList.contains(side)) as Page;
+  const way = (side: string) => at.list.classed("thread-new")[side === "above" ? 0 : 1] as Page;
+  const says = () => ["above", "below"].map((side) => [edge(side).hasAttribute("data-more"), way(side).hidden]);
+  let shown: unknown;
+  Object.defineProperty(garden, "offsetHeight", { value: 40 });
+  Object.assign(garden, { offsetTop: 400, scrollIntoView: (how: unknown) => void (shown = how) });
+  const scrolls = (to: number) => (Object.assign(groups, { scrollHeight: 600, clientHeight: 200, scrollTop: to }), groups.dispatch("scroll"));
+  // At the top the list goes on below, where the unread one is.
+  scrolls(0);
+  assert.deepEqual(says(), [[false, true], [true, false]]);
+  assert.deepEqual([way("below").textContent, way("below").getAttribute("aria-label")], ["New ↓", "Unread further down"]);
+  // It stands beyond the list's own room, over no row of it.
+  assert.deepEqual([way("above").parentElement === at.list, way("below").parentElement === at.list], [true, true]);
+  way("below").click();
+  assert.deepEqual(shown, { block: "center" });
+  // With it in sight both edges say only that the list goes on.
+  scrolls(300);
+  assert.deepEqual(says(), [[true, true], [true, true]]);
+  // Past it, the sign is above. At the end nothing is below.
+  Object.assign(garden, { offsetTop: 100 });
+  scrolls(400);
+  assert.deepEqual(says(), [[true, false], [false, true]]);
+  // A list that fits says nothing at either edge.
+  Object.assign(groups, { scrollHeight: 200, clientHeight: 200, scrollTop: 0 });
+  groups.dispatch("scroll");
+  assert.deepEqual(says(), [[false, true], [false, true]]);
 });
 
 test("in a hand what comes while the list of threads lies over them is unread, until the list is put away", async (t) => {

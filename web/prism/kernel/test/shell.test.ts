@@ -632,7 +632,7 @@ test("the application is told once that what its person signed for is done, and 
 });
 
 test("while what was signed for is at work its word stands over the page and in the bar until it has ended: nothing closes it, nothing is begun meanwhile, and how it ended takes its place", async () => {
-  const WORKS = ["Your CYFR is doing what you signed for", "How it ended is said here."];
+  const WORKS = ["Your CYFR is doing what you asked for", "How it ended is said here."];
   const begins = async () => {
     const back = await comesBack({ from: "app1" });
     const app = application(back);
@@ -736,7 +736,7 @@ test("a publication that is at work says that it can take minutes and where its 
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
-  assert.deepEqual(says(), ["Your CYFR is doing what you signed for", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is doing what you asked for", "How it ended is said here.", LONG]);
   back.home.last.heard.close();
   await settle();
   // Another tab does not reach the home either.
@@ -744,7 +744,7 @@ test("a publication that is at work says that it can take minutes and where its 
   back.clock.advance(250);
   back.home.greet("app1", "act_1", SESSION);
   await settle();
-  assert.deepEqual(says(), ["Your CYFR is doing what you signed for", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is doing what you asked for", "How it ended is said here.", LONG]);
   back.end();
   const other = await comesBack({ from: "app1" });
   application(other);
@@ -2767,11 +2767,8 @@ test("the question in the bar has the keys: Cancel has the focus as it comes, Es
   kernel.end();
 });
 
-test("the application is told once, as the last of the kernel's pages closes, that something was done there, and nothing where nothing was", async () => {
-  const kernel = await document_();
-  kernel.home.greet();
-  const app = application(kernel);
-  await until(() => app.messages.length > 0);
+/** The kernel's own page over a home that answers what it reads, and of what it changes what `READS` has: what is not there it leaves unanswered. */
+function keeps(kernel: Awaited<ReturnType<typeof document_>>) {
   const READS: Record<string, Json> = {
     "pairing.waiting": { waiting: { devices: [] } },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
@@ -2799,6 +2796,15 @@ test("the application is told once, as the last of the kernel's pages closes, th
     await answers();
     assert.equal(kernel.form.open, true);
   };
+  return { READS, press, opens };
+}
+
+test("the application is told once, as the last of the kernel's pages closes, that something was done there, and nothing where nothing was", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = application(kernel);
+  await until(() => app.messages.length > 0);
+  const { READS, press, opens } = keeps(kernel);
   /** How often it was told, once what it was told before that came. */
   const told = async () => {
     const was = app.messages.length;
@@ -2831,7 +2837,7 @@ test("the application is told once, as the last of the kernel's pages closes, th
   await press("Invite someone");
   await press("Cancel");
   assert.equal(await told(), 2);
-  // What is still on its way as the page closes is told once it is done, and not before; what the home refuses then is not told.
+  // What is still on its way as the page closes is told once it is done, and not before; what the home refuses then is told to its person alone.
   for (const [label, op, closes] of [["Pause", "channel.update", "Close"], ["Continue", "invitation.create", "Cancel"]] as const) {
     for (const isDone of [true, false]) {
       await opens();
@@ -2849,8 +2855,103 @@ test("the application is told once, as the last of the kernel's pages closes, th
       kernel.home.say({ t: "ret", id, ...(isDone ? { ok: answer } : { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } }) });
       await settle();
       assert.equal(await told(), before + (isDone ? 1 : 0), `${label}, ${isDone ? "done" : "refused"}`);
+      const says = !isDone ? "That was not done" : label === "Continue" ? "Send them this link" : undefined;
+      assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, says);
+      await press("Close");
+      assert.equal(kernel.form.open, false);
       READS[op] = answer as Json;
     }
   }
   kernel.end();
+});
+
+test("whoever closes a form while it asks hears how that ended, over nothing they went on to, and not once the session is over", async () => {
+  /** Somebody is invited, and the form closed before the home has answered: what says so then. */
+  const closed = async () => {
+    const kernel = await document_();
+    kernel.home.greet();
+    const { READS, press, opens } = keeps(kernel);
+    const { "invitation.create": ok } = READS;
+    delete READS["invitation.create"];
+    const name = () => kernel.form.querySelectorAll("input")[0] as FakeElement;
+    const invites = async (label: string) => {
+      await opens();
+      await press("Invite someone");
+      name().value = label;
+    };
+    await invites("Sam");
+    await press("Continue");
+    await press("Cancel");
+    assert.equal(kernel.form.open, false);
+    const { id } = kernel.home.sent.findLast(({ op }) => op === "invitation.create") as Json;
+    const answers = async () => (kernel.home.say({ t: "ret", id, ok }), await settle());
+    const title = () => (kernel.form.open ? kernel.form.querySelectorAll("h2")[0]?.textContent : undefined);
+    return { kernel, press, invites, name, answers, title };
+  };
+  const LINK = "Send them this link";
+  // Nothing else stands there: it is said at once.
+  const alone = await closed();
+  await alone.answers();
+  assert.equal(alone.title(), LINK);
+  alone.kernel.end();
+  // Another form does, or a card: what is typed there stays, and the link comes after it.
+  const typing = await closed();
+  await typing.invites("Kim");
+  await typing.answers();
+  assert.deepEqual([typing.title(), typing.name().value], ["Invite someone", "Kim"]);
+  await typing.press("Cancel");
+  assert.equal(typing.title(), LINK);
+  typing.kernel.end();
+  const asked = await closed();
+  const card = (more: Json) => asked.kernel.home.say({ t: "ev", id: asked.kernel.reading("system.cards"), seq: 1, data: { ...line, ...more } });
+  card({});
+  await asked.answers();
+  assert.deepEqual([asked.kernel.system.open, asked.title()], [true, undefined]);
+  card({ revision: 2, state: "withdrawn", verdicts: [] });
+  await settle();
+  assert.deepEqual([asked.kernel.system.open, asked.title()], [false, LINK]);
+  asked.kernel.end();
+  // Why something of the Security page was not done is no word of the form that stands there by then.
+  const row = await document_();
+  row.home.greet();
+  const { READS, press, opens } = keeps(row);
+  delete READS["channel.update"];
+  await opens();
+  await press("Pause");
+  const { id: pauses } = row.home.sent.findLast(({ op }) => op === "channel.update") as Json;
+  await press("Invite someone");
+  const status = () => row.form.querySelectorAll("p").find((made) => made.getAttribute("class") === "status")?.textContent;
+  row.home.say({ t: "ret", id: pauses, refusal: { class: "conflict", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  assert.equal(status(), "");
+  await press("Cancel");
+  assert.match(row.form.textContent, /That was not done.*Not now\./);
+  row.end();
+  // Its answer was lost with the line it was asked on: it may be there.
+  const lost = await closed();
+  lost.kernel.home.last.heard.close();
+  await settle();
+  assert.equal(lost.title(), "That may have been done");
+  lost.kernel.clock.advance(1_000);
+  lost.kernel.home.greet();
+  lost.kernel.end();
+  // The session is over, before the answer or while that waits: whoever is there next is told nothing.
+  for (const waits of [false, true]) {
+    for (const another of [false, true]) {
+      const over = await closed();
+      if (waits) {
+        await over.invites("Kim");
+        await over.answers();
+      }
+      if (another) {
+        // The line is back, and this browser is in another session by then.
+        over.kernel.home.last.heard.close();
+        over.kernel.clock.advance(1_000);
+        over.kernel.home.greet("app1", "act_1", OTHER);
+      } else over.kernel.home.say({ t: "revoke", reason: "signed_out" });
+      await settle();
+      assert.deepEqual([over.title(), over.kernel.signIn.hidden], [undefined, another], `${waits ? "it waited" : "it was on its way"}, ${another ? "another" : "none"}`);
+      over.kernel.end();
+    }
+  }
 });

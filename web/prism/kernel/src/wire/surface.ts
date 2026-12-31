@@ -31,19 +31,22 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, or that what came back from a provider's page is of no connection that is open here. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that what was signed for was not done, or that what came back from a provider's page is of no connection that is open here. */
 export type Notice =
   | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
   | { notice: "late"; title: string; says: string }
+  /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
+  | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
   | { notice: "not_kept" };
 
 /** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =
   /** `accounts` is the host of the account service, `entry` the credential whose secret is replaced, and `done` what a call came to that its person signed for: the form says that first. */
-  | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
-  | { page: "works" }
+  | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title?: string } & Outcome }
+  /** `later` where the home cannot do it just now, and is asked again. */
+  | { page: "works"; later?: true }
   | ({ page: "notice" } & Notice)
   /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, each by its name, and `why` what came of it before. */
   | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; why: string | null }
@@ -78,10 +81,11 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { guide: object } }
   | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
-  | { page: "update" };
+  | { page: "update" }
+  | { page: "works"; act: { let_go: object } };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };

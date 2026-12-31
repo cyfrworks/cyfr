@@ -1549,6 +1549,53 @@ func (s *side) sticks() (is *atomic.Bool) {
 	return is
 }
 
+// A home is not to come to the node, by its operator's word, and nothing of what is there of it can go
+// yet. It goes once it can, by a node that was started anew too, and whatever became of what the other
+// node said to that.
+func TestAHomeThatIsNotToComeGoesOnceItCan(t *testing.T) {
+	t.Parallel()
+	owns := func(b *side) func(method, key string, text []byte) bool {
+		return func(method, key string, text []byte) bool {
+			return method == http.MethodPut && strings.HasSuffix(key, "/claim") && bytes.Contains(text, []byte(`"owner":"`+b.key.ID()))
+		}
+	}
+	for state, held := range map[store.TransferState]func(b *side) func(method, key string, text []byte) bool{
+		store.TransferPreparing: func(*side) func(method, key string, text []byte) bool { return puts(bundle) },
+		store.TransferHandedOff: owns,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			is, was := b.sticks(), a.is(host)
+			held := held(b)
+			free := holds(bucket, func(method, key string, text []byte) bool {
+				return held(method, key, text) || puts(abandon)(method, key, text)
+			})
+			id := begins(t, a, b, home, false)
+			eventually(t, "it is "+string(state), func() bool { row := b.transfer(id); return row.State == state && row.KID != "" }, a, b)
+			is.Store(true)
+			b.waitsLong()
+			if _, err := b.Abandon(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "its groups are there still") {
+				t.Fatalf("it is told %v", err)
+			}
+			a.comes(id, store.TransferAbandoned)
+			eventually(t, "nothing that was said of it is left", func() bool {
+				return !slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.Contains(key, "/"+id+"/") })
+			}, a, b)
+			free()
+			is.Store(false)
+			b.again() // It would try again later and later.
+			b.comes(id, store.TransferAbandoned)
+			b.gone(home)
+			quiet(t, bucket, a, b)
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v, and its teller had %q", is, was.Teller.Keyring)
+			}
+			sends(t, bucket, a, b, home)
+		})
+	}
+}
+
 // The backup is from when what was here of the home was being taken away, and nothing of it had gone
 // yet: it had gone to another node, or did not come here. The home came since, and is this node's by its
 // claim. What opens it is here by the backup, and is the last. It is barred, and opens by a restore. No
@@ -1570,7 +1617,7 @@ func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 					return method == http.MethodPut && strings.HasSuffix(key, "/claim") && bytes.Contains(text, []byte(`"owner":"`+b.key.ID()))
 				})
 				id := begins(t, a, b, home, false)
-				eventually(t, "its keys are there", func() bool { return b.keyring(home) == was.Teller.Keyring }, a, b)
+				b.comes(id, store.TransferHandedOff) // Its teller has all that it was sent by then.
 				is.Store(true)
 				b.waitsLong()
 				if _, err := b.Abandon(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "its groups are there still") {

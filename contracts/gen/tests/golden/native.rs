@@ -20,6 +20,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "note.erase",
@@ -27,6 +28,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "note.publish",
@@ -34,6 +36,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: true,
     },
     Operation {
         name: "note.show",
@@ -41,6 +44,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: true,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "note.write",
@@ -48,6 +52,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
 ];
 
