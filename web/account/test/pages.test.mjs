@@ -401,7 +401,7 @@ describe("/account/sign", () => {
   // max_preview_bytes) is read and drawn whole, beside the longest address
   // and title a request carries.
   test("draws the longest change a request carries whole", async () => {
-    const {request} = words.cases.find((c) => c.facts?.length === 1)
+    const {request} = words.cases.find((c) => !c.refused && c.request.record && !c.request.record.preview.details)
     const audience = `https://${[..."hhhh"].map((h) => h.repeat(61)).join(".")}.hhhhh:65535`
     const size = (value) => Buffer.byteLength(jcs(value))
     const preview = {...request.record.preview, home: audience, details: {long: Array.from({length: 22}, () => "x".repeat(920))}, labels: [["long", "Long"]]}
@@ -412,7 +412,7 @@ describe("/account/sign", () => {
     const doc = documentFor("sign")
     await run_sign(doc, {location: {hash: `#${fragment(longest)}`}, now: () => longest.expires_at - 1})
     assert.equal(doc.getElementById("ask").hidden, false, doc.getElementById("refused-text").textContent)
-    assert.deepEqual(drawn(doc, "what").facts.at(-1), ["Long", preview.details.long])
+    assert.deepEqual(drawn(doc, "what").facts.slice(0, 2), [["CYFR", [audience]], ["Long", preview.details.long]])
   })
 
   test("says what is signed, naming no account", () => {
@@ -1180,7 +1180,7 @@ describe("/account/device and /account/devices", () => {
       }
       assert.equal(net.logs.get(identifier).length, before)
 
-      await at("replace").click()
+      await presses(at, "replace")
       await at("saved").click()
       await until(() => net.logs.get(identifier).length > before && (asked ? !at("make").hidden : at("spoiled").hidden))
       const {state, spoiled} = await place.directory.read(identifier)
@@ -1975,6 +1975,81 @@ function heldReads(env) {
   return go
 }
 
+/** Presses the button `id` of the recovery page, and says yes to what it asks. */
+async function presses(at, id) {
+  await at(id).click()
+  if (id === "replace") await at("replace-yes").click()
+}
+
+describe("the way back after a loss", () => {
+  const opened = async () => {
+    const net = world()
+    const account = await accountWithPasskey(net)
+    await withDevice(account.env)
+    const doc = documentFor("recover")
+    const at = (id) => doc.getElementById(id)
+    await recoveryRun(doc, account.env)
+    at("code-input").value = account.code
+    await at("enter-code").click()
+    const code = () => at("code").children.map(({textContent = ""}) => textContent).join("")
+    return {...account, accountCode: account.code, net, doc, at, code, entries: () => net.logs.get(account.identifier).length}
+  }
+
+  test("everything is replaced only once its person said yes to what that ends, and nothing before the new code is saved", async () => {
+    const page = await opened()
+    const before = page.entries()
+    const stands = () => ["replace", "replacing", "show-code"].map((id) => !page.at(id).hidden)
+    assert.deepEqual(stands(), [true, false, false])
+    await page.at("replace").click()
+    assert.deepEqual([stands(), page.code(), page.doc.activeElement], [[false, true, false], "", page.at("replacing-text")], "asked, with the keyboard on what is only read")
+    page.at("replace-no").click()
+    assert.deepEqual([stands(), page.doc.activeElement], [[true, false, false], page.at("replace")])
+    await page.at("replace").click()
+    await page.at("replace-yes").click()
+    assert.deepEqual([stands()[2], page.entries()], [true, before], "nothing is ended yet")
+    page.at("saved").click()
+    await until(() => page.entries() > before && !page.at("saved")["aria-disabled"])
+    assert.deepEqual([stands(), page.at("no-keys").hidden], [[true, false, false], false])
+    assert.equal(page.at("added-note").textContent, "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey.")
+    const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<p id="replacing-text">([\s\S]*?)<\/p>/)
+    for (const ends of ["passkey", "device", "recovery code", "publishing key", "CYFR app", "usually within five minutes"]) assert.ok(asks.includes(ends), ends)
+  })
+
+  test("a new code begins as every code of the account does, and its page says how to tell it from the old one, and what becomes of that", async () => {
+    for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Your old code works until you press I saved it. Throw it away then."]]) {
+      const page = await opened()
+      await presses(page.at, id)
+      const [was, is] = [page.accountCode, page.code()].map((code) => code.split("-"))
+      assert.deepEqual(was.slice(0, 7), is.slice(0, 7), "CYFR and six groups name the account")
+      assert.notEqual(was.at(-1), is.at(-1))
+      assert.equal(page.at("old-code").textContent, `${old} Both begin alike, since that part names your account. Tell them apart by how they end.`)
+    }
+  })
+
+  test("whoever removes a passkey or a device is told that a recovery code lost with it still opens the account, and where that ends", async () => {
+    const page = await opened()
+    assert.equal(page.at("removed-note").hidden, true)
+    const removes = async (at) => {
+      const row = at("keys").children.at(-1)
+      row.children[1].click()
+      await row.children[2].click()
+    }
+    const lost = "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account"
+    await removes(page.at)
+    assert.equal(page.at("removed-note").textContent, `${lost}: press Replace everything.`)
+    const doc = documentFor("devices")
+    const at = (id) => doc.getElementById(id)
+    await withDevice(page.env)
+    await devicesRun(doc, {...page.env, location: {hash: ""}})
+    await at("open").click()
+    assert.deepEqual([at("removed-note").hidden, at("removed-way").hidden], [true, true])
+    await removes(at)
+    assert.equal(at("removed-note").textContent, `${lost}. If you have it too, use it and press Replace everything.`)
+    assert.equal(at("removed-way").hidden, false)
+    assert.match(readFileSync(new URL("../src/devices.html", import.meta.url), "utf8"), /<p id="removed-way" hidden><a href="recover">Use your recovery code<\/a><\/p>/)
+  })
+})
+
 describe("one press at a time", () => {
   test("the code a person saved is the one its change puts on the account, whatever is pressed while it is made", async () => {
     for (const first of ["add-code", "replace"]) {
@@ -1986,7 +2061,7 @@ describe("one press at a time", () => {
       await recoveryRun(doc, env)
       at("code-input").value = code
       await at("enter-code").click()
-      await at(first).click()
+      await presses(at, first)
       const saved = drawnCode()
       const go = heldReads(env)
       at("saved").click()
@@ -2506,7 +2581,7 @@ describe("a server asked too often", () => {
           const net = world()
           const {at, opens, code, append, identifier} = await recovering(net)
           await at("enter-code").click()
-          await at(first).click()
+          await presses(at, first)
           const saved = codeOn(at)
           net.refuseOnce(refusedAt === "append" ? append : `/directory/v1/${identifier}`, 60)
           at("saved").click()
@@ -2583,7 +2658,7 @@ describe("a server asked too often", () => {
           const {env, at, opens, code, append, identifier} = await recovering(net)
           const entries = () => net.logs.get(identifier).length
           await at("enter-code").click()
-          await at(first).click()
+          await presses(at, first)
           const overtaken = codeOn(at)
           net.refuseOnce(append, 60)
           at("saved").click()
@@ -2607,7 +2682,7 @@ describe("a server asked too often", () => {
           assert.deepEqual([await opens(overtaken), await opens(theirs), entries()], ["code_replaced", true, 3], what)
           assert.deepEqual(["add-code", "replace", "add-passkey"].map((id) => [at(id).disabled, at(id)["aria-disabled"]]), Array(3).fill([false, undefined]), what)
 
-          await at(then).click()
+          await presses(at, then)
           assert.equal(at("show-code").hidden, false, `${what}: another code is given`)
           const made = codeOn(at)
           at("saved").click()
@@ -3566,7 +3641,7 @@ describe("ways on", () => {
     const read = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8")
     const section = (id) => read.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0]
     assert.match(section("enter"), /With it you can add a passkey or remove one you lost, and it keeps working\. Replace everything ends it, with every passkey, device and publishing key\. If you lose the code and every passkey, nobody can bring your account back\./)
-    assert.match(section("account"), /Removes every passkey, device and recovery code, ends every publishing key, and gives you one new code\./)
+    assert.match(section("account"), /This ends every passkey, device, recovery code and publishing key of your account\./)
   })
 
   test("a passkey added with the recovery code ends with the code said to work still, on the account's own page and on the way to a CYFR", async () => {
@@ -3629,7 +3704,9 @@ describe("ways on", () => {
   // the recovery page, and a device's key where its app leads.
   test("no page sends anybody to an app or a box, but the one that the app opens, which leads back there", () => {
     const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
-    for (const page of ["new", "sign", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page), /\bapp\b|\bbox\b|approve/i, page)
+    // That an app of theirs is signed out sends nobody to it.
+    const ends = "Every browser and CYFR app of yours is signed out"
+    for (const page of ["new", "sign", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page).replace(ends, ""), /\bapp\b|\bbox\b|approve/i, page)
     assert.ok(html("devices").includes('The passkey you are using cannot remove itself. Add one below, reload this page and use that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("device").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Your device is on your account<\/h1>\s*<p>Go back to the CYFR app to finish\.<\/p>/)
     assert.match(html("device"), /<a class="button primary" id="return" hidden>Return to the CYFR app<\/a>/)

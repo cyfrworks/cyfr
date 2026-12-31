@@ -296,8 +296,8 @@ export async function recoveryPage(page, keys, { directory, code, identifier, ti
     await keys.sync();
     return outcome;
   };
-  const drawn = async (button, secrets) => {
-    await page.locator(button).click();
+  const drawn = async (buttons, secrets) => {
+    for (const button of buttons) await page.locator(button).click();
     const fresh = await settle(page, ["show-code"], { timeoutMs });
     if (fresh.section !== "show-code") return { code: null, ...fresh };
     const next = await readShownCode(page, secrets);
@@ -306,8 +306,8 @@ export async function recoveryPage(page, keys, { directory, code, identifier, ti
   return {
     opened,
     keys: () => listed(page),
-    addCode: (secrets) => drawn("#add-code", secrets),
-    replace: (secrets) => drawn("#replace", secrets),
+    addCode: (secrets) => drawn(["#add-code"], secrets),
+    replace: (secrets) => drawn(["#replace", "#replace-yes"], secrets),
     removeKey: (kid) => submitted(() => removeRow(page, kid)),
     addPasskey: () => submitted(() => page.locator("#add-passkey").click()),
   };
