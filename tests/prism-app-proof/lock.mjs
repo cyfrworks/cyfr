@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 
 import { until } from "../../web/prism/test/browser.mjs";
+import { asks } from "./stores.mjs";
 
 /** What a credential is called whose storing the lock comes between. */
 const KEPT = "Kept over the lock";
@@ -36,12 +37,7 @@ export async function lock(desk, hosts, said) {
   /** A change waits for its person's word when the computer is locked. */
   async function waits() {
     await desk.presses("button", "Settings");
-    await desk.presses("button", "Add a credential");
-    await desk.types("entry", "Name", KEPT);
-    await desk.types("password text", "Secret", "sk-proj-kept-over-the-lock-0123456789012345678901234");
-    await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
-    await desk.keys("Return");
-    await desk.sees("Store this credential");
+    await asks(desk, KEPT, "sk-proj-kept-over-the-lock-0123456789012345678901234");
     await desk.answers("Sign");
     await until("the system's question", desk.isAsked);
     await desk.locks();
