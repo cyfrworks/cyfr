@@ -5,7 +5,7 @@
 // shown. Each area is a file of its own.
 
 import { type View, button, el, focuses } from "./dom.ts";
-import { type Ground, Page } from "./parts.ts";
+import { type Ground, Page, security } from "./parts.ts";
 import type { Section } from "./places.ts";
 import { servers } from "./servers.ts";
 import { appearance } from "./settings/appearance.ts";
@@ -21,9 +21,9 @@ import { usage } from "./settings/usage.ts";
 import { Viewer } from "./settings/viewer.ts";
 
 /** Each section by its title, what it is for, and what to do there first where it does not say that itself. */
-const AREAS: Record<Section, [title: string, subtitle: string, helps?: string]> = {
+const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | ((ground: Ground) => string)]> = {
   appearance: ["Appearance", "Only you see these choices. Everyone else keeps their own."],
-  credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them.", "Press Add a credential to give your CYFR a key, and name the hosts it may be sent to. You sign for it with your passkey."],
+  credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them.", ({ bar }) => `Press Add a credential to give your CYFR a key, and name the hosts it may be sent to. You sign for it${bar ? " with your passkey" : ""}.`],
   shares: ["Shares", "See what you share, who can use it, and what others share with you.", "Press Share a credential to let a person, a thread or everyone here use one of yours. They use it and never see it, until you stop sharing it."],
   chats: ["Chats", "Paired chats talk to your Aqua as you.", "Press Pair a chat to write to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours."],
   devices: ["Devices", "Review paired devices, requests to join, and active sessions.", "Nothing has to be done here first. Remove a paired device you no longer have."],
@@ -31,7 +31,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string]> 
   servers: ["Tool servers", "Connect the tools available to your Aqua and reagents.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
   registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces.", "Add a registry, then look through what it has under Entries. As long as you choose none, the default ones are used."],
   usage: ["Usage", "Memory use over the last 30 days, measured in GB hours.", "What runs for you holds memory while it goes on. One gigabyte held for one hour is one GB hour."],
-  people: ["People", "Manage access to this CYFR and review outstanding invitations.", "Open Security in the CYFR bar to invite someone, who stands under Invitations until they come. Whoever was removed is let back in beside their name."],
+  people: ["People", "Manage access to this CYFR and review outstanding invitations.", (ground) => `Open ${security(ground)} to invite someone, who stands under Invitations until they come. Whoever was removed is let back in beside their name.`],
   home: ["This CYFR", "How you stand here, and what was decided on your behalf.", "Decisions are what this CYFR did, refused or asked you first. Its limits hold for everyone here; an administrator sees and sets them."],
 };
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
@@ -58,7 +58,8 @@ const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => voi
 };
 
 export function settings(ground: Ground, section: Section): View {
-  const page = new Page(ground, ...AREAS[section]);
+  const [title, subtitle, helps] = AREAS[section];
+  const page = new Page(ground, title, subtitle, typeof helps === "function" ? helps(ground) : helps);
   const viewer = new Viewer(ground.people);
   const sections = el(
     "nav",
