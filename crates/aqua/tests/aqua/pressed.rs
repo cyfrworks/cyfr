@@ -91,12 +91,9 @@ async fn what_a_person_presses_is_said_to_their_aqua_as_they_read_it_and_answere
     draws(&home, thread, 2, gone).await;
     hears(&home, "aqua.wake").await;
     home.carry().await;
-    let said = format!(
-        "home: Your person, {}, pressed the button \"Go \\\"now\\\"\" on this thread's canvas. \
-         They drew it themselves, as the node \"go\".",
-        me()
-    );
-    let expected = [(1, said.as_str()), (3, "aqua: On it."), (4, "Answered")];
+    let said = "home: Your person pressed the button \"Go \\\"now\\\"\" on this thread's canvas. \
+                They drew it themselves, as the node \"go\".";
+    let expected = [(1, said), (3, "aqua: On it."), (4, "Answered")];
     assert_eq!(home.read(me(), own).await, lines(expected));
     // It was told once, and is owed no more.
     assert_eq!(delivers(&home.aqua, "aqua.wake").await, Ok(Delivery::Idle));
