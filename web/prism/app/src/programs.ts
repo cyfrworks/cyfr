@@ -290,7 +290,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   /** Each program that a session is being opened of, with what was pressed for it. */
   const opening = new Map<string, string>();
   const starts = el("p", { class: "quiet", role: "status" });
-  /** Opens a session of `program`: one, however often it is pressed until that is there. */
+  /** Opens a session of `program`, a terminal or one to sign in at: one, however often it is pressed until that is there. */
   const opens = (program: string, label: string, as?: { sign_in: number }) => {
     const pressed = opening.get(program);
     const made = button(pressed === label ? "Opening…" : label, async () => {
@@ -298,7 +298,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       opening.set(program, label);
       made.disabled = true;
       made.textContent = "Opening…";
-      starts.textContent = "What your programs run in is being started. The first time this takes some seconds.";
+      starts.textContent = `Opening a terminal${as ? " to sign in at" : ""}. The first one takes some seconds.`;
       // Its row is made anew, with everything there that opens one.
       void list.again();
       await open(program, as);

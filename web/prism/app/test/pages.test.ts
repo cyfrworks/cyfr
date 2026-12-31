@@ -3266,7 +3266,7 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": () => new Promise((resolve) => (opens = resolve)) });
   const view = automation(on);
   const made = await shown(view);
-  const says = () => made.tagged("p").some(({ textContent }) => textContent === "What your programs run in is being started. The first time this takes some seconds.");
+  const says = (what = "Opening a terminal") => made.tagged("p").some(({ textContent }) => textContent === `${what}. The first one takes some seconds.`);
   const isOff = (label: string) => made.button(label).disabled;
   const pressed = made.button("Open a terminal");
   assert.equal(says(), false);
@@ -3290,6 +3290,8 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   opens(Promise.reject(new Error("It cannot run now.")));
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([says(), isOff("Open a terminal")], [false, false]);
+  made.button("Sign in").click();
+  assert.deepEqual([says(), says("Opening a terminal to sign in at")], [false, true]);
   view.end?.();
 });
 
