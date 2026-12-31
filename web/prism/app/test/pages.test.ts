@@ -50,7 +50,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const athanor = (administrator: boolean): Json => ({ athanor: { ...(reads("athanor.get", {}) as Json).athanor, administrator } });
 
 /** What a page stands on, over the stub's roster and `answers`. `back` is a call that was handed back, kept until its page takes it. */
-async function ground(with_: Record<string, unknown> = {}, back?: { op: string; args: Json }) {
+async function ground(with_: Record<string, unknown> = {}, back?: { op: string; args: Json }, bar = true) {
   page();
   const answers: Record<string, unknown> = { "vault.list": { entries: { entries: [], more: false } }, ...with_ };
   const roster = new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) });
@@ -60,7 +60,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk" };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar };
   return { ground: made, kernel, gone };
 }
 /** The kernel of `on`, whose answers a test may have be others. */
@@ -529,6 +529,17 @@ test("the sessions say how a browser is signed out, how its passkey is taken fro
   const { ground: on } = await ground();
   const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Active sessions") as Page;
   assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
+});
+
+test("whoever is sent to Security is told where it is: in the bar of a host that has one, and by its name alone where it stands in the strip", async () => {
+  const paused = { webhook: { webhooks: { webhooks: [{ webhook: fixtureId("std", 1), title: "Pushes", state: "paused", starts: { thread: THREAD }, path: "/hooks/1" }] } } };
+  for (const bar of [true, false]) {
+    const { ground: on } = await ground({ "webhook.list": paused.webhook }, undefined, bar);
+    const words = [await shown(settings(on, "devices")), await shown(settings(on, "people")), await shown(settings(on, "credentials")), await shown(automation(on))].map((made) => made.textContent).join("\n");
+    const where = bar ? "Security in the CYFR bar" : "Security";
+    for (const sentence of [`Open ${where} to answer a pairing request.`, `To sign a browser out, open ${where}.`, `Open ${where} to invite someone.`, `Open ${where} to invite someone, who stands`, `Open ${where} and press Use again.`]) assert.ok(words.includes(sentence), sentence);
+    assert.deepEqual([words.includes("CYFR bar"), words.includes("You sign for it with your passkey.")], [bar, bar]);
+  }
 });
 
 test("what is remembered is read a page at a time, found by what it is about, and forgotten when asked twice", async () => {
