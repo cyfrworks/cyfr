@@ -9,6 +9,7 @@
 //! It is the one crate of the client with `unsafe` code. Each such call
 //! stands by itself, and says why it is sound.
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -40,6 +41,17 @@ pub struct Platform {
 /// the host's: how long a person's presence lasts is counted by it.
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     system::open(folder, clock)
+}
+
+/// Gives the file at `from` the name `to` on the same disk, where nothing has
+/// it, in one step: it is there whole, or what is there stays. Some disks
+/// have no such step, and there it is linked under its name instead, which
+/// replaces nothing either, and goes on being at `from` too.
+pub fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
+    system::move_new(from, to).or_else(|why| match why.kind() {
+        ErrorKind::AlreadyExists => Err(why),
+        _ => std::fs::hard_link(from, to),
+    })
 }
 
 /// Puts plain text on the clipboard. On Linux that is the window toolkit's,
@@ -108,5 +120,26 @@ mod tests {
             let pasted = String::from_utf8(pasted).unwrap().replace("\r\n", "\n");
             assert_eq!(pasted, text);
         }
+    }
+}
+
+#[cfg(test)]
+mod publishing {
+    use std::fs;
+
+    #[test]
+    fn a_file_is_published_over_nothing() {
+        let folder = std::env::temp_dir().join(format!("cyfr-publish-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (from, to) = (folder.join("from"), folder.join("to é"));
+        fs::write(&from, "one").unwrap();
+        super::publish(&from, &to).unwrap();
+        assert!(!from.exists());
+        fs::write(&from, "two").unwrap();
+        let refused = super::publish(&from, &to).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "one");
+        assert_eq!(fs::read_to_string(&from).unwrap(), "two");
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

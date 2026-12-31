@@ -21,7 +21,7 @@ use prism_host::bridge::{
 use prism_host::catalog::Catalog;
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _};
-use prism_host::links::MAX_ADDRESS_CHARS;
+use prism_host::links::{MAX_ADDRESS_CHARS, Page};
 use prism_host::outside::{Clock as _, Now};
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
@@ -267,6 +267,7 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         "sizes",
         "picks",
         "saves",
+        "sites",
         "answers",
         "framing",
         "exchanges",
@@ -328,6 +329,10 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         let path = case["path"].as_str().unwrap();
         assert_eq!(case["name"], name_of(path), "{path}");
         assert_eq!(case["weighs"], weighs(case["size"].as_u64().unwrap()));
+    }
+    for case in vectors.cases("sites") {
+        let url = case["url"].as_str().unwrap();
+        assert_eq!(Page::parse(url).unwrap().site(), case["site"], "{url}");
     }
 }
 

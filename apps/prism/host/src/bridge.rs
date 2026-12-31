@@ -776,7 +776,10 @@ impl HostAct {
         let arg = arg.ok_or(unfit)?;
         let read = match act {
             "open_link" => arg.as_text().and_then(Page::parse).map(Self::OpenLink),
-            "copy" => text(arg, MAX_COPY_CHARS).map(|it| Self::Copy(Text(it.to_owned()))),
+            // A clipboard ends a text at a zero.
+            "copy" => text(arg, MAX_COPY_CHARS)
+                .filter(|it| !it.contains('\0'))
+                .map(|it| Self::Copy(Text(it.to_owned()))),
             "download" => saved(arg).map(Self::Download),
             "pick" => {
                 let fields = Fields::of(arg, "arg")?.only("arg", &["accept", "many"], &[])?;

@@ -275,7 +275,7 @@ impl SignIn {
 
     /// The host of the account service, as a person knows it.
     pub(crate) fn accounts(&self) -> String {
-        let host = Page::parse(&self.origin).map(|page| page.host().to_owned());
+        let host = Page::parse(&self.origin).map(|page| page.site().to_owned());
         host.unwrap_or_default()
     }
 

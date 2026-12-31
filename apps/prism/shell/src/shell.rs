@@ -56,7 +56,8 @@ impl Resource for Made {
     }
 }
 
-fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
+/// The generation that instance was made under.
+pub(crate) fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
     let table = webview.resources_table();
     let mut names = table.names();
     let told = names.find_map(|(id, name)| (name == MADE).then_some(id))?;
@@ -334,7 +335,7 @@ impl Shell {
                 accept,
                 many,
             } => pick::pick(self, asker, &accept, many),
-            Act::Save { asker, name } => save::ask(self, asker, &name),
+            Act::Save { asker, name } => save::ask(self, asker, name),
             Act::Write { asker, bytes } => save::write(self, asker, bytes),
             // What waits for it waits on, and is tried again once the program
             // is woken.
