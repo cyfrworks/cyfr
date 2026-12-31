@@ -17,8 +17,10 @@ import {
   Color,
   ConeGeometry,
   CylinderGeometry,
+  DirectionalLight,
   GridHelper,
   Group,
+  HemisphereLight,
   InstancedMesh,
   type Intersection,
   Line,
@@ -29,12 +31,14 @@ import {
   MeshStandardMaterial,
   type Object3D,
   PlaneGeometry,
+  PointLight,
   type Points,
   type Raycaster,
   Scene,
   SkinnedMesh,
   Sphere,
   SphereGeometry,
+  SpotLight,
   type Texture,
   TorusGeometry,
   Vector3,
@@ -44,7 +48,6 @@ import type { Avatar, Extensions } from "./extensions.ts";
 import type { Inspected } from "./glb.ts";
 import type { Instance, Model, PartData } from "./gltf3d.ts";
 import type { Laid } from "./laid3d.ts";
-import { type Lamp, lightsOf } from "./lights3d.ts";
 import { type Hit, METRE } from "./pick.ts";
 import { blockMaterial, copiesOf, voxelGrid } from "./preflight.ts";
 import { type Tags, surfaceAt } from "./sculta.ts";
@@ -216,7 +219,6 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const objects = new Map<NodeId, Object3D>([[input.scene.node, scene]]);
   /** The parts of each model that is drawn, by their place in its file. */
   const parts = new Map<NodeId, readonly (Object3D | undefined)[]>();
-  const lamps: Lamp[] = [];
   const drawn = new Group();
   scene.add(drawn);
 
@@ -307,11 +309,25 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
       within.add(owner);
       objects.set(view.node, owner);
     } else if (kind === "light") {
-      const says = propsOf(view, "light") ?? {};
-      const stand = new Group();
-      pose(stand, says.pose);
-      within.add(stand);
-      lamps.push({ says, stand });
+      const light = propsOf(view, "light") ?? {};
+      // A light that names no colour is white, whatever the theme.
+      const tint = new Color(light.color === undefined ? 0xffffff : colour(light.color, "raised"));
+      const strength = (light.strength ?? 1000) / 1000;
+      const holder3 = new Group();
+      pose(holder3, light.pose);
+      const forward = new Vector3(0, 0, -1).applyEuler(holder3.rotation);
+      if (light.form === "sky") within.add(new HemisphereLight(tint, new Color(0x444444), strength));
+      else if (light.form === "point") holder3.add(new PointLight(tint, strength, 0, 2));
+      else if (light.form === "spot") {
+        const spot = new SpotLight(tint, strength, 0, ((light.cone ?? 45_000) * DEGREE) / 2, 0.3, 2);
+        spot.target.position.copy(forward);
+        holder3.add(spot, spot.target);
+      } else {
+        const sun = new DirectionalLight(tint, strength);
+        sun.position.copy(forward).multiplyScalar(-1);
+        within.add(sun, sun.target);
+      }
+      within.add(holder3);
     } else if (kind === "camera") {
       const camera = propsOf(view, "camera") ?? {};
       if (camera.eye && camera.looks_at) bookmarks.push({ node: view.node, name: view.name ?? "View", eye: metres(camera.eye), looks_at: metres(camera.looks_at), field: (camera.field ?? 50_000) / 1000 });
@@ -423,7 +439,12 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     else made.push(ground.geometry);
     scene.add(ground);
   }
-  scene.add(...lightsOf(lamps, around, (tint) => colour(tint, "raised")));
+  // A scene nobody lit is lit plainly, so that it is seen.
+  if (!nodes.some((view) => kindOf(view) === "light" && !view.hidden)) {
+    const sun = new DirectionalLight(0xffffff, 2);
+    sun.position.set(0.6, 1, 0.8);
+    scene.add(new HemisphereLight(0xffffff, 0x666666, 1.2), sun);
+  }
   scene.updateMatrixWorld(true);
   for (const laid of input.pictures.values()) laid.keep(worn);
   return { scene, mixers, avatars, played, bookmarks, labels, around, sky: new Color(colour(said.sky, "ground")), dispose: () => made.forEach((one) => one.dispose()) };
