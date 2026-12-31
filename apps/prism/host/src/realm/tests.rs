@@ -64,7 +64,8 @@ fn homes_of(keys: Keys, sign_in: SignIn) -> Homes {
         draw,
         keys,
         sign_in,
-        "Laptop",
+        // As Linux says what a computer is called.
+        "Laptop\n",
         room,
     )
 }
