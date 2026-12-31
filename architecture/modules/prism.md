@@ -114,7 +114,7 @@ type Home = {
   name: string;     // as the person named it on the host's page
   epoch: number;    // counts this home's sessions on this host
   activation: string; // the home's activation, as its last `ready` named it
-  state: "live" | "lost" | "locked" | "mismatch" | "signed_out";
+  state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
 };
 
 type ToHost =
@@ -482,7 +482,7 @@ A native client holds one Ed25519 device key for its account, as `device.json` a
 | iOS, macOS | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | — |
 | Android | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
 | Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
-| Linux | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest. The public half is a file of the app's own too, for as long as a locked keyring does not say it | `software` | Where there is no keyring the app says so and offers the browser |
+| Linux | In the desktop's keyring, by the Secret Service, as an item that goes by the key's public half. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest. A file of the app's own, with the public half alone, says which key is the device's | `software` | Where there is no keyring the app says so and offers the browser. So it does with one that asks its person for each item, as KeePassXC does: a device proves its key with nobody there |
 
 **The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` *(Not built yet but on Linux)* therefore watches the device's state itself, and `prism-host` holds the key to it:
 
@@ -490,24 +490,24 @@ A native client holds one Ed25519 device key for its account, as `device.json` a
 |---|---|
 | Windows | Session-change notifications for lock, unlock, and sign-out, and power broadcasts for suspend and resume |
 | macOS | The screen-lock and unlock notifications, sleep and wake, and the session resigning |
-| Linux | The login manager (`logind`): whether the person's session is locked, was asked to lock, or is not the active one, and whether the machine is about to sleep, which waits until the app knows of it. A screen locker that tells `logind` nothing is not seen. Beside it the keyring: while that is locked, so is the device |
+| Linux | The login manager (`logind`), of the session the person has a screen in: whether that is locked, was asked to lock, or is not the one in front, and whether the machine is about to sleep, which waits until the app knows of it. Beside it the lockers of Cinnamon, MATE, and Xfce, which are asked themselves on the person's own bus. `swaylock`, `hyprlock`, and whatever else tells neither are **not covered**: the app goes on signing behind them, and a session that `loginctl` was asked to lock there stays locked in the app until it is started again. While the keyring is locked, so is the device (`KeyLocked`) |
 | iOS | Protected data becoming unavailable and available |
 | Android | Screen off, user present, and the keyguard's own answer when asked |
 
 ```rust
 pub trait LockWatch: Send + Sync {
-    fn state(&self) -> DeviceState;                                  // Unlocked | Locked | Suspended | Unknown
+    fn state(&self) -> DeviceState;                                  // Unlocked | Locked | KeyLocked | Suspended | Unknown
     fn watch(&self, on: Box<dyn Fn(DeviceState) + Send + Sync>) -> Result<(), WatchError>;
 }
 ```
 
-- **Fail closed.** The holder opens the seed and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and with a watch that cannot be registered nothing is ever signed. The sign-in's page then says that and nothing else (`why: lock_unwatched`), to a person who is signed in too, and takes no sign-in.
+- **Fail closed.** The holder opens the seed and signs only while the state is `Unlocked`, read at the call. On Linux every state that somebody can be asked for is asked at that call, once more after the seed was read and right before it signs. Two that only a signal says are remembered, that the session was asked to lock and that the keyring is locked, and a signal counts from the owner of its service alone. `Unknown` counts as locked, and with a watch that cannot be registered nothing is ever signed. The sign-in's page then says that and nothing else (`why: lock_unwatched`), to a person who is signed in too, and takes no sign-in.
 - **On lock or suspend** `prism-host` cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
 - **Where the platform also refuses**—a Secure Enclave or Keystore key bound to the unlocked device—that is a second wall, not the rule.
 
 **The seed is open for one signature**, on every platform: unsealed, used, overwritten, with no prompt of the key store's own. A store hands it to `prism_host::keys::Seed`, which signs once and is overwritten as it is dropped, with the key that is made of it. So there is nothing to overwrite at a lock, a suspend, a user switch, sign-out, or quit, and nothing for a person to unlock but, on Linux, a keyring that their sign-in to the computer left locked: its own window asks them, as the app starts and again whenever a key is to be made. The app waits for neither, and one they dismiss stays locked. A sign-in that meets a locked one ends with that as its reason (`why: key_locked`), and can be begun again.
 
-- **Locked.** While locked, no proof is signed: the device channel cannot renew, the session lapses within 60 s, and the home shows `locked`. Unlocking resumes §4.1 from step 3 and asks nothing.
+- **Locked.** While locked, no proof is signed: the device channel cannot renew, the session lapses within 60 s, and the home shows `locked`, or `key_locked` where the device is open and what keeps its key is not. Unlocking resumes §4.1 from step 3 and asks nothing. Where the key alone is locked, the host can have its person asked again (`Holder::asks_to_open`).
 - **Signing out** of the account ends every session with `session.lock`, closes every channel, ends the application's realm, and hides every home. The host records that it is signed out. The sealed key stays, and the next sign-in offers it as `known`; its being listed in the account's log reconnects nothing, at a restart or ever, until a sign-in is completed and confirmed (§4.2).
 - **Removal.** A home that closes the channel as `revoked` has its certificate deleted. When the account's log lists the key no more, the host destroys the key record, drops every home, clears the application's storage (§4.15), and shows sign-in.
 
@@ -521,6 +521,7 @@ pub trait Holder: Send + Sync {
     fn adopt(&self) -> Result<(), HolderError>;                      // a pending key the account's log lists
     fn destroy_pending(&self) -> Result<(), HolderError>;            // pending key only; never touches an enrolled key
     fn destroy_device(&self) -> Result<(), HolderError>;             // enrolled device key alone
+    fn asks_to_open(&self);                                          // the key store's own window, where that alone is locked
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
     fn sign_confirmation(&self, attended: Attended, record: &ConfirmRecord) -> Result<Signature, HolderError>;
 }
@@ -553,7 +554,7 @@ pub trait Presence: Send + Sync {
 
 A browser session alone signs nothing.
 
-**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, OAuth codes, and sealing plaintext) on drop. The seed is the platform `Holder`'s to overwrite after each signature, and the session is `prism-net`'s *(both Not built yet)*. No memory page is locked. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap.
+**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, OAuth codes, and sealing plaintext) on drop. The seed is the platform `Holder`'s to overwrite after each signature, and the session is `prism-net`'s *(both Not built yet)*. No memory page is locked. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap. On Linux the keyring and the app agree on a key for each visit, under which a seed passes between them, so that the bus client's buffers hold none, and the process forbids its memory to be dumped or read by the person's other programs.
 
 ### 4.10 Host actions
 
