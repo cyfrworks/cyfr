@@ -446,9 +446,9 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .home-status:is([data-standing="mismatch"], [data-standing="signed_out"]), .pill[data-tone="bad"] { background: var(--status-bad-soft); color: var(--status-bad); }
 .rail, .host-ways { flex: none; display: grid; gap: 2px; padding: var(--space-2); border-block-start: 1px solid var(--border-default); }
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
-.waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
+.host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
-.rail button, .host-ways button, .waits, .thread-link, .thread-history, .sections button {
+.rail button, .host-ways button, .host-waits, .thread-link, .thread-history, .sections button {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -458,10 +458,10 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
   color: var(--ink-secondary);
   text-align: start;
 }
-.rail button, .host-ways button, .waits, .thread-link, .thread-history { padding-inline: var(--space-2); }
+.rail button, .host-ways button, .host-waits, .thread-link, .thread-history { padding-inline: var(--space-2); }
 .rail button:hover, .host-ways button:hover, .thread-link:hover, .thread-history:hover, .sections button:hover { background: var(--surface-subtle); color: var(--ink-primary); }
-.waits, .waits:hover { background: var(--wait-surface); color: var(--wait-accent); font-weight: var(--weight-semibold); }
-.waits:hover { border-color: currentColor; }
+.host-waits, .host-waits:hover { background: var(--wait-surface); color: var(--wait-accent); font-weight: var(--weight-semibold); }
+.host-waits:hover { border-color: currentColor; }
 .rail [aria-current], .thread-link[aria-current], .sections [aria-current] {
   background: var(--surface-inset);
   color: var(--accent-strong);
@@ -1258,10 +1258,10 @@ select + .filled { margin-block-start: var(--space-2); }
   .brand .home-status { max-width: 60px; margin-block-end: var(--space-1); border-radius: var(--radius-sm); padding: 2px var(--space-1); font-size: 11px; text-align: center; line-height: 1.2; }
   .brand .home-status:not([data-standing="live"], [data-standing="connecting"])::before { display: none; }
   .threads, .rail, .host-ways { padding-inline: 2px; }
-  .strip > .waits { width: auto; margin-inline: 2px; }
+  .strip > .host-waits { width: auto; margin-inline: 2px; }
   .threads, .thread-groups { scrollbar-width: none; }
-  :is(.rail button, .host-ways button, .waits, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
-  :is(.rail, .threads, .host-ways, .waits) .glyph { width: 20px; height: 20px; }
+  :is(.rail button, .host-ways button, .host-waits, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
+  :is(.rail, .threads, .host-ways, .host-waits) .glyph { width: 20px; height: 20px; }
   .thread-link { position: relative; }
   .thread-link .news { position: absolute; inset: 4px calc(50% - 18px) auto auto; }
   .thread-link > span { max-width: 100%; }
@@ -1308,10 +1308,10 @@ select + .filled { margin-block-start: var(--space-2); }
   .drawer .news { position: absolute; inset: -3px -3px auto auto; }
   .rail .news { position: absolute; inset: 4px calc(50% - 18px) auto auto; }
   /* The ways to what is the host's own have a line at the top, as a host's own bar has. */
-  .host-ways, .waits { grid-area: host; margin: 0; padding: 0 var(--space-2); }
+  .host-ways, .host-waits { grid-area: host; margin: 0; padding: 0 var(--space-2); }
   .host-ways { grid-auto-flow: column; justify-content: end; gap: 0; border-block: 0 solid var(--border-default); border-block-end-width: 1px; background: var(--strip-pattern) var(--surface-shell); }
-  .host-ways button, .waits { min-height: 40px; font-size: 13px; white-space: nowrap; }
-  .waits { z-index: 1; place-self: center start; min-height: 32px; margin-inline-start: var(--space-2); }
+  .host-ways button, .host-waits { min-height: 40px; font-size: 13px; white-space: nowrap; }
+  .host-waits { z-index: 1; place-self: center start; min-height: 32px; margin-inline-start: var(--space-2); }
   .threads { grid-area: page; z-index: 6; display: none; width: min(18rem, 100% - 44px); padding: var(--space-3) var(--space-3) var(--space-4); border-inline-end: 1px solid var(--border-default); background: var(--surface-shell); box-shadow: var(--overlay-shadow); }
   .threads.open { display: flex; }
   .drawer-shade { grid-area: page; z-index: 5; display: block; background: var(--surface-scrim); }

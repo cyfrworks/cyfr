@@ -33,7 +33,7 @@ use rustls::{NamedGroup, RootCertStore, ServerConfig};
 use semver::Version;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufReader, duplex};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_rustls::TlsAcceptor;
@@ -722,6 +722,31 @@ async fn what_opens_no_socket_is_none() {
     assert_eq!(house.asked().len(), before);
 }
 
+/// Whoever leaves is there until the home has closed too. A home that answers
+/// the last thing it was asked is not cut off for it, and reads that the socket
+/// is closed.
+#[tokio::test]
+async fn a_socket_is_left_once_the_home_closes_it() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let (ours, theirs) = tokio::join!(TcpStream::connect(at), listener.accept());
+    let mut open = Open::of(Box::new(ours.unwrap()), Line::Device);
+    let mut home = BufReader::new(Box::new(theirs.unwrap().0) as Stream);
+    open.says("a lock").await.unwrap();
+    assert_eq!(hears(&mut home).await.unwrap(), (0x1, b"a lock".to_vec()));
+    let leaves = tokio::spawn(open.leaves());
+    // It has closed by now, and the home has yet to read that.
+    sleep(Duration::from_millis(100)).await;
+    for _ in 0..2 {
+        says(&mut home, 0x1, b"locked").await.unwrap();
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(hears(&mut home).await.unwrap(), (0x8, vec![0x03, 0xe8]));
+    assert!(!leaves.is_finished());
+    drop(home);
+    timeout(WITHIN, leaves).await.unwrap().unwrap();
+}
+
 /// An open socket of the device's channel, and the home's end of it.
 fn open() -> (Open, BufReader<Stream>) {
     let (ours, theirs) = duplex(1024 * 1024);
@@ -768,8 +793,13 @@ async fn a_socket_says_and_hears_what_there_is_whole() {
         panic!("a close")
     };
     assert_eq!((why.code, why.reason.as_str()), (4403, "over"));
-    open.leaves().await;
-    assert_eq!(hears(&mut theirs).await.unwrap(), (0x8, vec![0x03, 0xe8]));
+    let closes = async {
+        let closed = hears(&mut theirs).await.unwrap();
+        drop(theirs);
+        closed
+    };
+    let ((), closed) = tokio::join!(open.leaves(), closes);
+    assert_eq!(closed, (0x8, vec![0x03, 0xe8]));
     // What is past the bound of a frame ends it, by its head alone.
     let (mut open, mut theirs) = self::open();
     let head = [&[0x81, 127][..], &(1_u64 << 40).to_be_bytes()].concat();
