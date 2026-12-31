@@ -553,6 +553,34 @@ test("what is drawn out of sight on a board nobody moved yet is fitted with the 
   assert.deepEqual(await comes("more", at(1400, 0, 640, 400)), { x, y, zoom });
   root.button("Fit").click();
   assert.ok(seen(1400, 0, 640, 400));
+  // So is a board on which they scroll in an item, or move one. To pick one out is no hand on it: they may ask of it.
+  const camera = () => ({ x: made.camera.x, y: made.camera.y, zoom: made.camera.zoom });
+  let nth = 0;
+  const news = async () => {
+    const before = camera();
+    await comes(`news${++nth}`, at(0, -300, 200, 200));
+    const isMoved = JSON.stringify(camera()) !== JSON.stringify(before);
+    home.says("canvas.changes", batch(++revision, [], [{ node: `news${nth}`, at: revision }]));
+    await settle(8);
+    root.button("Fit").click();
+    return isMoved;
+  };
+  assert.equal(await news(), true, "nobody was at it");
+  stage.dispatch("scroll", {});
+  assert.equal(await news(), false, "they scrolled in an item");
+  const hand = (type: string, x: number, y: number) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage, preventDefault() {} });
+  /** Goes down on the middle of the room, `by` pixels across, and lets go. */
+  const takes = async (by: number) => {
+    const { x, y } = made.camera.toScreen({ x: 320, y: 200 }, { width: 1000, height: 600 });
+    hand("pointerdown", x, y);
+    if (by) hand("pointermove", x + by, y);
+    hand("pointerup", x + by, y);
+    await settle(8);
+  };
+  await takes(0);
+  assert.equal(await news(), true, "they picked one out");
+  await takes(40);
+  assert.equal(await news(), false, "they moved one");
   await comes("last", at(0, 1000, 640, 400));
   assert.ok(seen(0, 1000, 640, 400) && seen(1400, 0, 640, 400));
 });

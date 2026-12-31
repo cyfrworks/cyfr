@@ -233,7 +233,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let dirty = false;
   /** The board was fitted once to what was on it, if anything was. */
   let fitted = false;
-  /** Its person moved the board themselves: from then on it stays where they have it, until *Fit*. */
+  /** Its person had a hand on the board: they moved it, something on it, or what an item says. From then on it stays where they have it, until *Fit*. To pick something out is none: they may be about to ask of it. */
   let isTheirs = false;
   /** What stood on the board itself when that was last looked at. */
   let stood: ReadonlySet<NodeId> = new Set();
@@ -1178,6 +1178,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         read = undefined;
         for (const [node, { made }] of mounted) dress(node, made);
       }
+      isTheirs = true;
       dragging = new Map();
       for (const [node, { rect, made }] of pressed.from) {
         const held = { ...rect, x: Math.round(rect.x + motion.drag.x / camera.zoom), y: Math.round(rect.y + motion.drag.y / camera.zoom) };
@@ -1233,6 +1234,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     { passive: false },
   );
+  // What a wheel, a finger or a key scrolls within an item.
+  stage.addEventListener("scroll", () => void (isTheirs = true), { capture: true, passive: true });
   stage.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.target !== stage) return;
     const pans: Record<string, [number, number]> = { ArrowLeft: [64, 0], ArrowRight: [-64, 0], ArrowUp: [0, 64], ArrowDown: [0, -64] };

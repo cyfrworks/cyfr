@@ -20,8 +20,8 @@ const ABOVE = new Vector3(0.6, 1, 0.8).normalize();
 /** How strong each is that does not say so. One that is at a place is as strong as brings the sun's light to the middle of the scene. */
 const SUN = 2;
 const SKY = 1.2;
-/** The sky of a scene that has other lights and names none: it is seen by it what they leave dark. */
-const FAINT = 0.5;
+/** The sky of a scene that has other lights and names none: what they leave dark is made out by it, and a lantern at night is what lights its room. */
+const FAINT = 0.15;
 /** How much of the scene's own reach a light may be nearer to its middle and still be as strong as from there: more than that would drown what is beside it. */
 const NEAR = 0.5;
 /** Degrees. */

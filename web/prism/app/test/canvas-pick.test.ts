@@ -861,14 +861,21 @@ test("whatever is left out of a light, all of a scene is seen: what lies level i
     for (const light of [undefined, { form: "sun" }, { form: "sun", pose: above }, { form: "sky" }, { form: "point" }, { form: "point", pose: above }, { form: "spot" }, { form: "spot", pose: above }, { form: "sun", color: "#ffffff" }]) {
       const { top: lies, sides: stands } = await lit(light);
       assert.ok(lies > 1 && lies < 6, `${edge} ${JSON.stringify(light)}: ${lies}`);
-      assert.ok(Math.min(...stands) > 0.05, `${edge} ${JSON.stringify(light)}: ${stands.join(" ")}`);
+      assert.ok(Math.min(...stands) > 0.01, `${edge} ${JSON.stringify(light)}: ${stands.join(" ")}`);
     }
     // One that shines level, or up, as it says it does, leaves what lies level to the sky.
-    for (const turn of [{ x: 0, y: 0, z: 0 }, { x: 90_000, y: 0, z: 0 }]) assert.equal((await lit({ form: "sun", pose: { turn } })).top, 0.5);
+    for (const turn of [{ x: 0, y: 0, z: 0 }, { x: 90_000, y: 0, z: 0 }]) assert.equal((await lit({ form: "sun", pose: { turn } })).top, 0.15);
     // A group that is turned turns what is said of a light in it, and not what is left out.
     const over = within("over", { group: { pose: { turn: { x: 180_000, y: 0, z: 0 } } } });
     assert.equal((await lit({ form: "sun" }, [over])).top, (await lit({ form: "sun" })).top);
-    assert.ok((await lit({ form: "sun", strength: 1000, pose: { turn: { x: 90_000, y: 0, z: 0 } } }, [over])).top > 1.49);
+    assert.ok((await lit({ form: "sun", strength: 1000, pose: { turn: { x: 90_000, y: 0, z: 0 } } }, [over])).top > 1.14);
+  }
+  // A lantern at night lights its room, and the sky that nobody asked for is a small part of that.
+  const floor = within("floor", { solid: { form: "cuboid", size: { x: 4_000_000, y: 100_000, z: 4_000_000 } } });
+  const night = async (light: object) => falls((await scene([floor, within("light", { light } as NodeView["is"])])).built, new Vector3(0, 0.05, 0), up);
+  for (const light of [{ form: "point", strength: 2000, pose: { at: { x: 0, y: 1_500_000, z: 0 } } }, { form: "sun", strength: 600, pose: { turn: { x: -90_000, y: 0, z: 0 } } }]) {
+    const all = await night(light);
+    assert.ok(all - 0.15 > 3 * 0.15, `${JSON.stringify(light)}: ${all}`);
   }
   // What is said is what is done: nothing is lit beside a sky that is dark.
   const { built } = await scene([within("sky", { light: { form: "sky", strength: 0 } })]);
