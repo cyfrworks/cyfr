@@ -166,7 +166,7 @@ impl App {
                     signin::Act::SignedIn(_) => "signed in".to_owned(),
                     signin::Act::Show(_) => panic!("it is shown here"),
                 },
-                Act::Provider(page) => format!("provider {}", page.host()),
+                Act::Provider(page) => format!("provider {}", page.site()),
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
                 Act::NotFinished => "not finished".to_owned(),
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
@@ -176,7 +176,7 @@ impl App {
                 Act::Save { saved, .. } => format!("save {saved:?}"),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Agreed { .. } => "agreed".to_owned(),
-                Act::Browse { page, .. } => format!("browse {}", page.host()),
+                Act::Browse { page, .. } => format!("browse {}", page.site()),
                 Act::GiveUp { .. } => "give up".to_owned(),
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
@@ -966,6 +966,37 @@ fn a_link_is_opened_once_its_person_said_yes() {
     app.did();
     app.app(&json!({"t": "cancel", "id": 2}));
     assert_eq!(app.did(), ["give up"]);
+}
+
+#[test]
+fn nothing_is_asked_beside_a_window_for_files() {
+    let mut app = App::live();
+    let mut pick = host(1, "pick");
+    pick["arg"] = json!({"accept": [], "many": false});
+    app.app(&pick);
+    assert_eq!(app.did(), ["pick [] false"]);
+    let refused = |app: &mut App, id: u64| {
+        let mut copy = host(id, "copy");
+        copy["arg"] = "a".into();
+        app.told.clear();
+        app.app(&copy);
+        let told = app.told();
+        let reason = told.iter().find_map(|it| it["msg"].get("refusal"));
+        (app.did(), reason.map(|it| it["reason"].clone()))
+    };
+    let is_open = (vec![], Some(json!("question_open")));
+    assert_eq!(refused(&mut app, 2), is_open);
+    // The application called it off, and it is on the screen all the same.
+    app.app(&json!({"t": "cancel", "id": 1}));
+    app.did();
+    assert_eq!(refused(&mut app, 3), is_open);
+    let asker = Asker {
+        generation: app.homes.generation,
+        id: 1,
+    };
+    let acts = app.homes.chosen(asker);
+    app.done(acts);
+    assert_eq!(refused(&mut app, 4), (vec!["copy".to_owned()], None));
 }
 
 #[test]
