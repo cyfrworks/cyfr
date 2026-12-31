@@ -1102,6 +1102,16 @@ async fn a_start_nobody_waits_for_is_given_up() {
     minutes(2).await;
     assert_eq!(home.stands().await.0, "ended");
     home.backends.until_running(0).await;
+    // It is started once more as it is asked. That it starts is no news of it
+    // any more: it does not run, until it has answered.
+    let said = home.checks().await.unwrap();
+    assert_eq!(said["checked"]["reason"], "program");
+    told.greets_with(Greets::Well);
+    for (process, _) in home.backends.running() {
+        home.backends.has(&process, vec![told.greets_at_last()]);
+    }
+    let said = home.checks().await.unwrap();
+    assert_eq!(said["checked"]["state"], "connected");
 }
 
 /// Only a program that is used as one is a server, and one that is gone is

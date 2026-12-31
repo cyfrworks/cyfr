@@ -18,12 +18,12 @@ import { type Choice, type Names, type Sits, apart, called as calledHere, lendab
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
-/** The chat apps a bot may be in, where the token of one is sent, and what else some need to pair with one: the credential's name in `channel.pair`, its person's word for it, and its kind. */
-export const CHATS: Record<string, [name: string, sent: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
-  telegram: ["Telegram", "api.telegram.org"],
-  slack: ["Slack", "slack.com", ["opened_with", "Connects with", "chat"]],
-  discord: ["Discord", "discord.com and *.discord.gg, with the methods GET and POST"],
-  whatsapp: ["WhatsApp", "graph.facebook.com", ["signed_with", "Signed with", "signing"]],
+/** The chat apps a bot may be in, what has to be stored to pair with one, and what else than a bot's token `channel.pair` takes of it: its name there, its person's word for it, and its kind. */
+export const CHATS: Record<string, [name: string, stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
+  telegram: ["Telegram", "a Chat bot token for api.telegram.org"],
+  slack: ["Slack", "two Chat bot tokens for slack.com: your bot's own, and the app-level one it connects with", ["opened_with", "Connects with", "chat"]],
+  discord: ["Discord", "a Chat bot token for discord.com and *.discord.gg, with the methods GET and POST"],
+  whatsapp: ["WhatsApp", "a Chat bot token for graph.facebook.com, and your app's secret as a Signing secret", ["signed_with", "Signed with", "signing"]],
 };
 
 /** What a credential may be, and the methods it is sent with unless its person says others: none for what CYFR sends nowhere. An account is none that is typed: its person signs in at its provider. */
@@ -70,8 +70,8 @@ const OWN = "external";
 const NOTHING = "You have nothing to share yet. What can be shared is an API key that code may not see: store one under Credentials first.";
 const NARROW = "Whoever uses one could reach everything at its address. Name a path below / for it under Credentials first, such as /v1.";
 const CHOOSE = "Choose one";
-/** What is missing where no bot's token is stored, for the chat app `platform`. */
-const noBot = (platform: string): string => `Add your bot's token first: in Settings, under Credentials, a ${KINDS.chat[0]} for ${CHATS[platform]?.[1]}.`;
+/** What has to be stored to pair with a bot in the chat app `platform`, and where that is done. */
+const stored = (platform: string): string => `${CHATS[platform]?.[0]} takes ${CHATS[platform]?.[1]}. Store what is missing first: in Settings, under Credentials.`;
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
@@ -181,7 +181,7 @@ interface Shareable {
 }
 
 /** What is said of an invitation at an address of this computer's own, before its link is made and with it. */
-const LOCAL = "This address opens on this computer alone, and so does the link. Run “cyfr access” to give this CYFR an address others can reach, and make the invitation there.";
+const LOCAL = "This address opens on this computer alone, and so does the link. Whoever runs this CYFR chooses with “cyfr access” how others reach it. Make the invitation at the address it has then.";
 /** Whom an invitation's link lets in, said wherever one is made or shown. */
 const ONE = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
 /** Whether `host` is an address that only this computer answers at: `localhost` and every name under it, and the loopback addresses. */
@@ -563,8 +563,7 @@ export class Forms {
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
       if (platform.value === OWN) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
-      else if (!bot.value) needs.replaceChildren(el("p", {}, noBot(platform.value)));
-      else needs.replaceChildren(field("Bot", bot), ...(label && held ? [field(label, held)] : []));
+      else needs.replaceChildren(...(bot.value ? [field("Bot", bot), ...(label && held ? [field(label, held)] : [])] : []), el("p", {}, stored(platform.value)));
     };
     platform.addEventListener("change", chosen);
     chosen();
@@ -574,7 +573,7 @@ export class Forms {
       [field("Chat app", platform), needs],
       async () => {
         if (platform.value === OWN) return this.#confirmations.call("channel.create", { label: name.value.trim() });
-        if (!bot.value) return { refusal: refused("setup_required", "bot_required", noBot(platform.value)) };
+        if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
         return this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
       },
       called,

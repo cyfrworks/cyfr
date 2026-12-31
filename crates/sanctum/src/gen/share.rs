@@ -327,7 +327,7 @@ pub mod share {
             args_schema: None,
             title: "Stop sharing",
             sentence: Some(
-                "They use it no more, and what they always allowed with it is gone. A request that was sent already is still answered.",
+                "They use it no more, and what they always allowed with it is gone. A request that was sent already may still be answered.",
             ),
         };
         type Args = ShareRevokeArgs;
