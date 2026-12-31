@@ -115,13 +115,14 @@ world files {
         /// and edits with the same start apply in the order given.
         edit: func(path: string, edits: list<line-edit>) -> result<edited, failure>;
         exists: func(path: string) -> result<bool, failure>;
-        /// The lines under `path` that contain `pattern`, its case
-        /// ignored, in files whose own names match `include` when given, at most `max-results` (50 when
-        /// none is given), each with `context-lines` around it (2 when none
-        /// is given). Binary files are skipped.
+        /// The lines under `path` (`data/` when none is given) that contain
+        /// `pattern`, its case ignored, in files whose own names match
+        /// `include` when given, at most `max-results` (50 when none is
+        /// given), each with `context-lines` around it (2 when none is
+        /// given). Binary files are skipped.
         grep: func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;
-        /// The paths directly under a directory; the storage's root when
-        /// no path is given.
+        /// The paths directly under a directory; `data/` when no path is
+        /// given.
         %list: func(path: option<string>) -> result<list<string>, failure>;
         /// A file's bytes, as padded base64 text.
         read: func(path: string) -> result<string, failure>;
@@ -133,11 +134,11 @@ world files {
         /// A file as UTF-8 text, from `offset` (0 when none is given), at
         /// most `limit` bytes.
         read-text: func(path: string, offset: option<u64>, limit: option<u64>) -> result<text, failure>;
-        /// The paths under `base-path` (the whole storage when none is
-        /// given) that match a glob, `**/*` when none is given.
+        /// The paths under `base-path` (`data/` when none is given) that
+        /// match a glob, `**/*` when none is given.
         search: func(pattern: option<string>, base-path: option<string>) -> result<list<string>, failure>;
         /// A directory drawn as a tree, `depth` levels deep (3 when none is
-        /// given); the whole storage when no path is given.
+        /// given); `data/` when no path is given.
         tree: func(path: option<string>, depth: option<u32>) -> result<tree-view, failure>;
         /// Replace a file with bytes given as padded base64 text; answers
         /// the bytes written. Bytes that are not UTF-8 for a file whose
