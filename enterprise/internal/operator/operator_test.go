@@ -245,8 +245,8 @@ func (n *node) Appoint(_ context.Context, id, node string) error {
 	return n.do("appoint "+node, id)
 }
 
-func (n *node) Clear(_ context.Context, id string) error    { return n.do("clear", id) }
-func (n *node) TakeOver(_ context.Context, id string) error { return n.do("take over", id) }
+func (n *node) Clear(_ context.Context, id string) (string, error) { return "", n.do("clear", id) }
+func (n *node) TakeOver(_ context.Context, id string) error        { return n.do("take over", id) }
 
 func (n *node) Standbys() ([]standby.Listed, error) {
 	first, second := store.Custody{Generation: 7, Revision: "first"}, store.Custody{Generation: 8, Revision: "second"}
@@ -257,6 +257,8 @@ func (n *node) Standbys() ([]standby.Listed, error) {
 		row(one, "home.example", otherNode, unknownNode, store.StandbyNamed, first, second, 0, ""),
 		row(two, "refuses.example", unknownNode, otherNode, store.StandbyStanding, second, second, 12345*time.Millisecond, ""),
 		row(two, "refuses.example", unknownNode, otherNode, store.StandbyCleared, store.Custody{}, store.Custody{}, 0, "no room"),
+		// Its home has no row any more, and it is not over.
+		row("cdefghijklmnopqr", "leaves.example", unknownNode, otherNode, store.StandbyLeaving, second, second, 0, "a folder is not to be deleted"),
 	}, nil
 }
 

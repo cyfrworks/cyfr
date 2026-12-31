@@ -151,6 +151,8 @@ func TestABodyIsOfItsKind(t *testing.T) {
 			alike := other == kind || slices.Contains(same, kind) && slices.Contains(same, other)
 			// A home that has nothing on the disk yet is asked a place for all the same.
 			alike = alike || kind == abandon && other == prepare
+			// Who has a home stay says by which opening it has it, if it does.
+			alike = alike || slices.Contains(same, kind) && other == abandon
 			if body.Has(other) != alike {
 				t.Errorf("the body of %q is one of %q: %v", kind, other, !alike)
 			}

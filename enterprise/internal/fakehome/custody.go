@@ -229,10 +229,10 @@ func tells(name string, value any) error {
 // kept fails unless there is something to move.
 func kept(folder string) error {
 	switch {
-	case Keyring(folder) == "":
-		return refusal("custody_unreadable")
 	case floorOf(folder) == 0:
 		return refusal("never_served")
+	case Keyring(folder) == "":
+		return refusal("custody_unreadable")
 	}
 	return serves(folder)
 }

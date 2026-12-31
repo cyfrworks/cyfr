@@ -90,7 +90,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 11
+const layout = 12
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -163,7 +163,7 @@ CREATE TABLE standbys (
 	host TEXT NOT NULL CHECK (host <> ''),
 	primary_node TEXT NOT NULL CHECK (primary_node <> ''),
 	standby_node TEXT NOT NULL CHECK (standby_node NOT IN ('', primary_node)),
-	state TEXT NOT NULL CHECK (state IN ('naming', 'named', 'clearing', 'standing', 'taking', 'taken', 'cleared')),
+	state TEXT NOT NULL CHECK (state IN ('naming', 'named', 'clearing', 'standing', 'taking', 'leaving', 'taken', 'cleared')),
 	kid TEXT NOT NULL DEFAULT '',
 	holds_generation INTEGER NOT NULL DEFAULT 0,
 	holds_revision TEXT NOT NULL DEFAULT '',
@@ -200,13 +200,13 @@ CREATE TABLE run (
 	misses INTEGER NOT NULL DEFAULT 0 CHECK (misses IN (0, 1))
 ) STRICT;
 INSERT INTO run (one, number) VALUES (1, '');
-PRAGMA user_version = 11;`
+PRAGMA user_version = 12;`
 
 // theirs is Home.Theirs of a row of homes. One of which something is left, as it was to
 // be taken away, is whose it was until then. One that is moving by a transfer that is preparing
 // is the other node's: on the node that a home leaves it is moving only from draining on, which
 // the same step writes (Shift, held).
-const theirs = `(state IN ('standby', 'removed') AND EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state = 'standing')
+const theirs = `(state IN ('standby', 'removed') AND EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state IN ('standing', 'leaving'))
 	OR state IN ('moving', 'removed') AND EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state = 'preparing'))`
 
 // ErrTaken is of a home whose id, name, folder or user another has.

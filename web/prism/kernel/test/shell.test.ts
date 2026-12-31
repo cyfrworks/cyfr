@@ -1648,10 +1648,20 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   kernel.home.say({ t: "ret", id: invites?.id, refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } });
   await settle();
   assert.deepEqual([proceed.disabled, page.activeElement === proceed, kernel.frames().length], [false, true, 1]);
+  // Whoever went on to Cancel while it was asked for is left there: Enter is for Cancel then, and sends nothing a second time.
+  kernel.clock.advance(GUARD_MS);
+  send(kernel.form);
+  const [once, ...more] = await reads();
+  focuses(key("Cancel"));
+  kernel.home.say({ t: "ret", id: once?.id, refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  assert.deepEqual([once?.op, more, proceed.disabled, page.activeElement === key("Cancel")], ["invitation.create", [], false, true]);
   // A frame that takes the focus is taken down as ever.
   page.activeElement = page.body;
   page.tell("blur");
   assert.deepEqual(kernel.frames(), []);
+  key("Cancel").click();
+  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent === "Invite someone", await reads()], [false, []]);
   kernel.end();
 
   // A row of a form that is taken away had the key that was pressed.

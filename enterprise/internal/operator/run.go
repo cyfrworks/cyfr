@@ -75,7 +75,8 @@ type Node interface {
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
 	// this node's that it stands by for.
 	Appoint(ctx context.Context, id, node string) error
-	Clear(ctx context.Context, id string) error
+	// Clear is what becomes of what is here of the home, where that stays.
+	Clear(ctx context.Context, id string) (told string, err error)
 	Standbys() ([]standby.Listed, error)
 	TakeOver(ctx context.Context, id string) error
 }
@@ -147,6 +148,21 @@ func Misuse(why error) Answer {
 	return Answer{Err: said, Exit: Misused}
 }
 
+// leaving is the home that this node takes away, by its id or its hostname, as one that it
+// stands by for no more: it may have no row of its own by then. Else it is why it is not found.
+func leaving(node Node, named string, why error) (homes.Found, error) {
+	all, err := node.Standbys()
+	if err != nil {
+		return homes.Found{}, err
+	}
+	for _, one := range all {
+		if one.State == store.StandbyLeaving && (one.Home == named || one.Host == named) {
+			return homes.Found{ID: one.Home, Host: one.Host}, nil
+		}
+	}
+	return homes.Found{}, why
+}
+
 // The lines a program finds a new home by.
 const (
 	idLine   = "CYFR_HOME_ID="
@@ -215,6 +231,9 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	of = make([]string, len(c.Homes))
 	for i, named := range c.Homes {
 		home, err := node.Find(named)
+		if err != nil && c.Do == "standby clear" {
+			home, err = leaving(node, named, err)
+		}
 		if err != nil && len(c.Homes) > 1 {
 			err = fmt.Errorf("%s: %w", named, err)
 		}
@@ -358,7 +377,16 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "standby set":
 		return said(fmt.Sprintf("set: %s stands by for %s %s\n", c.Node, found[0].ID, found[0].Host), node.Appoint(ctx, of[0], c.Node)), of
 	case "standby clear":
-		return said(about("cleared:"), node.Clear(ctx, of[0])), of
+		told, err := node.Clear(ctx, of[0])
+		done := "cleared:"
+		if told != "" {
+			done = "cleared, with a copy left:"
+		}
+		answer := said(about(done), err)
+		if told != "" && err == nil {
+			answer.Err = fmt.Sprintf("cyfr-hostd: of the home %s (%s) %s\n", found[0].ID, found[0].Host, told)
+		}
+		return answer, of
 	case "standby takeover":
 		answer := said(about("took over"), node.TakeOver(ctx, of[0]))
 		if answer.Exit == Done {

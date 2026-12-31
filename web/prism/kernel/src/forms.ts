@@ -691,14 +691,12 @@ export class Forms {
       event.preventDefault();
       if (!submit || send.disabled || !form.reportValidity()) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
-      const at = document.activeElement as Partial<HTMLElement> | null;
       const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
       void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
         if (!live()) return;
         for (const it of held) it.disabled = false;
-        at?.focus?.();
         if (!("refusal" in outcome)) return this.end("done");
         if (outcome.refusal.class === "confirmation_required") return this.end("signing");
         // Its card is there all the same, and was the end of what was typed for it.

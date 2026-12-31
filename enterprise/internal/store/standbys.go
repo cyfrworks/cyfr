@@ -11,7 +11,7 @@ import (
 
 // StandbyState is how far it has come that a node stands by for a home. The node
 // that has the home has it be one of the first three, and the one that stands by
-// has it be standing, or taking.
+// has it be standing, taking, or leaving.
 type StandbyState string
 
 const (
@@ -24,6 +24,9 @@ const (
 	// StandbyTaking is from before the node first tries to take the home over until it
 	// has, or until nothing that it wrote for that can be done any more.
 	StandbyTaking StandbyState = "taking"
+	// StandbyLeaving is from before the node first takes away what it made for the home,
+	// which it is not to stand by for any more, until all of that is gone.
+	StandbyLeaving StandbyState = "leaving"
 	// StandbyTaken is over since the node took the home over, and StandbyCleared
 	// since it is not to stand by any more.
 	StandbyTaken   StandbyState = "taken"
@@ -161,10 +164,14 @@ func (s *Store) Appoint(b Stand, key ed25519.PublicKey) error {
 // StandBy writes down, in one step, a home of another node's that this one stands
 // by for, and that it does. Its users, its name and its folder are its own by that,
 // and nobody opens it. The node that has the home is known by the key, or it is
-// ErrUntrusted. kept and shown are as Expect has them.
+// ErrUntrusted. kept and shown are as Expect has them. It is ErrTransferring while a transfer
+// of the home is not over here: one by which it does not come takes away whatever is here of it.
 func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isTrusted(tx, b.Primary, key); err != nil {
+			return err
+		}
+		if err := staysPut(tx, h.ID); err != nil {
 			return err
 		}
 		if err := add(tx, h); err != nil {
@@ -175,6 +182,12 @@ func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.
 		}
 		return addStand(tx, b)
 	})
+}
+
+// Alone is ErrStandby while a node stands by for the home, or this one does: also while this
+// one is leaving it.
+func (s *Store) Alone(home string) error {
+	return s.write(func(tx *sql.Tx) error { return isAlone(tx, home) })
 }
 
 // isAlone fails while a node stands by for the home, or this one does.

@@ -5,7 +5,9 @@ package standby
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -377,13 +380,13 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			s.b.is()
 		},
 		"it is cleared where the home is": func(t *testing.T, s *sides) {
-			if err := s.a.Clear(t.Context(), s.home); err != nil {
+			if err := s.a.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			clears(t, s)
 		},
 		"it is cleared where it is on standby": func(t *testing.T, s *sides) {
-			if err := s.b.Clear(t.Context(), s.home); err != nil {
+			if err := s.b.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			clears(t, s)
@@ -774,7 +777,7 @@ func TestWhoMayStandByAndForWhat(t *testing.T) {
 	if err := a.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "is this node's") {
 		t.Errorf("it is taken over where it is: %v", err)
 	}
-	if err := a.Clear(t.Context(), plain); !errors.Is(err, ErrNone) {
+	if err := a.clear(plain); !errors.Is(err, ErrNone) {
 		t.Errorf("nobody stands by, and is cleared: %v", err)
 	}
 }
@@ -806,7 +809,7 @@ func TestAStandbyIsCleared(t *testing.T) {
 	for what, one := range map[string]func(*testing.T, *sides){
 		"where the home is": func(t *testing.T, s *sides) {
 			s.a.is()
-			if err := s.a.Clear(t.Context(), s.home); err != nil {
+			if err := s.a.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			if claim := claimOf(t, s.bucket, s.home); claim.Standby != "" {
@@ -815,26 +818,38 @@ func TestAStandbyIsCleared(t *testing.T) {
 		},
 		"while the other node is away": func(t *testing.T, s *sides) {
 			s.b.stops()
-			if err := s.a.Clear(t.Context(), s.home); err != nil {
+			if err := s.a.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			s.a.again()
 			s.b.starts()
 		},
 		"where it is on standby": func(t *testing.T, s *sides) {
-			if err := s.b.Clear(t.Context(), s.home); err != nil {
+			if err := s.b.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			s.b.gone(s.home)
 			eventually(t, "it is known why", func() bool { return strings.Contains(s.a.listed(s.home).Why, "operator") }, s.a)
 		},
 		"there, while the home's node is away": func(t *testing.T, s *sides) {
+			// Nobody says that it has the home: what is here may be the last that opens it, and stays
+			// until that node's operator has the home removed there.
+			s.b.answers = 300 * time.Millisecond
+			s.b.again()
+			has := s.b.keyring(s.home)
 			s.a.stops()
-			if err := s.b.Clear(t.Context(), s.home); err != nil {
-				t.Error(err)
+			told, err := s.b.Standbys.Clear(t.Context(), s.home)
+			if err != nil || !strings.Contains(told, "nothing of it is deleted") || !strings.Contains(told, "home remove") {
+				t.Errorf("it is told %q, %v", told, err)
 			}
 			s.b.again()
 			s.a.starts()
+			if is := s.b.keyring(s.home); s.b.state(s.home) != store.Barred || is != has || is == "" {
+				t.Errorf("it is %s, and what opens it is %q, and was %q", s.b.state(s.home), is, has)
+			}
+			if err := s.b.Node.Remove(t.Context(), s.home); err != nil {
+				t.Error(err)
+			}
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -851,4 +866,100 @@ func TestAStandbyIsCleared(t *testing.T) {
 			keeps(t, a, b, home)
 		})
 	}
+}
+
+// ends has what this node takes away of a home that it stands by for fail, for as long as it
+// is to: before any of it went, or once all has.
+type ends struct {
+	Homes
+	fails *atomic.Bool
+	after bool
+}
+
+func (e ends) Withdraw(ctx context.Context, id string, had homes.Had) error {
+	if !e.fails.Load() {
+		return e.Homes.Withdraw(ctx, id, had)
+	}
+	if e.after {
+		if err := e.Homes.Withdraw(ctx, id, had); err != nil {
+			return err
+		}
+	}
+	return errors.New("the disk says no")
+}
+
+// A node that stands by no more says so before it takes anything away, and goes on with that
+// wherever it was ended: also where the home is gone there already. By whichever operator's
+// word it is, nobody takes the home over meanwhile. The home's own node is free of it as soon as
+// it is written down there, and knows why, and the other one once all of it is done.
+func TestAStandbyThatIsClearedInTheMiddleGoesOn(t *testing.T) {
+	t.Parallel()
+	for what, breaks := range map[string]func(b *side, fails *atomic.Bool){
+		"before anything went": func(b *side, fails *atomic.Bool) {
+			b.wraps = func(is Homes) Homes { return ends{Homes: is, fails: fails} }
+		},
+		"once all of it went": func(b *side, fails *atomic.Bool) {
+			b.wraps = func(is Homes) Homes { return ends{Homes: is, fails: fails, after: true} }
+		},
+		"with its row still there": func(b *side, fails *atomic.Bool) {
+			b.change = func(config *homes.Config, _ *Config) { config.Rows = held{config.Rows, fails} }
+		},
+	} {
+		for _, again := range []bool{false, true} {
+			for _, there := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, started again: %v, by the word of the home's own node: %v", what, again, there), func(t *testing.T) {
+					t.Parallel()
+					bucket, a, b, home := pair(t)
+					s := &sides{bucket, a, b, home}
+					fails := new(atomic.Bool)
+					fails.Store(true)
+					breaks(b, fails)
+					b.again()
+					if there {
+						if err := a.clear(home); err != nil {
+							t.Fatal(err)
+						}
+						eventually(t, "it is told", func() bool { return b.stand(home).State == store.StandbyLeaving && b.listed(home).Why != "" }, b)
+					} else if err := b.clear(home); err == nil || !strings.Contains(err.Error(), "goes by itself") || !strings.Contains(err.Error(), "the disk says no") {
+						t.Fatalf("it is answered %v", err)
+					}
+					if is := b.listed(home); is.State != store.StandbyLeaving {
+						t.Fatalf("it is %s: %s", is.State, is.Why)
+					}
+					if err := b.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "no more") {
+						t.Errorf("it is taken over: %v", err)
+					}
+					if err := b.rows.Untrust(a.key.ID()); !errors.Is(err, store.ErrStands) {
+						t.Errorf("the other node is trusted no more: %v", err)
+					}
+					eventually(t, "the home's own node has nobody stand by", func() bool { return a.stand(home).State == store.StandbyCleared }, a)
+					if why := a.listed(home).Why; !there && !strings.Contains(why, "operator") {
+						t.Errorf("it is over there since %q", why)
+					}
+					if again {
+						b.again()
+						b.says(home, "goes by itself", "the disk says no")
+						if is := b.stand(home).State; is != store.StandbyLeaving {
+							t.Errorf("started again it is %s", is)
+						}
+					}
+					fails.Store(false)
+					clears(t, s)
+				})
+			}
+		}
+	}
+}
+
+// held is stuck for as long as it is to be.
+type held struct {
+	homes.Rows
+	fails *atomic.Bool
+}
+
+func (h held) Remove(id string) error {
+	if h.fails.Load() {
+		return errors.New("the disk says no")
+	}
+	return h.Rows.Remove(id)
 }

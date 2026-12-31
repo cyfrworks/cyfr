@@ -1009,10 +1009,13 @@ func TestAnOfferThatIsLateMeetsAKeyOrIsNotDone(t *testing.T) {
 	writing, release := late(bucket)
 	<-writing
 	a.stops()
-	if err := b.givesUp(t.Context(), id); err != nil {
-		t.Fatal(err)
+	// Nobody says that it has the home, and what was sent opens by the key here alone.
+	if told, err := b.Abandon(t.Context(), id, false); err != nil || !strings.Contains(told, "nothing of it is deleted") {
+		t.Fatalf("it is told %q, %v", told, err)
 	}
-	b.gone(home)
+	if _, err := os.Lstat(filepath.Join(b.root, "homes", home, "teller", "import.json")); err != nil || b.state(home) != store.Barred {
+		t.Errorf("its key: %v; it is %s", err, b.state(home))
+	}
 	close(release)
 	bucket.Breaks(nil)
 	time.Sleep(200 * time.Millisecond)

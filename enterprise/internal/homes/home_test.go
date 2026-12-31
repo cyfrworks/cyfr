@@ -275,6 +275,8 @@ func (m *machine) Make(_ context.Context, home store.Home) error {
 	return m.fails
 }
 
+func (m *machine) Mends(store.Home) error { return nil }
+
 func (m *machine) Unmake(ctx context.Context, home store.Home, disks bool) error {
 	if disks {
 		m.did("unmake, disks too")
@@ -550,6 +552,7 @@ func changed(t *testing.T, homes []store.Home, change func(*Config, bench), star
 	config := Config{
 		Root: "/srv", Rows: b.rows, Machine: b.machine, Users: Users{50000, 50003}, Known: func(int) bool { return false },
 		MostOpen: 2, WakeWithin: WakeWithin, DrainWithin: DrainWithin, Quiet: Quiet, Log: slog.New(slog.NewTextHandler(b.log, nil)),
+		Has: func(context.Context, store.Home, Had) error { return nil },
 	}
 	change(&config, b)
 	var err error

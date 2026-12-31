@@ -5,6 +5,7 @@ package standby
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -28,7 +29,7 @@ func (e *Standbys) whose(ctx context.Context, t *under, row store.Stand) (is res
 		return is, nil, fmt.Errorf("whom this node signed the home over to is not known: %w", err)
 	}
 	kept, err := e.Witness.Kept(row.Home)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) { // Of one that is not here nothing else is known.
 		return is, nil, err
 	}
 	was, other := restored.Had, row.Node
@@ -49,17 +50,30 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 		return err
 	}
 	next := row
-	next.Restored = 0
 	if row.Node == e.self {
+		// What the home's own node said before, that this one is dismissed, may be from before what is
+		// here (leaves), also where that node is not heard yet. What it says from now on is not.
+		said, err := e.box.Kept.Read(ctx, row.ID, dismiss)
+		if err != nil {
+			return err
+		}
+		if next.Restored = 0; said != nil {
+			next.Restored = store.Known
+		}
 		return e.stood(ctx, t, next, is, word)
 	}
+	next.Restored = 0
 	// over has it be over, and the other node be told so, which may have yet to hear of it.
 	over := func(state store.StandbyState, why string) error {
 		next.State = state
 		if err := e.ends(t, next, why); err != nil {
 			return err
 		}
-		if err := e.says(ctx, next, dismiss, said{}); err != nil {
+		opening, err := e.keyed(ctx, row)
+		if err == nil {
+			err = e.says(ctx, next, dismiss, said{Generation: opening})
+		}
+		if err != nil {
 			e.Log.Warn("the other node is told later that it does not stand by any more", "standby", row.ID, "why", err)
 		}
 		return nil
@@ -99,10 +113,39 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 }
 
 // stood is settles on the node that stands by, of the row as it is once that is done.
+//
+// One that the node was leaving is as any other where the home is here still: nothing of it had
+// gone by then. Where it is not, as the rest of it was yet to go, the home can neither be had here
+// nor be stood by for, and its operator has the rest go. One that was open here by then is this
+// node's to look after as any that was, and there is nothing to stand by for.
 func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is restored.Is, word bool) error {
+	here := e.Homes.As(row.Home)
+	gone := here == "" || here == store.Removed
+	if !gone && row.State == store.StandbyLeaving {
+		row.State = store.StandbyStanding
+	}
+	if gone && !word {
+		return fmt.Errorf("hostd.db was put back, and by then this node had begun to take away what it had of the home, which it does not open any more: %s. `cyfr-hostd standby clear %s` takes away the rest, or has the home be barred here where what opens it is here still", is.Why, row.Home)
+	}
 	// ours has the home be this node's, and be barred: what is here of it is from before.
 	ours := func(why string) error {
+		if gone {
+			// The rest goes first, unless what opens the home is here still. A home of which something
+			// is left is this node's own once the standby is over, and to remove it would be to delete
+			// what object storage has of it.
+			err := e.Homes.Withdraw(ctx, row.Home, homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)})
+			if err == nil {
+				row.State, row.Pinned = store.StandbyCleared, ""
+				return e.ends(t, row, why+". This node had begun to take away what it had of it, and has nothing of it any more")
+			}
+			if !errors.As(err, new(*homes.Unanswered)) {
+				return fmt.Errorf("not all that this node made for the home is gone: %w", err)
+			}
+		}
 		row.State, row.Pinned = store.StandbyTaken, ""
+		if !gone && here != store.Standby {
+			return e.ends(t, row, why)
+		}
 		return e.Homes.Reclaim(ctx, row.Home, homes.Barred, func(from, to store.State) error {
 			return e.moves(t, row, why, func(next store.Stand) error { return e.Rows.ShiftStand(next, from, to) })
 		})
@@ -137,15 +180,13 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 			return ours("by its operator's word, since hostd.db was put back: " + is.Why)
 		}
 	}
+	if !gone && here != store.Standby {
+		row.State, row.Pinned = store.StandbyTaken, ""
+		return e.ends(t, row, putBack+is.Why)
+	}
 	// It is not this node's to take over, by its claim, or by its operator's word.
 	row.State, row.Pinned = store.StandbyStanding, ""
-	if err := e.leaves(ctx, t, row, putBack+is.Why); err != nil {
-		return err
-	}
-	if err := e.refuses(ctx, row); err != nil {
-		e.Log.Warn("the other node is told later that this one does not stand by", "standby", row.ID, "why", err)
-	}
-	return nil
+	return e.leaves(ctx, t, row, putBack+is.Why)
 }
 
 // again has a home be open here that this node took over before hostd.db was put back, by its
@@ -155,7 +196,9 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 	if err != nil {
 		return err
 	}
-	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" {
+	here := e.Homes.As(row.Home)
+	gone := here == "" || here == store.Removed
+	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" || gone {
 		if err := e.settles(ctx, t, row, false); err != nil {
 			return err
 		}

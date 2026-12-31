@@ -177,10 +177,10 @@ func TestAHomesTellerIsAskedWithoutTheHomeBeingInTheWay(t *testing.T) {
 // What comes of the teller of a home on standby is only while it is one.
 func TestWhatComesOfAHomeOnStandbyIsForNoOther(t *testing.T) {
 	goes(t, store.Standby, settled, func(b bench) {
-		if _, err := b.node.Await(b.Context(), "one", "s1", false, true); err != nil {
+		if _, err := b.node.Await(b.Context(), "one", "s1", nil, true); err != nil {
 			t.Error(err)
 		}
-		if _, err := b.node.Await(b.Context(), "one", "s1", false, false); err != nil {
+		if _, err := b.node.Await(b.Context(), "one", "s1", nil, false); err != nil {
 			t.Error(err)
 		}
 		if err := b.node.Receive(b.Context(), "one", "s1", []byte("sealed"), store.Custody{Revision: "first"}); err != nil {
@@ -189,7 +189,7 @@ func TestWhatComesOfAHomeOnStandbyIsForNoOther(t *testing.T) {
 		b.did("awaits s1 true", "awaits s1 false", "receives s1 sealed first")
 	}, lives)
 	goes(t, store.Closed, settled, func(b bench) {
-		if _, err := b.node.Await(b.Context(), "one", "s1", true, true); err == nil {
+		if _, err := b.node.Await(b.Context(), "one", "s1", &Had{}, true); err == nil {
 			t.Error("a home of this node's waits for another's keyring")
 		}
 		if err := b.node.Receive(b.Context(), "one", "s1", nil, store.Custody{}); err == nil {

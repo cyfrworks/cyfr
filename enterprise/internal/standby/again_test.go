@@ -187,7 +187,7 @@ func TestATakeoverThatDoesNotOpenIsCleared(t *testing.T) {
 	if err := b.Standbys.TakeOver(t.Context(), home); err == nil {
 		t.Fatal("it is open with nothing written")
 	}
-	if err := b.Standbys.Clear(t.Context(), home); err != nil {
+	if err := b.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	b.over(home, store.StandbyTaken, "operator's word")

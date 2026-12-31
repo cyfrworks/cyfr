@@ -76,7 +76,7 @@ type Is struct {
 
 // Removes is what an operator is told of a home that is another node's by its claim, and of which
 // something is here: that may be the last there is.
-const Removes = "Look on the node that its claim names (`cyfr-hostd home list`): where the home is there, `cyfr-hostd home remove` takes away what is here of it. Where it is not, or that machine is gone for good, `cyfr-hostd node unbar` with this home has that node be asked for it. What is here is deleted if that one says that it has the home, and else `cyfr-hostd transfer list` says how the home opens here again"
+const Removes = "Look on the node that its claim names (`cyfr-hostd home list`): where the home is there, `cyfr-hostd home remove` ends this, and takes away what is here of it. Where it is not, or that machine is gone for good, `cyfr-hostd node unbar` with this home has that node be asked for it, and `cyfr-hostd transfer list` says how the home opens here again"
 
 // Of is what the home is for the node self. other is the other node of the row, and last the
 // last opening of the home that is known here. claim is nil where there is none, and signed is

@@ -92,6 +92,8 @@ func (s said) Has(kind string) bool {
 	case refused:
 		only.Why, is = s.Why, is && s.Why != ""
 	case abandon:
+		// By which opening the node that says it has the home, where it has that and what opens it.
+		only.Generation, is = s.Generation, is && s.Generation >= 0
 	case missing:
 		is = homes.IsID(s.Home) && s.Host == ""
 	default:

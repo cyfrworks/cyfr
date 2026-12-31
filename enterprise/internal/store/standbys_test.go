@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-var standing = []StandbyState{StandbyNaming, StandbyNamed, StandbyClearing, StandbyStanding, StandbyTaking}
+var standing = []StandbyState{StandbyNaming, StandbyNamed, StandbyClearing, StandbyStanding, StandbyTaking, StandbyLeaving}
 
 func stand(id, home string) Stand {
 	return Stand{ID: id, Home: home, Host: home + ".example", Primary: node("one").ID, Node: node("two").ID, State: StandbyNaming, Started: 1789305249602}
@@ -193,4 +193,53 @@ func TestAStandbyBeginsWithItsHomeOrNotAtAll(t *testing.T) {
 			must(t, s.MoveStand(by))
 		}
 	}
+}
+
+// A home comes to a node that stood by for it only once that is over there: what is left of the
+// one would take the other away.
+func TestAHomeComesOnlyOnceItsStandbyIsOver(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	one := home(1)
+	one.Replicated, one.State = true, Moving
+	by := stand("s1", one.ID)
+	must(t, s.AddStand(by))
+	comes := transfer("t1", one.ID)
+	for _, state := range standing {
+		by.State, by.Pinned = state, map[StandbyState]string{StandbyTaking: "v1"}[state]
+		must(t, s.MoveStand(by))
+		if err := s.Alone(one.ID); !errors.Is(err, ErrStandby) {
+			t.Errorf("%s: it is alone: %v", state, err)
+		}
+		if err := s.Expect(one, false, nil, comes, public("one")); !errors.Is(err, ErrStandby) || len(rows(t, s)) != 0 || len(transfers(t, s)) != 0 {
+			t.Errorf("%s: it comes: %v, and there are %+v", state, err, rows(t, s))
+		}
+	}
+	by.State, by.Pinned = StandbyCleared, ""
+	must(t, s.MoveStand(by))
+	must(t, errors.Join(s.Alone(one.ID), s.Expect(one, false, nil, comes, public("one"))))
+}
+
+// The other way round it is the same: a node stands by for a home only once a transfer of that
+// to it is over there.
+func TestAStandbyBeginsOnlyOnceATransferOfItsHomeIsOver(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	one, by := home(1), stand("s1", home(1).ID)
+	one.Replicated, one.State, by.State = true, Standby, StandbyStanding
+	came := transfer("t1", one.ID)
+	must(t, s.AddTransfer(came))
+	for _, state := range unfinished {
+		came.State = state
+		must(t, s.MoveTransfer(came))
+		if err := s.Stays(one.ID); !errors.Is(err, ErrTransferring) {
+			t.Errorf("%s: it stays: %v", state, err)
+		}
+		if err := s.StandBy(one, false, nil, by, public("one")); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 0 || len(stands(t, s)) != 0 {
+			t.Errorf("%s: a node stands by for it: %v, and there are %+v", state, err, rows(t, s))
+		}
+	}
+	came.State = TransferAbandoned
+	must(t, s.MoveTransfer(came))
+	must(t, errors.Join(s.Stays(one.ID), s.StandBy(one, false, nil, by, public("one"))))
 }

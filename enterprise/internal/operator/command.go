@@ -96,6 +96,8 @@ type command struct {
 	// which is written down by whoever does it.
 	changes    bool
 	does, more string
+	// first is what an operator is told before it is done.
+	first string
 }
 
 const every = 1 << 30
@@ -534,15 +536,24 @@ No node takes a home over by itself: ` + "`standby takeover`" + ` is typed there
 	},
 	{
 		name: "standby clear", typed: "standby clear HOME", least: 1, most: 1, changes: true,
-		does: "have no node stand by for the home any more",
+		first: "the node that stands by for the home %s deletes its copy by this, the home's keys too, once the home's own node has said that it has them. If that node is lost or put back before the copy is deleted, nothing opens the home any more",
+		does:  "have no node stand by for the home any more",
 		more: `Has no node stand by for the home any more, and answers once the home's claim says
 so: from then on no other node can take it over. The other node deletes what was made
-of the home there once it hears of it. The home is closed for this once.
+of the home there, the home's keys too, once it hears of it: also where it is off now, or
+is trusted here no more by then. That may be the last copy, if this machine is lost or
+put back before it is deleted there. The home is closed for this once. It waits 15
+seconds for that copy to go, and says what is there still where it has not, and what is
+to be typed there. ` + "`standby list`" + ` says so until it has gone, or until ` + "`node untrust`" + ` of
+that machine, as where it is gone for good.
 
-Typed on the node that stands by it does the same from there: what was made of the
-home there is deleted, and the node that has the home clears its claim once it hears
-of it. The home itself is left as it is. It is refused there while a takeover that
-began may still come to something.
+Typed on the node that stands by it does the same from there, once the home's own node
+has said that it has the home and what opens it, and that node clears the home's claim.
+Where it does not say so within 15 seconds, or this node was put back and does not hear
+it, nothing is deleted: the home is barred, and the answer says why, and what leads out
+of that. It is refused there while a takeover that began may still come to something.
+Where not all of it can be deleted it goes on by itself, also once cyfr-hostd is
+started again.
 
 What the home's programs keep on the node that stands by is the home's, which was
 placed there: it stays, and goes with the home.
@@ -562,8 +573,9 @@ another node that this one does, the oldest first, those that are over too.
 STATE is, on the node that has the home, naming (its claim does not name the other
 node yet), named (it does), or clearing (it names it still). On the node that
 stands by it is standing, or taking from when a takeover began until the home is
-open there: ` + "`standby takeover`" + ` again goes on with one that failed. Afterwards it is
-taken (that node took the home over) or cleared.
+open there: ` + "`standby takeover`" + ` again goes on with one that failed. It is leaving
+while that node takes away what it made for a home that it stands by for no more.
+Afterwards it is taken (that node took the home over) or cleared.
 
 KEYS is whether the node that stands by has what the home's teller keeps: current,
 behind (what that keeps is another by now), or none. UNCHANGED is how long the
@@ -982,6 +994,9 @@ func hostOf(address string) (string, error) {
 // ctx ends before, as a signal to the program does. Each is ErrNotMeant.
 func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, says io.Writer) error {
 	about := commands[c.Do]
+	if about.first != "" {
+		fmt.Fprintf(says, "cyfr-hostd: "+about.first+"\n", c.Homes[0])
+	}
 	if !about.sure || c.Yes {
 		return nil
 	}
