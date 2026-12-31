@@ -88,6 +88,9 @@ pub enum Doing {
     /// spelling: an entry without its version, which is every version's.
     Operation {
         on: String,
+        /// What that is called, where it names something by an id. An answer
+        /// is for `on` all the same, whatever that is called by then.
+        called: Option<String>,
         /// The entry that is, or that it has run.
         entry: Option<EntryRef>,
         registry: Option<Registry>,
@@ -255,6 +258,7 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
         } => vec![path.clone(), to.clone()],
         Doing::Operation {
             on,
+            called: _,
             entry: _,
             registry,
             elsewhere: _,
@@ -300,6 +304,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
         }
         Doing::Operation {
             on,
+            called,
             entry,
             registry,
             elsewhere,
@@ -308,6 +313,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             let kind = LineKind::Operation {
                 operation,
                 on,
+                called,
                 entry,
                 registry,
                 elsewhere,

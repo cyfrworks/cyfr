@@ -122,7 +122,7 @@ impl Record for Schedule {
 impl Schedule {
     /// What a turn's person is asked before it is ended.
     fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
-        let of = (self.id, self.id.to_string());
+        let of = self.itself();
         let set = (&self.title, &self.when, &self.starts);
         let starts = triggers::named(opus, rows, &self.starts);
         triggers::ending(of, &self.title, &starts, set)
@@ -138,13 +138,13 @@ impl Schedule {
         let starts = triggers::named(opus, rows, &self.starts);
         let mut facts = Fact::whole("Called", &self.title);
         facts.extend(Fact::whole("Starts", &starts));
-        triggers::turning(
-            opus,
-            tx,
-            (self.id, self.id.to_string()),
-            self.revision,
-            facts,
-        )
+        triggers::turning(opus, tx, self.itself(), self.revision, facts)
+    }
+
+    /// This schedule and no other, and what it is called.
+    fn itself(&self) -> (StandingId, (String, Option<String>)) {
+        let called = triggers::titled(&self.title, self.id);
+        (self.id, (self.id.to_string(), Some(called)))
     }
 
     /// The same before it goes on: all that it then does.
@@ -156,8 +156,7 @@ impl Schedule {
     ) -> Result<About, Refusal> {
         let starts = triggers::named(opus, rows, &self.starts);
         let facts = does(&self.title, &self.when, (&self.starts, &starts));
-        let of = (self.id, self.id.to_string());
-        triggers::turning(opus, tx, of, self.revision, facts)
+        triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
     /// Keeps that it stands as it does now, paused or going on, from what
@@ -240,16 +239,32 @@ fn setting(
     before: Option<(&Schedule, ScheduleState)>,
 ) -> Result<About, arca::StoreError> {
     let named = |starts: &Starts| triggers::named(opus, rows, starts);
-    let (starts, entry) = match &args.starts {
+    // By their ids, and by what each of them is called.
+    let (starts, called, entry) = match &args.starts {
         Starts::Reagent(reagent) => {
             let entry = reagent.entry.unversioned();
-            (entry.to_string(), Some(entry))
+            (entry.to_string(), entry.to_string(), Some(entry))
         }
-        Starts::Thread(note) => (format!("a note in {}", note.thread), None),
+        Starts::Thread(note) => {
+            let place = triggers::place(opus, rows, note.thread);
+            let of = [note.thread.to_string(), place].map(|it| format!("a note in {it}"));
+            let [starts, called] = of;
+            (starts, called, None)
+        }
     };
-    let on = match before {
-        Some((before, _)) => format!("{}, starting {starts}", before.id),
-        None => starts,
+    let (on, called) = match before {
+        Some((before, _)) => {
+            let itself = [
+                before.id.to_string(),
+                triggers::titled(&before.title, before.id),
+            ];
+            let [on, title] = itself;
+            (
+                format!("{on}, starting {starts}"),
+                format!("{title}, starting {called}"),
+            )
+        }
+        None => (starts, called),
     };
     let mut facts = Vec::new();
     if let Some((before, state)) = before {
@@ -269,7 +284,7 @@ fn setting(
     ));
     let was = before.map(|(it, state)| (it.id, &it.title, &it.when, &it.starts, state));
     let so = (&args.title, &args.when, &args.starts);
-    triggers::about(on, entry, (was, so), facts)
+    triggers::about((on, Some(called)), entry, (was, so), facts)
 }
 
 pub(crate) fn find(

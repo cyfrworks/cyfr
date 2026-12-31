@@ -27,7 +27,7 @@ use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
-use crate::{Admitted, Core, shares};
+use crate::{Admitted, Core, called, shares};
 
 /// Rises whenever a shared thread, or how someone sits in one, changes.
 pub const SHARED_THREADS: Head = Head::new("sanctum.shared_thread.changed");
@@ -290,6 +290,17 @@ impl SharedThreads {
         let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
         let untitled = matches!(sits.kind, SittingKind::Pair).then(|| UNTITLED_PAIR.to_owned());
         Ok(sits.title.or(untitled).unwrap_or_default())
+    }
+
+    /// What `person`, who sits in a thread with `reader`, is called to them: by the
+    /// name everyone here reads, as where one is chosen on a page.
+    pub fn called<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        person: PersonId,
+        reader: PersonId,
+    ) -> Result<String, Refusal> {
+        Ok(called::person(&self.core.rows(tx), person, reader)?)
     }
 
     /// Leave to end `thing`, which `person` began in `thread`, once its time has

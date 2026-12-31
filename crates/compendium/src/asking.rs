@@ -51,6 +51,7 @@ pub(crate) fn about(
         digest: Digest::of(whole.as_bytes()),
         what: Doing::Operation {
             on,
+            called: None,
             entry: Some(entry),
             registry,
             elsewhere: false,

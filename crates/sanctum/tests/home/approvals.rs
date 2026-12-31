@@ -76,6 +76,7 @@ pub(super) fn about(on: &str, exactly: &str) -> About {
         digest: Digest::of(exactly.as_bytes()),
         what: Doing::Operation {
             on: on.to_owned(),
+            called: None,
             entry: EntryRef::parse(on).ok(),
             registry: None,
             elsewhere: false,
@@ -93,6 +94,7 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
     About {
         what: Doing::Operation {
             on: on.to_owned(),
+            called: None,
             entry: EntryRef::parse(on).ok(),
             registry: Some(Registry {
                 address: address.to_owned(),
@@ -465,6 +467,7 @@ async fn a_scroll_is_let_on_by_no_answer_for_good() {
     let unsaid = About {
         what: Doing::Operation {
             on: "a pack".to_owned(),
+            called: None,
             entry: None,
             registry: None,
             elsewhere: false,
@@ -515,6 +518,7 @@ async fn an_entry_that_is_removed_takes_what_was_allowed_of_it_with_it() {
     let has_run = |entry: &str| About {
         what: Doing::Operation {
             on: format!("mornings, starting {entry}"),
+            called: None,
             entry: EntryRef::parse(entry).ok(),
             registry: None,
             elsewhere: false,
@@ -636,6 +640,7 @@ async fn what_asks_nobody_raises_no_card() {
         kind: LineKind::Operation {
             operation: OpName::parse(operation).unwrap(),
             on: on.to_owned(),
+            called: None,
             entry: EntryRef::parse(on).ok(),
             registry: None,
             elsewhere: false,
@@ -764,6 +769,7 @@ async fn a_registrys_standing_answers_say_what_goes_with_each() {
     let bare = || About {
         what: Doing::Operation {
             on: on.clone(),
+            called: None,
             entry: EntryRef::parse(&on).ok(),
             registry: Some(Registry {
                 address: at.clone(),

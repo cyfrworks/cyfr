@@ -117,6 +117,9 @@ pub enum LineKind {
         /// What it is done to, in one spelling, which is what a standing
         /// answer is for.
         on: String,
+        /// What its person reads in the place of that, where it names something
+        /// by an id: what it is called now, which no answer is for.
+        called: Option<String>,
         /// The entry that is, or that it has run. Once that is removed no
         /// standing answer of it stands (`Cards::forgets`).
         entry: Option<EntryRef>,
@@ -249,10 +252,30 @@ pub(crate) fn pieces(label: &str, text: &str) -> impl Iterator<Item = (String, S
         let piece: String = left.by_ref().take(PIECE_CHARS).collect();
         (!piece.is_empty()).then_some(piece)
     });
-    pieces.enumerate().map(move |(at, piece)| {
-        let goes_on = if at == 0 { "" } else { GOES_ON };
-        (format!("{label}{goes_on}"), piece)
-    })
+    pieces
+        .enumerate()
+        .map(move |(at, piece)| (labelled(label, at), piece))
+}
+
+/// The label of the fact at `at` of those that `label` takes.
+fn labelled(label: &str, at: usize) -> String {
+    let goes_on = if at == 0 { "" } else { GOES_ON };
+    format!("{label}{goes_on}")
+}
+
+/// `items` in as few pieces as hold them, each of them whole in one.
+fn packed(items: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut pieces: Vec<String> = Vec::new();
+    for item in items {
+        match pieces.last_mut() {
+            Some(piece) if piece.chars().count() + 2 + item.chars().count() <= PIECE_CHARS => {
+                piece.push_str(", ");
+                piece.push_str(&item);
+            }
+            _ => pieces.push(item),
+        }
+    }
+    pieces
 }
 
 /// Whether a fact labelled `label` is of the text or the list whose first is
@@ -265,22 +288,21 @@ impl Fact {
     /// The same of a list, every item of it whole, as many to a fact as it
     /// holds. A card has no room for more than it shows, and is not raised.
     pub fn listed<'t>(label: &str, items: impl IntoIterator<Item = &'t String>) -> Vec<Self> {
-        let mut pieces: Vec<String> = Vec::new();
-        for item in items {
-            let item = spelled(item);
-            match pieces.last_mut() {
-                Some(piece) if piece.chars().count() + 2 + item.chars().count() <= PIECE_CHARS => {
-                    piece.push_str(", ");
-                    piece.push_str(&item);
-                }
-                _ => pieces.push(item),
-            }
-        }
         let written = |value| Self {
             untrusted: true,
             ..Self::said(label, value)
         };
-        pieces.into_iter().map(written).collect()
+        let items = items.into_iter().map(|item| spelled(item));
+        packed(items).into_iter().map(written).collect()
+    }
+
+    /// Everybody of `names`, whom this home calls so, in as many facts as that
+    /// takes and none of them in two: a fact that goes on says so.
+    pub(crate) fn everybody(label: &str, names: impl IntoIterator<Item = String>) -> Vec<Self> {
+        let facts = packed(names).into_iter().enumerate();
+        facts
+            .map(|(at, value)| Self::said(&labelled(label, at), value))
+            .collect()
     }
 
     /// Names that a model or an outsider wrote: how many there are, as many of

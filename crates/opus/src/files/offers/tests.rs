@@ -682,7 +682,23 @@ async fn every_file_offered_is_shown_whole_by_itself_and_whom_it_is_to() {
             facts.map(|fact| &*fact.value).collect()
         };
         assert_eq!(said("File"), shown);
-        assert_eq!(said("To"), [&*home.recipient.to_string()]);
+        // Nobody here has a name, and nobody is said by a whole id.
+        let [to] = said("To")[..] else {
+            panic!("it is to one")
+        };
+        assert!(to.starts_with("Someone (…"), "{to}");
+        assert!(
+            home.recipient
+                .to_string()
+                .ends_with(&to["Someone (…".len()..to.len() - 1])
+        );
+        let [readers] = said("Read by")[..] else {
+            panic!("they are said once")
+        };
+        assert!(
+            readers.starts_with("You, ") && readers.contains(to),
+            "{readers}"
+        );
     }
     // More than a card has room for are offered in two goes.
     let many: Vec<_> = (0..32).map(|at| format!("{at}.txt")).collect();

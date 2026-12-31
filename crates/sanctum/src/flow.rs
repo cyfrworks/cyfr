@@ -17,8 +17,9 @@ use prima::{
 };
 
 use crate::Core;
+use crate::called;
 use crate::cards::{Fact, Line, LineKind};
-use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
+use crate::deck::{self, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
 use crate::rows::{AnswerRow, CardRow, CardState, SharedThreadRow, ThreadState};
@@ -301,38 +302,35 @@ pub(crate) fn audience(kind: &LineKind) -> Option<(SharedThreadId, u64)> {
 }
 
 /// `line` with what the home itself knows of what it would say aloud, before
-/// whatever its asker shows of the words: where, who reads there, and what
-/// was drawn on that some of them could not have read. Any other line is as
-/// it was.
+/// whatever its asker shows of the words: where, everybody who reads there, and
+/// what was drawn on that some of them could not have read, all by the names a
+/// page has for them. Any other line is as it was.
 pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal> {
     let LineKind::Aloud { widening } = &line.kind else {
         return Ok(line);
     };
-    // Whoever sits in a thread names it.
+    let reader = line.by.person().ok_or(NOT_A_LINE)?;
     let place = |label: &str, thread: SharedThreadId| {
-        let title = rows.thread(thread)?.map(|thread| thread.title);
+        let called = match rows.thread(thread)? {
+            Some(_) => called::thread(rows, thread, reader)?,
+            None => "A thread that is gone".to_owned(),
+        };
         Ok::<_, Refusal>(Fact {
-            label: label.to_owned(),
-            untrusted: title.is_some(),
-            value: title.unwrap_or_else(|| "A thread that is gone".to_owned()),
+            untrusted: called::has_title(&called),
+            ..Fact::said(label, called)
         })
     };
     let mut facts = vec![place("In", widening.thread)?];
-    let mut readers = Vec::new();
-    for seat in rows.seats(widening.thread)? {
-        readers.extend(rows.person(seat.person)?.map(|person| person.account));
-    }
-    facts.extend(listed("Read by", &readers));
+    let readers = called::readers(rows, widening.thread, reader)?;
+    facts.extend(Fact::everybody(READ_BY, readers));
     for scope in widening.sources.iter() {
         facts.push(match scope {
             ScopeId::Shared(thread) => place("Draws on", *thread)?,
-            ScopeId::Athanor(athanor) => Fact {
-                label: "Draws on".to_owned(),
-                value: rows
-                    .athanor(*athanor)?
-                    .map_or_else(|| "An athanor that is gone".to_owned(), |it| it.name),
-                untrusted: false,
-            },
+            ScopeId::Athanor(athanor) => {
+                let athanor = rows.athanor(*athanor)?;
+                let gone = || "An athanor that is gone".to_owned();
+                Fact::said("Draws on", athanor.map_or_else(gone, |it| it.name))
+            }
         });
     }
     facts.append(&mut line.facts);
@@ -340,23 +338,5 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
     Ok(line)
 }
 
-/// `items` as facts of one label, as many to each as one holds.
-fn listed(label: &str, items: &[String]) -> Vec<Fact> {
-    let mut facts: Vec<Fact> = Vec::new();
-    for item in items {
-        match facts.last_mut() {
-            Some(last)
-                if last.value.chars().count() + 2 + item.chars().count() <= MAX_VALUE_CHARS =>
-            {
-                last.value.push_str(", ");
-                last.value.push_str(item);
-            }
-            _ => facts.push(Fact {
-                label: label.to_owned(),
-                value: item.clone(),
-                untrusted: false,
-            }),
-        }
-    }
-    facts
-}
+/// What a card names whoever reads what is said by.
+pub(crate) const READ_BY: &str = "Read by";

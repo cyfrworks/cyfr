@@ -3,6 +3,8 @@
 
 //! What may be said where others read.
 
+use std::collections::BTreeSet;
+
 use arca::testkit::seated;
 use prima::flow::Widening;
 use prima::{Revision, ScopeId, ScopeSet, SharedThreadId};
@@ -166,13 +168,18 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         (shown.kind, shown.line),
         (CardKind::Line, Some(sanctum::ops::system::CardLine::Aloud))
     );
-    // Everyone as their account is known, in the order of their ids.
-    let mut readers = [me, bea, cy].map(|id| {
-        let account = (id == me).then(|| alice().identifier.clone());
-        (id.to_string(), account.unwrap_or_else(|| format!("@{id}")))
-    });
-    readers.sort();
-    let readers = readers.map(|(_, account)| account).join(", ");
+    // Nobody but her has a name, and no two end alike.
+    let ends = |id: PersonId| {
+        let id = id.to_string().replace('-', "");
+        format!("Someone (…{})", &id[id.len() - 4..])
+    };
+    let mut others = [bea, cy];
+    others.sort_by_key(ToString::to_string);
+    let readers = format!("You, {}, {}", ends(others[0]), ends(others[1]));
+    let with = |others: &[PersonId]| {
+        let others: Vec<_> = others.iter().map(|id| ends(*id)).collect();
+        format!("Group with {}: “Studio”", others.join(", "))
+    };
     let facts: Vec<_> = shown
         .facts
         .iter()
@@ -182,10 +189,10 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         facts,
         [
             ("Asked by", "Your Aqua", false),
-            ("In", "Studio", true),
+            ("In", &*with(&others), true),
             ("Read by", &*readers, false),
             ("Draws on", "Athanor", false),
-            ("Draws on", "Studio", true),
+            ("Draws on", &*with(&[bea]), true),
             ("Words", WORDS, true),
             (
                 "Always allows",
@@ -250,6 +257,160 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
     sits(sanctum, here, &[bea, dot]).await;
     let unseated = refused(home.checks(asks(&said, 6, anew)).await);
     assert_eq!(unseated, "not_found");
+}
+
+/// Alice, and others the home let in, who are called `names`.
+async fn called(names: &[&str]) -> (Home, Caller, Vec<PersonId>) {
+    let home = home();
+    let caller = home.alice().await;
+    let mut others = Vec::new();
+    for (number, name) in (4001..).zip(names) {
+        let person = testing::neighbour(&home.sanctum, number).await;
+        testing::comes(&home.sanctum, person).await;
+        home.directory
+            .names(&format!("neighbour-{number}.dir.test"), name);
+        others.push(person);
+    }
+    testing::reads_names(&home.sanctum).await;
+    (home, caller, others)
+}
+
+/// What the card says under `label`, in as many facts as that takes.
+fn under(card: &sanctum::ops::system::Card, label: &str) -> String {
+    let facts = card.facts.iter();
+    let of_it = facts.filter(|it| it.label.trim_end_matches(", continued") == label);
+    of_it.map(|it| &*it.value).collect::<Vec<_>>().join(", ")
+}
+
+/// Whoever is asked reads everybody who hears it, by the names everyone here
+/// reads: two who are called alike are told apart, and none is only counted.
+/// Two groups of one title are told apart as well.
+#[tokio::test]
+async fn a_card_names_everybody_who_reads_what_is_said() {
+    let names: Vec<_> = (0..40)
+        .map(|at| format!("reader-with-a-name-{at}"))
+        .collect();
+    let mut names: Vec<_> = names.iter().map(|name| &**name).collect();
+    (names[3], names[4]) = ("sam", "sam");
+    let (home, caller, others) = called(&names).await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let said = says(me, &[ScopeId::Athanor(athanor_of(me))], WORDS);
+    let mut shown = Vec::new();
+    // Two groups whose first few are the same, and one of everybody.
+    for (at, some) in [
+        (1, [&others[..5], &others[6..7]].concat()),
+        (2, [&others[..5], &others[7..8]].concat()),
+        (3, others.clone()),
+    ] {
+        sits(sanctum, thread(at), &[&[me], &*some].concat()).await;
+        let place = (thread(at), me);
+        let wider = clears(sanctum, place, &said).await.unwrap().unwrap();
+        let card = asked_card(home.checks(asks(&said, u64::from(at), wider)).await);
+        let card = home.card(&caller, card).await;
+        let read_by = under(&card, "Read by");
+        let named: BTreeSet<_> = read_by.split(", ").collect();
+        assert_eq!(
+            (read_by.split(", ").count(), named.len()),
+            (some.len() + 1, some.len() + 1)
+        );
+        assert!(
+            named.contains("You") && !read_by.contains("more"),
+            "{read_by}"
+        );
+        for account in ["did:", "per_", "usr_", ".dir.test"] {
+            assert!(!read_by.contains(account), "{read_by}");
+        }
+        shown.push((under(&card, "In"), read_by));
+    }
+    let sams = shown[0].1.matches("@sam (…").count();
+    assert_eq!(sams, 2, "{}", shown[0].1);
+    assert_ne!(shown[0].0, shown[1].0, "two groups of one title");
+    assert_ne!(shown[0].1, shown[1].1);
+}
+
+/// More people than a card can name are not asked about: it says how many they
+/// are, and nobody can say yes to them.
+#[tokio::test]
+async fn nobody_is_asked_about_more_readers_than_a_card_can_name() {
+    let (home, caller, _) = called(&[]).await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let mut all = vec![me];
+    for number in 0..999_u16 {
+        let [high, low] = number.to_be_bytes();
+        let person = PersonId::mint(2, [high, low, high, low, high, low, high, low, high, low]);
+        testing::resident(sanctum, person).await;
+        all.push(person);
+    }
+    sits(sanctum, thread(1), &all).await;
+    let said = says(me, &[ScopeId::Athanor(athanor_of(me))], WORDS);
+    let wider = clears(sanctum, (thread(1), me), &said)
+        .await
+        .unwrap()
+        .unwrap();
+    let Checked::Refused(why) = home.checks(asks(&said, 1, wider)).await else {
+        panic!("somebody was asked")
+    };
+    assert_eq!(why.reason.as_str(), "audience_not_shown");
+    assert!(
+        why.message.starts_with("1000 people read there"),
+        "{}",
+        why.message
+    );
+}
+
+/// Whoever was seated last is on the card that is raised since somebody else
+/// reads there: a yes, for good too, is to nobody that it did not name.
+#[tokio::test]
+async fn whoever_was_seated_since_is_on_the_next_card() {
+    let (home, caller, others) = called(&["ann", "bea", "cyd", "dot", "mallory"]).await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let said = says(me, &[ScopeId::Athanor(athanor_of(me))], WORDS);
+    let place = (thread(1), me);
+    let asked = async |number: u64, count: usize| {
+        sits(sanctum, place.0, &[&[me], &others[..count]].concat()).await;
+        let wider = clears(sanctum, place, &said).await.unwrap().unwrap();
+        let card = asked_card(home.checks(asks(&said, number, wider)).await);
+        (card, under(&home.card(&caller, card).await, "Read by"))
+    };
+    let (first, before) = asked(1, 4).await;
+    let (second, after) = asked(2, 5).await;
+    assert_ne!(first, second);
+    assert_eq!(before, "You, @ann, @bea, @cyd, @dot");
+    assert_eq!(after, "You, @ann, @bea, @cyd, @dot, @mallory");
+    answer(home.says(&caller, second, "allow_always").await);
+    assert_eq!(clears(sanctum, place, &said).await, Ok(None));
+}
+
+/// A chat is told who reads there as a page is, on a card of what was begun from
+/// it, and by no id or account of anybody.
+#[tokio::test]
+async fn a_chat_is_told_who_reads_what_was_begun_from_it() {
+    let (home, caller, others) = called(&["ann", "bea"]).await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    home.stores(&caller, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&caller).await;
+    let chat = home.redeems(&code).await.unwrap();
+    sits(sanctum, thread(1), &[&[me], &*others].concat()).await;
+    let said = says(me, &[ScopeId::Athanor(athanor_of(me))], WORDS);
+    for (number, begun_there) in [(1, true), (2, false)] {
+        home.begins_by(match begun_there {
+            true => sanctum::BegunBy::Standing(standing),
+            false => sanctum::BegunBy::Person,
+        });
+        let wider = clears(sanctum, (thread(1), me), &said)
+            .await
+            .unwrap()
+            .unwrap();
+        let card = asked_card(home.checks(asks(&said, number, wider)).await);
+        let told = home.card(&chat, card).await;
+        let named = if begun_there { "You, @ann, @bea" } else { "" };
+        assert_eq!(under(&told, "Read by"), named);
+        let all = serde_json::to_string(&told.facts).unwrap();
+        for hidden in ["per_", "usr_", ".dir.test"] {
+            assert!(!all.contains(hidden), "{all}");
+        }
+    }
 }
 
 #[tokio::test]

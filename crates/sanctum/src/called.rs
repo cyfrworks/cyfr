@@ -150,6 +150,21 @@ pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) ->
     Ok(whom(&person.to_string(), name.as_deref(), &alike))
 }
 
+/// Everybody who reads what is said in the thread `id`, by what each is called to
+/// `reader`, who is asked about it: "You" first, and the others in the order of
+/// their ids.
+pub(crate) fn readers(
+    rows: &Rows<'_, '_>,
+    id: SharedThreadId,
+    reader: PersonId,
+) -> Kept<Vec<String>> {
+    let seats = rows.seats(id)?.into_iter().map(|seat| seat.person);
+    let (own, others): (Vec<_>, Vec<_>) = seats.partition(|other| *other == reader);
+    let own = own.iter().map(|_| Ok("You".to_owned()));
+    own.chain(others.into_iter().map(|other| person(rows, other, reader)))
+        .collect()
+}
+
 /// What a thread is told from another by: what it is, its title as it is read,
 /// and whoever else sits there, the first few of them and how many.
 type Sits = (ThreadKind, Option<String>, Vec<PersonId>, usize);

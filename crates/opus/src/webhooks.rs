@@ -146,7 +146,8 @@ impl Webhook {
     /// What a turn's person is asked before it is ended. It is never changed,
     /// so it is what it was made as.
     fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
-        let of = (self.id, self.id.to_string());
+        let called = triggers::titled(&self.title, self.id);
+        let of = (self.id, (self.id.to_string(), Some(called)));
         let starts = triggers::named(opus, rows, &self.starts);
         triggers::ending(of, &self.title, &starts, ())
     }
