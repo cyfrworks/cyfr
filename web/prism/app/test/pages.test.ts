@@ -6646,6 +6646,32 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   assert.equal(kernel.asked("registry.add").length, 1);
 });
 
+test("whoever administers a CYFR holds a namespace to a key for everyone, at the revision they saw, and nobody else is offered that", async () => {
+  const [AT, OTHER] = ["https://registry.example", "https://other.example"];
+  const TITLE = "Choose where a namespace comes from for everyone";
+  const KEY = "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----";
+  const bob = { namespace: "bob", registry: OTHER, signer: "another key" };
+  // Their own choices are left out of it, and it is made of the default registries alone.
+  const { ground: on, kernel } = await ground(chosen([{ address: "https://mine.example" }], [{ namespace: "mine", registry: "https://mine.example" }], [AT, OTHER], [bob]));
+  const made = await shown(settings(on, "registries"));
+  const [, theirs] = made.classed("part") as [Page, Page];
+  assert.deepEqual(form(theirs, TITLE).tagged("option").map(({ textContent }) => textContent), [AT, OTHER]);
+  const { revision } = (kernel.answers["registry.inspect"] as Json).registries.defaults;
+  const sent = () => kernel.asked("registry.defaults").at(-1);
+  await fill(made, TITLE, { Namespace: "saskia", Registry: AT, "Public key that has to have signed it, if any": KEY });
+  assert.deepEqual(sent(), { seen: revision, registries: [AT, OTHER], namespaces: [bob, { namespace: "saskia", registry: AT, signer: KEY }] });
+  // One that is there is changed where it stands.
+  await fill(made, TITLE, { Namespace: "bob", Registry: AT, "Public key that has to have signed it, if any": KEY });
+  assert.deepEqual(sent(), { seen: revision, registries: [AT, OTHER], namespaces: [{ namespace: "bob", registry: AT, signer: KEY }] });
+  assert.deepEqual(kernel.asked("registry.set"), []);
+
+  const { ground: another } = await ground({ ...chosen([], [], [AT], []), "athanor.get": athanor(false) });
+  assert.equal(form(await shown(settings(another, "registries")), TITLE), undefined);
+  // With no registry for everyone there is none for a namespace to come from.
+  const { ground: none } = await ground(chosen([], [], [], []));
+  assert.equal(form(await shown(settings(none, "registries")), TITLE), undefined);
+});
+
 test("a default registry is given a credential from its own row, which makes it one of its person's, and one that is theirs already has the choice in their row alone", async () => {
   const [HOMES, NONE] = ["https://registry.example", "None: what is public needs none"];
   const { ground: on, kernel } = await ground(chosen([], [], [HOMES, "https://other.example"]));
