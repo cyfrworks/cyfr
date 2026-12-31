@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
@@ -1581,10 +1582,13 @@ func (s *side) mends(teller string) {
 // its claim, and the node that sent it has nothing of it any more: so the keyring that is here is the last.
 // bundled is whether the backup has what that import was of, which is kept beside the test in any case, and
 // fails whether the import is cut off there each time that it is done again, until mends.
-func lastIsCutOff(t *testing.T, then string, left, bundled, fails bool) (b *side, id, home, teller, keyring string, bundle []byte) {
+//
+// Something was taken away in the home since. was is what it was before that.
+func lastIsCutOff(t *testing.T, then string, left, bundled, fails bool) (b *side, id, home, teller string, was fakehome.Answer, bundle []byte) {
 	t.Helper()
 	bucket, a, b, home := two(t)
-	is, was := b.sticks(), a.is(host)
+	is := b.sticks()
+	was = a.is(host)
 	id, teller = cutOff(t, bucket, a, b, home, then)
 	if left {
 		is.Store(true)
@@ -1623,8 +1627,9 @@ func lastIsCutOff(t *testing.T, then string, left, bundled, fails bool) (b *side
 		arrives(t, bucket, a, b, home, id, was)
 	}
 	a.gone(home)
+	b.reduces()
 	back()
-	return b, id, home, teller, was.Teller.Keyring, bundle
+	return b, id, home, teller, was, bundle
 }
 
 // The backup is from when what the home's teller keeps was coming, and that was cut off. The home came since,
@@ -1645,7 +1650,8 @@ func TestAnImportThatWasCutOffAsTheBackupWasMadeIsDoneAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			left := one.left
-			b, id, home, teller, keyring, _ := lastIsCutOff(t, one.then, left, true, false)
+			b, id, home, teller, was, _ := lastIsCutOff(t, one.then, left, true, false)
+			keyring := was.Teller.Keyring
 			b.comes(id, store.TransferDone)
 			if is, bundled := waits(teller); is || bundled || b.keyring(home) != keyring {
 				t.Errorf("it waits: %t, for what is here: %t, and has %q", is, bundled, b.keyring(home))
@@ -1659,8 +1665,10 @@ func TestAnImportThatWasCutOffAsTheBackupWasMadeIsDoneAgain(t *testing.T) {
 					t.Errorf("%+v, %v", is, err)
 				}
 			}
-			if is := b.is(host); is.Teller.Keyring != keyring || b.why(id) != "" {
-				t.Errorf("it answers %+v, and its teller had %q; the transfer is over since %q", is, keyring, b.why(id))
+			// It is no restore, which would take away more: what was taken away since is, by what the object
+			// storage has of the home.
+			if is := b.is(host); is.Teller.Keyring != keyring || is.Authority != was.Authority+1 || b.why(id) != "" {
+				t.Errorf("it answers %+v, and was %+v with %q; the transfer is over since %q", is, was, keyring, b.why(id))
 			}
 		})
 	}
@@ -1675,7 +1683,8 @@ func TestAKeyringThatMayBeTheLastIsToldAsThat(t *testing.T) {
 	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, id, home, teller, keyring, bundle := lastIsCutOff(t, afterTheKeyring, left, false, false)
+			b, id, home, teller, was, bundle := lastIsCutOff(t, afterTheKeyring, left, false, false)
+			keyring := was.Teller.Keyring
 			b.comes(id, store.TransferDone)
 			says := func(where, said string) {
 				t.Helper()
@@ -1738,7 +1747,8 @@ func TestAnImportThatIsCutOffAgainIsNoWordThatNothingIsHere(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			left := one.left
-			b, id, home, teller, keyring, _ := lastIsCutOff(t, one.then, left, true, true)
+			b, id, home, teller, was, _ := lastIsCutOff(t, one.then, left, true, true)
+			keyring := was.Teller.Keyring
 			const here = "the keyring of the home is here, and may be the last that opens it"
 			b.says(id, here, "has not come to its end yet")
 			if left {

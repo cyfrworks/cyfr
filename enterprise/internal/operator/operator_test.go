@@ -842,7 +842,7 @@ func TestAHomeWhoseImportWasCutOffIsToldAsThat(t *testing.T) {
 	}
 	for _, what := range []string{
 		"the home " + two + " stays barred", "the keyring of the home is here, and may be the last", "it is lost", "cyfr-hostd node unbar " + two, "`cyfr-hostd home remove` would delete that keyring",
-		"the home " + two + " opens here again", "No restore of it is declared",
+		"the home " + two + " opens here again", "No restore of it is declared", "`cyfr-hostd node bar " + two + "`",
 	} {
 		if !strings.Contains(answer.Err, what) {
 			t.Errorf("it says %q, and nothing of %q", answer.Err, what)

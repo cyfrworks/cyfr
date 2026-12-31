@@ -443,7 +443,8 @@ type Unbarred struct {
 	// them is declared, and none waits for them: they open here for nobody.
 	Elsewhere []Another
 	// Fetched are those of which no file is here that a restore could be declared of. Each opens by what
-	// the object storage has of it, which is later than any backup, as a home does that comes here.
+	// the object storage has of it, as a home does that comes here: that is later than any backup, and has
+	// all that was taken away in the home since, so there is nothing for a restore to end.
 	Fetched []string
 	// Keyless are those that nothing here opens, where all were asked for. They stay barred, and hold
 	// up no other and no restore: their operator has them be had back elsewhere, or removed. CutOff are
