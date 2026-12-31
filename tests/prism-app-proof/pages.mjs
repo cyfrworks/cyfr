@@ -55,10 +55,14 @@ export function pages(desk) {
       await desk.sees(SAYS.live(host));
       await desk.sees(SAYS.today);
     },
-    /** Has the app show the home at `host`, which is the one of the two that it does not. */
-    async goes(host) {
+    /** Has the app show the other of their two homes. */
+    async goesOver() {
       await app.looksAtHomes();
       await presses("Open");
+    },
+    /** The same, where that is the home at `host`. */
+    async goes(host) {
+      await app.goesOver();
       await desk.sees(SAYS.live(host));
     },
 
