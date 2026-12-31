@@ -576,6 +576,7 @@
   var device_exports = {};
   __export(device_exports, {
     adding: () => adding,
+    goToDevice: () => goToDevice,
     readDevice: () => readDevice,
     run: () => run
   });
@@ -1380,6 +1381,7 @@
       return refuse("bad_link");
     }
   }
+  var goToDevice = (env2, text) => env2.navigate(`device#${text}`);
   function adding(env2, place, { device, known }) {
     let kept = null;
     return async () => {
@@ -1409,6 +1411,7 @@
     }
     $(doc, "device-name").textContent = request.name;
     $(doc, "device-code").textContent = grouped(shortCode(request.device.kid));
+    for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env2.location.hash.slice(1)}`);
     only(doc, "ask");
     const goBack2 = (section, link2) => {
       const back = $(doc, "return");
@@ -1952,9 +1955,11 @@
   };
   async function run4(doc, env2) {
     const params = new URLSearchParams(env2.location.hash.slice(1));
+    const device = params.get("device");
     let request = null;
     let creation;
     try {
+      if (device !== null) await readDevice(device);
       if (params.get("request")) request = readRequest(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
@@ -1981,6 +1986,7 @@
     ready();
     if (request) showAsked(doc, "return-what", request);
     const finish = () => {
+      if (device !== null) return goToDevice(env2, device);
       env2.readdress(request ? `sign#${params.get("request")}` : "devices");
       if (!request) return only(doc, "done");
       if (!isLate(request, env2.now())) return only(doc, "done-return");
@@ -2308,8 +2314,10 @@
     let place;
     let request = null;
     let change = null;
+    const params = new URLSearchParams(env2.location.hash.slice(1));
+    const device = params.get("device");
     try {
-      const params = new URLSearchParams(env2.location.hash.slice(1));
+      if (device !== null) await readDevice(device);
       if (params.has("request")) {
         request = readSigned(params.get("request"), env2.now());
         change = await named(request);
@@ -2334,7 +2342,7 @@
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");
     };
-    const goAhead = () => request && !recovery2.spoiled ? welcome() : draw();
+    const goAhead = () => (request || device !== null) && !recovery2.spoiled ? welcome() : draw();
     const retryFirst = () => {
       if (retry.hidden) return false;
       if (!stillWaits(doc, retry, "account-error")) say(doc, "account-error", "Press Try again first.");
@@ -2377,7 +2385,8 @@
     );
     const welcome = async () => {
       $(doc, "make-name").textContent = await recovery2.name();
-      for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
+      if (device !== null) $(doc, "make-what").textContent = "Sign in to the CYFR app";
+      else for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change);
       only(doc, "make");
     };
     const go = $(doc, "continue");
@@ -2391,7 +2400,8 @@
     const make = $(doc, "make-passkey");
     make.addEventListener("click", async () => {
       await attempt(doc, make, "make-error", () => recovery2.pending ? recovery2.submit() : recovery2.addPasskey());
-      if (!recovery2.landed) return;
+      if (recovery2.landed?.kind !== "add_key") return;
+      if (device !== null) return goToDevice(env2, device);
       only(doc, "added");
       if (request.purpose === "sign_in") await goOn();
     });

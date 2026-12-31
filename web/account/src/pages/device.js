@@ -13,6 +13,10 @@
 // The signed entry is kept, and sent again unchanged by the next press, only
 // while its outcome is unknown (`appendOnce`).
 //
+// A person with no account, or no passkey here, goes on from the start to the
+// page that makes one, which carries the request (`new.js`, `recover.js`) and
+// comes back here with it.
+//
 // The page then leads back to the app, at a link that no request can change,
 // and offers the same link to press, since a browser may hold back one that
 // nobody pressed. What the app makes of it is its own: it reads the account's
@@ -33,6 +37,9 @@ export async function readDevice(text) {
     return refuse("bad_link")
   }
 }
+
+/** Go to this page with the app's request `text`, once the page that carried it has made the person a passkey. */
+export const goToDevice = (env, text) => env.navigate(`device#${text}`)
 
 /**
  * The adding of `device`, which may be called again until it resolves: to the
@@ -69,6 +76,7 @@ export async function run(doc, env) {
   }
   $(doc, "device-name").textContent = request.name
   $(doc, "device-code").textContent = grouped(shortCode(request.device.kid))
+  for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env.location.hash.slice(1)}`)
   only(doc, "ask")
 
   const goBack = (section, link) => {
