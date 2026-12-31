@@ -1113,10 +1113,10 @@ select + .filled { margin-block-start: var(--space-2); }
 /*
  * What lies over what on the board, from the lowest:
  *   the items, each over those before it in the board's order. One that is looked at stays where it lies, so that what lies on it can be got at;
- *   the line of an item that is looked at, and for a moment after that (2): it may reach over the item beside it;
+ *   the line of an item, which may reach over the item beside it: of one that is looked at (2) over one that is not (1). It changes its place only after a moment, so that on the straight way to what a line has the next one does not come over it;
  *   an item that is picked out, with its line (3), so that nothing comes over that as the mouse goes there;
  *   what an item always says above itself, at rest (4), whole over what is close above it.
- * What is in a box keeps this order inside the box, and the box is one item, but while the mouse, the keyboard or a pick is in it: its lines are then among the board's.
+ * What is in a box keeps this order inside the box, and the box is one item, but while the mouse, the keyboard or a pick is in it: its lines are then among the board's. Not while the mouse is on the box itself, which would lie over the places its lines at rest are met by.
  */
 .cv-node.cv-picked { z-index: 3; }
 .cv-node.cv-picked > .cv-content { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -1126,6 +1126,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-content :is(button, input:not([type="checkbox"], [type="radio"], [type="range"])) { height: 36px; padding: 0 10px; }
 .cv-inside { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 .cv-inside:has(:is(:hover, :focus-within, .cv-picked)) { isolation: auto; }
+.cv-node:hover > .cv-inside:not(:has(:hover)) { isolation: isolate; transition: isolation 0s 400ms allow-discrete; }
 .cv-inside > * { pointer-events: auto; }
 .cv-box > .cv-content { overflow: hidden; }
 .cv-group > .cv-content { overflow: hidden; pointer-events: none; }
@@ -1179,12 +1180,12 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-full > .cv-read { position: static; width: auto; height: auto; clip-path: none; }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); color: var(--ink-secondary); }
 /* Who drew a node and who sees it stand outside what the node says. */
-.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: 2; }
+.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: 2; transition: z-index 0s 400ms; }
 /* The gap to the node belongs to what stands above it: a pointer that goes there is still on the node. */
 .cv-strip::after, .cv-status::after { content: ""; position: absolute; inset: 100% 0 auto; height: 4px; }
 .cv-strip > span + span::before { content: "· "; }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
-.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
+.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { z-index: 1; opacity: 0; pointer-events: none; }
 /* A line that is always there is one row at rest, as wide as its node, and takes no pointer from what is around it: that is met below the nodes, in the place of the row. */
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told { z-index: 4; display: block; width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > button { opacity: 0; }
@@ -1278,7 +1279,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-outline li:hover, .cv-outline li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-outline li[aria-selected="true"] { font-weight: var(--weight-semibold); }
 .cv-outline ul:focus-visible li.cv-active { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } }
+@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms, z-index 0s 400ms; } }
 
 
 /* A theme's frame, on every plate that holds words. */

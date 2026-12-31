@@ -604,13 +604,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { canvas: (args.thread === thread ? canvas : undefined) ?? { revision: 0, nodes: [], assets: [] } } };
       case "canvas.apply": {
         if (args.thread !== thread || !canvas) return { refusal: refusal("not_found", "not_found", "There is nothing here.", "handler") };
-        // A hand adds a node, says where one stands, takes one away, or takes back what it did last. Whoever follows the canvas is told.
+        // A hand adds a node, says where one stands or what it comes after, takes one away, or takes back what it did last. Whoever follows the canvas is told.
         const revision = canvas.revision + 1;
         const was: Json[] = canvas.nodes;
-        const now = args.ops.reduce((nodes: Json[], { add, set, remove, undo }: Json) => {
+        const now = args.ops.reduce((nodes: Json[], { add, set, place, remove, undo }: Json) => {
           if (undo) return drawnBefore.get(undo) ?? nodes;
           if (remove) return nodes.filter(({ node }) => node !== remove);
           if (add) return [...nodes, { ...add, order: 0, made: revision, by: { person: ME, through: "hand" } }];
+          if (place) {
+            const beside = nodes.filter(({ node, inside }) => node !== place.node && inside === place.at.inside).sort((one, other) => one.order - other.order || (one.node < other.node ? -1 : 1));
+            const put = nodes.find(({ node }) => node === place.node) as Json;
+            beside.splice(beside.findIndex(({ node }) => node === place.at.after) + 1, 0, put);
+            return nodes.map((one) => (beside.includes(one) && beside.indexOf(one) !== one.order ? { ...one, order: beside.indexOf(one) } : one));
+          }
           return nodes.map((one) => (one.node === set.node ? { ...one, rect: { ...one.rect, ...set.rect } } : one));
         }, was);
         drawnBefore.set(revision, was);
