@@ -28,7 +28,7 @@ const TRIES: &[Try] = &[
     ),
     #[cfg(target_os = "macos")]
     (
-        "what a page has open goes as CYFR asks",
+        "a page has no window over the one CYFR asks in",
         no_window_of_a_page_over_cyfr,
     ),
     #[cfg(windows)]
@@ -169,7 +169,7 @@ fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
     says(
         app,
         MAIN,
-        "const day = document.createElement('input');
+        "const day = (globalThis.day = document.createElement('input'));
          day.type = 'date';
          Object.assign(day.style, { position: 'fixed', inset: 0, zIndex: 9999, width: '100%', height: '100%' });
          document.body.append(day);",
@@ -178,6 +178,10 @@ fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
     press(app);
     until("a window to choose a day in", || !since(&before).is_empty());
     open(app, SYSTEM);
+    sleep(NEVER);
+    assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
+    // WebKit takes what the program runs in a page for its person's press.
+    says(app, MAIN, "day.focus(); day.click()");
     sleep(NEVER);
     assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
 }

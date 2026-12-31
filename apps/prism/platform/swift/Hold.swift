@@ -31,15 +31,36 @@ private let pressed: NSEvent.EventTypeMask = [
   return address(window) != asking && !(window is NSSavePanel)
 }
 
+/// Closes what belongs to a window that is held, such as the one a day is chosen
+/// in, which a page's script can have WebKit open too: it would lie over the
+/// window that asks.
+@MainActor private func closeWhatIsHeld(_ asking: UInt) {
+  for window in NSApplication.shared.windows
+  where window.isVisible && address(window) != asking && !(window is NSSavePanel) {
+    guard let owner = window.parent else { continue }
+    owner.removeChildWindow(window)
+    window.orderOut(nil)
+  }
+}
+
+/// Whoever is told each time the program has been through its events.
+@MainActor private var looking: (any NSObjectProtocol)?
+
 /// Has every window of the program's but the one at the address `asking` take no
-/// pointer and no key, or none of them where that is 0.
+/// pointer and no key and have none of its own, or none of them where that is 0.
 /// It is called on the main thread.
 @_cdecl("prism_windows_hold")
 func windowsHold(_ asking: UInt) {
   MainActor.assumeIsolated {
     if let held = holding { NSEvent.removeMonitor(held) }
     holding = nil
+    if let told = looking { NotificationCenter.default.removeObserver(told) }
+    looking = nil
     guard asking != 0 else { return }
+    closeWhatIsHeld(asking)
+    looking = NotificationCenter.default.addObserver(
+      forName: NSApplication.didUpdateNotification, object: nil, queue: nil
+    ) { _ in MainActor.assumeIsolated { closeWhatIsHeld(asking) } }
     holding = NSEvent.addLocalMonitorForEvents(matching: pressed) { event in
       let number = event.windowNumber
       return MainActor.assumeIsolated { isHeld(number, asking) } ? nil : event
