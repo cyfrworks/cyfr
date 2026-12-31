@@ -9,7 +9,13 @@ use super::open;
 use crate::Shell;
 
 pub(crate) fn provider(shell: &Shell, page: &Page) {
-    open::address(shell, page.as_str());
+    let (closed, unopened) = (page.clone(), page.clone());
+    open::address(
+        shell,
+        page.as_str(),
+        move |homes, _| homes.given_up(&closed),
+        move |homes, _| homes.not_opened(&unopened),
+    );
 }
 
 /// A grant came back that is not open here.

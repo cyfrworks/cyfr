@@ -166,25 +166,31 @@ impl Shell {
         &self.network
     }
 
-    /// Opens an address of the host's own in the system's own window for it,
-    /// and answers whether there is one. The one before is taken away: its
+    /// The system's own window for a page of the host's own, where it has one.
+    pub(crate) fn sessions(&self) -> Option<Arc<dyn Sessions>> {
+        self.sessions.clone()
+    }
+
+    /// Opens an address of the host's own in `sessions`, and tells the host by
+    /// `closed` where its person closes it. The one before is taken away: its
     /// return is waited for no more.
-    pub(crate) fn opens(&self, address: &str) -> bool {
-        let Some(sessions) = self.sessions.clone() else {
-            return false;
-        };
+    pub(crate) fn opens(
+        &self,
+        sessions: Arc<dyn Sessions>,
+        address: &str,
+        closed: impl FnOnce(&mut Homes, Now) -> Vec<Act> + Send + 'static,
+    ) {
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
             let link = sessions.open(&address).await;
             app.state::<Self>().with(|homes, now| match link {
                 Some(link) => homes.returned(&link, now),
-                None => homes.not_returned(now),
+                None => closed(homes, now),
             });
         });
         if let Some(before) = held(&self.session).replace(opened) {
             before.abort();
         }
-        true
     }
 
     pub(crate) fn begin(&self, pending: Option<Pending>) {

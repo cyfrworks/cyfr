@@ -163,8 +163,23 @@ impl Homes {
         acts
     }
 
-    /// The window that the system had open for a page of the host's own was
-    /// closed by its person: a sign-in that waits for it is cancelled.
+    /// A provider's `page` could not be opened: its grant ends, and its person
+    /// is told.
+    pub fn not_opened(&mut self, page: &Address) -> Vec<Act> {
+        self.grants.left(page);
+        vec![Act::NotFinished]
+    }
+
+    /// Its person closed the window that the system had open for a provider's
+    /// `page`: its grant ends, as they know.
+    pub fn given_up(&mut self, page: &Address) -> Vec<Act> {
+        self.grants.left(page);
+        Vec::new()
+    }
+
+    /// The account pages could not be opened, or their person closed the
+    /// window that the system had open for them: a sign-in that waits is
+    /// cancelled.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {

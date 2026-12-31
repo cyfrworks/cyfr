@@ -292,7 +292,7 @@ The browser host needs no such port: its kernel document renders the same card a
 
 ### 4.2 Native account sign-in
 
-`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app. *(The host state machine is built in `prism-host`, and `/account/device` in `web/account/`; live key-holder and network wiring, and OS browser/return-link delivery are Not built yet.)*
+`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app. *(The host state machine is built in `prism-host`, and `/account/device` in `web/account/`; live key-holder and network wiring are Not built yet.)*
 
 ```text
  host                                  account pages (system browser)             account log
@@ -486,7 +486,7 @@ A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider
 - **Why interception gains nothing.** Another program that receives the link holds a `state` it cannot post, lacking the session, and a `code` it cannot redeem, lacking the verifier and the client's secret.
 - **Once.** A link that comes again after its code was handed on does nothing: the button on its page may be pressed twice. Once the home took the code the application's next `home` message says `signed`, and it reads its accounts again.
 - **Cold start.** A grant is bound to the session that asked, and a session ends with its process. A link that starts the app finds no pending grant: the host says the connection was not finished and offers to start again. The home's grant expires unredeemed.
-- **Cancellation.** Closing the browser tells nobody anything. The host's page offers Cancel, which forgets its pending entry; a later link for it is refused.
+- **Cancellation.** Where no browser takes the provider's page, the grant ends and its person is told that the connection was not finished. Where the system's own window for it is closed, the grant ends. Closing a browser tells nobody anything. The host's page offers Cancel, which forgets its pending entry; a later link for it is refused.
 
 The account pages take no part in a grant. Return delivery on each platform is §4.3's.
 
@@ -828,7 +828,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Spoofed card** | A look-alike is confined to the application's surface and settles nothing. Real cards appear only in the system surface, which the application cannot position, cover, or script, under the host's own line saying which home asks *(browser host active; native system document and handheld surface are Not built yet)*. |
 | **Clickjacking and tap-jacking** | The application is inert while the surface is open, and a verdict needs a fresh activation after the guard (§4.6; implemented in the browser kernel and `prism-host`). Android overlay hiding and obscured-touch filtering are *(Not built yet — mobile builds are refused at compile time)*. The kernel document sends `frame-ancestors 'none'`. |
 | **Credential theft** | Browser: the cookie is `HttpOnly`, `SameSite=Strict`, host-only, and `/sync` verifies `Origin`. Native: `prism-host` enforces fail-closed lock-state checks and never serializes credentials toward a WebView, while platform key stores, lock watchers, and live session transport are *(Not built yet — `prism-platform` answers that it has none, and `prism-net` reaches nothing)*. |
-| **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery and live transport wiring are *(Not built yet)*. |
+| **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); live transport wiring is *(Not built yet)*. |
 | **A device enrolled by trickery** | `/account/device` adds a key only once the person has said that the app shows the same name and code, and signs with their passkey alone. `prism-host` enforces verified-log adoption and account confirmation before connecting; live key-holder/transport wiring is *(Not built yet)*. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
 | **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The app for macOS is signed and notarised (§4.15). The native host's signature-verifying updater and the application bundle in its signed binary are *(Not built yet — `apps/prism/shell` links no updater)*. |

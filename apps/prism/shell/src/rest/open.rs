@@ -7,26 +7,33 @@
 
 use prism_host::bridge::Reply;
 use prism_host::links::Page;
+use prism_host::outside::Now;
 use prism_host::prima::GateRejection;
-use prism_host::realm::Asker;
+use prism_host::realm::{Act, Asker, Homes};
 use tauri::Manager as _;
 
 use super::undone;
 use crate::Shell;
 
 /// Opens an address of the host's own, whose link comes back: in the system's
-/// own window for one, or else in the browser.
-pub(crate) fn address(shell: &Shell, address: &str) {
-    if shell.opens(address) {
-        return;
+/// own window for one, or else in the browser. The host is told by `closed`
+/// where its person closes that window, and by `unopened` where there is no
+/// browser. One that is closed in a browser is told by nobody.
+pub(crate) fn address(
+    shell: &Shell,
+    address: &str,
+    closed: impl FnOnce(&mut Homes, Now) -> Vec<Act> + Send + 'static,
+    unopened: impl FnOnce(&mut Homes, Now) -> Vec<Act> + Send + 'static,
+) {
+    if let Some(sessions) = shell.sessions() {
+        return shell.opens(sessions, address, closed);
     }
     let (app, address) = (shell.app().clone(), address.to_owned());
     tauri::async_runtime::spawn_blocking(move || {
         if opened(&address).is_err() {
             // The address says whose it is, and is for no log.
             eprintln!("no browser could be opened");
-            let shell = app.state::<Shell>();
-            shell.with(|homes, now| homes.not_returned(now));
+            app.state::<Shell>().with(unopened);
         }
     });
 }

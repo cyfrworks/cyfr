@@ -38,6 +38,16 @@ impl Early {
         None
     }
 
+    /// Keeps `link`, or has `then` done with it where the host has begun.
+    ///
+    /// Whoever tells of a link waits for nothing that is done about it. On
+    /// Linux that is a thread the answers of the bus come by, and the keyring
+    /// is asked over the bus. On the others it is the one that draws.
+    fn tells(&self, link: Option<String>, then: impl FnOnce(Option<String>) + Send + 'static) {
+        let link = link.and_then(|link| self.keep(link));
+        tauri::async_runtime::spawn_blocking(move || then(link));
+    }
+
     /// The host is there, and is told of each from now on.
     pub(crate) fn begin(&self) -> Vec<String> {
         let mut early = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -64,17 +74,21 @@ pub(crate) fn one_program() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// The system handed over `link`, or started the program again without one.
 /// Its person is on their way back here, whatever it says.
 pub(crate) fn came(app: &AppHandle, link: Option<String>) {
-    let link = link.and_then(|link| app.state::<Early>().keep(link));
-    if let Some(shell) = app.try_state::<Shell>() {
-        if let Some(link) = link {
-            shell.with(|homes, now| homes.returned(&link, now));
+    let told = app.clone();
+    app.state::<Early>().tells(link, move |link| {
+        if let Some(shell) = told.try_state::<Shell>() {
+            if let Some(link) = link {
+                shell.with(|homes, now| homes.returned(&link, now));
+            }
+            windows::front(&told);
         }
-        windows::front(app);
-    }
+    });
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -102,6 +116,29 @@ mod tests {
         assert_eq!(early.begin(), ["a"]);
         assert_eq!(early.keep("b".to_owned()).as_deref(), Some("b"));
         assert_eq!(early.begin(), Vec::<String>::new());
+    }
+
+    /// What is done about a link may ask the keyring, whose answer comes by the
+    /// very thread that told of the link.
+    #[test]
+    fn whoever_tells_of_a_link_waits_for_nothing() {
+        let early = Early(Mutex::new(None));
+        let (answers, answer) = std::sync::mpsc::channel();
+        let (ends, end) = std::sync::mpsc::channel();
+        early.tells(Some("a".to_owned()), move |link| {
+            let answered = answer.recv_timeout(Duration::from_secs(5)).is_ok();
+            ends.send((link, answered)).unwrap();
+        });
+        answers.send(()).unwrap();
+        assert_eq!(end.recv(), Ok((Some("a".to_owned()), true)));
+    }
+
+    /// One that comes before the host is kept by the time that is told.
+    #[test]
+    fn an_early_link_is_there_as_the_host_begins() {
+        let early = Early(Mutex::new(Some(Vec::new())));
+        early.tells(Some("a".to_owned()), |_| {});
+        assert_eq!(early.begin(), ["a"]);
     }
 
     /// A Mac hands over what it has read as an address, and that is still the

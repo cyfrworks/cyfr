@@ -65,6 +65,12 @@ struct Pending {
     expires_at: Wall,
 }
 
+/// The state of the native grant that `page` is of.
+fn state_of(page: &Page) -> Option<GrantState> {
+    let state = page.parameter("state")?;
+    GrantState::parse(&state)
+}
+
 /// What the host posts to `CALLBACK_PATH` of `home`, under that home's
 /// session and its exact origin.
 pub struct Redeem {
@@ -113,10 +119,7 @@ impl Grants {
         let page = Page::within(&answer.url, MAX_URL_CHARS)
             .filter(|page| page.as_str().starts_with("https://"))
             .ok_or(Unopenable::Address)?;
-        let state = page
-            .parameter("state")
-            .and_then(|state| GrantState::parse(&state))
-            .ok_or(Unopenable::State)?;
+        let state = state_of(&page).ok_or(Unopenable::State)?;
         if now >= answer.expires_at {
             return Err(Unopenable::Expired);
         }
@@ -174,6 +177,14 @@ impl Grants {
     pub fn cancel(&mut self, home: &Home, entry: EntryId) {
         self.pending
             .retain(|it| it.home != *home || it.entry != entry);
+    }
+
+    /// The provider's `page` is not there to come back from: a later link for
+    /// its grant finds nothing.
+    pub fn left(&mut self, page: &Page) {
+        if let Some(state) = state_of(page) {
+            self.pending.retain(|it| it.state != state);
+        }
     }
 
     /// The home's session is over, and every grant it asked for with it.

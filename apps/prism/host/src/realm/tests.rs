@@ -1799,6 +1799,19 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     );
     app.responds(Command::SystemCall, json!({"t": "visit"}));
     assert!(app.did().is_empty());
+    // Where its page could not be opened its person is told, and where they
+    // closed it themselves they are not. Its link does nothing by then.
+    let page = Address::parse(&page).unwrap();
+    for (ends, told) in [
+        (Homes::not_opened as fn(&mut Homes, &Address) -> Vec<Act>, 1),
+        (Homes::given_up, 0),
+    ] {
+        let mut app = begun();
+        let acts = ends(&mut app.homes, &page);
+        app.done(acts);
+        assert_eq!(app.did(), vec!["not finished"; told]);
+        assert_eq!(returns(&mut app), ["not finished"]);
+    }
     // On a cold start nobody has asked.
     let mut app = App::new();
     let now = app.now();
