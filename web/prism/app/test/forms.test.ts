@@ -715,6 +715,7 @@ test("a file that was changed elsewhere while it was edited is shown before it i
   editor.button("Save").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], editor.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  assert.match(editor.textContent, /“a\.txt” was changed elsewhere since you opened it\./);
   editor.button("Write it all the same").click();
   await rest();
   // A file may be saved with nothing in it, and its editor goes once it is.
