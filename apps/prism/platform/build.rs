@@ -38,9 +38,10 @@ fn main() {
         .args(["-extract", "bundle.macOS.minimumSystemVersion", "raw"])
         .args(["-o", "-", PACKAGE]));
     let oldest = oldest.trim();
-    // Rust links a program for an older one, where Swift's own library is no
-    // part of the system.
+    // Rust links a program for an older one, where not all of Swift's own
+    // library is a part of the system. What links this is told too.
     println!("cargo:rustc-env=MACOSX_DEPLOYMENT_TARGET={oldest}");
+    println!("cargo:oldest_macos={oldest}");
     let out = std::env::var("OUT_DIR").expect("a build script has a folder");
     run(Command::new("xcrun")
         .args(["--sdk", "macosx", "swiftc", "-emit-library", "-static"])
