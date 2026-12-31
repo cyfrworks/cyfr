@@ -924,6 +924,15 @@ fn a_home_that_is_removed_takes_everything_with_it() {
         app.homes.enroll(origin("bob"), "bob", "", None),
         Err(Unenrolled::Already)
     );
+    // In the clear nobody is gone to but this very computer.
+    let mut enroll = |home: &str| {
+        let home = Home::parse(home).unwrap();
+        app.homes.enroll(home, "one", "", None)
+    };
+    assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
+    assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
+    assert_eq!(enroll("http://localhost:4000"), Ok(()));
+    assert_eq!(enroll("http://h-one.localhost:4000"), Ok(()));
 
     app.did();
     let acts = app.homes.sign_out(now);

@@ -124,7 +124,9 @@ impl Shell {
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let sign_in = SignIn::new(holder, kept.directory.clone(), kept.account.clone());
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let program = Arc::new(Told(app.clone()));
+        let network = Network::new(program, kept.directory.clone(), runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -293,7 +295,7 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Redeem(code) => self.network.redeem(code),
+            Act::Redeem(code) => self.network.hand_in(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider(page) => grants::provider(self, &page),
             Act::NotFinished => grants::not_finished(self),

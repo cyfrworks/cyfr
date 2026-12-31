@@ -300,7 +300,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "getrandom",
                 "hpke +aes +alloc +nistp",
                 "p256 +ecdsa",
-                "prima +default",
+                "prima +default +websocket",
                 "semver +std",
                 "serde +default +derive",
                 "serde_json +default +raw_value",

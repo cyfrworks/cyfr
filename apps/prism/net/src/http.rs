@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The way to one home, or to the account service, and requests by it over
+//! HTTP. Nobody is followed to where they say, and nothing is read past a
+//! bound.
+
+use std::convert::Infallible;
+use std::io;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
+
+use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::client::conn::http1;
+use hyper::header::{
+    ACCEPT, ACCEPT_ENCODING, CONTENT_TYPE, COOKIE, HOST, HeaderMap, HeaderName, HeaderValue,
+    ORIGIN, SET_COOKIE,
+};
+use hyper::rt::{Read, ReadBufCursor, Write};
+use hyper::{Method, Request, StatusCode};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::runtime::Handle;
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use zeroize::Zeroizing;
+
+use crate::dial::{Place, Stream, Trust};
+
+/// The most the head of an answer spans.
+pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;
+
+/// The most connections that are kept for the next request: as many as a host
+/// has pieces of an asset on their way.
+const MAX_IDLE: usize = 4;
+
+/// The most bytes of a session's cookie.
+const MAX_COOKIE_BYTES: usize = 4 * 1024;
+
+pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A connection as hyper reads and writes one.
+pub(crate) struct Io(pub(crate) Stream);
+
+/// The most one read takes.
+const READ_BYTES: usize = 16 * 1024;
+
+impl Read for Io {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        mut buf: ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        let mut bytes = [0; READ_BYTES];
+        let room = buf.remaining().min(READ_BYTES);
+        let mut read = ReadBuf::new(&mut bytes[..room]);
+        ready!(Pin::new(&mut self.0).poll_read(cx, &mut read))?;
+        buf.put_slice(read.filled());
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl Write for Io {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// A body that is there whole.
+#[derive(Default)]
+pub(crate) struct Whole(Option<Bytes>);
+
+impl From<String> for Whole {
+    fn from(text: String) -> Self {
+        Self((!text.is_empty()).then(|| text.into()))
+    }
+}
+
+impl Body for Whole {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        Poll::Ready(self.0.take().map(|bytes| Ok(Frame::data(bytes))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_none()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.0.as_ref().map_or(0, |bytes| bytes.len() as u64))
+    }
+}
+
+/// The whole of `body`, or none where it is cut or spans more than `most`.
+async fn whole(mut body: Incoming, most: usize) -> Option<Vec<u8>> {
+    if body.size_hint().lower() > most as u64 {
+        return None;
+    }
+    let mut whole = Vec::new();
+    while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+        // Trailers, which nothing here reads.
+        let Ok(bytes) = frame.ok()?.into_data() else {
+            continue;
+        };
+        if whole.len() + bytes.len() > most {
+            return None;
+        }
+        whole.extend_from_slice(&bytes);
+    }
+    Some(whole)
+}
+
+/// How much of an answer is read, and for how long it is waited for.
+#[derive(Clone, Copy)]
+pub(crate) struct Bounds {
+    pub(crate) bytes: usize,
+    pub(crate) within: Duration,
+}
+
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: Vec<u8>,
+}
+
+/// Whether a request is made as this home's own page, under its session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum As {
+    Nobody,
+    /// Says the home's origin alone: there is no session yet.
+    Page,
+    Session,
+}
+
+/// The way to one place, with what is kept for it: its session, what TLS
+/// remembers of it, and the connections that are open. None of it is part of
+/// any other's, and all of it goes with it.
+pub(crate) struct Way {
+    pub(crate) place: Place,
+    trust: Arc<Trust>,
+    tls: Mutex<Option<TlsConnector>>,
+    /// The cookie as its home gave it, which alone gets it back.
+    session: Mutex<Option<Zeroizing<String>>>,
+    idle: Mutex<Vec<http1::SendRequest<Whole>>>,
+    runtime: Handle,
+}
+
+impl Way {
+    pub(crate) fn to(place: Place, trust: Arc<Trust>, runtime: Handle) -> Self {
+        Self {
+            place,
+            trust,
+            tls: Mutex::default(),
+            session: Mutex::default(),
+            idle: Mutex::default(),
+            runtime,
+        }
+    }
+
+    /// A new connection to it.
+    pub(crate) async fn dials(&self) -> Option<Stream> {
+        let tls = if self.place.is_secure() {
+            let mut held = held(&self.tls);
+            if held.is_none() {
+                *held = self.trust.connector();
+            }
+            Some(held.clone()?)
+        } else {
+            None
+        };
+        self.place.dials(tls).await
+    }
+
+    /// The request for `target`, as whom it is made by.
+    pub(crate) fn request(&self, method: Method, target: &str, by: As) -> Option<Request<Whole>> {
+        let mut request = Request::new(Whole::default());
+        *request.method_mut() = method;
+        *request.uri_mut() = target.parse().ok()?;
+        let headers = request.headers_mut();
+        headers.insert(HOST, HeaderValue::from_str(&self.place.authority).ok()?);
+        if by != As::Nobody {
+            headers.insert(ORIGIN, HeaderValue::from_str(&self.place.origin).ok()?);
+        }
+        if by == As::Session {
+            let session = held(&self.session).clone()?;
+            let mut cookie = HeaderValue::from_str(&session).ok()?;
+            cookie.set_sensitive(true);
+            headers.insert(COOKIE, cookie);
+        }
+        Some(request)
+    }
+
+    /// What is answered to a request, or none where no whole answer came
+    /// within its bounds.
+    pub(crate) async fn asks(&self, mut request: Request<Whole>, bounds: Bounds) -> Option<Answer> {
+        let plain = HeaderValue::from_static("identity");
+        request.headers_mut().insert(ACCEPT_ENCODING, plain);
+        let answers = self.answers(request, bounds.bytes);
+        timeout(bounds.within, answers).await.ok()?
+    }
+
+    /// Posts `body`, which is of the type `typed`, and what goes `beside` it.
+    pub(crate) async fn posts(
+        &self,
+        (target, by): (&str, As),
+        (typed, body): (&'static str, String),
+        beside: Vec<(HeaderName, String)>,
+        bounds: Bounds,
+    ) -> Option<Answer> {
+        let mut request = self.request(Method::POST, target, by)?;
+        *request.body_mut() = body.into();
+        let headers = request.headers_mut();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(typed));
+        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        for (name, value) in beside {
+            headers.insert(name, HeaderValue::from_str(&value).ok()?);
+        }
+        self.asks(request, bounds).await
+    }
+
+    async fn answers(&self, mut request: Request<Whole>, most: usize) -> Option<Answer> {
+        loop {
+            let kept = { held(&self.idle).pop() };
+            let is_new = kept.is_none();
+            let mut sender = match kept {
+                Some(sender) => sender,
+                None => self.connects().await?,
+            };
+            if sender.ready().await.is_err() {
+                if is_new {
+                    return None;
+                }
+                continue;
+            }
+            match sender.try_send_request(request).await {
+                Ok(response) => {
+                    let (head, body) = response.into_parts();
+                    let body = whole(body, most).await?;
+                    let mut idle = held(&self.idle);
+                    if idle.len() < MAX_IDLE && !sender.is_closed() {
+                        idle.push(sender);
+                    }
+                    return Some(Answer {
+                        status: head.status,
+                        headers: head.headers,
+                        body,
+                    });
+                }
+                // The other end had closed one that was kept, and nothing of
+                // this went by it: it goes by another.
+                Err(mut why) => match why.take_message() {
+                    Some(unsent) if !is_new => request = unsent,
+                    _ => return None,
+                },
+            }
+        }
+    }
+
+    /// A connection that requests go by, one after another, until whoever
+    /// asks by it lets it go.
+    async fn connects(&self) -> Option<http1::SendRequest<Whole>> {
+        let stream = Io(self.dials().await?);
+        let mut speaks = http1::Builder::new();
+        let speaks = speaks.max_buf_size(MAX_HEAD_BYTES).handshake(stream);
+        let (sender, connection) = speaks.await.ok()?;
+        self.runtime.spawn(async move { drop(connection.await) });
+        Some(sender)
+    }
+
+    /// Lets the connections go that are kept. What was lost on the way there
+    /// may be so for these as well, and none of them would say so.
+    pub(crate) fn begins_anew(&self) {
+        held(&self.idle).clear();
+    }
+
+    /// Keeps the session that `headers` give, in the place of any before.
+    /// Whether they give one.
+    pub(crate) fn keeps(&self, headers: &HeaderMap) -> bool {
+        let session = cookie_of(headers);
+        let is_one = session.is_some();
+        *held(&self.session) = session;
+        is_one
+    }
+}
+
+/// The one cookie that `headers` give. What it is called is the home's to
+/// say: it is given back as it came, to that home and to nobody else.
+fn cookie_of(headers: &HeaderMap) -> Option<Zeroizing<String>> {
+    let mut all = headers.get_all(SET_COOKIE).iter();
+    let (cookie, None) = (all.next()?, all.next()) else {
+        return None;
+    };
+    let pair = cookie.to_str().ok()?.split(';').next()?.trim();
+    let (name, value) = pair.split_once('=')?;
+    let is_one = !name.is_empty() && !value.is_empty() && pair.len() <= MAX_COOKIE_BYTES;
+    is_one.then(|| Zeroizing::new(pair.to_owned()))
+}
