@@ -116,10 +116,10 @@ fn the_request_names_the_offered_key_and_no_return_address() {
     };
     assert_eq!(pending.attempt.expires_at, 5_000 + ATTEMPT_MS);
     assert_eq!(pending.account, Some(device.log.account()));
-    let request = url
-        .0
-        .strip_prefix("https://account.example/account/device#")
-        .unwrap();
+    // What its page says of where the browser opens is where this one does.
+    let pages = format!("https://{}/account/device#", device.sign_in.accounts());
+    let request = url.0.strip_prefix(pages.as_str()).unwrap();
+    assert_eq!(pages, "https://account.example/account/device#");
     let request = parse_fragment(request).unwrap();
     let said = |name: &str| {
         request

@@ -201,17 +201,20 @@ test("each step of a sign-in says what to do and sends what the host takes of it
     return [said, keys, answered.at(-1)?.submit ?? answered.at(-1)?.t];
   };
   const of = (step: string) => takes((page) => page.page === "sign_in" && page.step === step);
-  const [said, keys, sent] = await step({ step: "start" }, "Sign in");
-  assert.match(said, /Your browser opens\. Sign in there with your passkey, and you come back here\./);
+  const [said, keys, sent] = await step({ step: "start", accounts: "cyfr.run" }, "Sign in");
+  // Where the browser opens is said before it does, by the host's own word for it: what to look for there.
+  assert.match(said, /Your browser opens at cyfr\.run\. Sign in there with your passkey, and you come back here\./);
   // Whoever has no account is told that it is got there too. An app that has one says nothing of it.
   const newcomer = /New to CYFR\? You get your account there first: an @name of your own, and a passkey\./;
   assert.match(said, newcomer);
-  assert.doesNotMatch((await step({ step: "start", account: alice.account }, `Sign in as @${alice.account.name}`))[0], newcomer);
+  assert.doesNotMatch((await step({ step: "start", accounts: "cyfr.run", account: alice.account }, `Sign in as @${alice.account.name}`))[0], newcomer);
   assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
   assert.equal((form().elements[0] as FakeElement).hidden, true);
-  const [waits, only, off] = await step({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
-  assert.match(waits, /The page is in your browser, perhaps in front of this window\. If the name or the code is not the same there, press Cancel\..*Laptop.*96aa d24e a69f 89ca/);
+  const [waits, only, off] = await step({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
+  assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\. If the name or the code is not the same there, press Cancel\..*Laptop.*96aa d24e a69f 89ca/);
+  // Nothing tells the app that its person called it off in the browser: the page says what to do then.
+  assert.match(waits, /89caCalled it off in the browser\? Press Cancel here too\./);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
@@ -239,12 +242,12 @@ test("the way on has the focus where it gives nothing away, a field where there 
   const page = (is: Json) => ({ t: "page", page: is });
   const signIn = (is: Json) => page({ page: "sign_in", ...is });
   for (const [message, has] of [
-    [signIn({ step: "start" }), "Sign in"],
+    [signIn({ step: "start", accounts: "cyfr.run" }), "Sign in"],
     [signIn({ step: "failed", why: "expired" }), "Try again"],
-    [signIn({ step: "start", account: alice.account }), `Sign in as @${alice.account.name}`],
+    [signIn({ step: "start", accounts: "cyfr.run", account: alice.account }), `Sign in as @${alice.account.name}`],
     // Whose account it is, is said by whoever read it: Return neither says so nor calls the sign-in off.
     [signIn({ step: "confirm_account", account: alice.account }), "the dialog"],
-    [signIn({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }), "the dialog"],
+    [signIn({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }), "the dialog"],
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.
     [page({ page: "notice", notice: "not_finished" }), "Close"],
@@ -279,13 +282,13 @@ test("an account is forgotten here once its person says so again, and the page s
     await settle();
     assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { [act]: {} } }, token }]);
   }
-  shows({ t: "page", page: { page: "sign_in", step: "start" } }, null);
+  shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run" } }, null);
   assert.deepEqual(labels(), ["Close", "Sign in"]);
 });
 
 test("an app that has an account says which, and begins with another where its person asks for that", async () => {
   const { shows, button, form, answered, says } = surfaced();
-  for (const [page, begins] of [[{ step: "start" }, `Sign in as @${alice.account.name}`], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {
+  for (const [page, begins] of [[{ step: "start", accounts: "cyfr.run" }, `Sign in as @${alice.account.name}`], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {
     const taken = takes((it) => it.page === "sign_in" && it.step === page.step && it.account);
     for (const [label, act] of [[begins, "start"], ["Use another account", "another"]] as const) {
       const token = shows({ t: "page", page: { page: "sign_in", ...page, account: alice.account } }, null);
@@ -384,13 +387,29 @@ test("whoever has no CYFR yet is told what one is, that they need one, and the t
   assert.match(said, /A link to it, or its address/);
   assert.doesNotMatch(said, /https:\/\//);
   // The key says no address: which page opens is the host's own to know.
-  assert.deepEqual(labels(), ["How to install cyfr", "Close", "Add"]);
+  assert.deepEqual(labels(), ["How to install cyfr", "Sign out", "Close", "Add"]);
   wait(GUARD_MS);
   button("How to install cyfr").click();
   await settle();
   const guide = none.taken.find(({ submit }: Json) => "guide" in submit.act).submit;
   assert.deepEqual(answered.at(-1), { t: "submit", submit: guide, token });
   assert.deepEqual(guide.act, { guide: {} });
+  // With no CYFR yet no window has a menu: the list says who is signed in, and signs them out.
+  assert.match(said, /Signed in as @alice \(…593fabb5\)/);
+  // The host shows the list again once the guide is open, and takes the next press.
+  const again = shows({ t: "page", page: none.page }, null);
+  wait(GUARD_MS);
+  button("Sign out").click();
+  await settle();
+  const out = none.taken.find(({ submit }: Json) => "sign_out" in submit.act).submit;
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: out, token: again });
+});
+
+test("a list that says of nobody that they are signed in has no key that signs out", () => {
+  const { shows, form, labels } = surfaced();
+  shows({ t: "page", page: { page: "homes", homes: [] } }, null);
+  assert.doesNotMatch(form().textContent, /Signed in as/);
+  assert.ok(!labels().includes("Sign out"), String(labels()));
 });
 
 test("a list with a CYFR in it says none of that, and has no such key", () => {
@@ -440,7 +459,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
 
 test("what the page sent and the host held back is said to be pressed again", async () => {
   const { shows, says, button, form, answered } = surfaced();
-  const token = shows({ t: "page", page: { page: "sign_in", step: "start" } }, null);
+  const token = shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run" } }, null);
   button("Sign in").click();
   says({ t: "arm", token });
   await settle();

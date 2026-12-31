@@ -1029,7 +1029,7 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     assert!(!app.homes.is_signed_in());
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start",
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     // With no home shown there is no page of one.
@@ -1843,7 +1843,7 @@ fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
     app.done(acts);
     let acts = app.homes.open_switcher(now);
     app.done(acts);
-    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(app.shown["page"]["homes"], json!([]));
     assert_eq!(app.holder.asked(), 0, "nothing asks without a press");
     for presses in 1..=2 {
         app.did.clear();
@@ -1853,7 +1853,7 @@ fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
         assert_eq!(app.did(), ["say \"key_locked\""]);
         assert_eq!(app.holder.asked(), presses);
     }
-    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(app.shown["page"]["homes"], json!([]));
 }
 
 /// Whoever has no CYFR yet can have the page opened that says how one of
@@ -1874,8 +1874,8 @@ fn an_empty_list_opens_the_hosts_own_guide() {
     }
     let acts = app.homes.open_switcher(now);
     app.done(acts);
-    let empty = json!({"page": "homes", "homes": []});
-    assert_eq!(app.shown["page"], empty);
+    let empty = app.shown["page"].clone();
+    assert_eq!(empty["homes"], json!([]));
     app.did.clear();
     for chosen in [
         json!({"address": "https://elsewhere.example"}),
@@ -1887,6 +1887,36 @@ fn an_empty_list_opens_the_hosts_own_guide() {
     app.submits(&json!({"page": "homes", "act": {"guide": {}}}));
     assert_eq!(app.did(), ["guide"]);
     assert_eq!(app.shown["page"], empty, "the list stands");
+}
+
+/// The list says who is signed in, and signs them out as the menu does: with
+/// no CYFR yet no window has that menu. Whoever signs in again is told where
+/// the browser opens.
+#[test]
+fn the_list_says_who_is_signed_in_and_signs_them_out() {
+    let mut app = App::live();
+    let now = app.now();
+    for name in ["bob", "alice"] {
+        let acts = app.homes.remove(&origin(name), now);
+        app.done(acts);
+    }
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["homes"], json!([]));
+    assert_eq!(app.shown["page"]["account"]["name"], "alice");
+    app.did.clear();
+    app.submits(&json!({"page": "homes", "act": {"sign_out": {"account": "per_1"}}}));
+    assert_eq!(app.did(), ["say \"malformed\""]);
+    assert!(app.homes.is_signed_in());
+    app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    assert!(!app.homes.is_signed_in());
+    let page = &app.shown["page"];
+    assert_eq!(
+        (&page["page"], &page["step"]),
+        (&json!("sign_in"), &json!("start"))
+    );
+    assert_eq!(page["accounts"], "account.example");
+    assert_eq!(page["account"]["name"], "alice");
 }
 
 /// The device is open, and its keyring is not: a home says so by a word of its
@@ -2514,7 +2544,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.done(acts);
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start",
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
@@ -2620,7 +2650,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     );
     assert_eq!(
         app.shown["page"],
-        json!({"page": "sign_in", "step": "start",
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}})
     );
     assert_eq!(app.homes.keys().key(), None);
@@ -2880,7 +2910,7 @@ fn removing_the_last_home_leaves_the_switcher() {
         let acts = app.homes.remove(&origin(name), now);
         app.done(acts);
     }
-    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(app.shown["page"]["homes"], json!([]));
 }
 
 /// Cards wait as the app starts, and another home's card is up as it

@@ -553,7 +553,7 @@ fn the_next_start_goes_to_every_home_and_shows_the_last() {
     kept.account = app.homes.sign_in.account().cloned();
     app.kept = Some(kept);
     app.starts_again();
-    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(app.shown["page"]["homes"], json!([]));
 }
 
 #[test]
@@ -594,7 +594,7 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     assert_eq!(account(&app).identifier, alices.account());
 
     app.signs_in("another", &mut bobs, "bob");
-    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(app.shown["page"]["homes"], json!([]));
     assert_eq!(account(&app).identifier, bobs.account());
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     let carols = app.carol().texts.len();
@@ -808,11 +808,12 @@ fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
     let kept = written(&app);
     assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");
     assert_eq!(app.holder.holds(), Holds::Nothing);
-    let start = json!({"page": "sign_in", "step": "start", "others": true});
+    let start =
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example", "others": true});
     assert_eq!(app.shown["page"], start);
     app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));
     assert_eq!(*app.kept.as_ref().unwrap(), Kept::default());
-    let start = json!({"page": "sign_in", "step": "start"});
+    let start = json!({"page": "sign_in", "step": "start", "accounts": "account.example"});
     assert_eq!(app.shown["page"], start);
 
     let mut app = after_two();
@@ -890,7 +891,7 @@ fn an_account_whose_key_cannot_be_deleted_is_forgotten_once_it_lists_that_no_mor
         assert!(written(&app).contains("https://bob.example"));
         log.remove(app.holder.key().kid());
         presses(&mut app, &log);
-        let start = json!({"page": "sign_in", "step": "start", "others": true});
+        let start = json!({"page": "sign_in", "step": "start", "accounts": "account.example", "others": true});
         assert_eq!(app.shown["page"], start);
         let kept = written(&app);
         assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");

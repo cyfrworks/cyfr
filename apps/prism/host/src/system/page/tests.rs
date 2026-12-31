@@ -45,6 +45,7 @@ fn a_change_of_the_homes() {
             waiting: 2,
             shown: true,
         }],
+        account: None,
     };
     let written = serde_json::to_value(&page).unwrap();
     assert_eq!(
@@ -89,10 +90,12 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         name: Some("alice".into()),
     };
     let start = |account| SignInPage::Start {
+        accounts: "account.example".into(),
         account,
         others: false,
     };
     let beside = SignInPage::Start {
+        accounts: "account.example".into(),
         account: None,
         others: true,
     };
@@ -102,6 +105,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         others: false,
     };
     let waiting = SignInPage::Waiting {
+        accounts: "account.example".into(),
         name: "Laptop".into(),
         code: "96aa".into(),
     };
@@ -137,7 +141,10 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         }
     }
     let written = serde_json::to_value(Page::SignIn(start(None))).unwrap();
-    assert_eq!(written, json!({"page": "sign_in", "step": "start"}));
+    assert_eq!(
+        written,
+        json!({"page": "sign_in", "step": "start", "accounts": "account.example"})
+    );
 }
 
 #[test]

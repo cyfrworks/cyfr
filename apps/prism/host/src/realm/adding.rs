@@ -422,8 +422,10 @@ impl Homes {
             waiting: self.surface.waiting(&it.home),
             shown: self.shown() == Some(&it.home),
         };
+        let account = self.sign_in.account().filter(|_| self.is_signed_in());
         Page::Homes {
             homes: self.listed().map(row).collect(),
+            account: account.map(Into::into),
         }
     }
 
