@@ -1470,7 +1470,10 @@ async fn a_replaced_signing_secret_names_the_webhooks_it_signs_for() {
         }
         put
     };
-    let (on, stops) = ("Goes on with the new one", "Stops until you set it up again");
+    let (on, stops) = (
+        "Goes on with the new one",
+        "Stops until you set it up again",
+    );
     let named = format!("Webhook “Issues” ({paused}), Webhook “Pushes” ({pushes})");
     let says = async |card| {
         let facts = home.card(&me, card).await.facts;

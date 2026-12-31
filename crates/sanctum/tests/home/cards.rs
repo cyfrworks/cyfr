@@ -449,6 +449,41 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
     }
 }
 
+/// The card of a run says when the run is stopped, and waits no longer: whoever
+/// answers it then is told that it has expired. Left for its person it has no
+/// time, and a turn's has none.
+#[tokio::test]
+async fn a_card_of_a_run_waits_until_the_run_is_stopped() {
+    let (home, me) = home_that_asks().await;
+    let until = home.sanctum.store().now().0 + MINUTE_MS;
+    let line = |number| Line {
+        until: Some(until),
+        ..asks(&me, number, "code", drops())
+    };
+    let [first, second, left] = [1, 2, 3].map(line);
+    let first = asked_card(home.checks(first).await);
+    let second = asked_card(home.checks(second).await);
+    let left = asked_card(home.checks(left).await);
+    let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+    let leaves = store.write(Lane::Normal, move |tx| cards.leave(tx, left));
+    leaves.await.unwrap();
+    let turns = step(asks(&me, 4, "aqua", fetches("r:local.http")));
+    let turns = asked_card(home.checks(turns).await);
+    for (card, deadline) in [(first, Some(until)), (left, None), (turns, None)] {
+        assert_eq!(home.card(&me, card).await.deadline, deadline);
+    }
+
+    home.clock.advance_ms(MINUTE_MS - 1);
+    answer(home.says(&me, first, "allow_once").await);
+    home.clock.advance_ms(1);
+    let args = json!({ "card": second, "revision": 0, "verdict": "allow_once" });
+    let late = why(home.settle(&me, raw(args)).await);
+    assert_eq!(late.1, "card_settled");
+    let waiting = home.waiting(&me).await;
+    let waiting: BTreeSet<_> = waiting.iter().map(|it| it.card).collect();
+    assert_eq!(waiting, BTreeSet::from([left, turns]));
+}
+
 /// What a schedule, a webhook or a feed began is asked about by what that is
 /// called, and when: its person was not there. Its title is what somebody wrote,
 /// and no chat is told it.

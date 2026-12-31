@@ -185,6 +185,10 @@ pub struct Line {
     pub kind: LineKind,
     /// What is shown of it.
     pub facts: Vec<Fact>,
+    /// When whoever asks is stopped, which ends the wait of an open card: a
+    /// run's attempt has such a time. None for a turn, which waits for its
+    /// person.
+    pub until: Option<u64>,
 }
 
 /// One labelled fact on a card. What an outsider wrote is `untrusted`, and

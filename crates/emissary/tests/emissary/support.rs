@@ -1096,6 +1096,7 @@ impl House {
             digest: Digest::of(b"what is asked"),
             kind,
             facts,
+            until: None,
         };
         let cards = self.sanctum.cards();
         let store = self.sanctum.store();

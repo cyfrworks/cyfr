@@ -2810,7 +2810,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         revision: 0,
         state: CardState::Open,
         verdict: None,
-        deadline: None,
+        deadline: line.until,
         seq: 0,
     };
     raise(&rows, &mut row)?;

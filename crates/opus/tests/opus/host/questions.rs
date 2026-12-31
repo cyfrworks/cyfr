@@ -244,6 +244,26 @@ pub(super) async fn left(home: &Home, browser: &sanctum::Caller) -> sanctum::ops
         .expect("a card is left")
 }
 
+/// Whoever watches a run is shown on its card when the run is stopped.
+#[tokio::test]
+async fn a_card_of_a_run_says_when_the_run_is_stopped() {
+    use sanctum::ops::{SystemCards, SystemHandlers};
+    let (home, mut worker, browser) = live().await;
+    let run = home.start_as(&browser, None, ASKER, "api#go", json!({}));
+    run.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, answer("{}"));
+    let asked = runner.call(Callback::QuestionAsk, &drops(1, "users")).await;
+    assert_eq!(asked.refused().0, "asked");
+    let every = serde_json::value::to_raw_value(&json!({})).unwrap();
+    let every = sanctum::RawSubject(every.into());
+    let shown = home.sanctum.gate().open::<SystemCards>(&browser, every);
+    let shown = SystemHandlers::cards(&*home.sanctum, shown.await.unwrap(), None);
+    let card = shown.await.unwrap().next().await.unwrap().data;
+    assert_eq!(card.deadline, Some(started.assignment.deadline));
+}
+
 #[tokio::test]
 async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     let (home, mut worker, browser) = live().await;

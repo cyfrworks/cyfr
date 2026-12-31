@@ -29,9 +29,7 @@ use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{
-    CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, ThreadId,
-};
+use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, ThreadId};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
     Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Outside, Parts, alice,

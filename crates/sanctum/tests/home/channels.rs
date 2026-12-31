@@ -791,7 +791,10 @@ async fn a_paired_chat_goes_by_no_token_that_came_to_go_elsewhere() {
 /// with a token that goes elsewhere.
 #[tokio::test]
 async fn a_replaced_token_names_the_chats_that_go_by_it() {
-    let (on, stops) = ("Goes on with the new one", "Stops until you set it up again");
+    let (on, stops) = (
+        "Goes on with the new one",
+        "Stops until you set it up again",
+    );
     for (platform, kept) in [
         (Platform::Telegram, vec![(BOT, "chat")]),
         (Platform::Slack, vec![(BOT, "chat"), (OPENER, "chat")]),
@@ -817,9 +820,17 @@ async fn a_replaced_token_names_the_chats_that_go_by_it() {
                 continue;
             }
             put["placement"] = json!(read_at(platform).as_str());
-            assert_eq!(says(put.clone()).await, [None, named.clone()], "{platform:?}");
+            assert_eq!(
+                says(put.clone()).await,
+                [None, named.clone()],
+                "{platform:?}"
+            );
             put["destination"] = bound(platform)[usize::from(entry == OPENER)].take();
-            assert_eq!(says(put.clone()).await, [named.clone(), None], "{platform:?}");
+            assert_eq!(
+                says(put.clone()).await,
+                [named.clone(), None],
+                "{platform:?}"
+            );
             put["placement"] = json!("x-note: {}");
             assert_eq!(says(put).await, [None, named.clone()], "{platform:?}");
         }

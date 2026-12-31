@@ -283,7 +283,11 @@ pub(crate) fn shows(
         Starts::Reagent(_) => Vec::new(),
         Starts::Thread(note) => {
             let thread = triggers::place(readers, rows, note.thread);
-            vec![card::text("starts_thread_thread", "Writes in the thread", &thread)]
+            vec![card::text(
+                "starts_thread_thread",
+                "Writes in the thread",
+                &thread,
+            )]
         }
     };
     let given = Vec::new();

@@ -53,6 +53,7 @@ fn asks(said: &Said, number: u64, widening: Widening) -> Line {
             value: WORDS.to_owned(),
             untrusted: true,
         }],
+        until: None,
     }
 }
 

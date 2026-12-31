@@ -328,6 +328,7 @@ fn cleared<'x>(
         digest: said.digest,
         kind: LineKind::Aloud { widening },
         facts: shown(args, called),
+        until: None,
     };
     match cards.check(tx, line)? {
         Checked::Asked(card) => Ok(Some(card)),
