@@ -212,6 +212,8 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
   assert.deepEqual(yes, of("confirm_account").get("confirm"));
+  const [nameless] = await step({ step: "confirm_account", account: { id: alice.account.id } }, "This is me");
+  assert.ok(nameless.includes("(…593fabb5)") && !nameless.includes("@"), nameless);
   assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);

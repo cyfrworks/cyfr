@@ -70,7 +70,7 @@ impl Device {
     fn answered(&self) -> Directory {
         Directory::Answered {
             log: self.log.values(),
-            handle: "alice".to_owned(),
+            handle: Called::Name("alice".to_owned()),
         }
     }
 
@@ -95,7 +95,7 @@ fn shown(acts: &[Act]) -> Option<&Step> {
 }
 
 fn is_confirming(acts: &[Act]) -> bool {
-    matches!(shown(acts), Some(Step::ConfirmAccount(account)) if account.handle == "alice")
+    matches!(shown(acts), Some(Step::ConfirmAccount(account)) if account.handle.as_deref() == Some("alice"))
 }
 
 fn link(pending: &Pending, account: Identifier) -> String {
@@ -308,7 +308,7 @@ fn a_log_that_cannot_be_trusted_adopts_nothing() {
         let back = device.done(&pending, pending.kid);
         device.sign_in.returned(&back, 1);
         let log = spoil(&mut device);
-        let handle = "alice".to_owned();
+        let handle = Called::Name("alice".to_owned());
         let acts = device.sign_in.read(
             &device.log.account(),
             &Directory::Answered { log, handle },
@@ -334,7 +334,7 @@ fn a_log_that_forks_is_not_trusted() {
     let read = |log: &FakeLog| {
         let directory = Directory::Answered {
             log: log.values(),
-            handle: String::new(),
+            handle: Called::Nothing,
         };
         reconcile(&directory, &account, Some(seen), &key(2).kid(), None)
     };
@@ -641,7 +641,7 @@ fn a_log_that_lists_the_device_no_more_signs_its_person_out() {
     // is shorter than what was seen.
     let before = device.log.values()[..1].to_vec();
     for log in [FakeLog::new(2).values(), before] {
-        let handle = "alice".to_owned();
+        let handle = Called::Name("alice".to_owned());
         let other = Directory::Answered { log, handle };
         assert!(
             device
@@ -763,7 +763,7 @@ fn a_stale_record_never_costs_the_device_its_key() {
     device.log.remove(known.unwrap().kid());
     let log = device.log.values()[..1].to_vec();
     device.sign_in.account = None;
-    let handle = String::new();
+    let handle = Called::Nothing;
     device.sign_in.read(
         &device.log.account(),
         &Directory::Answered { log, handle },
@@ -915,4 +915,25 @@ fn whoever_was_in_by_a_key_that_does_not_open_says_anew_that_the_account_is_thei
         .returned(&device.done(pending, pending.kid), 11);
     assert!(is_confirming(&device.read(11)));
     assert!(!device.sign_in.is_signed_in());
+}
+
+#[test]
+fn a_device_that_is_removed_is_noticed_while_no_name_is_to_be_had() {
+    let mut device = Device::signed_out();
+    device.sign_in.account.as_mut().unwrap().signed_in = true;
+    let account = device.log.account();
+    let unnamed = |device: &Device| Directory::Answered {
+        log: device.log.values(),
+        handle: Called::Unread,
+    };
+    assert_eq!(device.sign_in.check(), [Act::Read(account)]);
+    let read = unnamed(&device);
+    assert_eq!(device.sign_in.read(&account, &read, 20), []);
+    let handle = device.sign_in.account().unwrap().handle.as_deref();
+    assert_eq!(handle, Some("alice"), "it is called what it was");
+    device.log.remove(device.holder.key().kid());
+    device.sign_in.check();
+    let read = unnamed(&device);
+    device.sign_in.read(&account, &read, 21);
+    assert_eq!(device.sign_in.account(), None);
 }

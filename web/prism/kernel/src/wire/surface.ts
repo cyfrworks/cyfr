@@ -9,8 +9,8 @@ import type { Card, Fact, Verdict } from "../card.ts";
 import type { Outcome } from "../outcome.ts";
 import type { Rejection } from "./rejection.ts";
 
-/** Whose account it is. How that is said is `account()`'s, of what both rings share. */
-export type AccountFace = { id: string; name: string };
+/** Whose account it is, with the name it holds where it holds one that is known. How that is said is `account()`'s, of what both rings share. */
+export type AccountFace = { id: string; name?: string };
 /** Which home asks, by the host's own record of it. */
 export type HomeFace = { name: string; origin: string; account: AccountFace };
 /** One presentation, answered by its token once. It is of no home where it is the app's own. */

@@ -34,7 +34,9 @@ pub struct HomeFace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccountFace {
     pub id: String,
-    pub name: String,
+    /// The name it holds, where it holds one that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl From<&Account> for AccountFace {

@@ -15,7 +15,7 @@ use prism_host::prima::identity::directory::{
 };
 use prism_host::prima::identity::grammar::Address;
 use prism_host::prima::json::Value;
-use prism_host::signin::Directory;
+use prism_host::signin::{Called, Directory};
 
 use crate::http::{Answer, As, Bounds, Way};
 
@@ -71,26 +71,26 @@ impl Service {
         Err(Unread::Unreachable)
     }
 
-    /// What `account` is called: the name it holds, or nothing where it holds
-    /// none.
-    async fn handle(&self, account: &str) -> Result<String, Unread> {
-        let answer = self.asks(&name_path(account), MAX_NAME_BYTES).await?;
-        let name = match answer.status {
+    /// What `account` is called.
+    async fn handle(&self, account: &str) -> Called {
+        let Ok(answer) = self.asks(&name_path(account), MAX_NAME_BYTES).await else {
+            return Called::Unread;
+        };
+        match answer.status {
             StatusCode::OK => {
                 let name = Name::read(&answer.body, account, &self.way.place.host);
-                name.map(Name::into_text)
+                name.map_or(Called::Unread, |it| Called::Name(it.into_text()))
             }
-            StatusCode::NOT_FOUND if is_nameless(&answer.body) => Some(String::new()),
-            _ => None,
-        };
-        name.ok_or(Unread::Unreachable)
+            StatusCode::NOT_FOUND if is_nameless(&answer.body) => Called::Nothing,
+            _ => Called::Unread,
+        }
     }
 
     pub(crate) async fn reads(&self, account: &Identifier) -> Directory {
         let account = account.to_string();
         let reads = async {
             let log = self.log(&account).await?;
-            let handle = self.handle(&account).await?;
+            let handle = self.handle(&account).await;
             Ok(Directory::Answered { log, handle })
         };
         match reads.await {

@@ -13,7 +13,7 @@ use super::*;
 use crate::kept::{Kept, Unread};
 use crate::keys::Presence as _;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{self, ATTEMPT_MS, Directory};
+use crate::signin::{self, ATTEMPT_MS, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
@@ -1951,7 +1951,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     let reads = |app: &mut App, log: &FakeLog| {
         let directory = Directory::Answered {
             log: log.values(),
-            handle: "alice".to_owned(),
+            handle: Called::Name("alice".to_owned()),
         };
         let now = app.now();
         let acts = app.homes.account_read(&log.account(), &directory, now);
@@ -2142,7 +2142,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.did(), ["read"]);
     let directory = Directory::Answered {
         log: log.values(),
-        handle: "alice".to_owned(),
+        handle: Called::Name("alice".to_owned()),
     };
     let acts = app.homes.account_read(&log.account(), &directory, now);
     app.done(acts);
@@ -2248,7 +2248,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     let log = FakeLog::new(1);
     let directory = Directory::Answered {
         log: log.values(),
-        handle: "alice".to_owned(),
+        handle: Called::Name("alice".to_owned()),
     };
     acts.extend(app.homes.account_read(&log.account(), &directory, now));
     app.done(acts);
