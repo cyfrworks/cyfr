@@ -15,8 +15,14 @@ workspace = true
 
 [dependencies]
 prism-host.workspace = true
+prism-net.workspace = true
+prism-platform.workspace = true
 semver.workspace = true
 tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-opener.workspace = true
+tauri-plugin-single-instance.workspace = true
+tauri-plugin-updater.workspace = true
 tokio.workspace = true
 zeroize.workspace = true
 

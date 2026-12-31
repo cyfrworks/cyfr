@@ -7,14 +7,13 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
+use prima::b64;
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::sign_in::parse_fragment;
 use prima::testkit::{Vectors, integer, own_vectors, text};
-use prima::{Secret, b64};
 use prism_host::keys::{
-    Attended, ConfirmRecord, Holder, HolderError, HolderKind, HolderState, PublicKey, Signature,
-    Unattended,
+    Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
 };
 use prism_host::links::Return;
 use prism_host::outside::Draw;
@@ -68,15 +67,6 @@ impl Holder for Scripted {
         self.kind
     }
 
-    fn state(&self) -> HolderState {
-        let held = self.held.lock().unwrap();
-        match (held.pending, held.own) {
-            (Some(_), _) => HolderState::Pending,
-            (None, Some(_)) => HolderState::Open,
-            (None, None) => HolderState::Absent,
-        }
-    }
-
     fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
         let made = self.offers.lock().unwrap().pop_front();
         self.held.lock().unwrap().pending = made;
@@ -97,12 +87,6 @@ impl Holder for Scripted {
     fn destroy_device(&self) -> Result<(), HolderError> {
         panic!("no attempt destroys the device's own key")
     }
-
-    fn unlock(&self, _: Secret<String>) -> Result<(), HolderError> {
-        panic!("a sign-in opens no key")
-    }
-
-    fn lock(&self) {}
 
     fn sign_unattended(&self, _: Unattended<'_>) -> Result<Signature, HolderError> {
         panic!("a sign-in signs nothing")

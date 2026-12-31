@@ -10,13 +10,15 @@
 
 use prima::identity::grammar::Home;
 
-use super::{Act, Homes, Opened};
-use crate::links::Return;
-use crate::oauth::{Authorizing, Returned, Unopenable};
+use super::{Act, Homes};
+use crate::bridge::FormEnd;
+use crate::links::{Page as Address, Return};
+use crate::oauth::{Authorizing, Returned};
 use crate::outside::Now;
 use crate::signin::{self, Directory, Failure, Pending, Step};
 use crate::sync::Sync;
 use crate::system::page::{Page, SignInAct, SignInPage};
+use crate::wire::Raw;
 
 /// What a step is on the page. A failure is said by its name: the page has
 /// the words.
@@ -66,11 +68,7 @@ impl Homes {
             return;
         }
         let page = Page::SignIn(self.step.clone());
-        let (number, shown) = self.surface.queue_page(None, page, now.steady);
-        self.opened.insert(number, Opened::Own);
-        self.dismissed = false;
-        self.sign_in_page = Some(number);
-        self.surfaced(shown, now, acts);
+        self.sign_in_page = Some(self.present(page, now, acts));
     }
 
     /// What the sign-in says is to be done: its page is presented here, and
@@ -86,7 +84,7 @@ impl Homes {
                 signin::Act::SignedIn(_) => {
                     self.step = SignInPage::Start;
                     if let Some(page) = self.sign_in_page.take() {
-                        self.close_page(page, now, acts);
+                        self.close_page(page, FormEnd::Done, now, acts);
                     }
                     acts.push(Act::SignIn(act));
                 }
@@ -114,16 +112,6 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
             SignInAct::Confirm => self.sign_in.confirm(now.wall),
-            SignInAct::Recover { code } => {
-                let submit = crate::system::page::Submit::SignIn(SignInAct::Recover { code });
-                let (number, home) = (self.sign_in_page.unwrap_or_default(), None);
-                acts.push(Act::Submitted {
-                    number,
-                    home,
-                    submit,
-                });
-                return;
-            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));
@@ -166,21 +154,14 @@ impl Homes {
         acts
     }
 
-    /// `home` answered `vault.authorize`: the provider's page is opened, and
-    /// its return is waited for in this session alone.
-    pub fn authorizing(
-        &mut self,
-        home: &Home,
-        answer: &Authorizing,
-        now: Now,
-    ) -> Result<Vec<Act>, Unopenable> {
-        let held = self.at(home).map(|at| &self.homes[at]);
-        let epoch = held
-            .filter(|it| it.session.is_some())
-            .map(|it| it.epoch)
-            .ok_or(Unopenable::Expired)?;
-        let page = self.grants.begin(home, epoch, answer, now.wall)?;
-        Ok(vec![Act::Provider(page)])
+    /// `home` answered `vault.authorize`: its grant's return is waited for in
+    /// this session alone, and the provider's page is opened once the person
+    /// says so. None where that is no page a person is sent to.
+    pub(super) fn authorizing(&mut self, home: &Home, answer: &Raw, now: Now) -> Option<Address> {
+        let held = self.at(home).map(|at| &self.homes[at])?;
+        let epoch = held.session.is_some().then_some(held.epoch)?;
+        let answer = Authorizing::read(&answer.value()).ok()?;
+        self.grants.begin(home, epoch, &answer, now.wall).ok()
     }
 
     /// The person signs out of their account: every session ends, every

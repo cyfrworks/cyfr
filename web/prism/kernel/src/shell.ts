@@ -556,7 +556,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: holds, page: keep, unread: titled, app: wanted });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: holds, page: keep, cards: () => layer.resume(), unread: titled, app: wanted });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
@@ -582,7 +582,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(place === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
+    shown.tell({ ...home(), bar: true, ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(place === "entries" && published?.from === wanted ? { entry: published.entry } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
     hand();
   }

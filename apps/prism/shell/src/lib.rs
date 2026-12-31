@@ -5,60 +5,28 @@
 //! passes between them and the host, and does what the host says, in order.
 //! It decides nothing.
 //!
-//! What a platform and a network bring is given to it (`Parts`).
+//! What a system brings is `prism-platform`'s, and the network
+//! `prism-net`'s.
 #![forbid(unsafe_code)]
 
 #[cfg(mobile)]
 compile_error!("on a handheld the system surface is a view of the platform's own, not a window");
 
-pub mod absent;
 mod commands;
+mod links;
+mod menu;
+mod rest;
 mod shell;
+mod store;
+mod update;
 mod windows;
 
-use std::sync::Arc;
-
-use prism_host::keys::{Holder, Presence, PublicKey};
-use prism_host::lock::LockWatch;
-use prism_host::realm::Act;
-use prism_host::signin::{Account, Pending};
-use prism_host::transport::Transport;
 use tauri::{Manager as _, RunEvent, WindowEvent};
 
-pub use shell::Shell;
-
-/// What the program runs on: the platform's key store, prompt and lock, the
-/// network, what was kept of the account, and whoever does the rest of what
-/// the host says.
-pub struct Parts {
-    pub holder: Arc<dyn Holder>,
-    pub watch: Arc<dyn LockWatch>,
-    pub presence: Arc<dyn Presence>,
-    pub transport: Arc<dyn Transport>,
-    pub kept: Kept,
-    pub rest: Arc<dyn Rest>,
-}
-
-/// What a process before this one kept.
-pub struct Kept {
-    /// Where the account pages are.
-    pub origin: String,
-    /// What this device is called.
-    pub device: String,
-    pub account: Option<Account>,
-    /// The key the holder has as the device's own.
-    pub known: Option<PublicKey>,
-    pub pending: Option<Pending>,
-}
-
-/// What of the host's acts is neither a window's, a home's traffic nor a
-/// prompt.
-pub trait Rest: Send + Sync {
-    fn carry(&self, shell: &Shell, act: Act);
-}
+use shell::Shell;
 
 /// Runs the program until it is quit.
-pub fn run(parts: Parts) {
+pub fn run() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
@@ -68,11 +36,13 @@ pub fn run(parts: Parts) {
             commands::system_submit,
             commands::system_answer,
             commands::system_closed,
+            commands::system_call,
         ])
-        .setup(move |app| {
-            let shell = Shell::new(app.handle().clone(), parts);
-            app.manage(shell);
-            app.state::<Shell>().begin();
+        .setup(|app| {
+            let platform = prism_platform::open(&app.path().app_local_data_dir()?);
+            let kept = store::read();
+            app.manage(Shell::new(app.handle().clone(), platform, &kept));
+            app.state::<Shell>().begin(kept.pending);
             Ok(())
         })
         .build(tauri::generate_context!())

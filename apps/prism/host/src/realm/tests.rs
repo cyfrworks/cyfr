@@ -4,7 +4,6 @@
 use std::collections::VecDeque;
 
 use prima::digest::Digest;
-use prima::testkit::{own_vectors, text};
 use prima::{Reason, Refusal};
 use serde_json::{Value as Json, json};
 
@@ -15,7 +14,7 @@ use crate::signin::{ATTEMPT_MS, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakeLog, FakePresence,
-    FakeTransport, confirm_signing, following, wait_for,
+    FakeTransport, Holds, confirm_signing, following, wait_for,
 };
 use crate::wire::Text;
 
@@ -55,6 +54,7 @@ struct App {
     net: FakeTransport,
     clock: Arc<FakeClock>,
     watch: Arc<FakeLockWatch>,
+    holder: Arc<FakeHolder>,
     presence: FakePresence,
     /// What each home was sent and has not answered, in order.
     sent: BTreeMap<&'static str, VecDeque<Json>>,
@@ -64,6 +64,8 @@ struct App {
     /// What the last presentation was, and its token.
     shown: Json,
     prompts: Vec<CardFace>,
+    /// What a form was told of its calls, and of what it follows.
+    heard: Vec<Json>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
 }
@@ -84,11 +86,13 @@ impl App {
             presence: FakePresence::new(clock.clone()),
             clock,
             watch,
+            holder,
             sent: BTreeMap::from([("alice", VecDeque::new()), ("bob", VecDeque::new())]),
             posts: VecDeque::new(),
             told: Vec::new(),
             shown: Json::Null,
             prompts: Vec::new(),
+            heard: Vec::new(),
             did: Vec::new(),
         }
     }
@@ -136,6 +140,9 @@ impl App {
                         self.shown = told;
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
+                    } else if told["t"] == "ret" || told["t"] == "changes" {
+                        assert_eq!(told["token"], self.shown["showing"]["token"]);
+                        self.heard.push(told);
                     }
                     continue;
                 }
@@ -169,15 +176,15 @@ impl App {
                 Act::NotFinished => "not finished".to_owned(),
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
-                Act::Compose { form, .. } => format!("compose {form:?}"),
-                Act::Do { act, .. } => format!("do {act:?}"),
+                Act::Copy { .. } => "copy".to_owned(),
+                Act::Save { saved, .. } => format!("save {saved:?}"),
+                Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Agreed { .. } => "agreed".to_owned(),
                 Act::Browse { page, .. } => format!("browse {}", page.host()),
                 Act::GiveUp { .. } => "give up".to_owned(),
-                Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
+                Act::Add { .. } => "add".to_owned(),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
                 Act::Revoked { reason, .. } => format!("revoked {reason}"),
-                Act::Renew(home) => format!("renew {}", home.host()),
             };
             self.did.push(word);
         }
@@ -193,6 +200,7 @@ impl App {
                     self.posts.retain(|(_, post)| post.errand != errand);
                     self.did.push("abort".to_owned());
                 }
+                Net::Renew => self.did.push(format!("renew {}", home.host())),
                 Net::Dial | Net::Close => {}
             }
         }
@@ -230,12 +238,22 @@ impl App {
         );
     }
 
-    /// Loses a home and has it back at once.
-    fn reconnects(&mut self, name: &str, activation: &str, nth: u8) {
+    fn loses(&mut self, name: &str) {
         let now = self.now();
         let acts = self.homes.closed(&origin(name), now);
         self.done(acts);
         self.sent.get_mut(name).unwrap().clear();
+    }
+
+    /// Loses a home and has it back at once.
+    fn reconnects(&mut self, name: &str, activation: &str, nth: u8) {
+        self.loses(name);
+        self.finds(name, activation, nth);
+    }
+
+    /// A home that was lost is dialed, and there.
+    fn finds(&mut self, name: &str, activation: &str, nth: u8) {
+        let now = self.now();
         let acts = self.homes.wake(now);
         self.done(acts);
         self.connects(name, activation, nth);
@@ -332,6 +350,27 @@ impl App {
             Command::SystemSubmit,
             json!({"t": "submit", "submit": submit}),
         );
+    }
+
+    /// The form that is presented calls its home, once it is armed.
+    fn calls(&mut self, id: u64, op: &str, args: &Json) {
+        self.responds(
+            Command::SystemCall,
+            json!({"t": "call", "id": id, "op": op, "args": args}),
+        );
+    }
+
+    /// The system document says that it closed what it was shown.
+    fn closes(&mut self) {
+        self.responds(Command::SystemClosed, json!({"t": "closed"}));
+    }
+
+    /// The person signs the `nth` card of alice's, and the home takes it.
+    fn signs(&mut self, nth: u8) {
+        self.card("alice", &confirmation("alice", nth));
+        self.verdict("sign");
+        self.attends();
+        self.answers("alice", "system.settle", &json!({"ok": {}}));
     }
 
     fn attends(&mut self) {
@@ -694,34 +733,16 @@ fn a_call_that_waits_for_a_card_ends_with_its_session() {
     assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
 }
 
-/// The page to enter a credential on, sent as a person fills it in.
-fn enters(app: &mut App) {
-    app.app(&host(1, "secret_form"));
-    assert_eq!(app.did(), ["compose Secret(None)"]);
-    let asker = Asker {
-        generation: app.homes.generation,
-        id: 1,
-    };
-    let page = Page::Secret {
-        kinds: vec![prima::teller::CredentialKind::ApiKey],
-    };
-    let now = app.now();
-    let acts = app.homes.open_form(asker, page, now);
-    app.done(acts);
-    app.submits(
-        &json!({"page": "secret", "name": "A key", "kind": "api_key",
-        "hosts": ["api.example.com"], "paths": [], "methods": ["GET"], "disclosable": false,
-        "placement": "authorization: Bearer {}",
-        "fields": [{"key": "value", "value": "sk-secret"}]}),
-    );
+/// What a form sends of a credential: it is sealed before it comes here.
+fn stores() -> Json {
+    json!({"entry": "ent_01a09fee-045b-770b-b745-a62792bb8798", "revision": 1,
+        "sealed": {"kid": "one", "enc": "e", "ciphertext": "c"}})
 }
 
-fn intake(kid: &str) -> Json {
-    let key = own_vectors("teller_intake");
-    let public_key = text(&key.section("intake")["public_key"]);
-    json!({"ok": {"intake": {"home": "abcdefghijklmnop",
-        "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
-        "kid": kid, "public_key": public_key}}})
+/// The form to enter a credential on, as the application asked for it.
+fn opens(app: &mut App, act: &str) {
+    app.app(&host(1, act));
+    assert_eq!(app.shown["showing"]["home"]["name"], "alice");
 }
 
 fn refuses(reason: &'static str) -> Json {
@@ -736,27 +757,96 @@ fn form_state(app: &mut App) -> Option<Json> {
 }
 
 #[test]
-fn a_credential_is_sealed_stored_and_signed_for() {
+fn a_form_calls_its_home_and_no_other() {
     let mut app = App::live();
-    enters(&mut app);
-    app.answers("alice", "vault.intake", &intake("one"));
+    let mut asks = host(1, "secret_form");
+    asks["arg"] = "ent_01a09fee-045b-770b-b745-a62792bb8798".into();
+    app.app(&asks);
+    let form = json!({"page": "form", "form": "secret", "accounts": "account.example",
+        "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"});
+    assert_eq!(app.shown["page"], form);
+    app.calls(1, "vault.intake", &json!({}));
+    let call = app.answers("alice", "vault.intake", &json!({"ok": {"intake": {}}}));
+    assert_eq!(call["args"], json!({}));
+    assert!(call["idem"].as_str().is_some_and(|key| !key.is_empty()));
+    let ret = app.heard.pop().unwrap();
+    assert_eq!(
+        (&ret["id"], &ret["ok"]),
+        (&1.into(), &json!({"intake": {}}))
+    );
+    // Another card, of another home, waits for the form to end.
+    app.card("bob", &line(7));
+    app.calls(2, "vault.put", &stores());
+    app.answers("alice", "vault.put", &refuses("entry_taken"));
+    let ret = app.heard.pop().unwrap();
+    assert_eq!(
+        (&ret["id"], &ret["refusal"]["reason"]),
+        (&2.into(), &"entry_taken".into())
+    );
+    assert_eq!(
+        app.shown["page"]["page"], "form",
+        "it stands, to be sent again"
+    );
+    assert!(!app.sent["bob"].iter().any(|it| it["t"] == "call"));
+    // Nothing was changed in it, and nothing is said to have been.
+    app.told.clear();
+    app.closes();
+    assert_eq!(form_state(&mut app), Some("closed".into()));
+    assert_eq!(app.shown["showing"]["home"]["name"], "bob");
+}
+
+/// Whether the application was told since that its person changed something.
+fn is_told_signed(app: &mut App) -> bool {
+    app.told().iter().any(|it| it["signed"] == true)
+}
+
+#[test]
+fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
+    let mut app = App::live();
+    opens(&mut app, "secret_form");
+    app.calls(1, "vault.put", &stores());
     let put = app.answers("alice", "vault.put", &needs(1));
-    assert_eq!(put["args"]["sealed"]["kid"], "one");
-    let everything = format!("{:?}{:?}{:?}", app.sent, app.told, put);
-    assert!(!everything.contains("sk-secret"));
-    // The page is over, and what was typed with it: the card asks now.
-    assert!(app.homes.entering.is_empty());
+    // The form is over: the card asks now.
     assert_eq!(form_state(&mut app), Some("signing".into()));
-    app.card("alice", &confirmation("alice", 1));
-    app.verdict("sign");
-    app.attends();
-    app.answers("alice", "system.settle", &json!({"ok": {}}));
+    assert!(app.heard.is_empty());
+    app.signs(1);
+    assert_eq!(app.shown["page"], json!({"page": "works", "lost": false}));
+    // Nothing closes that, and it says that the home is out of reach.
+    app.closes();
+    assert_eq!(app.shown["page"], json!({"page": "works", "lost": false}));
     let again = app.answers("alice", "vault.put", &json!({"ok": {"stored": {}}}));
     assert_eq!(
         (&again["args"], &again["idem"]),
         (&put["args"], &put["idem"])
     );
     assert_eq!(again["confirmation"], card_id(1).to_string());
+    let done = json!({"op": "vault.put", "args": stores(), "title": "Store this credential",
+        "ok": {"stored": {}}});
+    assert_eq!(app.shown["page"]["done"], done);
+    assert!(is_told_signed(&mut app));
+    app.closes();
+    assert_eq!(form_state(&mut app), None, "whoever opened it was answered");
+    assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
+}
+
+#[test]
+fn what_is_at_work_says_that_its_home_is_out_of_reach() {
+    let mut app = App::live();
+    opens(&mut app, "secret_form");
+    app.calls(1, "vault.put", &stores());
+    app.answers("alice", "vault.put", &needs(1));
+    app.signs(1);
+    app.loses("alice");
+    assert_eq!(app.shown["page"], json!({"page": "works", "lost": true}));
+    app.finds("alice", ACT, 1);
+    assert_eq!(app.shown["page"], json!({"page": "works", "lost": false}));
+    // It is made again under its key, and says how it ended.
+    app.answers("alice", "vault.put", &refuses("intake_over"));
+    assert_eq!(
+        app.shown["page"]["done"]["refusal"]["reason"],
+        "intake_over"
+    );
+    assert!(!is_told_signed(&mut app));
 }
 
 /// What was signed for may stand otherwise as the call is made again. The
@@ -767,17 +857,14 @@ fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
     for op_name in ["vault.put", "message.send"] {
         let mut app = App::live();
         if op_name == "vault.put" {
-            enters(&mut app);
-            app.answers("alice", "vault.intake", &intake("one"));
+            opens(&mut app, "secret_form");
+            app.calls(1, op_name, &stores());
         } else {
             app.app(&op(1, op_name));
         }
         let first = app.answers("alice", op_name, &needs(1));
         for (signed, answer) in [(1, needs(2)), (2, json!({"ok": {"done": {}}}))] {
-            app.card("alice", &confirmation("alice", signed));
-            app.verdict("sign");
-            app.attends();
-            app.answers("alice", "system.settle", &json!({"ok": {}}));
+            app.signs(signed);
             let again = app.answers("alice", op_name, &answer);
             assert_eq!(again["confirmation"], card_id(signed).to_string());
             assert_eq!(
@@ -801,27 +888,13 @@ fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
 }
 
 #[test]
-fn a_refused_credential_is_said_so_and_what_was_typed_is_gone() {
+fn a_form_whose_home_is_over_is_over() {
     let mut app = App::live();
-    enters(&mut app);
-    app.answers("alice", "vault.intake", &intake("one"));
-    assert!(app.homes.entering.is_empty());
-    app.answers("alice", "vault.put", &refuses("entry_taken"));
-    assert_eq!(app.did(), ["say \"entry_taken\""]);
-    // The page is there to be filled in again.
-    assert_eq!(
-        (form_state(&mut app), &app.shown["page"]["page"]),
-        (None, &json!("secret"))
-    );
-}
-
-#[test]
-fn a_page_whose_home_is_over_drops_what_was_typed() {
-    let mut app = App::live();
-    enters(&mut app);
+    opens(&mut app, "secret_form");
+    app.calls(1, "vault.put", &stores());
     app.says("alice", &json!({"t": "revoke", "reason": "ended"}));
     assert_eq!(app.did(), ["revoked ended"]);
-    assert!(app.homes.entering.is_empty() && app.homes.opened.is_empty());
+    assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "signed_out");
@@ -830,6 +903,28 @@ fn a_page_whose_home_is_over_drops_what_was_typed() {
         app.posts_as(generation, 1, &op(5, "message.send")),
         Err(Fault::EpochOver)
     );
+}
+
+#[test]
+fn a_form_has_its_text_copied() {
+    let mut app = App::live();
+    opens(&mut app, "security");
+    app.responds(
+        Command::SystemCall,
+        json!({"t": "copy", "id": 1, "text": "https://alice.example/invite#K7Q2MXW9D"}),
+    );
+    assert_eq!(app.did(), ["copy"]);
+    let page = *app.homes.opened.keys().next().unwrap();
+    for (came, says) in [
+        (Ok(Reply::Copied), "ok"),
+        // It was answered, and is not again.
+        (Err(Fault::NotGranted), "none"),
+    ] {
+        let acts = app.homes.replied(Asker::Form { page, id: 1 }, came);
+        app.done(acts);
+        let heard = app.heard.pop().map(|it| it["ok"].clone());
+        assert_eq!(heard, (says == "ok").then(|| json!({})));
+    }
 }
 
 #[test]
@@ -930,10 +1025,8 @@ fn a_link_is_opened_once_its_person_said_yes() {
     open(&mut app);
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
     assert_eq!(app.did(), ["browse example.com"]);
-    let asker = Asker {
-        generation: app.homes.generation,
-        id: 1,
-    };
+    let generation = app.homes.generation;
+    let asker = Asker::App { generation, id: 1 };
     let acts = app.homes.replied(asker, Ok(Reply::Opened));
     app.done(acts);
     let ok = |app: &mut App| {
@@ -971,10 +1064,8 @@ fn a_file_is_saved_once_its_person_said_yes() {
     save["arg"] = json!({"kind": "file", "path": "/notes/a.md"});
     app.app(&save);
     assert_eq!(app.did().len(), 1);
-    let asker = Asker {
-        generation: app.homes.generation,
-        id: 1,
-    };
+    let generation = app.homes.generation;
+    let asker = Asker::App { generation, id: 1 };
     let facts = vec![Fact {
         label: "Name".into(),
         value: "a.md".into(),
@@ -1004,7 +1095,7 @@ fn a_file_is_saved_once_its_person_said_yes() {
     save["id"] = 2.into();
     app.app(&save);
     app.told.clear();
-    let asker = Asker { id: 2, ..asker };
+    let asker = Asker::App { generation, id: 2 };
     let size = crate::bridge::MAX_DOWNLOAD_BYTES + 1;
     let acts = app.homes.ask_download(asker, size, facts, now);
     app.done(acts);
@@ -1119,27 +1210,26 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
 }
 
 #[test]
-fn a_page_of_the_hosts_own_is_told_to_its_caller() {
-    use crate::system::page::SignInPage;
-    let mut app = App::new();
+fn a_home_is_added_by_whoever_does_it() {
+    let mut app = App::live();
+    app.app(&host(1, "homes"));
+    let add = json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}});
+    app.submits(&add);
+    assert_eq!(app.did(), ["add"]);
+    let page = *app.homes.opened.keys().next().unwrap();
     let now = app.now();
-    let (number, acts) = app.homes.present(Page::SignIn(SignInPage::Start), now);
+    let no = Err(Fault::Busy.rejection());
+    let acts = app.homes.finish(page, no, now);
     app.done(acts);
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    assert_eq!(app.did(), ["submitted a step of a sign-in"]);
-    let waiting = SignInPage::Waiting {
-        name: "Laptop".into(),
-        code: "96aa".into(),
-    };
-    let now = app.now();
-    let acts = app.homes.present_again(number, Page::SignIn(waiting), now);
+    assert_eq!(app.did(), ["say \"busy\""]);
+    assert_eq!(
+        app.shown["page"]["page"], "homes",
+        "it is there to be tried again"
+    );
+    app.submits(&add);
+    let acts = app.homes.finish(page, Ok(()), now);
     app.done(acts);
-    assert_eq!(app.shown["page"]["step"], "waiting");
-    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
-    let now = app.now();
-    let acts = app.homes.finish(number, Ok(FormEnd::Done), now);
-    app.done(acts);
-    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(form_state(&mut app), Some("done".into()));
 }
 
 /// A main window that is refused, or taken away before its document spoke, is
@@ -1259,92 +1349,63 @@ fn a_person_who_is_signed_out_reaches_no_home() {
 }
 
 #[test]
-fn security_page_settles_waiting_devices_at_the_home() {
-    use crate::system::page::{DeviceVerdict, SecurityItem};
+fn a_change_on_the_security_page_is_told_to_the_application() {
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let device = json!({"device": "dev_1", "verdict": "admit"});
+    app.calls(1, "pairing.settle", &device);
+    let call = app.answers("alice", "pairing.settle", &json!({"ok": {"admitted": {}}}));
+    assert_eq!(call["args"], device);
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"admitted": {}}));
+    assert!(is_told_signed(&mut app));
+    // One that only reads changes nothing.
+    app.calls(2, "session.list", &json!({}));
+    app.answers("alice", "session.list", &json!({"ok": {"listed": {}}}));
+    assert!(!is_told_signed(&mut app));
+    app.closes();
+    assert_eq!(form_state(&mut app), Some("done".into()));
+}
 
-    let catalog: serde_yaml_ng::Value = serde_yaml_ng::from_str(include_str!(
-        "../../../../../contracts/catalog/pairing.yaml"
-    ))
-    .unwrap();
-    let verdicts =
-        &catalog["operations"]["pairing.settle"]["args"]["properties"]["verdict"]["enum"];
-    assert_eq!(
-        verdicts
-            .as_sequence()
-            .unwrap()
-            .iter()
-            .map(|word| word.as_str().unwrap())
-            .collect::<Vec<_>>(),
-        [
-            DeviceVerdict::Approve.catalog_verdict(),
-            DeviceVerdict::Deny.catalog_verdict()
-        ]
+#[test]
+fn the_security_page_hears_where_its_person_signs_in() {
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let sub = app.frame("alice", "sub");
+    assert_eq!(sub["stream"], "session.changes");
+    let item = |sub: &Json| json!({"t": "ev", "id": sub["id"], "seq": 1, "data": {"item": {}}});
+    app.says("alice", &item(&sub));
+    assert_eq!(app.heard.pop().unwrap()["lost"], false);
+    let credit = app.frame("alice", "credit");
+    assert_eq!((&credit["id"], &credit["n"]), (&sub["id"], &1.into()));
+    // One that missed something is read again from its start.
+    app.says(
+        "alice",
+        &json!({"t": "end", "id": sub["id"], "reason": "gap"}),
     );
-
-    for (action, verdict, outcome) in [
-        ("approve", "admit", "admitted"),
-        ("deny", "refuse", "refused"),
-    ] {
-        let mut app = App::live();
-        let device = "waiting-device";
-        let asker = Asker {
-            generation: app.homes.generation,
-            id: 1,
-        };
-        app.app(&host(asker.id, "security"));
-        let page = Page::Security {
-            devices: vec![SecurityItem {
-                id: device.to_owned(),
-                name: "Waiting device".to_owned(),
-                facts: Vec::new(),
-            }],
-            answers: Vec::new(),
-            suspended: Vec::new(),
-            may_invite: false,
-        };
-        let now = app.now();
-        let acts = app.homes.open_form(asker, page, now);
-        app.done(acts);
-        app.did();
-
-        app.submits(&json!({"page": "security", "act": {"settle_device": {"id": device, "verdict": action}}}));
-        assert!(app.did().iter().all(|act| !act.starts_with("submitted")));
-        let call = app.answers(
-            "alice",
-            "pairing.settle",
-            &json!({"ok": {(outcome): {"device": device}}}),
-        );
-        assert_eq!(call["args"], json!({"device": device, "verdict": verdict}));
-        assert!(call["idem"].as_str().is_some_and(|key| !key.is_empty()));
-        assert!(
-            app.told
-                .iter()
-                .any(|(_, said)| said["msg"]
-                    == json!({"t": "ret", "id": 1, "ok": {"state": "done"}}))
-        );
-    }
+    let anew = app.frame("alice", "sub");
+    assert_eq!(anew["stream"], "session.changes");
+    assert_ne!(anew["id"], sub["id"]);
+    assert_eq!(app.heard.pop().unwrap()["lost"], false);
+    // While the home is out of reach nothing is heard, and then it is again.
+    app.loses("alice");
+    assert_eq!(app.heard.pop().unwrap()["lost"], true);
+    app.finds("alice", ACT, 1);
+    assert_eq!(app.heard.pop().unwrap()["lost"], false);
+    // It hears no more of it once it has closed.
+    let last = app.sent["alice"]
+        .iter()
+        .rfind(|it| it["stream"] == "session.changes");
+    let last = last.unwrap()["id"].clone();
+    app.closes();
+    assert_eq!(app.frame("alice", "unsub")["id"], last);
 }
 
 #[test]
 fn signing_out_ends_everything_and_asks_to_sign_in() {
     let mut app = App::live();
-    app.app(&host(1, "security"));
-    let asker = Asker {
-        generation: app.homes.generation,
-        id: 1,
-    };
-    let page = Page::Security {
-        devices: Vec::new(),
-        answers: Vec::new(),
-        suspended: Vec::new(),
-        may_invite: false,
-    };
-    let now = app.now();
-    let acts = app.homes.open_form(asker, page, now);
-    app.done(acts);
-    app.did();
+    opens(&mut app, "security");
     let old = app.homes.generation;
-    app.submits(&json!({"page": "security", "act": {"sign_out": {}}}));
+    app.responds(Command::SystemCall, json!({"t": "sign_out"}));
     assert_eq!(
         app.did(),
         [format!("destroy {old}"), "remember false".to_owned()]
@@ -1367,10 +1428,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     let acts = app.homes.removed(now);
     app.done(acts);
     assert_eq!(app.did(), ["destroy 1", "forget"]);
-    assert_eq!(
-        app.homes.keys().holder().state(),
-        crate::keys::HolderState::Absent
-    );
+    assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
 /// A sign-in that nothing comes of ends by the wall's time, and says so.
@@ -1507,23 +1565,32 @@ fn a_thread_that_left_the_list_is_given_out_nothing_of() {
 
 #[test]
 fn a_providers_code_goes_to_the_session_that_asked() {
-    use crate::oauth::{Authorizing, Unopenable};
     const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     let link = format!("run.cyfr.app:/oauth?state=n.{DRAWN}&code=c0de");
-    let answer = Authorizing {
-        entry: EntryId::mint(1, [1; 10]),
-        url: format!("https://provider.example/a?state=n.{DRAWN}"),
-        expires_at: 1_000_000,
+    let answer = |url: &str| {
+        json!({"ok": {"authorizing": {"entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
+            "url": url, "expires_at": 1_000_000}}})
+    };
+    let page = format!("https://provider.example/a?state=n.{DRAWN}");
+    let signed = |url: &str| {
+        let mut app = App::live();
+        opens(&mut app, "secret_form");
+        // It leads back to this app, or it is not asked for.
+        app.calls(1, "vault.authorize", &json!({"returns": "browser"}));
+        assert_eq!(app.heard.pop().unwrap()["refusal"]["reason"], "malformed");
+        app.calls(2, "vault.authorize", &json!({"returns": "native"}));
+        app.answers("alice", "vault.authorize", &needs(1));
+        app.signs(1);
+        app.answers("alice", "vault.authorize", &answer(url));
+        app
     };
     let begun = || {
-        let mut app = App::live();
-        let now = app.now();
-        let acts = app
-            .homes
-            .authorizing(&origin("alice"), &answer, now)
-            .unwrap();
-        app.done(acts);
+        let mut app = signed(&page);
+        assert_eq!(app.shown["page"]["done"]["op"], "vault.authorize");
+        assert!(app.did().is_empty(), "nothing is opened before they say so");
+        app.responds(Command::SystemCall, json!({"t": "visit"}));
         assert_eq!(app.did(), ["provider provider.example"]);
+        assert!(!app.homes.surface.is_open());
         app
     };
     let returns = |app: &mut App| {
@@ -1542,11 +1609,17 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         ["not finished"],
         "the session that asked is over"
     );
-    // A home without a session has nobody asking, and a cold start neither.
+    // One that names no page a person is sent to is said so, and leads nowhere.
+    let mut app = signed("http://provider.example/a");
+    assert_eq!(
+        app.shown["page"]["done"]["refusal"]["reason"],
+        "unreadable_answer"
+    );
+    app.responds(Command::SystemCall, json!({"t": "visit"}));
+    assert!(app.did().is_empty());
+    // On a cold start nobody has asked.
     let mut app = App::new();
     let now = app.now();
-    let refused = app.homes.authorizing(&origin("alice"), &answer, now);
-    assert_eq!(refused.err(), Some(Unopenable::Expired));
     let acts = app.homes.begin(None, Some(&link), now);
     app.done(acts);
     assert_eq!(app.did(), ["not finished"]);

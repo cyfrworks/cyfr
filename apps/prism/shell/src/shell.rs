@@ -13,17 +13,23 @@ use std::time::Duration;
 use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
+use prism_host::keys::Presence;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock as _, Millis, Now, SystemClock, SystemDraw};
 use prism_host::realm::{Act, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::SignIn;
+use prism_host::signin::{Pending, SignIn};
+use prism_host::transport::{Program, Telling};
+use prism_net::Network;
+use prism_platform::Platform;
 use semver::Version;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::{Parts, windows};
+use crate::rest::{account, copy, grants, homes, open, pick, save};
+use crate::store::Kept;
+use crate::{links, windows};
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -52,9 +58,23 @@ fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
     table.get::<Made>(told).ok().map(|made| made.0)
 }
 
+/// The shell, as whatever learns something tells it. Before there is one
+/// there is no host to be told: a device is watched and a network is there
+/// from before that.
+struct Told(AppHandle);
+
+impl Program for Told {
+    fn tell(&self, then: Telling<'_>) {
+        if let Some(shell) = self.0.try_state::<Shell>() {
+            shell.with(then);
+        }
+    }
+}
+
 pub struct Shell {
     app: AppHandle,
-    parts: Parts,
+    presence: Arc<dyn Presence>,
+    network: Network,
     clock: SystemClock,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -76,24 +96,21 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub(crate) fn new(app: AppHandle, parts: Parts) -> Self {
-        let told = app.clone();
+    pub(crate) fn new(app: AppHandle, platform: Platform, kept: &Kept) -> Self {
+        let Platform {
+            holder,
+            watch,
+            presence,
+        } = platform;
+        let told = Told(app.clone());
+        // The key is held to the state itself, read at each signature.
         let on = Box::new(move |state| {
-            // It is watched from before there is a shell to tell. The key is
-            // held to the state itself, read at each signature.
-            if let Some(shell) = told.try_state::<Self>() {
-                shell.with(|homes, now| homes.device(state, now));
-            }
+            told.tell(Box::new(|homes, now| homes.device(state, now)));
         });
-        let keys = Keys::new(parts.holder.clone(), parts.watch.clone(), on);
+        let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let kept = &parts.kept;
-        let sign_in = SignIn::new(
-            parts.holder.clone(),
-            &kept.origin,
-            kept.account.clone(),
-            kept.known,
-        );
+        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone(), kept.known);
+        let network = Network::new(Arc::new(Told(app.clone())));
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -105,7 +122,8 @@ impl Shell {
         );
         Self {
             app,
-            parts,
+            presence,
+            network,
             clock: SystemClock::start(),
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -119,7 +137,11 @@ impl Shell {
         }
     }
 
-    pub(crate) fn begin(&self) {
+    pub(crate) fn network(&self) -> &Network {
+        &self.network
+    }
+
+    pub(crate) fn begin(&self, pending: Option<Pending>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -132,9 +154,7 @@ impl Shell {
                 shell.with(Homes::tick);
             }
         });
-        let pending = self.parts.kept.pending.clone();
-        // A link starts the program as its one argument.
-        let link = std::env::args().nth(1);
+        let link = links::first();
         self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
     }
 
@@ -191,7 +211,7 @@ impl Shell {
 
     fn carry(&self, act: Act) {
         match act {
-            Act::Net { home, net } => net.carry(&home, &*self.parts.transport),
+            Act::Net { home, net } => net.carry(&home, &self.network),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
@@ -218,28 +238,34 @@ impl Shell {
             }
             Act::Prompt(face) => {
                 let app = self.app.clone();
-                let presence = self.parts.presence.clone();
+                let presence = self.presence.clone();
                 tauri::async_runtime::spawn(async move {
                     let came = presence.confirm(&face).await;
                     let shell = app.state::<Self>();
                     shell.with(|homes, now| homes.decided(face.decision, came, now));
                 });
             }
-            act @ (Act::EndPrompt(_)
-            | Act::Compose { .. }
-            | Act::Do { .. }
-            | Act::Agreed { .. }
-            | Act::Browse { .. }
-            | Act::GiveUp { .. }
-            | Act::Submitted { .. }
-            | Act::Mismatch { .. }
-            | Act::Revoked { .. }
-            | Act::Unmade { .. }
-            | Act::SignIn(_)
-            | Act::Provider(_)
-            | Act::Redeem(_)
-            | Act::NotFinished
-            | Act::Renew(_)) => self.parts.rest.carry(self, act),
+            Act::EndPrompt(decision) => self.presence.end(decision),
+            Act::Redeem(code) => self.network.redeem(code),
+            Act::SignIn(act) => account::carry(self, act),
+            Act::Provider(page) => grants::provider(self, &page),
+            Act::NotFinished => grants::not_finished(self),
+            Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
+            Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
+            Act::Add { page, address } => homes::add(self, page, &address),
+            Act::Browse { asker, page } => open::link(self, asker, &page),
+            Act::Copy { asker, text } => copy::copy(self, asker, &text),
+            Act::Pick {
+                asker,
+                accept,
+                many,
+            } => pick::pick(self, asker, &accept, many),
+            Act::Save { asker, saved } => save::ask(self, asker, &saved),
+            Act::Agreed { asker } => save::agreed(self, asker),
+            Act::GiveUp { asker } => save::give_up(self, asker),
+            // What waits for it waits on, and is tried again once the program
+            // is woken.
+            Act::Unmade { .. } => {}
         }
     }
 

@@ -40,9 +40,10 @@ pub fn fragments(families: &[Family], digest: &str) -> Fragments {
 
     let operations = operations.into_iter().map(|op| {
         format!(
-            "    Operation {{\n        name: {:?},\n        kernel_only: {},\n        \
-             http: {},\n        replay: Replay::{},\n    }},\n",
+            "    Operation {{\n        name: {:?},\n        reads: {},\n        \
+             kernel_only: {},\n        http: {},\n        replay: Replay::{},\n    }},\n",
             op.name,
+            op.effect == "read",
             op.kernel_only,
             op.is_http_alone(),
             pascal(&op.replay)
