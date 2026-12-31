@@ -304,7 +304,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "ed25519-dalek +zeroize",
                 "getrandom",
                 "p256 +ecdsa",
-                "prima +default",
+                "prima +default +websocket",
                 "semver +std",
                 "serde +default +derive",
                 "serde_json +default +raw_value",

@@ -24,3 +24,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 prism-host = { workspace = true, features = ["testkit"] }
+rcgen.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

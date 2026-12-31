@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What the two sockets of a home have to do with each other. Its device's
+//! channel is dialed first, and unlocks the session that `/sync` goes under.
+//! What is over on `/sync` is unlocked over the channel again, and where the
+//! home ends the device neither goes on.
+
+use prima::device::login::Unnamed;
+use prima::device::wire::Admission;
+use prima::identity::grammar::{Address, Home};
+use prima::websocket::Closed;
+
+use super::{Act, Enrolled, Homes, SignedOut};
+use crate::channel::{self, Channel, Device, Door};
+use crate::outside::Now;
+use crate::sync::State;
+use crate::transport::{Line, Net, Socket};
+
+impl Enrolled {
+    /// The last socket of `line` that was dialed.
+    pub(super) fn socket(&self, line: Line) -> Socket {
+        let nth = self.sockets[line as usize];
+        Socket { line, nth }
+    }
+
+    /// The next one, whose number is the one after `last`.
+    pub(super) fn dials(&mut self, line: Line, last: &mut u64) -> Net {
+        *last += 1;
+        self.sockets[line as usize] = *last;
+        Net::Dial(self.socket(line))
+    }
+
+    pub(super) fn sends(&self, line: Line, text: crate::wire::Text) -> Net {
+        Net::Send(self.socket(line), text)
+    }
+
+    pub(super) fn closes(&self, line: Line) -> Net {
+        Net::Close(self.socket(line))
+    }
+}
+
+impl Homes {
+    /// Goes to a home, with what lets its person in where they are new there,
+    /// and stays with it. No home is gone to for a person who has not signed
+    /// in, whatever their account's log lists and whatever the caller holds.
+    pub fn connect(
+        &mut self,
+        home: &Home,
+        admission: Option<Admission>,
+        now: Now,
+    ) -> Result<Vec<Act>, SignedOut> {
+        if self.is_signed_in() {
+            let start = |channel: &mut Channel, device: &Device<'_>| {
+                channel.start(admission, device, now.steady)
+            };
+            Ok(self.at_the_door(home, now, start))
+        } else {
+            Err(SignedOut)
+        }
+    }
+
+    /// Does something with a home's channel, and everything that follows.
+    /// Nothing is asked of the device for a person who is signed out.
+    pub(super) fn at_the_door(
+        &mut self,
+        home: &Home,
+        now: Now,
+        then: impl FnOnce(&mut Channel, &Device<'_>) -> Vec<channel::Out>,
+    ) -> Vec<Act> {
+        let account = self.sign_in.account().filter(|it| it.signed_in);
+        let (Some(at), Some(account)) = (self.at(home), account) else {
+            return Vec::new();
+        };
+        let enrolled = &mut self.homes[at];
+        let device = Device {
+            keys: &self.keys,
+            home: &enrolled.home,
+            account: account.identifier,
+            directory: self.sign_in.directory(),
+            name: &self.device,
+        };
+        let out = then(&mut enrolled.channel, &device);
+        let mut acts = Vec::new();
+        self.passed(home, out, now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    fn passed(&mut self, home: &Home, out: Vec<channel::Out>, now: Now, acts: &mut Vec<Act>) {
+        for out in out {
+            let Some(at) = self.at(home) else {
+                return;
+            };
+            let enrolled = &mut self.homes[at];
+            let net = match out {
+                channel::Out::Look => Net::Look,
+                channel::Out::Dial => enrolled.dials(Line::Device, &mut self.last),
+                channel::Out::Send(text) => enrolled.sends(Line::Device, text),
+                channel::Out::Close => enrolled.closes(Line::Device),
+                channel::Out::Redeem(ticket) => {
+                    self.last += 1;
+                    enrolled.ticket = self.last;
+                    let number = self.last;
+                    Net::Redeem { number, ticket }
+                }
+                channel::Out::Leave => Net::Leave,
+                channel::Out::Unlocked => {
+                    let out = enrolled.sync.start(now.steady);
+                    self.synced(home, out, now, acts);
+                    continue;
+                }
+                channel::Out::Door(door) => {
+                    if matches!(
+                        door,
+                        Door::NoHome | Door::OtherDirectory | Door::Refused { .. }
+                    ) {
+                        self.ends(home, State::SignedOut, now, acts);
+                    }
+                    let is_refused = matches!(door, Door::Refused { .. });
+                    let home = home.clone();
+                    acts.push(Act::Door { home, door });
+                    if is_refused {
+                        self.check_account(now, acts);
+                    }
+                    continue;
+                }
+                channel::Out::Revoked => {
+                    self.ends(home, State::SignedOut, now, acts);
+                    acts.push(Act::Revoked { home: home.clone() });
+                    self.check_account(now, acts);
+                    continue;
+                }
+            };
+            let home = home.clone();
+            acts.push(Act::Net { home, net });
+        }
+    }
+
+    /// The home's session is over, its connection with it, and it stands as
+    /// `state`.
+    fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
+        self.session_over(home, now, acts);
+        acts.extend(self.with(home, now, |sync| sync.stop(state)));
+    }
+
+    /// Leaves a home, for good.
+    pub(super) fn leave_home(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        self.ends(home, State::SignedOut, now, acts);
+        if let Some(at) = self.at(home) {
+            let out = self.homes[at].channel.stop();
+            self.passed(home, out, now, acts);
+        }
+    }
+
+    /// The device is locked, or goes to sleep: no session goes on, and nothing
+    /// is dialed until it is woken.
+    pub(super) fn rest(&mut self, now: Now, acts: &mut Vec<Act>) {
+        for home in self.origins() {
+            let Some(at) = self.at(&home) else {
+                continue;
+            };
+            if self.homes[at].channel.is_off() {
+                continue;
+            }
+            self.ends(&home, State::Lost, now, acts);
+            let out = self.homes[at].channel.rest();
+            self.passed(&home, out, now, acts);
+        }
+    }
+
+    // ----- What the network brings.
+
+    fn is_last(&self, home: &Home, socket: Socket) -> bool {
+        let last = self.at(home).map(|at| self.homes[at].socket(socket.line));
+        last == Some(socket)
+    }
+
+    /// A socket is open.
+    pub fn opened(&mut self, home: &Home, socket: Socket, now: Now) -> Vec<Act> {
+        if !self.is_last(home, socket) {
+            return Vec::new();
+        }
+        match socket.line {
+            Line::Device => self.at_the_door(home, now, |channel, device| {
+                channel.opened(device, now.steady)
+            }),
+            Line::Sync => self.with(home, now, |sync| sync.opened(now.steady)),
+        }
+    }
+
+    /// A socket brought a message.
+    pub fn text(&mut self, home: &Home, socket: Socket, text: &str, now: Now) -> Vec<Act> {
+        if !self.is_last(home, socket) {
+            return Vec::new();
+        }
+        match socket.line {
+            Line::Device => self.at_the_door(home, now, |channel, device| {
+                channel.text(text, device, now.steady)
+            }),
+            Line::Sync => self.with(home, now, |sync| sync.text(text, now.steady)),
+        }
+    }
+
+    /// A socket closed, or never opened. `why` is what the home said of it.
+    pub fn closed(
+        &mut self,
+        home: &Home,
+        socket: Socket,
+        why: Option<&Closed>,
+        now: Now,
+    ) -> Vec<Act> {
+        if !self.is_last(home, socket) {
+            return Vec::new();
+        }
+        match socket.line {
+            Line::Device => {
+                self.at_the_door(home, now, |channel, _| channel.closed(why, now.steady))
+            }
+            Line::Sync => self.with(home, now, |sync| sync.closed(now.steady)),
+        }
+    }
+
+    /// The page on which a home names its people's directory, or none where
+    /// it was not to be had.
+    pub fn looked(
+        &mut self,
+        home: &Home,
+        page: Option<Result<Address, Unnamed>>,
+        now: Now,
+    ) -> Vec<Act> {
+        self.at_the_door(home, now, |channel, device| {
+            channel.looked(page, device, now.steady)
+        })
+    }
+
+    /// Nobody the system trusts vouches for who answers at a home: `socket`
+    /// does not open for that, or where it is none, the page is not to be had.
+    pub fn untrusted(&mut self, home: &Home, socket: Option<Socket>, now: Now) -> Vec<Act> {
+        let Some(socket) = socket else {
+            return self.at_the_door(home, now, |channel, _| channel.untrusted(now.steady));
+        };
+        if !self.is_last(home, socket) {
+            return Vec::new();
+        }
+        match socket.line {
+            Line::Device => self.untrusted(home, None, now),
+            Line::Sync => {
+                let mut acts = self.with(home, now, |sync| sync.closed(now.steady));
+                let door = channel::Out::Door(Door::Untrusted);
+                acts.extend(self.at_the_door(home, now, |_, _| vec![door]));
+                acts
+            }
+        }
+    }
+
+    /// Whether the ticket of this number came to a session.
+    pub fn redeemed(&mut self, home: &Home, number: u64, came: bool, now: Now) -> Vec<Act> {
+        let is_last = self
+            .at(home)
+            .is_some_and(|at| self.homes[at].ticket == number);
+        if !is_last {
+            return Vec::new();
+        }
+        self.at_the_door(home, now, |channel, _| channel.redeemed(came, now.steady))
+    }
+}

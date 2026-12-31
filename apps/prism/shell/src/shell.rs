@@ -126,8 +126,10 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone());
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let sign_in = SignIn::new(holder, kept.directory.clone(), kept.account.clone());
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let program = Arc::new(Told(app.clone()));
+        let network = Network::new(program, kept.directory.clone(), runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -319,11 +321,12 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Redeem(code) => self.network.redeem(code),
+            Act::Redeem(code) => self.network.hand_in(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
+            Act::Door { home, door } => homes::door(self, &home, &door),
+            Act::Revoked { home } => homes::revoked(self, &home),
             Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),

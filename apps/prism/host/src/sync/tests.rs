@@ -488,19 +488,60 @@ fn a_call_past_a_frame_goes_over_http() {
     let [Out::Post { number, .. }] = out[..] else {
         panic!("{out:?}");
     };
-    // The socket is lost, and the answer at the door is none of it.
-    assert!(
-        !sync
-            .closed(1)
-            .iter()
-            .any(|out| matches!(out, Out::Answer { .. }))
-    );
     let out = sync.posted(number, None);
     assert!(
         matches!(&out[..], [Out::Answer { to: Owner::App(2), answer: Err(why) }]
         if why.class() == Class::Uncertain)
     );
     assert!(sync.posted(number, None).is_empty());
+}
+
+/// The connection a post went by may lead nowhere without saying so, and what
+/// says that is `/sync`: a home that is lost is lost at both doors.
+#[test]
+fn a_post_is_given_up_with_its_home() {
+    let large = |op: &str| Call {
+        args: raw(&json!({"body": "a".repeat(MAX_FRAME_BYTES)})),
+        ..call(op)
+    };
+    let mut sync = sync();
+    live(&mut sync);
+    let posted = |out: &[Out]| match out {
+        [Out::Post { number, call }] => (*number, call.idem.clone()),
+        other => panic!("{other:?}"),
+    };
+    let (again, idem) = posted(&sync.call(Owner::App(1), large("message.send")));
+    let (once, _) = posted(&sync.call(Owner::App(2), large("invitation.create")));
+    let out = sync.closed(1);
+    let given_up = [again, once].map(|number| Out::GiveUp { number });
+    assert_eq!(out[..2], given_up);
+    // What is made once is over, and the other is made again as it was.
+    let answers = |out: &[Out]| -> Vec<Owner> {
+        let answers = out.iter().filter_map(|it| match it {
+            Out::Answer { to, answer } => {
+                assert_eq!(answer.as_ref().unwrap_err().class(), Class::Uncertain);
+                Some(*to)
+            }
+            _ => None,
+        });
+        answers.collect()
+    };
+    assert_eq!(answers(&out), [Owner::App(2)]);
+    let due = sync.due().unwrap();
+    assert_eq!(sync.tick(due), [Out::Dial]);
+    sync.opened(due);
+    let out = sync.text(&ready(), due);
+    let posts: Vec<_> = out
+        .iter()
+        .filter(|it| matches!(it, Out::Post { .. }))
+        .collect();
+    assert_eq!(posted(&[posts[0].clone()]), (again, idem));
+    assert_eq!(posts.len(), 1);
+    // What the session asked goes with the session.
+    let out = sync.stop(State::SignedOut);
+    assert!(out.contains(&Out::GiveUp { number: again }), "{out:?}");
+    assert_eq!(answers(&out), [Owner::App(1)]);
+    assert!(sync.posted(again, None).is_empty());
 }
 
 #[test]
@@ -582,12 +623,12 @@ fn a_revoke_ends_the_session_and_dials_no_more() {
         out,
         [
             Out::Close,
-            Out::Revoked("ended".to_owned()),
+            Out::Revoked,
             Out::End {
                 to: Owner::App(1),
                 reason: SESSION.to_owned()
             },
-            Out::State(State::SignedOut),
+            Out::State(State::Lost),
         ]
     );
     assert_eq!((sync.due(), sync.session()), (None, None));
@@ -595,10 +636,7 @@ fn a_revoke_ends_the_session_and_dials_no_more() {
     // To a home that names no session, this host has none.
     sync.start(3);
     let nobody = json!({"t": "ready", "activation": ACT, "catalog": CATALOG_DIGEST}).to_string();
-    assert!(
-        sync.text(&nobody, 3)
-            .contains(&Out::Revoked("no_session".to_owned()))
-    );
+    assert!(sync.text(&nobody, 3).contains(&Out::Revoked));
 }
 
 #[test]
