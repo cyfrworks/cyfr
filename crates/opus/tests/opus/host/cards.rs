@@ -163,6 +163,7 @@ async fn the_card_of_a_request_says_which_page_it_is_for() {
         let host = facts.iter().position(|it| it.label == "Address").unwrap();
         assert_eq!(facts[host].value, "api.service.test");
         let page = facts[host + 1..].iter();
+        let page = page.take_while(|it| it.label != "Always allows");
         let page: Vec<_> = page
             .map(|it| (it.label.clone(), it.value.clone()))
             .collect();
