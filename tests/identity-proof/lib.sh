@@ -6,7 +6,7 @@
 # PROOF and sources this file, which makes the run's scratch directory, sources
 # the release's and the browser's harness and takes away whatever the run
 # started when it ends, however it ends. The proofs are identity, join, pairing,
-# share, file-offer, approval and handle.
+# share, file-offer, approval, handle and publish.
 #
 # A proof reaches a home by its public doors alone, `/auth/*`,
 # `/api/v2/call/*`, `/sync` and `/device/websocket`, and reads none of its rows.

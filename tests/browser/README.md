@@ -161,6 +161,8 @@ by time.
 
 A home is asked at its doors from an empty page of its own origin. So no step
 here is one of the screen the home serves, and none proves anything of that.
+The publish proof alone goes on from there to the screens a home serves
+([`tests/publish-proof/README.md`](../publish-proof/README.md)).
 
 `device.mjs` makes its key in the proof's own process, and speaks
 `/device/websocket` frame by frame. A device its person has yet to answer for
@@ -263,6 +265,7 @@ and so do the image suites (`tests/imagesuite.py`) and the release boot
 | join | [`tests/join-proof/`](../join-proof/README.md) | `h.test` | Chromium | `consent` |
 | pairing | [`tests/pairing-proof/`](../pairing-proof/README.md) | `x.test`, `y.test` | Chromium | `consent` |
 | handle | [`tests/handle-proof/`](../handle-proof/README.md) | `a.test`, `b.test` | Chromium | none: the host's nightly |
+| publish | [`tests/publish-proof/`](../publish-proof/README.md) | `a.test`, `b.test` | Chromium | none: the host's nightly |
 | multi-home smoke | `tests/multi-home-smoke/` | `alpha.test`, `beta.test` | all three | `homes` |
 
 The share, file-offer and approval proofs are of the same family, start no

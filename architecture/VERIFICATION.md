@@ -105,7 +105,7 @@ Every wire format shared across languages is pinned by a single vector file unde
 
 Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-teller`, `cyfr-hostd`, `cyfr-link`, and Locus container images, the headless `cyfr` CLI, and the packaged Prism app *(Not built yet)*. Proof families cover:
 
-- **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`.
+- **Identity, consent, sharing, and files:** `identity-proof`, `handle-proof` and `publish-proof` (host nightly), `join-proof`, `pairing-proof`, `approval-proof`, `share-proof`, `file-offer-proof`.
 - **Locus, stack, and hosting:** `locus-runtime-image`, `locus-backends-image`, `builder-image`, `compose-proof`, `link-proof`, `tailnet-real`, `proxy-hsts`, `release-boot` (incl. `enterprise.sh` and `enterprise-image.sh`), `multi-home-smoke` (two homes under one `cyfr-hostd`), headless clean-Ubuntu server install/setup (`install-screen-proof` server half), `update-proof` (which first opens, on this tree, the database that the last published release archived, by a digest signed for its tag, and refuses a tree that changed a migration which shipped).
 - **Client and canvas:** `scripts/stack-smoke.sh --browsers` (starts the built `cyfr` container image via Compose and connects Chromium, Firefox, and WebKit to it); `multi-home-smoke` via the `tests/browser/` harness (two homes under the hosting machine's image that `HOSTED_IMAGE` names, or one made here on the home's); `slice-proof` (taking `cyfrd`, `cyfr-teller`, Prism, and the seed out of `RELEASE_BOOT_IMAGE`, or building them on the host without one, and mounting them with Locus into `node:22-slim` containers, driven by Chrome through a live canvas form and restart); and `scripts/rings.sh` (Prism's ring isolation in Chromium, Firefox, and WebKit against a stub home). `trusted-path-proof`, `engine-proof`, `prism-app-proof`, and a dedicated multi-user canvas proof are *(Not built yet)*.
 - **Control-plane isolation and multi-surface security:**
@@ -249,7 +249,7 @@ Every merge to `main` runs `full.yml`, whatever changed: every suite of `suites.
 - **Try-out CYFR deployment.** On green, and where the repository has the settings of a try-out host, `full.yml` calls `tryout.yml`. While `main` has not moved on, it builds the image `cyfr-tryout:<commit>`, tests it with `scripts/stack-smoke.sh`, and has `scripts/tryout.sh` send that same image to the try-out home over SSH. The home runs it only once the image there has the ID of the one that was tested. It goes to no registry.
 - **Strictly separate from releases.** `cyfr` installs and updates only images signed by `release.yml` for a release tag; try-out builds are unsigned and can never be mistaken for releases.
 - **Fuzzers.** `fuzz.yml` runs them once a week.
-- **Nightly runs.** Each night the host runs the `nightly` rows of `scripts/stages.tsv` on `main`'s head: the janitor, `install-server-proof`, `handle-proof`, and `update-proof`.
+- **Nightly runs.** Each night the host runs the `nightly` rows of `scripts/stages.tsv` on `main`'s head: the janitor, `install-server-proof`, `handle-proof`, `publish-proof`, and `update-proof`.
 
 ### 6.5 Merging
 
@@ -309,7 +309,7 @@ A proof runs the release's own images and programs. Where one cannot do without 
 | A home that is written before it is opened (`cyfr-fixture`), and the custody proof's stand-in for `cyfrd` (`examples/home.rs`) | `release-boot` and the proofs that start homes with it; `custody-proof` | `compose-proof`, `update-proof`, and `slice-proof`, where a person sets the home up by its link; `teller-proof`, where the teller has the release's `cyfrd` |
 | An older release's image, made on this one so that it has another digest, and one whose program does not start | `update-proof`; `compose-proof` (the four above) | The same proofs: the release they end on is of the very image the run was given, by its digest |
 | `cyfr-hostd` as its own tests compile it, beside the homes of the release's programs that they kill, move, and take over | `enterprise/test/boot.sh` | `release-boot` (`enterprise.sh`, `enterprise-image.sh`) and `multi-home-smoke`, on the hosting machine's image |
-| Stand-ins for what is not ours: a model, an account service, a registry, chat platforms, a relay, Tailscale | Each proof that needs one | `handle-proof` for accounts, and `tailnet-real` for Tailscale |
+| Stand-ins for what is not ours: a model, an account service, a registry, chat platforms, a relay, Tailscale | Each proof that needs one | `handle-proof` for accounts, `publish-proof` for a registry, and `tailnet-real` for Tailscale |
 
 ## 9. When a test fails
 

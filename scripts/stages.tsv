@@ -81,4 +81,5 @@ handoff	link-checks	go	180	tests/link-proof/*	(cd tests/link-proof && go vet ./.
 nightly	janitor	night	1800	always	scripts/janitor.sh
 nightly	install-server-proof	night	3600	always	bash tests/install-screen-proof/printed-test.sh && bash tests/install-screen-proof/published-test.sh && tests/install-screen-proof/prepare.sh && scripts/image.sh --undated locus && home=$(scripts/image.sh --undated app) && env RELEASE_BOOT_IMAGE="$home" tests/install-screen-proof/run.sh
 nightly	handle-proof	night	3600	always	tests/handle-proof/run.sh
+nightly	publish-proof	night	3600	always	tests/publish-proof/run.sh
 nightly	update-proof	night	3600	always	tests/update-proof/run.sh
