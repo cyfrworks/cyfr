@@ -123,7 +123,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   assert.equal(dialog.all.some(({ tagName }) => tagName === "img"), false);
 
   // The safe answer is first and has the focus.
-  assert.deepEqual(answers.elements.map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
+  assert.deepEqual(answers.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
   assert.equal(document.activeElement, answers.elements[0]);
 });
 
@@ -266,6 +266,44 @@ test("a card a browser closes while it is still asked is shown again at once, an
   layer.clear();
   await settle();
   assert.deepEqual([dialog.open, dialog.shows], [false, 7]);
+});
+
+test("a card longer than its window takes no approval before its end was before its person, and says so over its answers", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  const settles = () => home.sent.filter(({ op }) => op === "system.settle").map(({ args }) => args.verdict);
+  [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
+  layer.take(line);
+  await settle();
+  wait(GUARD_MS);
+  assert.match(dialog.textContent, /More below\. Read to the end first\./);
+  assert.equal(dialog.getAttribute("data-unread"), "");
+  button("Allow once").click();
+  assert.deepEqual(settles(), []);
+  // Half way down is not its end.
+  dialog.scrollTop = 500;
+  dialog.dispatch("scroll");
+  button("Allow once").click();
+  assert.deepEqual(settles(), []);
+  dialog.scrollTop = 800;
+  dialog.dispatch("scroll");
+  assert.doesNotMatch(dialog.textContent, /More below/);
+  assert.equal(dialog.getAttribute("data-unread"), null);
+  // Read once, it stays read wherever its person scrolls back to.
+  dialog.scrollTop = 0;
+  dialog.dispatch("scroll");
+  button("Allow once").click();
+  assert.deepEqual(settles(), ["allow_once"]);
+});
+
+test("what says no to a long card waits for no reading", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  [dialog.clientHeight, dialog.scrollHeight] = [400, 1200];
+  layer.take(line);
+  await settle();
+  wait(GUARD_MS);
+  assert.match(dialog.textContent, /More below/);
+  button("Deny").click();
+  assert.deepEqual(home.sent.filter(({ op }) => op === "system.settle").map(({ args }) => args.verdict), ["deny"]);
 });
 
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {
