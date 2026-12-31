@@ -233,6 +233,7 @@ pub struct Window(pub &'static str);
 
 impl Window {
     pub const KEYRING: Self = Self("gcr-prompter");
+    pub const POLKIT: Self = Self("polkit-mate");
 
     pub fn is_up(self) -> bool {
         let program = self.0;

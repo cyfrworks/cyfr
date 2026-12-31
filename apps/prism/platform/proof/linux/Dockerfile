@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# A desktop for run.sh: systemd with its login manager, polkit, which that asks
-# whom it is to wait for, and GNOME's keyring with its window, all of them
-# Ubuntu's own and none a stand-in. Two people have an account, and `session@`
-# seats one as a display manager does.
+# A desktop for run.sh: systemd with its login manager, polkit with a window for
+# it, and GNOME's keyring with its own, all of them Ubuntu's and none a stand-in.
+# Two people have an account, and `session@` seats one as a display manager does.
 #
 # The machine it runs on is not to sleep. So the login manager's sleep starts a
 # program that waits, and run.sh lays a file over the kernel's own switch.
@@ -17,6 +16,7 @@ RUN apt-get update \
     gnome-keyring \
     libpam-systemd \
     libsecret-tools \
+    mate-polkit \
     polkitd \
     sudo \
     systemd \

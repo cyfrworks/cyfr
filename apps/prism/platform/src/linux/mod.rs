@@ -22,6 +22,7 @@ use crate::Platform;
 
 mod keyring;
 mod login;
+mod prompt;
 mod publish;
 mod sealed;
 
@@ -36,7 +37,7 @@ const NOWHERE: &str = "/";
 /// The bus itself, whose name nobody on it can take.
 const BUS: &str = "org.freedesktop.DBus";
 
-pub fn open(folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
+pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     // Neither a core file nor another program of the person's has this one's
     // memory, in which a seed is open for each signature.
     if let Err(why) = set_dumpable_behavior(DumpableBehavior::NotDumpable) {
@@ -47,7 +48,7 @@ pub fn open(folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
     Platform {
         holder: Arc::new(keyring::Keyring::new(watch.clone(), records)),
         watch: Arc::new(watch),
-        presence: crate::absent::open().presence,
+        presence: Arc::new(prompt::Prompt(clock)),
         sessions: None,
     }
 }
