@@ -1130,7 +1130,7 @@ async fn an_answer_for_today_is_for_every_day_and_for_no_day_s_own_thread() {
     renamed["seen_paused"] = json!(false);
     home.does(&me, "schedule.set", renamed).await.unwrap();
     let kept = home.rows(home.sender, |rows| {
-        let kept: Vec<schedules::Schedule> = rows.many(SCHEDULES, ())?;
+        let kept: Vec<schedules::Schedule> = crate::triggers::after(rows, SCHEDULES, "")?;
         Ok(kept.into_iter().find(|it| it.title == "Since"))
     });
     let kept = kept.await.unwrap().unwrap();
