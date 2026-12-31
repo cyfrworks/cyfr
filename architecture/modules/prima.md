@@ -238,6 +238,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `teller` | Jobs, answers, refusals, `Binding`, and `Recipient` | `teller_wire.json` |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account; an entry that a device's key signs spoils its log until a recovery ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
+| `websocket` | The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
 | `link` | `cyfr-link-control/v1` | `link.json` |
 | `mcp` | Message shapes and error codes | `mcp_wire.json` |
