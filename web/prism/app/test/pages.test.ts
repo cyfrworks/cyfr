@@ -3366,7 +3366,7 @@ test("a file is looked at before it is saved ahead of being replaced, and is ask
   kernel.picked = [picked("a.bin", "mine")];
   made.button("Put files here").click();
   await rest();
-  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await fill(made, "New text file", { File: "data/a.bin", Content: "typed" });
   await rest();
   const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
   const trouble = () => made.classed("trouble")[0]?.textContent ?? "";
