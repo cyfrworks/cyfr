@@ -24,12 +24,17 @@ pub fn open() -> Platform {
         holder: absent.clone(),
         watch: absent.clone(),
         presence: absent,
+        sessions: None,
     }
 }
 
 impl Holder for Absent {
     fn kind(&self) -> HolderKind {
         HolderKind::Software
+    }
+
+    fn key(&self) -> Option<PublicKey> {
+        None
     }
 
     fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
@@ -75,6 +80,4 @@ impl Presence for Absent {
     fn confirm<'a>(&'a self, _: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>> {
         Box::pin(std::future::ready(Err(PresenceError::Unavailable)))
     }
-
-    fn end(&self, _: u64) {}
 }

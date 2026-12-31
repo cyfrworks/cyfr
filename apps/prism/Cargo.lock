@@ -694,6 +694,7 @@ dependencies = [
  "fiat-crypto",
  "rustc_version",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -942,6 +943,7 @@ dependencies = [
  "ed25519",
  "sha2",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -2813,6 +2815,7 @@ dependencies = [
  "prism-host",
  "prism-net",
  "prism-platform",
+ "reqwest",
  "semver",
  "tauri",
  "tauri-build",
@@ -2858,8 +2861,6 @@ dependencies = [
 name = "prism-platform"
 version = "0.0.0"
 dependencies = [
- "ed25519-dalek",
- "getrandom 0.4.4",
  "prism-host",
  "windows",
  "zbus",
@@ -3100,7 +3101,6 @@ checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -3970,7 +3970,6 @@ dependencies = [
  "osakit",
  "percent-encoding",
  "reqwest",
- "rustls",
  "semver",
  "serde",
  "serde_json",
