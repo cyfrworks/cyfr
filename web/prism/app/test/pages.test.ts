@@ -65,7 +65,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
   return { ground: made, kernel, gone };
 }
 /** The kernel of `on`, whose answers a test may have be others. */
@@ -180,8 +180,10 @@ test("every page shows what the home holds, and none of what an outsider wrote i
     const troubles = made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
     assert.deepEqual(troubles, [], name);
     // The faces of the crew are the application's own, and say nothing.
-    const [faces, others] = [true, false].map((is) => made.tagged("img", "script", "iframe", "svg", "a", "form").filter(({ classList }) => classList.contains("face") === is)) as [Page[], Page[]];
-    assert.deepEqual(others, [], name);
+    const [faces, others] = [true, false].map((is) => made.tagged("img", "script", "iframe", "a", "form").filter(({ classList }) => classList.contains("face") === is)) as [Page[], Page[]];
+    assert.deepEqual(others.map(({ tagName }) => tagName), [], name);
+    // So are its drawings, which are shapes and nothing else.
+    for (const drawn of made.tagged("svg")) assert.deepEqual([drawn.getAttribute("aria-hidden"), drawn.textContent, drawn.all.filter(({ tagName }) => !["svg", "g", "path", "circle", "rect"].includes(tagName.toLowerCase())).length], ["true", "", 0], name);
     for (const face of faces) assert.ok(name === "aqua" && face.textContent === "" && (face.getAttribute("alt") ?? "") === "", name);
     for (const part of made.all) for (const [attribute] of part.attributes) assert.equal(/^on|^href|^src|^style/.test(attribute), false, `${attribute} on ${name}`);
     view.end?.();
@@ -572,15 +574,77 @@ test("the sessions say how a browser is signed out, how its passkey is taken fro
   assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
 });
 
-test("whoever is sent to Security is told where it is: in the bar of a host that has one, and by its name alone where it stands in the strip", async () => {
+test("whoever is sent to Security is told where it is: in the bar of a host that has one, and in Settings where it has none", async () => {
   const paused = { webhook: { webhooks: { webhooks: [{ webhook: fixtureId("std", 1), title: "Pushes", state: "paused", starts: { thread: THREAD }, path: "/hooks/1" }] } } };
   for (const bar of [true, false]) {
     const { ground: on } = await ground({ "webhook.list": paused.webhook }, undefined, bar);
     const words = [await shown(settings(on, "devices")), await shown(settings(on, "people")), await shown(settings(on, "credentials")), await shown(automation(on))].map((made) => made.textContent).join("\n");
-    const where = bar ? "Security in the CYFR bar" : "Security";
+    const where = bar ? "Security in the CYFR bar" : "Security in Settings";
     for (const sentence of [`Open ${where} to answer a pairing request.`, `To sign a browser out, open ${where}.`, `Open ${where} to invite someone.`, `Open ${where} to invite someone, who stands`, `Open ${where} and press Use again.`]) assert.ok(words.includes(sentence), sentence);
     assert.deepEqual([words.includes("CYFR bar"), words.includes("You sign for it with your passkey.")], [bar, bar]);
   }
+});
+
+test("a page that holds nothing yet says what comes there and has the first thing to do, and what was looked for and not found is a sentence", async () => {
+  const none: Record<string, Json> = {
+    "file.list": { files: { files: [] } },
+    "run.list": { runs: { runs: [] } },
+    "channel.list": { channels: { more: false, channels: [] } },
+    "share.list": { shares: { more: false, yours: [], offered: [] } },
+    "toolserver.list": { servers: { servers: [] } },
+    "usage.read": { usage: { yours: [], others: [] } },
+  };
+  const views: [(on: Ground) => View, title: string, way: string | undefined, asked?: string][] = [
+    [(on) => files(on), "No files yet", "Put files here", "pick"],
+    [(on) => automation(on), "Nothing has run yet", "New schedule"],
+    [(on) => settings(on, "credentials"), "No credentials yet", "Add a credential", "secret_form"],
+    [(on) => settings(on, "shares"), "Nothing shared yet", "Share a credential", "share_form"],
+    [(on) => settings(on, "chats"), "No chats yet", "Pair a chat", "pair_form"],
+    [(on) => settings(on, "servers"), "No tool servers yet", "Connect a server"],
+    [(on) => settings(on, "usage"), "Nothing used yet", undefined],
+  ];
+  for (const [make, title, way] of views) {
+    const { ground: on } = await ground(none);
+    const view = make(on);
+    const made = await shown(view);
+    const said = made.classed("nothing-yet");
+    // One stands on a page, with one drawing in it, and is heard as what it says.
+    assert.deepEqual(said.map((one) => [one.tagged("strong")[0]?.textContent, one.classed("bath").length, one.tagged("button").map(({ textContent }) => textContent)]), [[title, 1, way ? [way] : []]], title);
+    assert.equal(said[0]?.classed("nothing-said")[0]?.getAttribute("role"), "status", title);
+    if (way === "New schedule" || way === "Connect a server") {
+      const opens = form(made, way === "New schedule" ? way : words("toolserver.create").title);
+      assert.equal(opens.hasAttribute("open"), false, title);
+      said[0]?.button(way).click();
+      assert.deepEqual([opens.hasAttribute("open"), document.activeElement === (opens.tagged("input")[0] as unknown)], [true, true], title);
+    }
+    view.end?.();
+  }
+
+  const { ground: on } = await ground(none);
+  const view = automation(on);
+  const made = await shown(view);
+  const looks = made.tagged("input").find((one) => one.getAttribute("aria-label") === "Filter runs by reagent") as Page;
+  looks.value = "weather";
+  looks.dispatch("change");
+  await shown(view);
+  assert.deepEqual([made.classed("nothing-yet").length, made.classed("empty")[0]?.textContent], [0, "No runs match this view."]);
+  view.end?.();
+  const inner = await shown(files((await ground(none)).ground, "data/letters/"));
+  assert.deepEqual([inner.classed("nothing-yet").length, inner.classed("empty")[0]?.textContent], [0, "This folder is empty."]);
+});
+
+test("each of the settings has a picture before its name, and Security is first, which the host opens", async () => {
+  const { ground: on } = await ground();
+  const asked: unknown[] = [];
+  const made = await shown(settings({ ...on, secures: (way) => void asked.push(way) }, "usage"));
+  const [first, ...areas] = made.classed("sections")[0]?.tagged("button") as Page[];
+  assert.deepEqual([first?.textContent, first?.getAttribute("aria-current")], ["Security", null]);
+  first?.click();
+  assert.deepEqual(asked, [first]);
+  assert.equal(areas.length, SECTIONS.length);
+  const drawn = areas.map((area) => (area.children[0] as Page).tagged("path").map((path) => path.getAttribute("d")).join(""));
+  assert.ok(areas.every((area) => (area.children[0] as Page).tagName.toLowerCase() === "svg") && drawn.every((path) => path !== ""));
+  assert.equal(new Set(drawn).size, SECTIONS.length, "two have one picture");
 });
 
 test("what is remembered is read a page at a time, found by what it is about, and forgotten when asked twice", async () => {
@@ -5118,6 +5182,32 @@ test("what another turn may have made is signed by nobody before it is known whe
   assert.equal(made.classed("said")[0]?.classed("by")[0]?.textContent, "Your Aqua");
 });
 
+test("Aqua looks over the edge of what an Aqua asks for as long as that waits, and over nothing of the crew's", async () => {
+  const note = { tile: fixtureId("til", 1), by: ME, key: "T1", revision: 1, holds: fixtureDigest(1), tile_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  const asked = { ...note, tile_kind: "question", title: "Which month?", waits: true, asks: "one", choices: ["October", "November"], question: "3f9a0c1d2e4b5a69" };
+  const row = (more: object) => ({ id: THREAD, title: "Report", archived: false, at: 1, ...more });
+  const cases: [name: string, listed: object, by: string, tile: object, looks: number][] = [
+    ["one's own Aqua asks", row({ kind: "workspace" }), ME, asked, 1],
+    ["somebody else's does", row({ kind: "workspace" }), OTHER_PERSON, { ...asked, by: OTHER_PERSON }, 1],
+    ["one of the crew does", row({ kind: "crew", member: "aqua-2" }), ME, asked, 0],
+    ["it was answered", row({ kind: "workspace" }), ME, { ...asked, waits: false, answer: { picked: ["October"], words: "", at: 1 } }, 0],
+    ["it asks nothing", row({ kind: "workspace" }), ME, note, 0],
+  ];
+  for (const [name, listed, by, held, looks] of cases) {
+    const { ground: on, kernel } = await ground({ "tile.list": { tiles: { tiles: [held] } } });
+    const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+    const made = await shown(view);
+    kernel.says(THREAD, { tile: { id: fixtureId("til", 1), tile_kind: "question", title: "Which month?", at: 6, author: { aqua: by } } }, 6);
+    await shown(view);
+    const [drawn] = made.classed("tile");
+    // Whose it is may not be known yet: nobody looks over it before.
+    if (by === ME) assert.equal(drawn?.classed("peek").length, 0, name);
+    view.stands({ listed: listed as never });
+    assert.equal(drawn?.classed("peek").length, looks, name);
+    view.end?.();
+  }
+});
+
 test("what came of a turn is signed by whoever answered that, as it is said and as the thread is read anew with the last change of each turn alone, and by nobody where another turn may have made it", async () => {
   const says = (id: string, seq: number) => [{ message: { id, body: id, at: seq, author: { aqua: ME } } }, seq] as const;
   const tile = (seq: number) => [{ tile: { id: fixtureId("til", seq), tile_kind: "task", title: `T${seq}`, at: seq, author: { aqua: ME } } }, seq] as const;
@@ -6584,7 +6674,7 @@ test("files that were taken stand in the folder at once, and the page says where
     thread.value = SHARED;
     thread.dispatch("change");
     await shown(view);
-    assert.equal(made.classed("empty")[0]?.textContent, "This folder is empty.");
+    assert.equal(made.classed("nothing-said")[0]?.tagged("strong")[0]?.textContent, "No files yet");
     made.button(words("file.accept").title).click();
     await shown(view);
     const [said] = made.classed("feedback").filter(({ textContent }) => textContent.startsWith("Taken."));

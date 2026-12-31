@@ -288,11 +288,11 @@ test("a page that is read anew keeps its person where they had scrolled to, and 
 test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
-  assert.ok(on.body.textContent.includes("You stored none."));
+  assert.ok(on.body.textContent.includes("No credentials yet"));
   entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
   on.home("live", { signed: true });
   await on.turns();
-  assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
+  assert.deepEqual([on.heading(), on.body.textContent.includes("No credentials yet"), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
   // Where something is typed the page stays, and what it lists is read anew where it stands.
   const types = async (label: string, field: number) => {
     await on.press(label);

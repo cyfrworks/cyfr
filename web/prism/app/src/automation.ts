@@ -5,11 +5,12 @@
 // starts them and when, what is kept fresh for their pages, and the
 // programs they added.
 
-import { type View, button, el } from "./dom.ts";
+import { type View, button, el, focuses } from "./dom.ts";
 import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, when } from "./parts.ts";
+import { nothingYet } from "./nothing.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
@@ -61,7 +62,10 @@ export function automation(ground: Ground): View {
   const ran = runs(ground, page, () => {
     void schedules?.again();
     void feeds?.again();
-  }, ends);
+  }, () => nothingYet("Nothing has run yet", "What your Aqua, a schedule or a webhook starts is listed here, with what came of it.", button("New schedule", () => {
+    schedule.setAttribute("open", "");
+    focuses(schedule.querySelector<HTMLElement>("input"));
+  }, { class: "primary" })), ends);
 
   const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua, under Today" : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */
@@ -130,7 +134,7 @@ export function automation(ground: Ground): View {
     "Nothing is scheduled.",
     ({ schedule, title }) => [schedule, title],
   );
-  const schedule = page.form(
+  const schedule: HTMLElement = page.form(
     "schedule.set",
     [{ name: "title" }, timed(), ...starting()],
     ({ title, when, ...rest }) => ({ title, when, starts: started(rest) }),

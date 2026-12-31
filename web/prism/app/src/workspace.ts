@@ -79,7 +79,7 @@ export function workspace(transport: Transport): void {
   let origin = "";
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
-  /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
+  /** Which way to the host's own was pressed, until the host is done with what that opened. */
   let pressed: HTMLElement | undefined;
   let shown: View | undefined;
   let threadShown: ThreadView | undefined;
@@ -155,15 +155,17 @@ export function workspace(transport: Transport): void {
       asking.hidden = !isOpen;
       cardsWait = waiting;
       ways();
-      // A browser forgets what had the keyboard on this page while the host asks. Whoever came there from the strip is back at what they pressed, or on the page where that is gone.
-      if (isDone && pressed) {
-        if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
-        pressed = undefined;
-      }
+      if (isDone) returns();
       const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
+  /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
+  function returns(): void {
+    if (!pressed) return;
+    if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden || !pressed.isConnected ? main : pressed, { preventScroll: true });
+    pressed = undefined;
+  }
   const appearance = new Appearance(kernel);
   const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
@@ -181,6 +183,12 @@ export function workspace(transport: Transport): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go: (place) => go(place, true),
+    secures: (way) => {
+      const asked = kernel.form("security");
+      opens(way, asked);
+      // A host that shows it over this page says only by its answer that it is closed.
+      asked.then(returns, () => {});
+    },
     handed(op) {
       const kept = handed;
       if (kept?.op !== op) return undefined;

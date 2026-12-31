@@ -4,10 +4,11 @@
 // The servers whose tools a person's Aqua and reagents may use: which
 // there are, what each offers, and one of its tools tried by hand.
 
-import { button, el } from "./dom.ts";
+import { button, el, focuses } from "./dom.ts";
 import type { At, FailingFor, Patterns, Server, ServerState } from "./gen/toolserver.ts";
 import { Refused } from "./kernel.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
+import { nothingYet } from "./nothing.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
@@ -177,7 +178,10 @@ export function servers(ground: Ground, page: Page): () => void {
         }),
       );
     },
-    "No tool servers are connected.",
+    () => nothingYet("No tool servers yet", "Connect one, and your Aqua and your reagents can use the tools it offers.", button("Connect a server", () => {
+      connect.setAttribute("open", "");
+      focuses(connect.querySelector<HTMLElement>("input"));
+    }, { class: "primary" })),
   );
   const offered = (server: string) => {
     /** Which list the pieces on the page are of, and how the server stood as it said that. */

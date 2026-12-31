@@ -255,6 +255,8 @@ export interface Shown {
   aqua(person: string): string;
   /** Hears what the tile is called as it is drawn now: by what it is, and its title. */
   called?(name: string): void;
+  /** Hears whether it asks its person something that they may answer where it is drawn. */
+  waits?(is: boolean): void;
   /** What the thread says of the tile where it was put, before the tile is read. */
   placed?: { title: string; tile_kind: string; by(): string };
   /**
@@ -286,7 +288,7 @@ let drawings = 0;
  * is drawn anew whenever it is read as another, and what a person has picked
  * or written stays while the question is the one they are answering.
  */
-export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief }: Shown): TileView {
+export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, placed, brief }: Shown): TileView {
   const shared = isShared(tiles.thread);
   const head = el("div", { class: "tile-head" });
   const by = el("span", { class: "by" });
@@ -382,6 +384,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief
     const waits = tile?.waits === true && tile.question !== undefined;
     // Where it may be cut off, it is opened before anything is done with it.
     const asking = !brief && waits ? tile : undefined;
+    asks?.(asking !== undefined);
     if (asking?.question !== asked) {
       asked = asking?.question;
       form.hidden = asking === undefined;
