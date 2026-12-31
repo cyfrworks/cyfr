@@ -5,7 +5,7 @@
 
 import { el } from "../dom.ts";
 import type { Decision } from "../gen/decision.ts";
-import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+import { type Ground, Missing, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 
@@ -28,23 +28,47 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
   return row(title ?? "Something this CYFR does not know", el("span", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
 }
 
+/** What a person keeps is counted in bytes, and said and typed in gigabytes: by their digits, since no number of a browser's holds every one of them. */
+const DIGITS = 9;
+const gigabytes = (bytes: number): string => {
+  const digits = String(bytes).padStart(DIGITS + 1, "0");
+  return `${digits.slice(0, -DIGITS)}.${digits.slice(-DIGITS)}`.replace(/\.?0+$/, "");
+};
+function bytesOf(typed: string): number {
+  const [, whole = "", rest = ""] = /^(\d*)\.?(\d*)$/.exec(typed) ?? [];
+  const kept = rest.replace(/0+$/, "");
+  if (whole + rest === "" || kept.length > DIGITS) throw new Missing("Say how many gigabytes in digits, with nine at the most behind the point.");
+  const bytes = Number(whole + kept.padEnd(DIGITS, "0"));
+  if (!Number.isSafeInteger(bytes)) throw new Missing("That is more gigabytes than can be said here. Leave it empty for no limit.");
+  return bytes;
+}
+
 /** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
 function limits({ kernel }: Ground, page: Page): HTMLElement {
   // Said only where there is a limit to be over.
   const over = el("p", { class: "quiet", hidden: "" }, "When you keep more than your limit, your oldest finished runs are deleted to make room.");
   const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
   const caps = el("div", {}, loading);
-  const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
+  const names = { athanor_bytes: "Gigabytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
   const read = async () => {
     const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.", (sentence) => sentence !== "" && caps.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence)));
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
-    over.hidden = held.athanor_bytes === undefined;
-    const said = Object.entries(names).map(([name, label]) => {
-      const value = held[name as keyof typeof names];
-      return row(label, value === undefined ? "No limit" : value.toLocaleString());
-    });
-    const change = page.form("settings.update", Object.entries(names).map(([name, label]) => ({ name, label, kind: "number" as const, optional: true, ...(held[name as keyof typeof names] === undefined ? {} : { value: held[name as keyof typeof names] as number }) })), (filled) => ({ caps: filled, revision }), read);
+    const { athanor_bytes: most } = held;
+    over.hidden = most === undefined;
+    const shown = { ...held, ...(most === undefined ? {} : { athanor_bytes: gigabytes(most) }) };
+    const limits = Object.entries(names).map(([name, label]) => ({ name, label, value: shown[name as keyof typeof names] }));
+    const digits = new Intl.NumberFormat(undefined, { maximumFractionDigits: DIGITS });
+    const said = limits.map(({ label, value }) => row(label, value === undefined ? "No limit" : digits.format(value as `${number}`)));
+    const change = page.form(
+      "settings.update",
+      limits.map(({ name, label, value }) => ({ name, label, kind: "number" as const, optional: true, ...(name === "athanor_bytes" ? { exact: true } : {}), ...(value === undefined ? {} : { value }) })),
+      ({ athanor_bytes: typed, ...others }) => ({
+        caps: { ...others, ...(typed === undefined ? {} : { athanor_bytes: bytesOf(typed) }) },
+        revision,
+      }),
+      read,
+    );
     caps.replaceChildren(el("div", { class: "rows" }, ...said), change);
   };
   void read();
@@ -77,5 +101,5 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(stands.element, part("Decisions", decisions.element));
+  page.add(stands.element, part("Decisions", el("p", { class: "quiet" }, "What was asked of this CYFR as you, and what came of it. Which file, person or page it was about is not kept here."), decisions.element));
 }

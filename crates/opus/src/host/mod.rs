@@ -284,6 +284,7 @@ impl Of {
             run: &live.run,
             person: live.attempt.person,
             fence: self.fence,
+            deadline: live.attempt.deadline,
             runnable,
             holder: live.holder,
             looked,
@@ -375,6 +376,8 @@ struct Asker<'a, 't, 'x> {
     run: &'a rows::Run,
     person: PersonId,
     fence: Generation,
+    /// When its runner stops it, and so how long it waits for an answer.
+    deadline: Option<u64>,
     runnable: &'a Runnable,
     /// Whether its attempt was shown a credential, and what the teller has
     /// looked at for it.
@@ -422,6 +425,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         digest: question,
         kind,
         facts,
+        until: by.deadline,
     };
     let (state, verdict) = match cards.check(tx, line)? {
         Checked::Allowed(allowed) => (Asked::Allowed(None), Verdict::Allowed(allowed)),
@@ -477,8 +481,8 @@ fn decide(
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(match moved {
                 Some(Moved { default, host, .. }) => unconnected(&format!(
-                    "{} It goes to {host} because you changed {default}: keep a credential for \
-                     that host, or go back to what the reagent ships with.",
+                    "{} It goes to {host} because you changed {default}. You can also go back to \
+                     what the reagent ships with.",
                     why.message
                 )),
                 None => unconnected(&why.message),

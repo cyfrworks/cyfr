@@ -89,6 +89,9 @@ macro_rules! asks {
     }};
 }
 
+#[path = "triggers/again.rs"]
+mod again;
+
 async fn sets(
     home: &Home,
     key: Option<&str>,

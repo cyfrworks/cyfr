@@ -85,6 +85,7 @@ pub(super) fn about(on: &str, exactly: &str) -> About {
             label: "Version".to_owned(),
             value: exactly.to_owned(),
             untrusted: false,
+            private: false,
         }],
     }
 }
@@ -646,6 +647,7 @@ async fn what_asks_nobody_raises_no_card() {
             elsewhere: false,
         },
         facts: Vec::new(),
+        until: None,
     };
     for (operation, on, refused) in [
         ("test.look", "r:local.http", "operation_not_asked_about"),

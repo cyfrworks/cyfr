@@ -213,6 +213,7 @@ pub(crate) fn home(
         tools: Arc::new(ToolTable),
         definitions: Arc::new(DefinitionTable {
             egress: prepared.egress.clone(),
+            readers: Arc::new(aqua::ports::Readers),
         }),
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),

@@ -54,6 +54,7 @@ impl<'a> Speaks<'a> {
                 label: "It says".to_owned(),
                 value: String::from_utf8(WORDS.to_vec()).unwrap(),
                 untrusted: true,
+                private: false,
             }],
         };
         let written = self.written.clone();

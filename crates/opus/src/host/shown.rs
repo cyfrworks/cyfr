@@ -155,6 +155,7 @@ fn with(mut texts: Vec<String>, facts: &[Fact], written: &[String]) -> String {
         label,
         value,
         untrusted: _,
+        private: _,
     } in facts
     {
         texts.extend([label.clone(), value.clone()]);

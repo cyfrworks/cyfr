@@ -23,15 +23,19 @@ use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
 use prima::{
-    AthanorId, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet, Seq, StandingId,
-    ThreadId,
+    AthanorId, Class, EntryRef, OpName, Operation, Reason, Refusal, Revision, RunId, ScopeSet, Seq,
+    StandingId, ThreadId,
 };
 use sanctum::asking::{About, Doing};
-use sanctum::cards::Fact;
+use sanctum::cards::{Also, Defining, Fact, spelled};
+use sanctum::ops::SystemReenable;
+use sanctum::ops::system::SystemReenableArgs;
 use sanctum::{CallKey, StandingLive};
 
+use crate::card::{self, said};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
+use crate::ports::RunReaders;
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
@@ -74,6 +78,11 @@ const UNUSED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_active"),
     "No version of this reagent is in use. Choose one first.",
+);
+const OVER: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("schedule_over"),
+    "Its time has passed. Give it another first.",
 );
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -544,6 +553,98 @@ pub(crate) fn wake<'x>(
     pause(opus, tx, owner, id)
 }
 
+/// What `starts` does, as a confirmation shows it, and what it starts as that
+/// is now: a reagent by the version in use, whose content is said beside it.
+/// Refused where there is no such function to start.
+fn doing(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    starts: &Starts,
+) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
+    match starts {
+        Starts::Thread(note) => {
+            let place = place(readers, rows, note.thread);
+            let shown = vec![
+                card::text("writes_in", "Writes in the thread", &place),
+                card::text("writes", "What it writes there", &spelled(&note.note)),
+            ];
+            Ok((shown, None))
+        }
+        Starts::Reagent(it) => {
+            let (version, _) = function(rows, &it.entry, &it.function)?;
+            let what = format!("{} of {}", it.function, it.entry);
+            running(rows, &what, &version, it.input.value())
+        }
+    }
+}
+
+/// The same of a function that is said to be `what`, of `version`, given
+/// `with`.
+fn running(
+    rows: &impl ScopedRead,
+    what: &str,
+    version: &EntryRef,
+    with: &json::Value,
+) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
+    let mut shown = vec![
+        card::text("starts", "Starts", &spelled(what)),
+        card::text("version", "Version in use", &version.to_string()),
+    ];
+    if with.as_object().is_none_or(|with| !with.is_empty()) {
+        shown.push(card::text("with", "With", &spelled(&json::write(with))));
+    }
+    Ok((shown, Some(compendium::content(rows, version)?)))
+}
+
+/// What a confirmation of `system.reenable` shows of a schedule, a webhook or a
+/// feed: when it starts something, and all of what. It holds for that, for the
+/// revision it was set at and for the very reagent there is now. Nobody is asked
+/// for one that would be paused again as soon as it was signed for (`wake`), or
+/// that would start nothing. None of any other operation, and of whatever else
+/// is given back.
+pub(crate) fn goes_on(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    operation: &OpName,
+    args: &str,
+) -> Result<Option<Defining>, Refusal> {
+    if *operation != SystemReenable::NAME {
+        return Ok(None);
+    }
+    let args: SystemReenableArgs = said(args)?;
+    let Ok(id) = StandingId::parse(&args.item) else {
+        return Ok(None);
+    };
+    let (when, (does, content), revision) = if let Some(it) = schedules::find(rows, id)? {
+        if later(rows, id, &it.due, rows.now().0)?.is_none() {
+            return Err(OVER);
+        }
+        let when = schedules::said(&it.when);
+        (when, doing(readers, rows, &it.starts)?, Some(it.revision))
+    } else if let Some(it) = webhooks::find(rows, id)? {
+        let path = webhooks::path(&it.slug);
+        let when = format!("Whenever something signed is sent to {path}");
+        (when, doing(readers, rows, &it.starts)?, None)
+    } else if let Some(it) = feeds::find(rows, id)? {
+        let when = format!("At once, and then every {} minutes", it.binding.minutes);
+        function(rows, &it.version, &it.binding.function)?;
+        let what = it.binding.starts(&it.version.unversioned());
+        let does = running(rows, &what, &it.version, &it.binding.args)?;
+        (when, does, Some(it.revision))
+    } else {
+        return Ok(None);
+    };
+    let mut first = vec![card::text("when", "When", &when)];
+    first.extend(does);
+    let content = content.map(|content| content.to_string());
+    let kept = serde_json::to_vec(&(revision, content)).map_err(|_| CORRUPT)?;
+    Ok(Some(Defining {
+        first,
+        kept: Some(Digest::of(&kept)),
+        ..Defining::default()
+    }))
+}
+
 /// Stops some of the runs `open` of this athanor. Whether there are more.
 pub(crate) fn stop(rows: &AthanorTx<'_, '_>, open: &[RunId]) -> Result<bool, Refusal> {
     for run in open.iter().take(STOPS) {
@@ -628,13 +729,17 @@ pub(crate) fn titled(title: &str, id: impl std::fmt::Display) -> String {
 pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> String {
     match starts {
         Starts::Reagent(it) => format!("{} of {}", it.function, it.entry),
-        Starts::Thread(note) => format!("A note in {}", place(opus, rows, note.thread)),
+        Starts::Thread(note) => format!("A note in {}", place(&*opus.readers, rows, note.thread)),
     }
 }
 
 /// The same of `thread` alone.
-pub(crate) fn place(opus: &Opus, rows: &AthanorRead<'_, '_>, thread: ThreadId) -> String {
-    match opus.readers.called(rows, thread) {
+pub(crate) fn place(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    thread: ThreadId,
+) -> String {
+    match readers.called(rows, thread) {
         Ok(Some(called)) => titled(&called, thread),
         Ok(None) | Err(_) => thread.to_string(),
     }

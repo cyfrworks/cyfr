@@ -199,6 +199,7 @@ impl Opus {
             run: &run,
             person,
             fence,
+            deadline: live.deadline,
             runnable: &runnable,
             holder,
             looked,

@@ -83,12 +83,23 @@ try {
   assert.deepEqual(await standing(), kept);
   await alice.runs();
   assert.deepEqual(called(), ["work"]);
-  // The answer names a credential. Another that comes first now is not it.
+  // The answer names a credential. With none marked, another that comes first
+  // by its name changes nothing.
   await session.call("vault.update", { entry: work, default: false });
-  await session.call("vault.update", { entry: home, default: true });
   await alice.runs();
   assert.deepEqual([called(), await standing()], [["work"], kept]);
-  step("allow_always: the same reagent uses that one again and asks nobody, whichever is used first since");
+  step("allow_always: the same reagent uses that one again and asks nobody");
+
+  // first
+  await session.call("vault.update", { entry: home, default: true });
+  const first = await alice.runs("deny");
+  assert.ok(facts(first.card, "Credential").includes("OpenAI Home"));
+  assert.deepEqual(facts(first.card, "Not used, and would fit"), ["“OpenAI Work”, “A key of my own”"]);
+  assert.deepEqual([called(), await standing()], [[], kept]);
+  await session.call("vault.update", { entry: home, default: false });
+  await alice.runs();
+  assert.deepEqual([called(), await standing()], [["work"], kept]);
+  step("first: one its person says is used first is asked about before the one they always allow, and neither is sent until they say yes");
 
   // forget
   const { answers } = await session.call("system.answers", {});

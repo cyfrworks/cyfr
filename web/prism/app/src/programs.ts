@@ -133,6 +133,9 @@ function filled(count: number): string {
   return count > 0 && megabytes < least ? `less than ${least.toLocaleString()}` : megabytes.toLocaleString(undefined, { maximumFractionDigits: 1 });
 }
 
+/** What a program may take of the machine: what it sees there says nothing of it. */
+const MEMORY = "It is held to a bound of memory, whatever it asks for.";
+
 /** What is said of a folder once it was emptied. */
 const GONE = "What was in it is gone.";
 
@@ -334,7 +337,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     };
     let reaches: (host: string) => void = () => {};
     const fields: Field[] = [
-      { name: "command", exact: true, kind: /[\r\n]/.test(runs.command) ? "long" : "text", value: runs.command, typed: tells("command") },
+      { name: "command", exact: true, kind: /[\r\n]/.test(runs.command) ? "long" : "text", value: runs.command, about: MEMORY, typed: tells("command") },
       { name: "environment", make: () => rows(variables(stored), environmentIs(filled?.environment ?? []), { adds: "Add a variable" }) },
       { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
       { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: filled && "kept" in filled.folder ? filled.folder.kept.megabytes : 0 },
