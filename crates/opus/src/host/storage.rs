@@ -229,6 +229,20 @@ const fn asked(act: Act) -> StorageAction {
     }
 }
 
+/// What `act` at `path` is asked under: everything the call names but its
+/// number. A file is written with what it was given and nothing else, and one
+/// that is to hold what it did over no other.
+fn named(act: Act, path: &str, contents: Option<&[u8]>, was: Option<Digest>) -> Digest {
+    let mut named = format!("storage\n{}\n{path}\n", act.name());
+    if let Some(contents) = contents {
+        named += &Digest::of(contents).to_string();
+    }
+    if let Some(was) = was {
+        named += &format!("\n{was}");
+    }
+    Digest::of(named.as_bytes())
+}
+
 /// Its person lets something be written, which is not stored yet. Nothing of
 /// that is kept, and nobody is told: it is decided again as it is written.
 const NOTHING_BROUGHT: Refusal = Refusal::new(
@@ -637,6 +651,9 @@ impl Opus {
     ) -> Step<(Option<String>, bool)> {
         let live = of.live(tx, false)?;
         let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
+        // What it read by this is kept, whatever becomes of the rest, and one
+        // that is another by now is that before there is no room for it.
+        Self::still(&live, stored, (&path, guarded.digest), tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
         let stands = standing(line.as_ref(), guarded.digest);
         Ok(((stands == Standing::Decide).then_some(path), live.holder))
@@ -668,6 +685,15 @@ impl Opus {
                 "The path names no file or folder, or is outside what the manifest names.",
             );
         };
+        // Whoever is answered this is told whether the file holds what they
+        // say, and could try one thing after another.
+        let read = || rows::was_let(&live.rows, live.run.id, named(Act::Read, &path, None, None));
+        if act == Act::Replace && !read()? {
+            return undeclared(
+                "Read this file first: whether it still holds something is said only to a run \
+                 that was let read it.",
+            );
+        }
         let most = runnable.limits.max_request_size;
         let contents = stored.contents.as_deref().unwrap_or_default();
         if contents.len() as u64 > most {
@@ -676,16 +702,6 @@ impl Opus {
                 contents.len(),
             );
             return answered(Answer::guest("request_too_large", &message));
-        }
-        // A file is written with what it was given and nothing else, and one
-        // that is to hold what it did over no other.
-        let contents = stored.contents.as_deref().map(Digest::of);
-        let mut digest = format!("storage\n{}\n{path}\n", act.name());
-        if let Some(contents) = contents {
-            digest += &contents.to_string();
-        }
-        if let Some(was) = stored.was {
-            digest += &format!("\n{was}");
         }
         let stands = match act {
             Act::Write | Act::Delete => match tree.stands(&live.rows, &path) {
@@ -699,7 +715,7 @@ impl Opus {
         };
         let guarded = Guarded {
             ask_no: stored.ask_no,
-            digest: Digest::of(digest.as_bytes()),
+            digest: named(act, &path, stored.contents.as_deref(), stored.was),
             kind: LineKind::Storage {
                 path: path.clone(),
                 action: asked(act),

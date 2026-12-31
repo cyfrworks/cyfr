@@ -34,10 +34,10 @@ use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
     ASKED_BY, ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS,
-    FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN,
-    LAST_LINE, LET_GO, LINE, LIVE, OPEN_BEFORE, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables,
-    PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE,
-    SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN,
+    FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_ANSWER, LAST_EVENT,
+    LAST_GIVEN, LAST_LINE, LET_GO, LINE, LIVE, OPEN_BEFORE, OPEN_UNDER, ORPHANED, OVER, OWED,
+    OpusTables, PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD,
+    SET_LINE, SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN,
     WAITING_AT, WRITTEN,
 };
 
@@ -1438,6 +1438,23 @@ pub(crate) fn line(
         digest: Digest::parse(&row.digest).map_err(|_| CORRUPT)?,
         state,
     }))
+}
+
+/// Whether `run` was let make the call `digest`, and did, and was not refused
+/// it since: what the last of its numbers for that call that was answered and
+/// is over came to.
+pub(crate) fn was_let(
+    rows: &impl ScopedRead,
+    run: RunId,
+    digest: Digest,
+) -> Result<bool, StoreError> {
+    let (run, digest) = (run.to_string(), digest.to_string());
+    let of = [
+        ("run_id", Value::Text(&run)),
+        ("digest", Value::Text(&digest)),
+    ];
+    let last = rows.one::<_, LineRow>(LAST_ANSWER, of)?;
+    Ok(last.is_some_and(|line| line.state == "spent"))
 }
 
 /// Writes down what the number `ask_no` of `run` has come to. A pin it
