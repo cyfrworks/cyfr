@@ -143,11 +143,18 @@ From the [release's page](https://github.com/cyfrworks/cyfr/releases), whose not
 
 Windows and Linux on an Arm processor take the one with `arm64`.
 
+Before you install it, you can read [what it talks to and what it puts on your computer](#what-it-talks-to-and-what-it-puts-on-your-computer).
+
 ### Check it and install it
 
 **On a Mac,** open it and drag CYFR to **Applications**. It is signed and notarised, and macOS checks that as you open it.
 
-**On Windows and Linux** it is not signed, so check first that it is CYFR's own and nobody has changed it. Download `checksums.txt` and `checksums.txt.sigstore.json` beside it, and get `cosign`:
+**On Windows and Linux** it is not signed, so check first that it is CYFR's own and nobody has changed it. Download two more files beside it:
+
+- `checksums.txt` shows whether your download is whole. By itself it does not show whose it is.
+- `checksums.txt.sigstore.json` is the signature of that list. It shows that CYFR's own release made the list.
+
+`cosign` checks the signature. Get it:
 
 | System | How |
 |---|---|
@@ -207,9 +214,29 @@ Keep the app and your CYFR at the same release. If it cannot open your CYFR, it 
 - **Windows:** **Settings → Apps → Installed apps**.
 - **Linux:** in a terminal, `sudo apt remove cyfr`, or `sudo dnf remove cyfr`. Ubuntu's App Center does not list the app under **Installed apps**.
 
+### What it talks to, and what it puts on your computer
+
+The app connects to three places:
+
+- **[cyfr.run](https://cyfr.run)**, as you sign in, each time it starts, and when a CYFR no longer lets it in, to see that this computer is still on your account.
+- **The CYFRs in your list**, each at its own address.
+- **GitHub**, as it starts and once a day, to see whether there is a newer release. It says only that it is CYFR, and nothing of you. An update comes from there too.
+
+It sends no usage data and no crash reports, and it does not start with your computer.
+
+| System | It installs | It keeps for you |
+|---|---|---|
+| macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/run.cyfr.app`, with its key, which only this Mac can open |
+| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator. Where WebView2 is missing, it installs that from Microsoft | `%LOCALAPPDATA%\run.cyfr.app`, with its key, sealed by the computer's TPM chip if it has one |
+| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/run.cyfr.app.policy`. On Ubuntu and Debian also `/etc/apparmor.d/run.cyfr.app` | `~/.local/share/run.cyfr.app`, and its key in your keyring, as "CYFR: the key of this device" |
+
+- **Links that begin with `run.cyfr.app:`** open the app. By them your browser brings you back to it, as after a sign-in.
+- **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
+- **The AppArmor profile** lets the app put its pages in a sandbox, which Ubuntu does not allow without one.
+
 ### What only some need
 
-- **What stays after a removal** is the app's key and its list of your CYFRs: on a Mac in `~/Library/Application Support/run.cyfr.app`, on Windows in `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data**, and on Linux in `~/.local/share/run.cyfr.app` and as "CYFR: the key of this device" in your keyring. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A lost or stolen computer:** [shut it out](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
@@ -234,7 +261,7 @@ Prism is one page at CYFR's address, with your threads and the pages below.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
 - **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security** lists what you answered for good, and takes it back. It also shows where you are signed in, and signs another browser or computer out. The passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security** lists what you answered for good, and takes it back. It also shows where you are signed in, signs another browser out, and removes a paired computer. A passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.
 
@@ -381,7 +408,7 @@ The newcomer signs in with their own `@name` and has an athanor of their own. A 
 From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes.
 
 1. **If it ran the CYFR app:** in each of your CYFRs, press **Security**. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
-2. In **Security**, under **Where you are signed in**, press **Sign out** at every place that does not say *this browser* or *this app*.
+2. In **Security**, under **Where you are signed in**, press **Sign out** wherever it is offered, but not beside *this browser*. A computer that is still paired has no **Sign out**: step 1 is what shuts it out.
 3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four. If you missed them, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
    - Cut it off from your Google or Apple account, or whatever password manager keeps your passkeys. Otherwise your next one reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
