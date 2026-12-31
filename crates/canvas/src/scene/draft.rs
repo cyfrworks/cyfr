@@ -788,8 +788,8 @@ impl Draft {
             Put::Remove { nodes, wrote, left } => {
                 let back = || nodes.iter().filter(|it| self.restored.contains(&it.id));
                 let went = |it: &Was| {
-                    let went = self.doc.went.get(&(it.id.clone(), it.made))?;
-                    Some((it.id.clone(), *went))
+                    let went = self.doc.went_by(&it.id, it.made)?;
+                    Some((it.id.clone(), went))
                 };
                 *wrote = back().filter_map(went).collect();
                 let written =

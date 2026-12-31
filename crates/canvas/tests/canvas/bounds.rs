@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use arca::testkit::{by_hand, read_by_hand};
+use arca::testkit::{by_hand, opening_in, read_by_hand};
 use prima::ThreadRef;
 use sanctum::Caller;
 use serde_json::{Value as Json, json};
@@ -188,6 +188,104 @@ fn went_by_hand(folder: &Folder, person: &str, count: usize) -> u64 {
         ),
     );
     last
+}
+
+/// A home from before it was kept which of its id a node was that went opens in
+/// a small part of the 14 seconds a migration may take, whatever its canvases
+/// were cleared of: nearly all of one at once, three times over, and as many as
+/// were remembered, 255 at a time.
+#[tokio::test]
+async fn a_home_whose_canvases_were_cleared_before_is_opened_in_time() {
+    let folder = Folder::new();
+    let clock = arca::testkit::clock();
+    let old = arca::DomainSpec {
+        migrations: &canvas::DOMAIN.migrations[..4],
+        statements: &[],
+        ..canvas::DOMAIN
+    };
+    let opened = opening_in(&folder.0, None, &[sanctum::DOMAIN, old], &clock).unwrap();
+    opened.lease.release().await.unwrap();
+    // As what undoes a removal has each node: some hundred letters, and its marks.
+    let mark = r#"[7,"hand","usr_01a0a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",7]"#;
+    let words = "w".repeat(100);
+    by_hand(
+        &folder.0,
+        &format!(
+            r#"CREATE TABLE each_of (nth INTEGER PRIMARY KEY);
+            WITH RECURSIVE each(nth) AS (SELECT 0 UNION ALL SELECT nth + 1 FROM each WHERE nth < 127499)
+            INSERT INTO each_of SELECT nth FROM each;
+            INSERT INTO canvas_gone (scope_id, thread_id, node, revision, person_id, by_hand)
+            SELECT 'owner', 'cleared', 'n' || (nth / 4921) || '_' || nth, 10 * (1 + nth / 4921), 'person', 1
+            FROM each_of WHERE nth < 3 * 4921;
+            INSERT INTO canvas_history (scope_id, thread_id, revision, person_id, by_hand, pieces, assets, size)
+            SELECT 'owner', 'cleared', 10 * (1 + nth / 4921), 'person', 1,
+                '[[{{"restore":{{"nodes":[' || group_concat('{{"node":{{"id":"n' || (nth / 4921) || '_' || nth
+                    || '","made":7}},"kind":"note","inside":null,"order":0,"held":{{"props":{{"text":"{words}"}},"marks":{{"place":{mark},"text":{mark}}},"folded":0}},"holds":[],"used":null,"stands":null,"sources":[]}}')
+                    || ']}}}}]]', '[]', 0
+            FROM each_of WHERE nth < 3 * 4921 GROUP BY nth / 4921;
+            INSERT INTO canvas_gone (scope_id, thread_id, node, revision, person_id, by_hand)
+            SELECT 'owner', 'redrawn', 'n' || nth, 1 + nth / 255, 'person', 1 FROM each_of;
+            DROP TABLE each_of;"#
+        ),
+    );
+    let began = Instant::now();
+    let opened = opening_in(&folder.0, None, &[sanctum::DOMAIN, canvas::DOMAIN], &clock).unwrap();
+    let took = began.elapsed();
+    println!("took {took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    let rows = read_by_hand(
+        &folder.0,
+        "SELECT thread_id, count(*) AS n, max(made) AS made FROM canvas_gone GROUP BY thread_id",
+    );
+    let rows: Vec<Vec<&str>> = rows
+        .iter()
+        .map(|row| row.iter().map(|(_, value)| value.as_str()).collect())
+        .collect();
+    assert_eq!(
+        rows,
+        [["cleared", "14763", "0"], ["redrawn", "127500", "0"]]
+    );
+    opened.lease.release().await.unwrap();
+}
+
+/// What went before it was kept which of its id it was comes back by undoing
+/// the very revision it went by, and that is undone and done again like any
+/// other. Where another removed it last, it is said that it was not taken back.
+#[tokio::test]
+async fn what_went_before_comes_back_by_the_revision_it_went_by() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    let (alice, bob, there) = (&home.alice, &home.bob, home.shared);
+    let undo = |at: u64| json!([{ "undo": at }]);
+    let is_there = |node: &'static str| {
+        let of = json!({ "thread": there, "of": { "nodes": [node] } });
+        let read = home.read(alice, of);
+        async move {
+            !read.await.is("canvas")["nodes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        }
+    };
+    home.draws(alice, there, json!([note("a", "x"), note("b", "x")]))
+        .await;
+    home.draws(alice, there, json!([{ "remove": "a" }])).await;
+    home.draws(alice, there, json!([{ "remove": "b" }])).await;
+    home.draws(alice, there, undo(3)).await;
+    home.draws(bob, there, json!([{ "remove": "b" }])).await;
+    // As its migration leaves what was there.
+    by_hand(&folder.0, "UPDATE canvas_gone SET made = 0, went = NULL");
+
+    let came = home.apply(alice, batch(there, 5, undo(3))).await;
+    assert_eq!(came.is("changed")["newer"][0]["what"], "gone");
+    assert!(!is_there("b").await);
+    // Her own, there and back, and what was before it.
+    for (at, stands) in [(2, true), (6, false), (7, true), (8, false), (2, true)] {
+        home.draws(alice, there, undo(at)).await;
+        assert_eq!(is_there("a").await, stands, "{at}");
+    }
+    home.draws(bob, there, undo(5)).await;
+    assert!(is_there("b").await);
 }
 
 /// Whatever is drawn anew however often, no more than so many are remembered

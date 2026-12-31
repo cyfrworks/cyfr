@@ -681,7 +681,8 @@ pub(crate) struct Doc {
     /// Which revision removed each node that is not there, by its id and when
     /// it was made. An undo removes nothing of its own: a node it has gone
     /// again went by the one that had removed it before, or by 0 where none
-    /// had.
+    /// had. One made at 0 is whichever of its id that revision removed
+    /// (`Doc::went_by`).
     pub(crate) went: BTreeMap<(NodeId, u64), u64>,
     /// What a change found, in the order they were made: of each node, what
     /// the first since the last mark did.
@@ -709,6 +710,15 @@ impl Doc {
 
     pub(crate) fn get(&self, id: &NodeId) -> Option<&Node> {
         self.nodes.get(id)
+    }
+
+    /// Which revision removed the node `id` that was made at `made`, as far as
+    /// that is known. Of a node that went before it was kept which of its id it
+    /// was, the last that removed any is: whoever goes by that very revision
+    /// means this one.
+    pub(crate) fn went_by(&self, id: &NodeId, made: u64) -> Option<u64> {
+        let of = |made| self.went.get(&(id.clone(), made)).copied();
+        of(made).or_else(|| of(0))
     }
 
     pub(crate) fn has(&self, id: &NodeId) -> bool {
