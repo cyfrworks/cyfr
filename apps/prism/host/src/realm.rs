@@ -819,8 +819,17 @@ impl Homes {
     // ----- What a connection brings.
 
     fn synced(&mut self, home: &Home, out: Vec<sync::Out>, now: Now, acts: &mut Vec<Act>) {
+        // A session says that it is over before it says what it leaves
+        // unanswered. So the application is told of each call as that is said,
+        // and of all else it has open once all of it was.
+        let is_over = |it: &sync::Out| matches!(it, sync::Out::SessionChanged | sync::Out::Revoked);
+        let ends = out.iter().any(is_over);
         for out in out {
             self.synced_one(home, out, now, acts);
+        }
+        if ends && let Some(realm) = self.realm_of(home) {
+            let over = realm.bridge.over();
+            realm.says(over, acts);
         }
     }
 
@@ -919,8 +928,9 @@ impl Homes {
         }
     }
 
-    /// The home's session is over: what it asked closes, what waited in it
-    /// is answered, and nothing more is taken under its epoch.
+    /// The home's session is over: what it asked closes, and nothing more is
+    /// taken under its epoch. What waited in it is answered once the session
+    /// has said what it leaves unanswered (`synced`).
     fn session_over(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
             self.homes[at].session_over();
@@ -933,8 +943,6 @@ impl Homes {
             realm.calls.clear();
             realm.covers.clear();
             realm.saving = None;
-            let over = realm.bridge.over();
-            realm.says(over, acts);
             // Its application says so again in the next session.
             realm.marks(false, acts);
         }
