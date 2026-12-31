@@ -264,7 +264,7 @@ function toolCall(id, name, kind, rawInput) {
 
 async function turn(words, texts, earlier) {
   if (await asks(words)) return undefined;
-  if (words === 'Check the provider attachment.') {
+  if (texts.some((text) => text.includes('Check the provider attachment.'))) {
     try {
       const { baseURL, apiKey } = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).providers.openai.settings;
       const response = await fetch(`${baseURL}/responses`, {
