@@ -348,6 +348,7 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "cfg(windows)",
             &[
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
+                 +Win32_Storage_FileSystem \
                  +Win32_System_DataExchange +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \

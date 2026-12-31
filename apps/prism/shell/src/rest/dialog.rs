@@ -18,7 +18,7 @@ use tauri_plugin_dialog::{DialogExt as _, FileDialogBuilder};
 use crate::shell::told_of;
 use crate::{Shell, windows};
 
-pub(crate) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+pub(super) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
     tauri_plugin_dialog::init().initialize(app, Default::default())
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn choose<T: 'static>(
     // over is there until it is.
     let shown = shell.app().run_on_main_thread(move || {
         let main = app.get_webview_window(MAIN);
-        let Some(main) = main.filter(|main| told_of(main) == Some(asker.generation)) else {
+        let Some(main) = main.filter(|main| told_of(main).is_some_and(|of| asker.is_of(of))) else {
             return over(&app.state::<Shell>(), asker);
         };
         shows(

@@ -177,11 +177,10 @@ impl App {
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
                 Act::EndPrompt(_) => "end prompt".to_owned(),
                 Act::Copy { .. } => "copy".to_owned(),
-                Act::Save { saved, .. } => format!("save {saved:?}"),
+                Act::Save { name, .. } => format!("save {name}"),
+                Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
-                Act::Agreed { .. } => "agreed".to_owned(),
                 Act::Browse { page, .. } => format!("browse {}", page.site()),
-                Act::GiveUp { .. } => "give up".to_owned(),
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Add { .. } => "add".to_owned(),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
@@ -1096,13 +1095,50 @@ fn a_link_is_opened_once_its_person_said_yes() {
     app.app(&json!({"t": "cancel", "id": 1}));
     assert!(!app.homes.surface.is_open());
     assert_eq!(ok(&mut app), None);
-    // And so does what the shell was doing for one.
+    // And what the shell still did for one is told to nobody.
     let mut pick = host(2, "pick");
     pick["arg"] = json!({"accept": [], "many": false});
     app.app(&pick);
     app.did();
     app.app(&json!({"t": "cancel", "id": 2}));
-    assert_eq!(app.did(), ["give up"]);
+    app.told.clear();
+    let asker = Asker::App {
+        generation: app.homes.generation,
+        load: 0,
+        id: 2,
+    };
+    let acts = app.homes.replied(asker, Ok(Reply::Picked(Vec::new())));
+    app.done(acts);
+    assert_eq!((app.did(), app.told()), (vec![], vec![]));
+}
+
+/// The application asks to have `/notes/a.md` saved, by this number.
+fn saves(app: &mut App, id: u64) -> Asker {
+    let mut save = host(id, "download");
+    save["arg"] = json!({"kind": "file", "path": "data/notes/a.md"});
+    app.app(&save);
+    Asker::App {
+        generation: app.homes.generation,
+        load: 0,
+        id,
+    }
+}
+
+/// What `file.read` answers with one piece of a text of 7 bytes.
+fn piece(text: &str, next: Option<u64>) -> Json {
+    let mut piece = json!({"revision": 4, "size": 7, "content": {"text": text}});
+    if let Some(next) = next {
+        piece["next"] = next.into();
+    }
+    json!({"ok": {"piece": piece}})
+}
+
+fn refusals(app: &mut App) -> Vec<Json> {
+    let told = app.told();
+    told.iter()
+        .filter_map(|it| it["msg"].get("refusal"))
+        .map(|it| it["reason"].clone())
+        .collect()
 }
 
 #[test]
@@ -1144,58 +1180,97 @@ fn nothing_is_asked_beside_a_window_for_files() {
 }
 
 #[test]
-fn a_file_is_saved_once_its_person_said_yes() {
+fn a_file_is_saved_once_its_person_said_yes_and_where() {
     let mut app = App::live();
-    let mut save = host(1, "download");
-    save["arg"] = json!({"kind": "file", "path": "/notes/a.md"});
-    app.app(&save);
-    assert_eq!(app.did().len(), 1);
-    let generation = app.homes.generation;
-    let asker = Asker::App {
-        generation,
-        load: 0,
-        id: 1,
-    };
-    let facts = vec![Fact {
-        label: "Name".into(),
-        value: "a.md".into(),
-        untrusted: true,
-    }];
-    let now = app.now();
-    let acts = app
-        .homes
-        .ask_download(asker, crate::bridge::MAX_DOWNLOAD_BYTES, facts.clone(), now);
-    app.done(acts);
+    let asker = saves(&mut app, 1);
+    let call = app.answers("alice", "file.read", &piece("one\n", Some(4)));
+    assert_eq!(call["args"], json!({"path": "data/notes/a.md"}));
     assert_eq!(
-        (&app.shown["t"], &app.shown["ask"]),
-        (&json!("ask"), &json!("download"))
+        (&app.shown["ask"], &app.shown["facts"]),
+        (
+            &json!("download"),
+            &json!([
+                {"label": "Name", "value": "a.md", "untrusted": true},
+                {"label": "Size", "value": "7 bytes", "untrusted": false},
+            ])
+        )
     );
+    // No more of it is read before they said yes, and said where.
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
-    assert_eq!(app.did(), ["agreed"]);
+    assert_eq!(app.did(), ["save a.md"]);
+    assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
+    // Nothing else is begun while the system's window for it is open, nor
+    // another file while this one is read.
+    saves(&mut app, 2);
+    assert_eq!(refusals(&mut app), ["question_open"]);
+    let acts = app.homes.chosen(asker);
+    app.done(acts);
+    saves(&mut app, 3);
+    assert_eq!(refusals(&mut app), ["busy"]);
+    let now = app.now();
+    let acts = app.homes.placed(asker, now);
+    app.done(acts);
+    let call = app.answers("alice", "file.read", &piece("two", None));
+    assert_eq!(call["args"], json!({"path": "data/notes/a.md", "from": 4}));
+    assert_eq!(app.did(), ["write one\\ntwo"]);
+    // It is written, and nothing is said of where.
     let acts = app.homes.replied(asker, Ok(Reply::Saved));
     app.done(acts);
-    // One nobody waits for any more is asked about nobody.
-    assert!(
-        app.homes
-            .ask_download(asker, 1, facts.clone(), now)
-            .is_empty()
-    );
-
-    // One larger than is saved is refused, and nobody is asked.
-    save["id"] = 2.into();
-    app.app(&save);
-    app.told.clear();
-    let asker = Asker::App {
-        generation,
-        load: 0,
-        id: 2,
-    };
-    let size = crate::bridge::MAX_DOWNLOAD_BYTES + 1;
-    let acts = app.homes.ask_download(asker, size, facts, now);
-    app.done(acts);
     let told = app.told();
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!(told[0]["msg"]["refusal"]["reason"], "too_large");
+    assert_eq!(told.last().unwrap()["msg"]["ok"], json!({"saved": {}}));
+    // Then another may be.
+    saves(&mut app, 4);
+    app.answers("alice", "file.read", &piece("one\ntwo", None));
+    assert_eq!(app.shown["ask"], "download");
+}
+
+#[test]
+fn a_file_that_is_not_saved_is_read_no_further() {
+    // Its person says no.
+    let mut app = App::live();
+    let asker = saves(&mut app, 1);
+    app.answers("alice", "file.read", &piece("one\n", Some(4)));
+    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": false}));
+    let now = app.now();
+    let acts = app.homes.placed(asker, now);
+    app.done(acts);
+    assert_eq!(app.did(), Vec::<String>::new());
+    assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
+
+    // The application calls it off, before the home answered or after its
+    // person said where.
+    let mut app = App::live();
+    saves(&mut app, 1);
+    app.app(&json!({"t": "cancel", "id": 1}));
+    app.answers("alice", "file.read", &piece("one\n", Some(4)));
+    assert!(!app.homes.surface.is_open());
+    let asker = saves(&mut app, 2);
+    app.answers("alice", "file.read", &piece("one\n", Some(4)));
+    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
+    let now = app.now();
+    let acts = app.homes.placed(asker, now);
+    app.done(acts);
+    app.did();
+    app.app(&json!({"t": "cancel", "id": 2}));
+    app.answers("alice", "file.read", &piece("two", None));
+    assert_eq!(app.did(), Vec::<String>::new());
+
+    // The session ends, and what was read of it goes.
+    let mut app = App::live();
+    let asker = saves(&mut app, 1);
+    app.answers("alice", "file.read", &piece("one\n", Some(4)));
+    assert!(app.homes.saving(asker).is_some());
+    app.says("alice", &json!({"t": "revoke", "reason": "ended"}));
+    assert!(app.homes.saving(asker).is_none());
+
+    // The home refuses it, in its own words.
+    let mut app = App::live();
+    saves(&mut app, 1);
+    let gone = Refusal::new(Class::NotFound, Reason::new("file_not_found"), "Gone.");
+    let gone = serde_json::to_value(GateRejection::from(gone.at(prima::Stage::Handler))).unwrap();
+    app.answers("alice", "file.read", &json!({"refusal": gone}));
+    assert_eq!(refusals(&mut app), ["file_not_found"]);
+    assert!(!app.homes.surface.is_open());
 }
 
 #[test]

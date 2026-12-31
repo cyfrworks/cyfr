@@ -331,9 +331,8 @@ impl Shell {
                 accept,
                 many,
             } => pick::pick(self, asker, &accept, many),
-            Act::Save { asker, saved } => save::ask(self, asker, &saved),
-            Act::Agreed { asker } => save::agreed(self, asker),
-            Act::GiveUp { asker } => save::give_up(self, asker),
+            Act::Save { asker, name } => save::ask(self, asker, name),
+            Act::Write { asker, bytes } => save::write(self, asker, bytes),
             // What waits for it waits on, and is tried again once the program
             // is woken.
             Act::Unmade { .. } => {}
