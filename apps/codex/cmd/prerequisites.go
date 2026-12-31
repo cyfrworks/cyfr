@@ -59,9 +59,9 @@ type machineSeams struct {
 	installedByRPM func(pkg string) bool
 	// there is whether path is on this machine, a link among them.
 	there func(path string) bool
-	// localData is the folder this account's programs keep their data in, on
-	// this computer alone.
-	localData func() (string, error)
+	// localData and localCache are the folders this account's programs keep
+	// their data in, and what only makes them faster, on this computer alone.
+	localData, localCache func() (string, error)
 	// running is whether the Docker service runs.
 	running func() bool
 	// groups lists the groups of account, or of this process when account
@@ -138,7 +138,8 @@ var machine = machineSeams{
 	installedByRPM: func(pkg string) bool {
 		return exec.Command("rpm", "--query", "--quiet", pkg).Run() == nil
 	},
-	localData: localData,
+	localData:  localData,
+	localCache: localCache,
 	there: func(path string) bool {
 		_, err := os.Lstat(path)
 		return err == nil

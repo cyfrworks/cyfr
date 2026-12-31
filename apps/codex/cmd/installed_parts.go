@@ -69,8 +69,9 @@ func installedParts(system string, there func(path string) bool) []installedPart
 			}
 		}
 	}
+	var data string
 	if local, err := machine.localData(); err == nil {
-		if data := filepath.Join(local, appData); there(data) {
+		if data = filepath.Join(local, appData); there(data) {
 			const lost = "this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again"
 			if system == "linux" {
 				own := installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)}
@@ -84,6 +85,12 @@ func installedParts(system string, there func(path string) bool) []installedPart
 			} else {
 				parts = append(parts, installedPart{what: "the CYFR app's own data and its key, in " + data, without: lost, command: removal(data, false)})
 			}
+		}
+	}
+	if cache, err := machine.localCache(); err == nil {
+		// Where the two are one folder, it is named once.
+		if kept := filepath.Join(cache, appData); kept != data && there(kept) {
+			parts = append(parts, installedPart{what: "the CYFR app's cache, in " + kept, command: removal(kept, false)})
 		}
 	}
 	return parts

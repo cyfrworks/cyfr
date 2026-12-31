@@ -14,3 +14,6 @@ import "golang.org/x/sys/windows"
 func localData() (string, error) {
 	return windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_DONT_VERIFY)
 }
+
+// localCache is the same folder: Windows has no other for it.
+func localCache() (string, error) { return localData() }
