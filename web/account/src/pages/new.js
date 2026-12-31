@@ -287,7 +287,12 @@ export async function run(doc, env) {
   if (policy) showTerms(doc, env, policy, TERMS)
   else $(doc, "acceptance").hidden = true
   const create = $(doc, "create")
-  const ready = () => (create.disabled = !((accept.checked || !policy) && nameInput.value.trim()))
+  const ready = () => {
+    const accepted = accept.checked || !policy
+    const missing = !nameInput.value.trim() ? "Type your @name to go on." : accepted ? "" : "Accept the terms to go on."
+    say(doc, "create-waits", missing)
+    create.disabled = missing !== ""
+  }
   nameInput.addEventListener("input", ready)
   accept.addEventListener("change", ready)
   ready()
