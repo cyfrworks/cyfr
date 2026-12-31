@@ -113,7 +113,11 @@ async function goes(host) {
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
-const opens = () => ada("--unit=prism", "/usr/local/bin/prism");
+/** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
+async function opens() {
+  const pressed = await text(run("docker", ["exec", desk, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
+  await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/local/bin/prism");
+}
 let pictured = 0;
 async function picture(name) {
   const file = `${String(++pictured).padStart(2, "0")}-${name}.png`;
@@ -216,8 +220,10 @@ async function slice() {
   await ada("--pipe", "--wait", "xdotool", "type", "lovelace");
   await hand("polkit", "presses", "button", "Authenticate");
   await sees("Stored");
+  // The keyboard is back at the window that asks as polkit's goes: where it is not, a press brings that window to the front and does no more.
   await presses("button", "Close");
-  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored");
+  await until("what says so to close by one press", async () => !/^[a-z ]+: Stored$/m.test(await shows()));
+  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored; one press closes what says so, since the window has the keyboard again");
 
   // ── a turn, and its card ────────────────────────────────────
   await types("entry", "Message", "Hello there");
