@@ -736,6 +736,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
     if (isOne) {
       confirmations.clear();
+      holds("");
       return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
     if (word !== "") notice = "This link opens nothing.";

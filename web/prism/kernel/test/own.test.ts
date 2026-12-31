@@ -106,11 +106,12 @@ test("the page says who acts for its person and how each stands, every page of i
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
-      [`${signedIn(OPENED)} at https://home.example, this window`, ["Sign out"]],
-      [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
       ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
+      ["Laptop is paired, and opens this CYFR as you", ["Remove"]],
       ["Old laptop removed", ["Let back in"]],
+      [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
+      [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
       // An answer that is the asker's alone is never offered to any other.
       ["r:local.http always allowed: Requests to wttr.in", ["Forget"]],
@@ -144,6 +145,7 @@ test("each thing is done by the one operation it says, on that thing", async () 
     ["<b>Phone", "Refuse", ["pairing.settle", { device: "k1", verdict: "refuse" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
     ["Tablet", "Let back in", ["pairing.readmit", { device: "k4" }]],
+    ["Laptop", "Remove", ["pairing.remove", { device: "k3" }]],
     ["Old laptop", "Let back in", ["pairing.readmit", { device: "k2" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
@@ -169,13 +171,13 @@ test("each thing is done by the one operation it says, on that thing", async () 
 test("beside where its person is signed in stands what signing out ends, what it does not, and what removing a passkey does instead", async () => {
   const { page } = await shown();
   const texts = page.querySelectorAll("p").map((made) => made.textContent);
-  assert.ok(texts.includes("Signing out closes this CYFR in that one browser at once. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
+  assert.ok(texts.includes("Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
 });
 
 test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {
-  const stays = "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it in Settings, under Devices.";
+  const stays = "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.";
   const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
   const { sessions } = (HELD["session.list"] as Json).listed;
   const device = (state: string) => ({ at: 1, device: "k1", name: "Laptop", state });
@@ -185,7 +187,7 @@ test("a paired device is said to stay paired where there is one, or where it is 
   // A sign-in that a paired device opened says which, and says that much of one whose name is not known.
   const opened = [{ ...sessions[0], device: "k1" }, { ...sessions[1], device: "k9" }];
   const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices: [device("admitted")] } } } });
-  assert.deepEqual(rows().slice(0, 2).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by Laptop, this window`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device`]);
+  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by Laptop, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device`]);
 });
 
 test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {
@@ -210,11 +212,11 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[4]?.textContent, "Old laptop: done.");
+  assert.deepEqual(done.rows()[3]?.textContent, "Old laptop: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");
-  assert.deepEqual([refused.status(), refused.rows()[4]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
+  assert.deepEqual([refused.status(), refused.rows()[3]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
   const signs = await shown({ "pairing.readmit": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Old laptop", "Let back in");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);
@@ -273,7 +275,7 @@ test("a list that could not be read is said where it would stand, beside what wa
   assert.deepEqual(await said({ "webhook.list": refusal, "feed.list": refusal }), ["Your feeds could not be read.", "Your webhooks could not be read."]);
   for (const [op, words] of [["pairing.waiting", "Who asks to sign in"], ["system.answers", "Your answers"], ["channel.list", "Your chats"], ["vault.list", "Your credentials"]] as const) assert.deepEqual(await said({ [op]: refusal }), [`${words} could not be read.`]);
   // One answer tells of both.
-  assert.deepEqual(await said({ ...nothing, "schedule.list": { ok: { schedules: { schedules: [] } } }, "session.list": refusal }), ["SIGNINS", "None."]);
+  assert.deepEqual(await said({ ...nothing, "schedule.list": { ok: { schedules: { schedules: [] } } }, "session.list": refusal }), ["Your devices could not be read.", "Your sign-ins could not be read.", "None."]);
 });
 
 test("the page is not shown over what came while it was read", async () => {
@@ -310,7 +312,7 @@ test("every button of the page is pressed while the line does not say who is sig
   };
   const before = await all(false);
   // What refuses, removes, pauses, stops or forgets a yes is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets a no, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Sign out", "Sign out", "Stop it allowing once", "Stop it allowing once"]);
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Sign out", "Sign out", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
   // Once the line says who is signed in, the rest is done too: the no that was answered for good is forgotten as well.
   const after = await all(true);

@@ -2475,6 +2475,14 @@ test("what was written and not sent is kept no longer than that: not once it is 
     if (next.frames().length > 0) assert.equal(await givenBack(next), undefined);
     next.end();
   }
+  // The page of a link is of nobody yet, and what was written before stands in its tab no longer.
+  for (const { page, word } of links) {
+    const store = new FakeStore();
+    await written(store);
+    const link = await document_({ store, page, fragment: word });
+    assert.equal(store.getItem("cyfr.draft"), null, page);
+    link.end();
+  }
   // Another session takes the place of the one there was, on the page as it stands.
   const store = new FakeStore();
   const { kernel: page } = await written(store);

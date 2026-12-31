@@ -105,6 +105,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(device, name, " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
+    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
   const listed = "ok" in signedIn && isObject(signedIn.ok) && isObject(signedIn.ok.listed) && Array.isArray(signedIn.ok.listed.sessions) ? signedIn.ok.listed.sessions.filter(isObject) : undefined;
@@ -114,7 +115,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     return opened === undefined ? "" : `, opened by ${typeof name === "string" ? name : "a paired device"}`;
   };
   const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-    row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? ", this window" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
+    row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? ", this browser" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
   const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     // Forgetting a yes only takes it away. Forgetting a no has it asked again, and waits as whatever gives does.
@@ -130,11 +131,12 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, name, " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here.", [
+    // Whoever waits to be let in is first: it is what this page is mostly opened for.
+    ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
     ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
-    el("p", {}, `Signing out closes this CYFR in that one browser at once. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
-    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it in Settings, under Devices.")]),
-    ...part("Devices", devices, "None waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
+    el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
+    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.")]),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),

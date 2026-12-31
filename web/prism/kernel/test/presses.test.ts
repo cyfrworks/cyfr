@@ -89,6 +89,7 @@ test("on the Security page only what takes something away is done before the lin
     ["Let in", "pairing.settle", false],
     ["Remove", "pairing.remove", true],
     ["Let back in", "pairing.readmit", false],
+    ["Remove", "pairing.remove", true],
     ["Let back in", "pairing.readmit", false],
     ["Sign out", "session.end", true],
     ["Allow for any reagent", "system.broaden", false],
