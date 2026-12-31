@@ -61,7 +61,8 @@ web/prism/
                system.ts (the native system document) is Not built yet.
   app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
   shared/      What both read from: how a list is typed into a field and read again,
-               and what people and the threads they share are called, with two that read alike told apart.
+               what people and the threads they share are called, with two that read alike told apart,
+               and how a page of the desktop app reaches its host (native.ts).
 ```
 
 **Names are told apart, not rows.** The things of a list are given their names first, by `apart` (`shared/src/names.ts`): each as it is seen, with nothing in it that nobody sees, and with a number by the order of their keys where two are the same, though all else that is said of them differs. No number is one that another of them is called by. Every row, option, button and spoken label is then made with that name. `Choices` does it for every picker of the application and `choice` for the kernel's; `Rows`, which `Page.list` draws by, for the rows of a list, one that comes with a later page too; and the kernel's own page for each of its parts. A credential among other words is named between quotes, and told apart as that (`lendable`). A run and a share have no name, and go by when they started or were made. A thread goes by who sits in it, its title, and when it was begun where those are the same.
@@ -73,7 +74,7 @@ web/prism/
 | `prism` (shell) | `prism-host`, Tauri, and *(Not built yet)* `prism-platform` plus these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
 | `shared/` | Nothing | Anything: it is a part of the kernel, whatever else reads it |
 | `kernel/` | Its own files, `kernel/src/gen/`, and `shared/` | Any npm package at runtime; `app/` |
-| `app/` | npm packages on its pinned list; `app/src/gen/`; `shared/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
+| `app/` | npm packages on its pinned list; `app/src/gen/`; `shared/` | `kernel/`; `shared/src/native.ts` outside `src/host/tauri.ts`, and any name of Tauri's; any browser network or storage API |
 
 `prism-host` forbids `unsafe`; `prism-platform` *(Not built yet)* confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
 

@@ -50,15 +50,17 @@ test("the application leads to the guide of the very release it is built as", as
   assert.ok(release && code.includes(`https://github.com/cyfrworks/cyfr/blob/${release}/README.md`), release);
 });
 
-test("the application has exactly the two pinned runtime packages", async () => {
+test("the application has exactly the one pinned runtime package", async () => {
   const { dependencies } = JSON.parse(await readFile(at("../package.json"), "utf8"));
-  assert.deepEqual(dependencies, { "@tauri-apps/api": "2.13.0", three: "0.188.0" });
+  assert.deepEqual(dependencies, { three: "0.188.0" });
 });
 
-test("only the application's native adapter imports Tauri", async () => {
-  await assert.rejects(planted("app/src/main.ts", 'import { invoke } from "@tauri-apps/api/core"; (globalThis as any).shown = invoke;'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
-  await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Channel } from "@tauri-apps/api/core";'), /app\/src\/canvas\/stage3d\.ts imports @tauri-apps\/api\/core/);
-  await assert.rejects(planted("app/src/main.ts", 'void import(`@tauri-apps/api/core`);'), /app\/src\/main\.ts imports @tauri-apps\/api\/core/);
+test("only the application's native adapter reaches the desktop app's host", async () => {
+  await assert.rejects(planted("app/src/main.ts", 'import { native } from "../../shared/src/native.ts"; (globalThis as any).shown = native;'), /app\/src\/main\.ts imports shared\/src\/native\.ts/);
+  await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Native } from "../../../shared/src/native.ts";'), /app\/src\/canvas\/stage3d\.ts imports \.\.\/\.\.\/\.\.\/shared\/src\/native\.ts/);
+  await assert.rejects(planted("app/src/main.ts", 'void import(`../../shared/src/native.ts`);'), /app\/src\/main\.ts imports shared\/src\/native\.ts/);
+  await assert.rejects(planted("app/src/kernel.ts", 'void (globalThis as any).__TAURI_INTERNALS__;'), /app\/src\/kernel\.ts names __TAURI/);
+  await assert.rejects(planted("kernel/src/dom.ts", 'export { native } from "../../shared/src/native.ts";'), /kernel\/src\/dom\.ts imports /);
 });
 
 const files = { kernel: "kernel/src/dom.ts", app: "app/src/kernel.ts", shared: "shared/src/lists.ts" } as const;
