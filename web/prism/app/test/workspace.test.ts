@@ -27,7 +27,7 @@ const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
-async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}) {
+async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}, stands: Home["state"] = "live") {
   const body = page();
   Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
   const posted: Json[] = [];
@@ -83,7 +83,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     tells({ epoch: under, msg });
   }
   workspace(portTransport(port));
-  home("live", { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }), ...first });
+  home(stands, { ...(draft === undefined ? {} : { draft }), ...(refused === undefined ? {} : { refused }), ...first });
   const turns = async () => {
     for (let turn = 0; turn < 8; turn++) await settle();
   };
@@ -419,11 +419,12 @@ test("it opens on today's thread, which it finds in the list and reads from the 
 test("nothing is drawn as anybody's until the home says who its person is: that it did not is shown, and it is asked again once in reach or when the person asks", async () => {
   const answers: Record<string, unknown> = { "athanor.get": undefined };
   const { body, heading, home, asked, turns, press } = await opened(1200, answers);
-  const [main, strip] = [body.classed("page")[0] as Page, body.classed("strip")[0] as Page];
+  const main = body.classed("page")[0] as Page;
+  const inert = () => (body.classed("strip")[0] as Page).children.map((part) => (part as Page).inert);
   assert.equal(heading(), undefined);
   assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
   // Nothing in the strip is pressed for nobody: no thread is begun, and none read.
-  assert.equal(strip.inert, true);
+  assert.deepEqual(inert(), [false, true, true, true, true, true]);
   assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
   home("lost");
   home("live");
@@ -431,7 +432,7 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   assert.deepEqual([asked("athanor.get").length, heading()], [2, undefined]);
   delete answers["athanor.get"];
   await press("Try again", main);
-  assert.deepEqual([asked("athanor.get").length, heading(), strip.inert], [3, "Today", false]);
+  assert.deepEqual([asked("athanor.get").length, heading(), inert().includes(true)], [3, "Today", false]);
   assert.doesNotMatch(main.textContent, /No athanor\.get|did not say who you are/);
 });
 
@@ -592,6 +593,49 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   home("live");
   await turns();
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 2]);
+});
+
+test("a locked computer is said to be locked, nothing says that anybody is signed out, and all goes on by itself after it", async () => {
+  const at = await opened();
+  const [heldUp, strip] = [at.body.classed("held-up")[0] as Page, at.body.classed("strip")[0] as Page];
+  const subs = () => at.reading().map(({ stream }) => stream).filter((stream) => ["thread.changes", "tiles.changes"].includes(stream));
+  assert.deepEqual([heldUp.getAttribute("role"), heldUp.textContent], ["status", ""]);
+  const status = at.body.classed("home-status")[0] as Page;
+  const said = () => strip.textContent.replace(status.textContent, "");
+  const stood = said();
+  const states: [Home["state"], string][] = [
+    ["locked", "This computer is locked. Unlock it to go on."],
+    ["key_locked", "This computer’s keyring is locked. Unlock it to go on."],
+    ["signed_out", "You are signed out. Sign in again to go on."],
+  ];
+  for (const [nth, [state, says]] of states.entries()) {
+    const before = subs().length;
+    for (const { id } of at.reading().slice(-5)) at.says({ t: "end", id, reason: "session" });
+    at.home(state);
+    await at.turns();
+    assert.equal(heldUp.textContent, says);
+    assert.equal(said(), stood, state);
+    assert.equal(subs().length, before, state);
+    at.home("live", { epoch: nth + 2 });
+    await at.turns();
+    assert.deepEqual([heldUp.textContent, subs().slice(before).sort()], ["", ["thread.changes", "tiles.changes"]], state);
+  }
+});
+
+test("opened while the computer is locked the page says so at once, where it can be read out", async () => {
+  const { body, heading, home, turns } = await opened(1200, {}, undefined, undefined, {}, "locked");
+  const heldUp = body.classed("held-up")[0] as Page;
+  assert.equal(heading(), undefined);
+  assert.deepEqual([heldUp.textContent, body.classed("home-status")[0]?.textContent], ["This computer is locked. Unlock it to go on.", "Locked"]);
+  // Neither is in anything that is inert, which an assistive program passes over: only what can be pressed is.
+  const isRead = (element: Page) => {
+    for (let at: Page | undefined = element; at; at = at.parentElement) if (at.inert || at.hidden) return false;
+    return true;
+  };
+  assert.deepEqual([heldUp, body.classed("home-status")[0] as Page, body.classed("threads")[0] as Page, body.classed("rail")[0] as Page].map(isRead), [true, true, false, false]);
+  home("live");
+  await turns();
+  assert.deepEqual([heldUp.textContent, heading()], ["", "Today"]);
 });
 
 test("thread.events is subscribed again when a session reconnects", async () => {

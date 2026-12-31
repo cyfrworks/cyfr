@@ -28,5 +28,8 @@ export const NOT_COPIED = "not_copied";
 /** What it came to that a browser `writes` text to its clipboard. */
 export const copied = (writes: Promise<void>): Promise<Outcome> => writes.then((): Outcome => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", NOT_COPIED, "This browser did not let that be copied.") }));
 
+/** What is said of what was signed for and refused: what became of it, and why. One whose answer was lost may be done. */
+export const undone = (refusal: Rejection): [title: string, why: string] => [refusal.class === "uncertain" ? "That may have been done" : "That was not done", refusal.message];
+
 /** The card that `outcome` waits for, if it waits for one. */
 export const cardOf = (outcome: Outcome): string | undefined => ("refusal" in outcome && outcome.refusal.class === "confirmation_required" ? outcome.refusal.card : undefined);
