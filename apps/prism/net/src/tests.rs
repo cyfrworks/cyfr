@@ -15,6 +15,7 @@ use hyper::header::{HeaderMap, SET_COOKIE};
 use prism_host::Raw;
 use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::catalog::Catalog;
+use prism_host::channel::STEP_MS;
 use prism_host::keys::PublicKey;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
@@ -35,7 +36,7 @@ use semver::Version;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufReader, duplex};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
@@ -69,6 +70,8 @@ impl Asked {
 enum Says {
     Bytes(String),
     Nothing,
+    /// The home's own answer, once this says so.
+    Once(Arc<Notify>),
     /// The answer, and then the connection's end.
     Last(String),
 }
@@ -173,6 +176,10 @@ impl House {
             let own = match says {
                 Some(Says::Nothing) => return Ok(()),
                 Some(Says::Bytes(bytes)) => Some(bytes),
+                Some(Says::Once(says)) => {
+                    says.notified().await;
+                    None
+                }
                 Some(Says::Last(bytes)) => {
                     stream.write_all(bytes.as_bytes()).await?;
                     return stream.shutdown().await;
@@ -680,6 +687,36 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
     assert_ne!(by(&house)[1], by(&house)[2]);
 }
 
+/// What becomes of a ticket is waited for whatever else is asked of its home
+/// meanwhile: the host has no session before it hears of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_on_its_way_goes_on_beside_a_page() {
+    let (house, app) = (House::opens(key(), None).await, App::opens());
+    let (network, says) = (app.network.get().unwrap(), Arc::new(Notify::new()));
+    house.says_next(Says::Once(says.clone()));
+    let ticket = held(&house.device).ticketed();
+    network.redeem(&house.home, 1, &ticket);
+    house
+        .until("the ticket is there", |it| it.lines().len() == 1)
+        .await;
+    network.look(&house.home);
+    house
+        .until("the page is read", |it| it.lines().len() == 2)
+        .await;
+    says.notify_one();
+    let has_session = || {
+        let homes = held(&network.0.homes);
+        let way = &homes[house.home.as_str()].way;
+        way.request(Method::GET, "/", As::Session).is_some()
+    };
+    let is_in = async {
+        while !has_session() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    assert!(timeout(WITHIN, is_in).await.is_ok(), "it was given up");
+}
+
 /// A home that takes no more of a large message holds nothing of the app's once
 /// that is given up: no connection stays for what would never be taken.
 #[tokio::test]
@@ -834,7 +871,9 @@ async fn a_channel_that_leads_nowhere_is_found_out() {
     // Now it does not say so.
     assert!(matches!(open.next().await, Came::Quiet));
     assert!(open.pings().await.is_none());
-    assert_eq!(began.elapsed(), quiet * 3);
+    // It has as long as for any word of its own.
+    let answered = Duration::from_millis(STEP_MS);
+    assert_eq!(began.elapsed(), quiet * 2 + answered);
 }
 
 #[tokio::test]
@@ -929,10 +968,15 @@ async fn a_home_over_tls_is_who_it_says_or_is_told_nothing() {
     }
     assert_eq!((house.asked().len(), other.asked().len()), (before, 0));
     // Where nobody speaks TLS, or nobody is, there is no certificate to trust.
-    let plain = House::opens(key(), None).await;
-    let port = plain.home.as_str().rsplit(':').next().unwrap();
-    for at in [port, "1"] {
-        let home = Home::parse(&format!("https://localhost:{at}")).unwrap();
+    let plain = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = plain.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut stream = plain.accept().await.unwrap().0;
+        let says = answer("400 Bad Request", "", "");
+        stream.write_all(says.as_bytes()).await.unwrap();
+    });
+    for port in [port, 1] {
+        let home = Home::parse(&format!("https://localhost:{port}")).unwrap();
         let way = way_to(&home, Trust::of_the_system());
         assert_eq!(directory_of(&way).await, Err(Unmet::Silent));
     }
@@ -1054,11 +1098,8 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
             vec![whole.clone(), ("404 Not Found", nameless.to_string())],
             read(""),
         ),
-        // It has no such account, which the host takes for no log.
-        (
-            vec![("404 Not Found", "{}".to_owned())],
-            Some((Vec::new(), String::new())),
-        ),
+        // Nobody's word that there is no such account ends anything.
+        (vec![("404 Not Found", "{}".to_owned())], None),
         // A page of another place, one after it that is lost, and what is no
         // registry's word.
         (vec![page(1, &entries, Json::Null)], None),

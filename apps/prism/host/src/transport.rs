@@ -65,9 +65,9 @@ pub struct Post {
 
 /// It notices a line that died without a close. Where nothing came over the
 /// device's channel for `sync::SILENCE_MS`, it asks the home whether it is
-/// there, and closes the channel where nothing comes for as long again: well
-/// before the home takes the device for gone, and its session with it. On
-/// `/sync` the home asks, and the host listens.
+/// there, and closes the channel where nothing comes for `channel::STEP_MS`
+/// after that: before the home takes the device for gone, and its session with
+/// it. On `/sync` the home asks, and the host listens.
 ///
 /// Whoever answers at a home and is not vouched for by anybody the system
 /// trusts is told nothing. `Homes::untrusted` is told of that, in the place of

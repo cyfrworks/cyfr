@@ -48,7 +48,8 @@ use crate::sync::SILENCE_MS;
 use crate::wire::Text;
 
 /// How long the home may take over its next word, which may be to read the
-/// account's log first.
+/// account's log first. It answers nothing meanwhile, whoever asks whether it
+/// is there.
 pub const STEP_MS: Millis = 30_000;
 
 /// How long until a home is dialed again that the key could not be proved to,
