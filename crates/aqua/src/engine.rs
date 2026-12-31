@@ -108,8 +108,8 @@ struct Ran {
     end: RunEnd,
     /// What it drew on.
     read: ScopeSet,
-    /// The defaults its person changed that have its key go somewhere else.
-    moved: Option<String>,
+    /// Whether its person changed a default that has its key go somewhere else.
+    moved: bool,
 }
 
 impl Ran {
@@ -118,7 +118,7 @@ impl Ran {
         Self {
             end: RunEnd::Uncertain,
             read: ScopeSet::new(),
-            moved: None,
+            moved: false,
         }
     }
 }
@@ -1269,8 +1269,8 @@ impl Engine {
                 };
                 // It is asked of one that is over alone.
                 let moved = match view.state {
-                    RunState::Ended(_) => runs.moved(rows, run)?,
-                    _ => None,
+                    RunState::Ended(_) => runs.moved(rows, run)?.is_some(),
+                    _ => false,
                 };
                 Ok(Some((view, moved)))
             });
@@ -1509,20 +1509,18 @@ struct Thinking {
 }
 
 /// Has a model that no key fits be told from one whose person had it asked
-/// somewhere else: what they changed is named, and how to undo it.
-fn named(why: &mut Refusal, moved: Option<&str>) {
-    const CHARS: usize = 64;
-    let Some(moved) = moved.filter(|_| why.reason == Reason::new(NO_KEY)) else {
-        return;
-    };
-    let name: String = moved.escape_debug().take(CHARS).collect();
-    why.reason = Reason::new("model_key_elsewhere");
-    why.message = format!(
-        "No key fits where this model is asked, at the address you set as its {name}. If somebody \
+/// somewhere else, with how to undo that.
+fn asked_elsewhere(why: &mut Refusal, moved: bool) {
+    const ELSEWHERE: Refusal = Refusal::new(
+        Class::SetupRequired,
+        Reason::new("model_key_elsewhere"),
+        "No key fitted where this model was asked, at the address you set for it. If somebody \
          shared a key with you, they may have ended that. Add one for that address, or undo the \
-         change on the reagent's page under Entries."
-    )
-    .into();
+         change on the reagent’s page under Entries.",
+    );
+    if moved && why.reason == Reason::new(NO_KEY) {
+        *why = ELSEWHERE;
+    }
 }
 
 fn brain_failed(why: Refusal) -> Vec<TurnEvent> {
@@ -1670,9 +1668,9 @@ fn said(work: &Work, came: Came) -> Vec<TurnEvent> {
 fn brain_said(came: Came) -> Vec<TurnEvent> {
     let (answer, read, moved) = match came {
         Came::Ran(Ran { end, read, moved }) => (end.returned(), read, moved),
-        Came::Refused(why) => (Err(why.refusal().clone()), why.read().clone(), None),
+        Came::Refused(why) => (Err(why.refusal().clone()), why.read().clone(), false),
         // A brain is called by a run, which is answered by its end.
-        Came::Answered(answered) => (Err(UNREADABLE), answered.read, None),
+        Came::Answered(answered) => (Err(UNREADABLE), answered.read, false),
     };
     let mut said = vec![TurnEvent::BrainDrew(read)];
     said.extend(match answer {
@@ -1680,7 +1678,7 @@ fn brain_said(came: Came) -> Vec<TurnEvent> {
         Err(why) => brain_failed(why),
     });
     if let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last_mut() {
-        named(why, moved.as_deref());
+        asked_elsewhere(why, moved);
     }
     said
 }
@@ -1778,7 +1776,7 @@ mod tests {
         let said = brain_said(Came::Ran(Ran {
             end: RunEnd::Completed(answer),
             read: lent.clone(),
-            moved: None,
+            moved: false,
         }));
         assert_eq!(said[0], TurnEvent::BrainDrew(lent.clone()));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
@@ -1796,14 +1794,14 @@ mod tests {
     }
 
     #[test]
-    fn a_model_no_key_fits_names_what_its_person_changed() {
-        let said = |kind: &str, moved: Option<&str>| {
+    fn a_model_no_key_fits_is_told_apart_where_its_person_changed_its_address() {
+        let said = |kind: &str, moved: bool| {
             let answer =
                 format!(r#"{{"err":{{"kind":"{kind}","message":"No.","provider":null}}}}"#);
             let said = brain_said(Came::Ran(Ran {
                 end: RunEnd::Completed(json::read(answer.as_bytes()).unwrap()),
                 read: ScopeSet::new(),
-                moved: moved.map(str::to_owned),
+                moved,
             }));
             let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last() else {
                 panic!("{said:?}")
@@ -1813,16 +1811,15 @@ mod tests {
                 why.message.clone().into_owned(),
             )
         };
-        let changed = Some("base_url");
-        let (reason, message) = said("secret-denied", changed);
+        let (reason, message) = said("secret-denied", true);
         assert_eq!(reason, "model_key_elsewhere");
         assert_eq!(
             message,
-            "No key fits where this model is asked, at the address you set as its base_url. If \
+            "No key fitted where this model was asked, at the address you set for it. If \
              somebody shared a key with you, they may have ended that. Add one for that address, \
-             or undo the change on the reagent's page under Entries."
+             or undo the change on the reagent’s page under Entries."
         );
-        assert_eq!(said("secret-denied", None).0, NO_KEY);
-        assert_eq!(said("overloaded", changed).0, "model_unavailable");
+        assert_eq!(said("secret-denied", false).0, NO_KEY);
+        assert_eq!(said("overloaded", true).0, "model_unavailable");
     }
 }
