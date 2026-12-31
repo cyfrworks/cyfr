@@ -12,6 +12,9 @@ use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder,
 use crate::{Shell, refuse};
 
 const TITLE: &str = "CYFR";
+/// The title while something is there that the person has not seen. It stands
+/// where others see it, and says no more.
+const UNREAD: &str = "• CYFR";
 
 /// What WebView2 is started with: what the framework gives it where it is
 /// given nothing else, and that it finds no host. It sends the request of a
@@ -155,6 +158,14 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
         });
     }
     Ok(())
+}
+
+/// Says in the title of the application's window whether something is
+/// `unread`.
+pub(crate) fn marks(app: &AppHandle, unread: bool) {
+    if let Some(main) = app.get_webview_window(MAIN) {
+        let _ = main.set_title(if unread { UNREAD } else { TITLE });
+    }
 }
 
 /// While the host asks, the application takes no pointer and no key: its
