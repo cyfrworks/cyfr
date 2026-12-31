@@ -85,8 +85,10 @@ impl std::fmt::Debug for Redeem {
 #[derive(Debug)]
 pub enum Returned {
     Redeem(Redeem),
-    /// No grant waits for it: it was not finished here, was cancelled, has
-    /// lapsed or was used. The person is offered to begin again.
+    /// It brought its code before. Its page's button may be pressed twice.
+    Again,
+    /// No grant waits for it: it was not finished here, was cancelled or has
+    /// lapsed. The person is offered to begin again.
     NotFinished,
 }
 
@@ -94,6 +96,8 @@ pub enum Returned {
 #[derive(Default)]
 pub struct Grants {
     pending: Vec<Pending>,
+    /// The states whose codes were handed on, until each would have lapsed.
+    used: Vec<(GrantState, Wall)>,
 }
 
 impl Grants {
@@ -135,6 +139,7 @@ impl Grants {
             return None;
         };
         self.pending.retain(|it| now < it.expires_at);
+        self.used.retain(|(_, expires_at)| now < *expires_at);
         // Each is compared, so that how long it takes says nothing of which.
         let found = self
             .pending
@@ -143,10 +148,19 @@ impl Grants {
             .fold(None, |found, (at, it)| {
                 (it.state == state).then_some(at).or(found)
             });
+        let is_used = self
+            .used
+            .iter()
+            .fold(false, |found, (it, _)| (*it == state) | found);
         let Some(at) = found else {
-            return Some(Returned::NotFinished);
+            return Some(if is_used {
+                Returned::Again
+            } else {
+                Returned::NotFinished
+            });
         };
         let held = self.pending.swap_remove(at);
+        self.used.push((state, held.expires_at));
         Some(Returned::Redeem(Redeem {
             home: held.home,
             epoch: held.epoch,
@@ -199,6 +213,7 @@ mod tests {
         match returned {
             Some(Returned::Redeem(redeem)) => Some(redeem),
             Some(Returned::NotFinished) => None,
+            Some(Returned::Again) => panic!("it was used"),
             None => panic!("a grant's return is read as one"),
         }
     }
@@ -220,10 +235,8 @@ mod tests {
         );
         assert_eq!(redeem.state.as_str(), format!("n.{DRAWN}"));
         assert_eq!(redeem.code.expose_secret(), "c0de");
-        assert!(
-            redeemed(grants.returned(back(DRAWN), 999)).is_none(),
-            "it is used"
-        );
+        let again = grants.returned(back(DRAWN), 999);
+        assert!(matches!(again, Some(Returned::Again)), "{again:?}");
         assert!(redeemed(grants.returned(back(OTHER), 999)).is_some());
     }
 

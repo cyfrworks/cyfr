@@ -132,9 +132,14 @@ impl Homes {
                     let held = self.at(home).map(|at| &self.homes[at]);
                     held.is_some_and(|it| it.epoch == epoch && it.session.is_some())
                 };
-                acts.push(match of {
-                    Some(Returned::Redeem(it)) if is_its(&it.home, it.epoch) => Act::Redeem(it),
-                    Some(Returned::Redeem(_) | Returned::NotFinished) | None => Act::NotFinished,
+                acts.extend(match of {
+                    Some(Returned::Redeem(it)) if is_its(&it.home, it.epoch) => {
+                        Some(Act::Redeem(it))
+                    }
+                    Some(Returned::Again) => None,
+                    Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
+                        Some(Act::NotFinished)
+                    }
                 });
             }
             Some(back) => {
@@ -142,6 +147,18 @@ impl Homes {
                 self.signed(done, now, &mut acts);
             }
             None => {}
+        }
+        acts
+    }
+
+    /// `home` took a provider's code, or it did not. The application reads
+    /// again what it shows of its person's accounts.
+    pub fn handed_in(&mut self, home: &Home, is_taken: bool) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if is_taken {
+            self.tell_signed(home, &mut acts);
+        } else {
+            acts.push(Act::NotFinished);
         }
         acts
     }

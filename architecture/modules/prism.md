@@ -334,18 +334,19 @@ No pending key outlives its attempt except while its directory is unreachable, n
 
 ### 4.3 Return links
 
-A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links; platform scheme registration, a link to a running app, and OS browser session delivery below are Not built yet.)*
+A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input.
 
-- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
-- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application. A link comes to Rust as the program's one argument, which a second start hands to the running program, or on macOS as the framework's own event for it. The `deep-link` plugin is not used: it tells each link as an event of the framework's, to whatever may listen.
+- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). An app can claim only addresses that are named as it is built, and a home may be anywhere: so an address, an invitation, and a setup link are pasted into *Add a CYFR*.
+- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application. A link comes to Rust as the program's one argument, which a second start hands to the running program, or on macOS as the framework's own event for it. The `deep-link` plugin is not used: it tells each link as an event of the framework's, to whatever may listen. A link that comes before the host is there is kept for it. Whatever comes brings the app before its person, and one that is none of these changes nothing.
+- **One program.** On Windows and Linux a second start hands its argument to the first by the framework's `single-instance`, and ends before it opens the key's store or a home. macOS starts no second one. What comes this way is any program's of the same user, and is untrusted like every link.
 
 | Platform | Opened in | An existing process | A cold start | Cancellation |
 |---|---|---|---|---|
-| iOS, macOS | `ASWebAuthenticationSession` with the scheme as its callback (`Platform::sessions`; *Not built yet*) | The session's completion handler, in process; the scheme is not consulted system-wide | No link survives: the session ends with the process. The next start runs the pending-key check (§4.2). | The session reports it |
+| iOS, macOS | `ASWebAuthenticationSession` with the scheme as its callback (`Platform::sessions`; *Not built yet*) | The session's completion handler, in process; the scheme is not consulted system-wide. A link opened elsewhere comes as the framework's own event | No link survives: the session ends with the process. The next start runs the pending-key check (§4.2). | The session reports it |
 | Android | A Custom Tab | `onNewIntent` of the single-task activity | The launch intent, matched against the kept attempt | The activity resumes with no link; the host offers Cancel |
-| Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires |
+| Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires. Where no browser takes the address the attempt is cancelled |
 
-On Windows the `.msi` registers the scheme; on Linux the package's desktop entry does.
+On Windows the installer registers the scheme, for the person who installs it; on Linux the package's desktop entry does, and on macOS the app itself.
 
 ### 4.4 The host's `/sync` and catalog agreement
 
@@ -463,7 +464,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 ### 4.8 Connecting a provider account
 
-A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider *(native return-link delivery and live shell provider handling in `apps/prism/shell` are Not built yet)*.
+A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider.
 
 ```text
  host ─ vault.authorize {…, returns} ─► Sanctum ─ begin ─► Teller keeps the PKCE verifier
@@ -482,6 +483,7 @@ A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider
 - **The native host takes `state` from `url`.** It parses the address, requires `https` and exactly one `state` query parameter, percent-decodes it, and requires the 45-character `n.` form. Anything else ends the attempt before a browser opens. It keeps `{home, epoch, entry, state, expires_at}` in memory. It accepts an `/oauth` link only when the link's `state` matches one of those in constant time, unexpired and unused, and posts `{state, code}` to that home's `POST /auth/oauth/callback` under its session and exact `Origin`.
 - **What the home checks.** The posting session is the session that asked, the grant is pending and unexpired, and the `state` is unused. Anything else is refused and the grant stays pending until it expires.
 - **Why interception gains nothing.** Another program that receives the link holds a `state` it cannot post, lacking the session, and a `code` it cannot redeem, lacking the verifier and the client's secret.
+- **Once.** A link that comes again after its code was handed on does nothing: the button on its page may be pressed twice. Once the home took the code the application's next `home` message says `signed`, and it reads its accounts again.
 - **Cold start.** A grant is bound to the session that asked, and a session ends with its process. A link that starts the app finds no pending grant: the host says the connection was not finished and offers to start again. The home's grant expires unredeemed.
 - **Cancellation.** Closing the browser tells nobody anything. The host's page offers Cancel, which forgets its pending entry; a later link for it is refused.
 
@@ -575,10 +577,16 @@ A browser session alone signs nothing.
 |---|---|---|
 | `open_link` | Shows the hostname in the kernel bar; opens with `noopener` after a click there | Asks on the system surface naming the hostname; opens in the default browser |
 | `copy` | Writes plain text after a click in the kernel bar | Writes plain text to the clipboard |
-| `download` | Asks at the press, with *Cancel* there at once; reads the file itself, says its name and size, and offers *Save* then; saves under the home's filename | The same, through the operating system's save panel or share sheet |
+| `download` | Asks at the press, with *Cancel* there at once; reads the file itself, says its name and size, and offers *Save* then; saves under the home's filename | Reads the first piece itself, and asks on the system surface with the name and size it says; then the operating system's save panel, under the home's filename |
 | `pick` | Opens the browser file picker after a click in the kernel bar | Opens the operating system's picker |
 
 No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`.
+
+What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address, `not_copied` where its clipboard cannot be had, `not_read` where a picked file cannot be read, `not_saved` where a file cannot be written where its person said. The native host calls the framework's opener and its file windows and registers neither: registered, each would run a script in every document.
+
+The native host has one of the system's file windows open at a time, over the application's, and answers what asks for another `question_open`. It reads what was picked only within the bounds of §3.1, and only plain files. That window knows a file by its ending alone, so it shows every file unless each entry of `accept` is one, as `.png`; and `media` is empty.
+
+**A file is saved whole or not at all.** Either host reads it of the home itself, one revision of it, and saves it once it has all of it; the native host reads on once its person said where it goes, and saves one file at a time. It writes the file beside its place and then moves it there. Over another it does so only where the system's panel asked its person: a file that came there since is left, and nothing is saved. Where the system has one, what is saved carries the mark of what was downloaded, so that a program somebody attached is not run without a word. A file's name loses what a screen or a disk reads as more than letters, by the same cases on both hosts (`saves` of `host_bridge.json`).
 
 ### 4.11 Assets
 
