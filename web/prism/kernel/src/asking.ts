@@ -12,8 +12,9 @@ type Control = HTMLElement & { disabled?: boolean };
 
 export class Asking {
   readonly #guard: Guard;
-  readonly #dialogs: readonly HTMLDialogElement[];
+  #dialogs: readonly HTMLDialogElement[] = [];
   readonly #beside: () => HTMLElement | undefined;
+  readonly #closed: () => void;
   /** What had the focus last in each of the dialogs. */
   readonly #held = new Map<HTMLElement, EventTarget | null>();
   /** The control the focus was taken from for the dialog while it could not have it, and gets again once it can. */
@@ -25,24 +26,34 @@ export class Asking {
 
   /** `dialogs` are those its person is asked in, the topmost first, and `beside` is what else asks them while none is open. `closed` hears once one has closed. */
   constructor(guard: Guard, dialogs: readonly HTMLDialogElement[], beside: () => HTMLElement | undefined, closed: () => void) {
-    [this.#guard, this.#dialogs, this.#beside] = [guard, dialogs, beside];
+    [this.#guard, this.#beside, this.#closed] = [guard, beside, closed];
     guard.shows = () => this.#marks();
-    for (const dialog of dialogs) {
-      dialog.addEventListener("focusin", ({ target }) => {
-        if (target !== dialog) this.#lent = undefined;
-        this.#held.set(dialog, target);
-        this.within = true;
-      });
-      // What had the focus in a dialog is kept while the dialog is open, and no longer.
-      dialog.addEventListener("close", () => {
-        if (!dialog.open) this.#held.delete(dialog);
-        this.#lent = undefined;
-        this.#stays();
-        closed();
-      });
-      // Whatever is changed in a dialog is looked at in the same step, before the page hears of anything else.
-      new MutationObserver(() => (this.#stays(), this.moves())).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
-    }
+    for (const dialog of dialogs) this.watch(dialog);
+  }
+
+  /** Its person may be asked in `dialog` too, beneath those there are. */
+  watch(dialog: HTMLDialogElement): void {
+    this.#dialogs = [...this.#dialogs, dialog];
+    dialog.addEventListener("focusin", ({ target }) => {
+      if (target !== dialog) this.#lent = undefined;
+      this.#held.set(dialog, target);
+      this.within = true;
+    });
+    // What had the focus in a dialog is kept while the dialog is open, and no longer.
+    dialog.addEventListener("close", () => {
+      if (!dialog.open) this.#held.delete(dialog);
+      this.#lent = undefined;
+      this.#stays();
+      this.#closed();
+    });
+    // Whatever is changed in a dialog is looked at in the same step, before the page hears of anything else.
+    new MutationObserver(() => (this.#stays(), this.moves())).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+  }
+
+  /** `dialog` is gone: nobody is asked in it any more. */
+  leave(dialog: HTMLDialogElement): void {
+    this.#dialogs = this.#dialogs.filter((one) => one !== dialog);
+    this.#held.delete(dialog);
   }
 
   /** The dialog that is open and on top. */

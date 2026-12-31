@@ -186,6 +186,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     old,
     el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.")]),
+    ...(forms.signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", forms.signOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", [!answers && "Your answers"], (words) => words),
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),

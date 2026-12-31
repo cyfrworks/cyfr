@@ -4,17 +4,21 @@
 // The desktop app's system surface: the host says what is asked, one thing
 // at a time, and this shows it in the kernel's own dialogs and hands back
 // what its person chose. The host decides what is asked next and whether an
-// answer counts, by its own guard: nothing here is more than a wish.
+// answer counts, by its own guard, and which calls a form may make: nothing
+// here is more than a wish.
 
 import { account } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
 import { FormDialog, field, line } from "./form.ts";
+import { Forms } from "./forms.ts";
 import type { Guard } from "./guard.ts";
+import type { Home } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
+import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
-import type { Failure, FromSurface, HomeRow, HostPage, Showing, Submission, ToSurface } from "./wire/surface.ts";
+import type { Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
 
 /** What is said while the system asks whether its person is there. */
 const PRESENCE = "Your computer asks whether it is you.";
@@ -22,6 +26,8 @@ const PRESENCE = "Your computer asks whether it is you.";
 const NOT_TAKEN = "Something moved as you pressed. Press it again.";
 /** What a page comes to that the host shows again as it was, and says nothing of. */
 const AS_IT_WAS = () => refused("conflict", "shown_again", "");
+/** What a call comes to whose form is gone: nobody is there to be told. */
+const GONE = () => refused("cancelled", "form_closed", "");
 
 /** Why a sign-in came to nothing, and what to do about it. */
 const FAILED: Record<Failure, string> = {
@@ -45,26 +51,35 @@ const STANDS: Record<HomeRow["state"], string> = {
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
 
+/** What stands there while a form reads its home. */
+const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: "Share", security: "Security" };
+
 /** What is presented now. */
 interface Presented {
   token: string;
   /** What it shows, where it is a page: the same page told again keeps what was typed in it. */
   page?: string;
+  /** What a page or a question stands in. */
+  form?: FormDialog;
   /** The host has said that it takes an answer. It says so again where it held one back since. */
   armed: boolean;
   /** What says that its person is done with it, where it is a page or a question. */
   no: FromSurface;
-  /** Its person is done with it. It stands until the host has it go. */
-  left?: true;
   /** An answer to its card is on its way. */
   given?: true;
   /** Hears what became of what the page sent. */
   taken?: ((outcome: Outcome) => void) | undefined;
+  /** Who waits for a call, by its number. */
+  calls: Map<number, (outcome: Outcome) => void>;
+  /** Hears of what the form follows. */
+  hears?: { heard(): void; lost(): void } | undefined;
 }
 
-/** The surface in this document. `tell` takes what the host says, `answers` hands back an answer, and `looks` is to be called again and again. */
+/** The surface in this document. `tell` takes what the host says, `answers` hands something back to it, and `looks` is to be called again and again. */
 export function surface(guard: Guard, answers: (token: string, answer: FromSurface) => void): { tell(message: ToSurface): void; looks(): void } {
   let now: Presented | undefined;
+  /** The number of the last call: each is higher than the one before, whichever form makes it. */
+  let last = 0;
   const say = (from: Presented | undefined, answer: FromSurface) => void (from && from === now && answers(from.token, answer));
   const asked = new CardDialog({
     guard,
@@ -77,30 +92,56 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     },
     later() {},
   });
-  const form = new FormDialog(guard, () => {}, () => {
-    if (now) now.left = true;
-    refuses();
-  });
-  const asking = new Asking(guard, [asked.dialog, form.dialog], () => undefined, () => {});
-  document.body.append(form.dialog, asked.dialog);
+  const asking = new Asking(guard, [asked.dialog], () => undefined, () => {});
+  document.body.append(asked.dialog);
 
-  /** Says that its person is done with what stands there. The host takes `closed` at any time but while it is at work, and anything else only once its guard is over: so it is said again each time that is, until what stands there goes. */
+  /** Says that its person is done with the form that stands there. The host takes `closed` at any time but while it is at work, and anything else only once its guard is over: so it is said again each time that is, until the form goes. */
   function refuses(): void {
-    if (now?.left && (now.no.t === "closed" || now.armed)) say(now, now.no);
+    if (now?.form?.left && (now.no.t === "closed" || now.armed)) say(now, now.no);
+  }
+  /** Its person is done with a form, unless another of the kernel's follows it at once. */
+  const leaves = () => void setTimeout(refuses);
+
+  /** Puts the home that asks on the line above what it asks, which a page of no home has not. */
+  function whose(line: HTMLElement, home: HomeFace | null): void {
+    line.hidden = home === null;
+    line.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
   }
 
-  /** `its` is presented from here on, under its home's line, which may be what stood there already. The host's guard is not over before the host says so. */
-  function begins({ token, home }: Showing, its: Partial<Presented> = {}): Presented {
-    now = Object.assign(its, { token, armed: false, no: its.no ?? ({ t: "closed" } as const) });
+  /** Something is presented from here on. The host's guard is not over before the host says so. */
+  function holds(token: string, its: Presented): Presented {
+    [its.token, its.armed] = [token, false];
     guard.awaits(true);
     // Who is signed in is the host's own to know, and stands on the line from the first.
     guard.sure(true);
-    for (const { whose } of [asked, form]) {
-      whose.hidden = home === null;
-      whose.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
-    }
-    return now;
+    return (now = its);
   }
+
+  /** Nothing is presented any more: whoever waited for a call hears that nobody does now, and what was typed is gone. */
+  function ends(): void {
+    const was = now;
+    now = undefined;
+    for (const gone of was?.calls.values() ?? []) gone({ refusal: GONE() });
+    if (!was?.form) return asked.shut();
+    was.form.goes();
+    asking.leave(was.form.dialog);
+    was.form.dialog.remove();
+  }
+
+  /** Presents something new, in `form` where it is a page or a question. */
+  function begins<Form extends FormDialog | undefined>({ token, home }: Showing, form: (mine: Presented) => Form, page?: string): [mine: Presented, form: Form] {
+    ends();
+    const mine = holds(token, { token, armed: false, no: { t: "closed" }, calls: new Map(), ...(page === undefined ? {} : { page }) });
+    const made = form(mine);
+    whose((made ?? asked).whose, home);
+    if (made) {
+      mine.form = made;
+      document.body.append(made.dialog);
+      asking.watch(made.dialog);
+    }
+    return [mine, made];
+  }
+  const plain = () => new FormDialog(guard, () => {}, leaves);
 
   /** Whoever sent what stands there hears what became of it. Answers whether anybody did. */
   function comes(outcome: Outcome): boolean {
@@ -117,7 +158,16 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       say(mine, { t: "submit", submit });
     });
 
-  function signIn(mine: Presented, page: Extract<HostPage, { page: "sign_in" }>): void {
+  /** Asks the host something for the form `mine`, and resolves to what it came to. */
+  const asks = (mine: Presented, request: { t: "call"; op: string; args: Record<string, unknown> } | { t: "copy"; text: string }) =>
+    new Promise<Outcome>((resolve) => {
+      if (mine !== now) return resolve({ refusal: GONE() });
+      const id = ++last;
+      mine.calls.set(id, resolve);
+      say(mine, { ...request, id } as Request);
+    });
+
+  function signIn(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "sign_in" }>): void {
     const act = (act: Extract<Submission, { page: "sign_in" }>["act"]) => sends(mine, { page: "sign_in", act });
     // Whoever leaves a sign-in that is under way calls it off.
     if (page.step === "waiting" || page.step === "confirm_account") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
@@ -133,7 +183,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     }
   }
 
-  function homes(mine: Presented, { homes }: Extract<HostPage, { page: "homes" }>): void {
+  function homes(mine: Presented, form: FormDialog, { homes }: Extract<HostPage, { page: "homes" }>): void {
     const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "https://" });
     /** Has the host show `home`: one is opened at a time. */
     const opens = async (home: string) => {
@@ -148,17 +198,72 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask("Your CYFRs", homes.length > 0 ? "" : "None is here yet.", [...rows, el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, { page: "homes", act: { add: { address: address.value.trim() } } }), { sends: "Add", closes: "Close" });
   }
 
+  /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */
+  function formsOf(mine: Presented, home: HomeFace, accounts: string): Forms {
+    const its: Home = {
+      origin: home.origin,
+      accounts,
+      shownIn: "app",
+      call: (op, args) => asks(mine, { t: "call", op, args }),
+      // The host follows what a form does for as long as it stands, and says when to read again.
+      follows(_stream, hears) {
+        mine.hears = hears;
+        return { again: () => hears.heard(), end: () => void (mine.hears = undefined) };
+      },
+      // Whatever waits for a card is kept by the host.
+      holds: () => true,
+      visit(url) {
+        say(mine, { t: "visit" });
+        void forms.ask("Go on in your browser", `Allow there what you asked for, at ${new URL(url).host}. Your browser brings you back here after it.`, []);
+      },
+    };
+    const forms: Forms = new Forms(its, () => false, guard, {
+      // The application is in a window of its own, which takes no key while this one is there.
+      alone() {},
+      shown() {},
+      copy: async (text) => {
+        if ("refusal" in (await asks(mine, { t: "copy", text }))) throw new Error("not copied");
+      },
+      // The host made the call, and tells the application itself.
+      changed() {},
+      signOut: () => say(mine, { t: "sign_out" }),
+      leaves,
+    });
+    return forms;
+  }
+
+  function shownForm(mine: Presented, forms: Forms, { form, entry, done }: Extract<HostPage, { page: "form" }>): void {
+    if (done) {
+      const { op, args, title, ...came } = done;
+      forms.done({ op, args, idem: "" }, came, title);
+      // There may be nothing to say of it.
+      return forms.open ? undefined : say(mine, { t: "closed" });
+    }
+    void forms.ask(READING[form], "Reading…", [], undefined, { closes: "Cancel" });
+    const reading = forms.open;
+    const opened = { secret: () => forms.secret(undefined, entry), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
+    void opened.then(() => {
+      // It opened nothing, since not all of what it asks from was there to be read.
+      if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Your CYFR could not be read. Close this and try again.", []);
+    });
+  }
+
   function shows(showing: Showing, page: HostPage): void {
     const told = JSON.stringify(page);
-    if (now?.page === told && (form.open || now.left)) {
+    if (now?.page === told && (now.form?.open || now.form?.left)) {
       // The same page again: what was typed in it stands, all waits anew, and whoever sent it hears next what became of that. Whoever was done with it is so still.
-      begins(showing, now);
+      holds(showing.token, now);
       return guard.arm();
     }
-    const mine = begins(showing, { page: told });
-    asked.shut();
-    if (page.page === "sign_in") signIn(mine, page);
-    else if (page.page === "homes") homes(mine, page);
+    if (page.page === "form" && showing.home) {
+      const { home } = showing;
+      const [mine, forms] = begins(showing, (mine) => formsOf(mine, home, page.accounts), told);
+      return shownForm(mine, forms, page);
+    }
+    const [mine, form] = begins(showing, plain, told);
+    if (page.page === "sign_in") signIn(mine, form, page);
+    else if (page.page === "homes") homes(mine, form, page);
+    else if (page.page === "works") form.works({ publishes: false, lost: page.lost });
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
@@ -170,14 +275,12 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     },
     tell(message) {
       if (message.t === "card") {
-        begins(message.showing);
-        form.goes();
+        begins(message.showing, () => undefined);
         return asked.show(message.card, { again: false, aside: false });
       }
       if (message.t === "page") return shows(message.showing, message.page);
       if (message.t === "ask") {
-        const mine = begins(message.showing);
-        asked.shut();
+        const [mine, form] = begins(message.showing, plain);
         const [title, yes] = QUESTIONS[message.ask];
         const facts = message.facts.flatMap(({ label, value, untrusted }) => [el("dt", {}, label), el("dd", untrusted ? { class: "untrusted" } : {}, value)]);
         return void form.ask(title, "", [el("dl", {}, ...facts)], () => new Promise((resolve) => {
@@ -205,14 +308,19 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
         case "say":
           delete now.given;
           if (asked.card) asked.says(message.refusal.message);
-          else if (!comes({ refusal: message.refusal })) form.status.textContent = message.refusal.message;
+          else if (!comes({ refusal: message.refusal }) && now.form) now.form.status.textContent = message.refusal.message;
           return;
+        case "ret": {
+          const { t: _, token: __, id, ...outcome } = message;
+          const back = now.calls.get(id);
+          now.calls.delete(id);
+          return back?.(outcome);
+        }
+        case "changes":
+          return message.lost ? now.hears?.lost() : now.hears?.heard();
         case "close":
           // One that is replaced stands until what takes its place is here.
-          if (message.why === "replaced") return;
-          now = undefined;
-          asked.shut();
-          form.goes();
+          if (message.why !== "replaced") ends();
       }
     },
   };

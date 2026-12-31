@@ -142,12 +142,8 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
         .cloned()
         .collect();
     assert_eq!(build, set(["frontendDist"]));
-    assert!(
-        !config["build"]["frontendDist"]
-            .as_str()
-            .unwrap()
-            .contains(':')
-    );
+    let documents = "../../../web/prism/native";
+    assert_eq!(config["build"]["frontendDist"], documents);
     // Of the plugins one reads the configuration: the updater, and of that
     // only whose signature it takes, where from, and how it installs.
     let members = |of: Option<&Value>| -> BTreeSet<String> {
@@ -185,10 +181,9 @@ fn a_document_reaches_the_host_alone() {
         "base-uri": "'none'",
     });
     assert_eq!(config["app"]["security"]["csp"], policy);
-    let documents = [MAIN, SYSTEM].map(|label| document_of(label).unwrap());
-    assert!(documents.iter().all(|it| names("documents").contains(*it)));
     // The system document's own is narrower, and both hold there.
-    let system = text(&shell("documents").join(document_of(SYSTEM).unwrap()));
+    let system = document_of(SYSTEM).unwrap();
+    let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
         "default-src 'none'; script-src 'self'; style-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"

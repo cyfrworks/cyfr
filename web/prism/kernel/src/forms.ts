@@ -187,6 +187,8 @@ export interface Host {
   copy(text: string): Promise<void>;
   /** Something was done here for its person that nothing was signed for: the application may show what was there before. */
   changed(): void;
+  /** Signs its person out of their account on this computer, where the account is the app's own. */
+  signOut?(): void;
 }
 
 export class Forms extends FormDialog {
@@ -196,11 +198,13 @@ export class Forms extends FormDialog {
   readonly asked: () => boolean;
   /** Says that something was done here that nothing was signed for. */
   readonly changed: () => void;
+  /** Signs out of the account on this computer, where that is for the forms to do. */
+  readonly signOut: (() => void) | undefined;
   readonly #host: Host;
 
   constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
     super(guard, () => host.shown());
-    [this.home, this.asked, this.#host, this.changed] = [home, asked, host, () => host.changed()];
+    [this.home, this.asked, this.#host, this.changed, this.signOut] = [home, asked, host, () => host.changed(), host.signOut];
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
