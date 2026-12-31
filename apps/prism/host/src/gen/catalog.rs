@@ -20,6 +20,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "athanor.get",
@@ -27,6 +28,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "build.compile",
@@ -34,6 +36,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "build.toolchains",
@@ -41,6 +44,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "build.validate",
@@ -48,6 +52,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "canvas.act",
@@ -55,6 +60,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "canvas.apply",
@@ -62,6 +68,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "canvas.asset",
@@ -69,6 +76,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: true,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "canvas.read",
@@ -76,6 +84,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "canvas.tell",
@@ -83,6 +92,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "channel.create",
@@ -90,6 +100,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: true,
     },
     Operation {
         name: "channel.list",
@@ -97,6 +108,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "channel.pair",
@@ -104,6 +116,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: true,
     },
     Operation {
         name: "channel.revoke",
@@ -111,6 +124,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "channel.update",
@@ -118,6 +132,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "crew.inspect",
@@ -125,6 +140,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "crew.list",
@@ -132,6 +148,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "crew.set",
@@ -139,6 +156,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "decision.list",
@@ -146,6 +164,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "door.allow",
@@ -153,6 +172,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "door.demote",
@@ -160,6 +180,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "door.deny",
@@ -167,6 +188,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "door.list",
@@ -174,6 +196,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "door.promote",
@@ -181,6 +204,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "entry.activate",
@@ -188,6 +212,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "entry.deactivate",
@@ -195,6 +220,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "entry.fork",
@@ -202,6 +228,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "entry.inspect",
@@ -209,6 +236,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "entry.publish",
@@ -216,6 +244,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "entry.pull",
@@ -223,6 +252,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "entry.remove",
@@ -230,6 +260,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "entry.search",
@@ -237,6 +268,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "feed.delete",
@@ -244,6 +276,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "feed.inspect",
@@ -251,6 +284,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "feed.list",
@@ -258,6 +292,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "feed.pause",
@@ -265,6 +300,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "feed.resume",
@@ -272,6 +308,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "feed.set",
@@ -279,6 +316,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.accept",
@@ -286,6 +324,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.decline",
@@ -293,6 +332,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.delete",
@@ -300,6 +340,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.list",
@@ -307,6 +348,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.move",
@@ -314,6 +356,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.offer",
@@ -321,6 +364,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "file.offers",
@@ -328,6 +372,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.read",
@@ -335,6 +380,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.withdraw",
@@ -342,6 +388,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "file.write",
@@ -349,6 +396,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "invitation.create",
@@ -356,6 +404,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: false,
     },
     Operation {
         name: "invitation.revoke",
@@ -363,6 +412,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "memory.forget",
@@ -370,6 +420,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "memory.list",
@@ -377,6 +428,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "memory.recall",
@@ -384,6 +436,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "message.attachment",
@@ -391,6 +444,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "message.send",
@@ -398,6 +452,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "note.add",
@@ -405,6 +460,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "note.list",
@@ -412,6 +468,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "note.remove",
@@ -419,6 +476,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "pairing.readmit",
@@ -426,6 +484,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "pairing.remove",
@@ -433,6 +492,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "pairing.settle",
@@ -440,6 +500,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "pairing.waiting",
@@ -447,6 +508,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.create",
@@ -454,6 +516,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "program.delete",
@@ -461,6 +524,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.empty",
@@ -468,6 +532,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.errors",
@@ -475,6 +540,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.folder",
@@ -482,6 +548,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.inspect",
@@ -489,6 +556,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.install",
@@ -496,6 +564,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "program.list",
@@ -503,6 +572,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.refusals",
@@ -510,6 +580,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "program.session",
@@ -517,6 +588,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "program.update",
@@ -524,6 +596,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "registry.add",
@@ -531,6 +604,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "registry.defaults",
@@ -538,6 +612,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "registry.inspect",
@@ -545,6 +620,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "registry.offer",
@@ -552,6 +628,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "registry.search",
@@ -559,6 +636,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "registry.set",
@@ -566,6 +644,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "run.get",
@@ -573,6 +652,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "run.list",
@@ -580,6 +660,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "run.start",
@@ -587,6 +668,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "run.stop",
@@ -594,6 +676,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "schedule.delete",
@@ -601,6 +684,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "schedule.inspect",
@@ -608,6 +692,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "schedule.list",
@@ -615,6 +700,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "schedule.pause",
@@ -622,6 +708,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "schedule.resume",
@@ -629,6 +716,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "schedule.set",
@@ -636,6 +724,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "session.end",
@@ -643,6 +732,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "session.list",
@@ -650,6 +740,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "session.lock",
@@ -657,6 +748,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "session.unlock",
@@ -664,6 +756,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: false,
     },
     Operation {
         name: "settings.get",
@@ -671,6 +764,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "settings.update",
@@ -678,6 +772,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "share.audience",
@@ -685,6 +780,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "share.create",
@@ -692,6 +788,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "share.list",
@@ -699,6 +796,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "share.revoke",
@@ -706,6 +804,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "shared_thread.add",
@@ -713,6 +812,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "shared_thread.create",
@@ -720,6 +820,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "shared_thread.everyone",
@@ -727,6 +828,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "shared_thread.list",
@@ -734,6 +836,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "shared_thread.pair",
@@ -741,6 +844,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "shared_thread.people",
@@ -748,6 +852,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "shared_thread.remove",
@@ -755,6 +860,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "shared_thread.update",
@@ -762,6 +868,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "source.write",
@@ -769,6 +876,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "system.answers",
@@ -776,6 +884,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "system.broaden",
@@ -783,6 +892,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "system.card",
@@ -790,6 +900,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "system.forget",
@@ -797,6 +908,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "system.reenable",
@@ -804,6 +916,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "system.settle",
@@ -811,6 +924,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "thread.create",
@@ -818,6 +932,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "thread.list",
@@ -825,6 +940,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "thread.seen",
@@ -832,6 +948,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "thread.stop",
@@ -839,6 +956,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "thread.unread",
@@ -846,6 +964,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "thread.update",
@@ -853,6 +972,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "tile.act",
@@ -860,6 +980,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "tile.list",
@@ -867,6 +988,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "tile.open_link",
@@ -874,6 +996,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "toolserver.call",
@@ -881,6 +1004,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: false,
     },
     Operation {
         name: "toolserver.check",
@@ -888,6 +1012,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "toolserver.create",
@@ -895,6 +1020,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "toolserver.delete",
@@ -902,6 +1028,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "toolserver.inspect",
@@ -909,6 +1036,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "toolserver.list",
@@ -916,6 +1044,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "toolserver.update",
@@ -923,6 +1052,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "usage.read",
@@ -930,6 +1060,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "vault.authorize",
@@ -937,6 +1068,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Never,
+        signed: true,
     },
     Operation {
         name: "vault.intake",
@@ -944,6 +1076,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "vault.list",
@@ -951,6 +1084,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "vault.providers",
@@ -958,6 +1092,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "vault.put",
@@ -965,6 +1100,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: true,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "vault.revoke",
@@ -972,6 +1108,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "vault.update",
@@ -979,6 +1116,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "webhook.create",
@@ -986,6 +1124,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+        signed: true,
     },
     Operation {
         name: "webhook.delete",
@@ -993,6 +1132,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
     Operation {
         name: "webhook.list",
@@ -1000,6 +1140,7 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+        signed: false,
     },
 ];
 

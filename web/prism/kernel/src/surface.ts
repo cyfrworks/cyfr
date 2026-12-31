@@ -50,7 +50,7 @@ const STANDS: Record<HomeRow["state"], string> = {
   lost: "reconnecting…",
   locked: "locked, as this computer is",
   mismatch: "of another version than this app",
-  signed_out: "signed out",
+  signed_out: "not let in",
 };
 
 /** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */

@@ -12,7 +12,7 @@ import { type Home, readList } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
-import { AT_WORK, type Asked, DONE_ELSEWHERE, NOT_COPIED, OVER, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
+import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
@@ -553,7 +553,7 @@ export class Forms extends FormDialog {
     if (release) return void this.ask(...release, []);
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
-      const isLost = outcome.refusal.class === "uncertain";
+      const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.

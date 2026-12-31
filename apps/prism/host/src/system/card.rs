@@ -7,7 +7,6 @@
 
 use crate::generated::cards::Kind;
 pub use crate::generated::cards::Verdict;
-use crate::outside::Wall;
 use crate::wire::{Fields, Raw, Unfit, text};
 use prima::CardId;
 use prima::json::Value;
@@ -28,8 +27,6 @@ pub struct Card {
     pub revision: u64,
     pub state: CardState,
     pub title: String,
-    /// Until when it can be answered, by its home's clock.
-    pub deadline: Option<Wall>,
     /// The verdicts this surface may give it, and no other.
     pub verdicts: Vec<Verdict>,
     /// What a settled card was answered.
@@ -89,6 +86,7 @@ impl Card {
             facts.iter().map(is_fact).collect::<Option<()>>()
         })?;
         fields.may("sentence", |it| at_most(it, 400))?;
+        fields.may("deadline", Value::as_integer)?;
         fields.may("asked_at", Value::as_integer)?;
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
@@ -108,7 +106,6 @@ impl Card {
                 })
             })?,
             title: fields.need("title", |it| text(it, 300))?.to_owned(),
-            deadline: fields.may("deadline", Value::as_integer)?,
             verdicts: fields.need("verdicts", |it| {
                 let verdicts = it.as_list().filter(|all| all.len() <= MAX_VERDICTS)?;
                 let offered = |it: &Value| verdict(it).filter(|it| kind.verdicts().contains(it));

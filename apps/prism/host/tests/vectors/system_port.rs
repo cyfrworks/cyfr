@@ -163,7 +163,7 @@ fn page_of(json: &Json) -> Page {
             done: json.get("done").map(|it| Done {
                 op: string(&it["op"]),
                 args: raw(&it["args"]),
-                title: string(&it["title"]),
+                title: it.get("title").map(string),
                 came: Came::from(answer_of(it)),
             }),
         })),

@@ -12,7 +12,7 @@ import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
-import { Kernel } from "./kernel.ts";
+import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
 import { People } from "./people.ts";
@@ -52,14 +52,14 @@ const STANDING: Record<Home["state"], string> = {
   locked: "Locked",
   key_locked: "Keyring locked",
   mismatch: "Not compatible",
-  signed_out: "Signed out",
+  signed_out: "Not let in",
 };
 
 /** Why nothing goes on, where it is for the person at this computer to end that. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
   locked: "This computer is locked. Unlock it to go on.",
   key_locked: "This computer’s keyring is locked. Unlock it to go on.",
-  signed_out: "You are signed out. Sign in again to go on.",
+  signed_out: "This CYFR does not let this computer in. “Your CYFRs” says why.",
 };
 
 export function workspace(transport: Transport): void {
@@ -196,7 +196,8 @@ export function workspace(transport: Transport): void {
   // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and at the foot what is always there.
   const opens = (way: HTMLElement, asked: Promise<unknown>) => {
     pressed = way;
-    asked.catch(says);
+    // A session that ends or begins meanwhile leaves it unanswered. What became of a page of its own is the host's to say.
+    asked.catch((error) => void ((error instanceof Refused && error.refusal.class === "uncertain") || says(error)));
   };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
   const hosts = ([["Security", "security"], ["Your CYFRs", "homes"]] as const).map(([label, act]) => {
@@ -204,10 +205,12 @@ export function workspace(transport: Transport): void {
     element.replaceChildren(symbol(act), label);
     return element;
   });
+  const [security] = hosts as [HTMLElement, HTMLElement];
   const own = el("nav", { class: "host-ways", "aria-label": "CYFR app", hidden: "" }, ...hosts);
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
-  const pressable = [listed, threads.element, waits, rail, own];
-  const strip = el("div", { class: "strip" }, brand, ...pressable);
+  const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail, own);
+  // What nobody presses before it is known who is there: all but the list of homes, which is no home's.
+  const pressable = [listed, threads.element, waits, rail, security];
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 

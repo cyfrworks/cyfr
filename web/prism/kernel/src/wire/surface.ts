@@ -44,7 +44,7 @@ export type Notice =
 /** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =
   /** `accounts` is the host of the account service, `entry` the credential whose secret is replaced, and `done` what a call came to that its person signed for: the form says that first. */
-  | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
+  | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title?: string } & Outcome }
   | { page: "works" }
   | ({ page: "notice" } & Notice)
   | { page: "homes"; homes: HomeRow[] }

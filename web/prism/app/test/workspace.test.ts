@@ -147,6 +147,27 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   assert.equal(ways(app).length, 1);
 });
 
+test("the way to the list of homes is pressed whatever became of the session, before the first one too, and what is asked for that waits for it", async () => {
+  const at = await opened(1200, {}, undefined, undefined, { bar: null, epoch: 0 }, "signed_out");
+  const [security, homes] = (at.body.classed("host-ways")[0] as Page).children as [Page, Page];
+  assert.deepEqual([security.inert, homes.inert], [true, false]);
+  const sent = () => at.posted.map(({ t, act, op, stream }) => act ?? op ?? stream ?? t);
+  await at.press("Your CYFRs");
+  assert.deepEqual(sent(), ["homes"]);
+  // Let in from there, the page opens as ever, though its first requests have the lower numbers.
+  at.home("live", { epoch: 1 });
+  await at.turns();
+  assert.deepEqual([at.heading(), security.inert, sent()[1]], ["Today", false, "athanor.get"]);
+  // A session that ends while the list is open leaves that unanswered: nobody is told that it may or may not have been done.
+  const opens = async (refusal: Json) => {
+    homes.click();
+    at.says({ t: "ret", id: at.posted.at(-1)?.id, refusal: { message: "Said by the host.", stage: "surface", ...refusal } });
+    await at.turns();
+    return at.body.classed("trouble").some((made) => /Said by the host/.test(made.textContent));
+  };
+  assert.deepEqual([await opens({ class: "uncertain", reason: "uncertain" }), await opens({ class: "conflict", reason: "card_open" })], [false, true]);
+});
+
 test("whoever left a section of the settings to sign is back in it, and the host is told each by its name", async () => {
   for (const [section, title] of [["registries", "Registries"], ["shares", "Shares"], ["credentials", "Credentials"]] as const) {
     const on = await opened(1200, {}, undefined, undefined, { page: `settings.${section}` });
@@ -424,7 +445,8 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   assert.equal(heading(), undefined);
   assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
   // Nothing in the strip is pressed for nobody: no thread is begun, and none read.
-  assert.deepEqual(inert(), [false, true, true, true, true, true]);
+  assert.deepEqual(inert(), [false, true, true, true, true, false]);
+  assert.deepEqual((body.classed("host-ways")[0] as Page).children.map((way) => (way as Page).inert), [true, false]);
   assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
   home("lost");
   home("live");
@@ -606,7 +628,7 @@ test("a locked computer is said to be locked, nothing says that anybody is signe
   const states: [Home["state"], string][] = [
     ["locked", "This computer is locked. Unlock it to go on."],
     ["key_locked", "This computer’s keyring is locked. Unlock it to go on."],
-    ["signed_out", "You are signed out. Sign in again to go on."],
+    ["signed_out", "This CYFR does not let this computer in. “Your CYFRs” says why."],
   ];
   for (const [nth, [state, says]] of states.entries()) {
     const before = subs().length;
@@ -614,6 +636,8 @@ test("a locked computer is said to be locked, nothing says that anybody is signe
     at.home(state);
     await at.turns();
     assert.equal(heldUp.textContent, says);
+    // Whoever is locked out is signed in all the same.
+    assert.doesNotMatch(at.body.textContent, /signed? (?:out|in)/i, state);
     assert.equal(said(), stood, state);
     assert.equal(subs().length, before, state);
     at.home("live", { epoch: nth + 2 });

@@ -374,7 +374,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
   const taken = takes((page) => page.page === "homes");
   const first = shows({ t: "page", page }, null);
   assert.match(form().textContent, /Alice https:\/\/alice\.example, connected, 2 waiting for youOpen now/);
-  assert.match(form().textContent, /Bob https:\/\/bob\.example, signed out/);
+  assert.match(form().textContent, /Bob https:\/\/bob\.example, not let in/);
   button("Open").click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: taken.get("show"), token: first });
   // One is opened at a time.
