@@ -52,7 +52,7 @@ export function reads(op: string, args: Json): Json | undefined {
       if (args.file && String(args.entry).split(":").length === 3) return { held: { content: { text: HOSTILE }, digest: DIGEST, path: args.file, version: args.entry.split(":")[2] } };
       if (args.file) return { file: { content: { text: HOSTILE }, path: args.file, revision: 3 } };
       if (args.webhook) return { webhook: { is: args.webhook === "api#fetch" ? "takes" : "unknown", digest: DIGEST, fills: "webhook", others: ["api#fetch"] } };
-      if (args.functions) return { functions: { digest: DIGEST, document: { functions: [{ name: "api#fetch", json: true, params: [{ name: "url", type: "string" }, { name: "headers", type: { option: "string" } }] }] }, version: "2.0.4" } };
+      if (args.functions) return { functions: { digest: DIGEST, document: { functions: [...(/^r:local\.open(?:ai|router)\b/.test(args.entry) ? [{ name: "model:chat/chat@1.0.0#chat", json: true, params: [] }] : []), { name: "api#fetch", json: true, params: [{ name: "url", type: "string" }, { name: "headers", type: { option: "string" } }] }] }, version: "2.0.4" } };
       return { entry: { ...ENTRY, entry: args.entry } };
     case "build.toolchains":
       return { toolchains: { toolchains: [{ name: "rust", digest: DIGEST }] } };
@@ -100,7 +100,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
     case "crew.inspect":
-      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { text: "Be kind." } : { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
+      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { text: "Be kind." } : { ...(args.name === "Ada" ? { text: `You write what you are asked to write. ${"You say what you are not sure of, and ask before you guess. ".repeat(6)}` } : {}), brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
     case "memory.list":
     case "memory.recall": {
       const memories = [{ memory: "m1", at: AT, kind: "aqua", text: args.about ? `About ${args.about}` : HOSTILE }];

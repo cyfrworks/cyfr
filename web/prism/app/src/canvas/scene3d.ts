@@ -310,7 +310,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
       objects.set(view.node, owner);
     } else if (kind === "light") {
       const light = propsOf(view, "light") ?? {};
-      const tint = new Color(colour(light.color, "raised"));
+      // A light that names no colour is white, whatever the theme.
+      const tint = new Color(light.color === undefined ? 0xffffff : colour(light.color, "raised"));
       const strength = (light.strength ?? 1000) / 1000;
       const holder3 = new Group();
       pose(holder3, light.pose);

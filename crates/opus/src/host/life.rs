@@ -10,16 +10,17 @@ use arca::{HomeTx, StoreError, WriteTx};
 use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::locus::host_api::{
-    Callback, End, MAX_ANSWER_BYTES, MemoryEnd, RunnerExited, Uncertain, read_attach,
-    read_fetch_artifact, read_outcome, read_renew, read_runner_exited,
+    Callback, End, MAX_ANSWER_BYTES, MemoryEnd, RunnerExited, Uncertain, is_out_of_time,
+    read_attach, read_fetch_artifact, read_outcome, read_renew, read_runner_exited,
 };
 use prima::locus::worker::{Assignment, Token, TokenRefusal};
 use prima::seal::sealed_len;
 use prima::{Class, Reason, Refusal, b64};
 
-use super::events::write;
+use super::events::{legible, write};
 use super::{ENDED, Gone, LOST, Live, Of, Step, unread};
 use crate::core::run::Closed;
+use crate::locus::brain::reason::held;
 use crate::locus::calls::read_report_events;
 use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, now_ms, read_attempt_id};
@@ -46,6 +47,41 @@ const GUEST_FAILED: Refusal = Refusal::new(
     Reason::new("run_failed"),
     "It did not finish.",
 );
+const OUT_OF_TIME: Refusal = Refusal::new(
+    Class::Timeout,
+    Reason::new("run_timed_out"),
+    "It ran out of time.",
+);
+
+/// The most bytes that are kept of what was said of a failure. Quoted, and
+/// with the home's own sentence before it, that is within what `run.get`
+/// says of why a run failed.
+const MAX_WORDS_BYTES: usize = 400;
+
+/// Why a run failed that its runner closed with `error`, in the home's own
+/// sentence alone.
+fn failed(error: &str) -> Refusal {
+    if is_out_of_time(error) {
+        OUT_OF_TIME
+    } else {
+        GUEST_FAILED
+    }
+}
+
+/// The same with what was said of it. That is none of the home's: a reagent
+/// can have a part in it, by what it names what it has. It follows the home's
+/// sentence quoted as JSON, so that nothing in it ends the quotation.
+fn failed_saying(error: &str) -> Refusal {
+    let (why, said) = (failed(error), held(error, MAX_WORDS_BYTES));
+    if said.is_empty() {
+        return why;
+    }
+    let quoted = json::write(&said.as_str().into());
+    Refusal {
+        message: format!("{} What was said of it: {quoted}", why.message).into(),
+        ..why
+    }
+}
 
 /// What a close is answered: what its runner posted, or why that was not
 /// taken.
@@ -212,12 +248,20 @@ impl Opus {
     /// Ends the run as its attempt closed. The same close posted again,
     /// when its answer was lost on the way, is answered as it was.
     ///
-    /// Of an attempt that was shown a credential, what it returned and what
-    /// it said last pass the teller's mask first, outside any transaction:
-    /// where the mask cannot be had, nothing of either is kept, and the run
-    /// ends saying so.
+    /// Of an attempt that was shown a credential, what it returned or failed
+    /// with and what it said last pass the teller's mask first, outside any
+    /// transaction: where the mask cannot be had, nothing of them is kept, and
+    /// the run ends saying so.
     async fn close(&self, of: Of, posted: Digest, end: End, uncertain: Vec<Uncertain>) -> Answer {
-        let (at, first) = (of.clone(), end.clone());
+        // As it is kept of an attempt that holds no credential.
+        let as_kept = match &end {
+            End::Failed { error, abandoned } => End::Failed {
+                error: legible(error),
+                abandoned: *abandoned,
+            },
+            end => end.clone(),
+        };
+        let (at, first) = (of.clone(), as_kept.clone());
         let holder = self.step(move |tx| {
             if let Some(answer) = at.closed_as(&tx.home(), posted, &first)? {
                 return super::answered(answer);
@@ -231,10 +275,10 @@ impl Opus {
         let masked = if holder {
             self.last_said(&of, end.clone()).await
         } else {
-            Some((Vec::new(), end.clone()))
+            Some((Vec::new(), as_kept.clone()))
         };
         self.answered(move |tx| {
-            if let Some(answer) = of.closed_as(&tx.home(), posted, &end)? {
+            if let Some(answer) = of.closed_as(&tx.home(), posted, &as_kept)? {
                 return Ok(answer);
             }
             let live = of.live(tx, false)?;
@@ -266,7 +310,12 @@ impl Opus {
                 End::Failed {
                     abandoned: true, ..
                 } => (RunEnd::Uncertain, CloseAnswer::Posted),
-                End::Failed { .. } => (RunEnd::Failed(GUEST_FAILED), CloseAnswer::Posted),
+                End::Failed { error, .. } if unmasked => {
+                    (RunEnd::Failed(failed(error)), CloseAnswer::Posted)
+                }
+                End::Failed { error, .. } => {
+                    (RunEnd::Failed(failed_saying(error)), CloseAnswer::Posted)
+                }
                 End::Refused { reason } => (RunEnd::Failed((*reason).into()), CloseAnswer::Posted),
             };
             let answer = match answer {

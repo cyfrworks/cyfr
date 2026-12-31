@@ -65,6 +65,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: Take back this invitation
+      sentence: Its link lets nobody in any more.
       labels: { invitation: Invitation }
 
 $defs:

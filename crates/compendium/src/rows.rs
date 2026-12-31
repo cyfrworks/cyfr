@@ -115,6 +115,8 @@ pub(crate) struct Held {
     pub(crate) bytes: u64,
     pub(crate) wit: Option<String>,
     pub(crate) functions: Option<String>,
+    /// How many reagents are built into it, as its bytes say.
+    pub(crate) libraries: u64,
     pub(crate) scroll: Option<Vec<ScrollFile>>,
     pub(crate) provenance: Provenance,
     /// What it was made from beside what its athanor has: every scope that a
@@ -157,6 +159,7 @@ impl Record for Held {
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
             functions: row.maybe("functions")?,
+            libraries: row.count("libraries")?,
             scroll: match row.maybe("scroll_files")? {
                 Some(files) => Some(scroll::read(&files)?),
                 None => None,
@@ -209,6 +212,8 @@ pub(crate) struct Listed {
     pub(crate) version: String,
     pub(crate) manifest: Digest,
     pub(crate) origin: Origin,
+    /// As its provenance has it (`Provenance::pulled`).
+    pub(crate) pulled: Option<(Digest, bool)>,
     pub(crate) stored_at: u64,
     /// As the version it is of (`Held`).
     pub(crate) drew_on: ScopeSet,
@@ -216,10 +221,12 @@ pub(crate) struct Listed {
 
 impl Record for Listed {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let from = provenance(row)?;
         Ok(Self {
             version: row.text("version")?.to_owned(),
             manifest: row.digest("manifest_digest")?,
-            origin: provenance(row)?.origin(),
+            origin: from.origin(),
+            pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
             drew_on: row.drew_on()?,
         })
@@ -473,6 +480,7 @@ pub(crate) fn store(
             ("wit", text_or_null(texts.wit.as_deref())),
             ("wit_digest", text_or_null(wit_digest.as_deref())),
             ("functions", text_or_null(texts.functions.as_deref())),
+            ("libraries", Value::Integer(number(version.libraries)?)),
             ("scroll_files", text_or_null(texts.scroll.as_deref())),
             ("provenance", Value::Text(&texts.provenance)),
             ("stored_bytes", Value::Integer(number(keep.bytes)?)),

@@ -95,17 +95,16 @@ operations:
         properties: { id: { $ref: "#/$defs/ShareId" }, subject: …, audience: … }
     words:
       title: Share this
-      sentence: They can use it. It stays yours, and you can stop sharing at any time.
+      sentence: They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.
       labels: { subject: What, audience: Shared with }
 
-  share.list:                     # a read available to Prism and Aqua turns
+  share.list:                     # a read for its person alone, and for no turn
     summary: What you share, and what is shared with you.
     effect: read
-    planes: [external, turn]
+    planes: [external]
     caller: person
     scope: athanor
     kernel_only: false
-    turn_approval: none
     replay: safe
     args: { type: object, additionalProperties: false }
     answers: { shares: { … } }

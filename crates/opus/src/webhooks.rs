@@ -27,7 +27,7 @@ use crate::card::{self, said};
 use crate::core::fire;
 use crate::locus::random;
 use crate::ops::schedule::{Note, Reagent, Starts};
-use crate::ops::webhook::{self, Sent, Started, WebhookState};
+use crate::ops::webhook::{self, Sent, Started, StartedToday, WebhookState};
 use crate::ops::{
     WebhookCreate, WebhookCreateAnswer, WebhookCreateArgs, WebhookDelete, WebhookDeleteAnswer,
     WebhookList, WebhookListAnswer,
@@ -290,8 +290,10 @@ pub(crate) fn shows(
             )]
         }
     };
-    let given = Vec::new();
-    Ok(Some(Defining { first, given }))
+    Ok(Some(Defining {
+        first,
+        ..Defining::default()
+    }))
 }
 
 /// What came in one request, beside its body.
@@ -347,7 +349,9 @@ struct Delivery {
 fn started(starts: &Starts) -> Started {
     match starts {
         Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
-        Starts::Thread(note) => Started::Thread(note.thread),
+        Starts::Thread(note) => note
+            .thread
+            .map_or(Started::Today(StartedToday {}), Started::Thread),
     }
 }
 

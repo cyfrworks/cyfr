@@ -11,12 +11,13 @@
 
 import type { Appearance } from "../appearance.ts";
 import { type CardView, type Cards, cardView } from "../cards.ts";
-import { type View, button, el, floating } from "../dom.ts";
+import { type View, button, el, floating, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
+import { symbol } from "../icons.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { LENSES } from "../themes.ts";
-import { Camera, Gestures, LEGIBLE, REACH, type Size, type Under, common, holds, meets, onScreen } from "./camera.ts";
+import { Camera, Gestures, LEGIBLE, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
 import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
@@ -32,7 +33,7 @@ import { type Clock, CLOCK, Presence } from "./presence.ts";
 import { Sent } from "./sent.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
-import { kindOf, propsOf } from "./types.ts";
+import { ACTED, kindOf, propsOf } from "./types.ts";
 import { type StageLoad, Viewports } from "./viewport3d.ts";
 import { type WorldLoad, WorldView } from "./world.ts";
 
@@ -96,9 +97,13 @@ export interface CanvasView extends View {
 
 /** How far past the view a node is still mounted, in pixels of the screen. */
 const NEAR = 240;
-/** The side of a note a hand adds, in units of the board, and the most letters it says. */
+/** The side of a note a hand adds and what stays free around it, in units of the board, and the most letters it says. The line above a node has room in what stays free. */
 const NOTE_SIDE = 200;
+const NOTE_GAP = 32;
 const NOTE_CHARS = 2000;
+/** How wide the line above a node comes to be at most, and how high: of one that says who used a control, which is always there, and of any other. They are the stylesheet's, in units of the board. */
+const LINE_WIDE = 352;
+const LINE_HIGH = { told: 84, other: 26 };
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
@@ -191,9 +196,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const unadded = el("p", { class: "trouble", role: "alert" });
   const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
   const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, flip);
+  const undo = button("Undo", () => store.undo(), { title: "Takes back the last thing that you or your Aqua did here since you opened it", class: "cv-undo" });
+  undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
+  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip);
 
-  const store = new CanvasStore(port, thread, notice);
+  const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You");
   const presence = new Presence(
     port,
     thread,
@@ -210,6 +217,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let goes = false;
   /** What of the first selected node was picked out, and the revision it was picked at. */
   let picked: { revision: number; pick?: Pick; row?: string } | undefined;
+  /** The node whose words a mouse selects: it was pressed, and not moved since. The words of any other move it. */
+  let read: NodeId | undefined;
+  const selects = (node: NodeId) => node === read && selected.length === 1 && selected[0] === node;
   let marquee: Placed | undefined;
   let cursor: Point | undefined;
   /** What a hand holds, each where it is held and which node of its name it is. */
@@ -297,6 +307,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       moving = value === undefined ? undefined : { node, value };
       tell();
     },
+    remove: (node) => removes([node]),
     inspect: (node) => {
       // From a world a scene is opened on the board, and never closed: there is none open there to close.
       if (world.isShown) return leaves(node);
@@ -344,6 +355,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
   });
   body.append(world.element);
 
+  /** Has the board show `rect`, where its middle is out of sight. */
+  function brings(rect: Placed): void {
+    const middle = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+    if (holds(camera.seen(size), middle)) return;
+    [camera.x, camera.y] = [middle.x, middle.y];
+    sync();
+  }
+
   /** Goes back from a world to the board, and there looks at a scene where one is named. */
   function leaves(scene?: NodeId): void {
     if (scene !== undefined) inspected = scene;
@@ -365,11 +384,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       choose(node, pick);
       if (world.isShown) return world.lookAt(node);
       const rect = store.place(node);
-      if (rect && !meets(rect, camera.seen(size))) {
-        camera.x = rect.x + rect.w / 2;
-        camera.y = rect.y + rect.h / 2;
-        sync();
-      }
+      if (rect) brings(rect);
     },
     selected: () => selected,
     parts: async (blob) => {
@@ -389,30 +404,31 @@ export function canvasView(options: CanvasOptions): CanvasView {
   });
 
   /**
-   * Puts what was written on the board as a note, in the middle of what is
-   * looked at and within the board's reach. What was typed stays until the
-   * home has written it, and so does anything typed while it was on its way.
+   * Puts what was written on the board as a note, in the free place nearest
+   * to the middle of what is looked at. What was typed stays until the home
+   * has written it, and so does anything typed while it was on its way.
    */
   async function addNote(): Promise<void> {
     const text = words.value.trim();
-    if (text === "") return words.focus();
-    const within = (middle: number) => Math.max(-REACH, Math.min(REACH - NOTE_SIDE, Math.round(middle - NOTE_SIDE / 2)));
+    if (text === "") return focuses(words);
     unadded.textContent = "";
     // Some browsers give a button that is pressed no focus: whoever pressed it is at it all the same.
-    add.focus();
+    focuses(add);
     add.disabled = true;
     sent.begin();
-    const unkept = await store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } } }]);
+    const rect = freePlace(standing(), camera, NOTE_SIDE, NOTE_GAP);
+    const unkept = await store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect } }]);
     if (unkept === undefined) await sent.take();
     add.disabled = false;
     if (ended) return;
     if (unkept !== undefined) return void (unadded.textContent = unkept);
+    if (!world.isShown) brings(rect);
     // Whoever went on to the field writes on in it.
     const at = document.activeElement;
     if (words.value.trim() !== "" || at === words) return;
     adding.open = false;
     // Whoever stayed at Add stays at the control. A button that is disabled may leave the focus to the page itself.
-    if (at === add || at === document.body) (adding.children[0] as HTMLElement).focus();
+    if (at === add || at === document.body) focuses(adding.children[0] as HTMLElement);
   }
 
   /** Begins the reading again, where it ended and nothing reads it. */
@@ -427,14 +443,26 @@ export function canvasView(options: CanvasOptions): CanvasView {
     chosen();
   }
 
+  /** How a node looks that is picked out, and one whose words are selected. */
+  function dress(node: NodeId, { element }: Mounted): void {
+    element.classList.toggle("cv-picked", selected.includes(node));
+    element.classList.toggle("cv-selects", selects(node));
+  }
+
   function chosen(): void {
-    for (const [node, { made }] of mounted) made.element.classList.toggle("cv-picked", selected.includes(node));
+    for (const [node, { made }] of mounted) dress(node, made);
     goes = selected.length > 0;
     options.pointed?.(view.pointing(), "hand");
     world.pickedChanged(goes ? selected : []);
     outline.draw();
     tell();
     repaint();
+  }
+
+  /** Takes nodes off the canvas. Whoever pressed what goes with them is on the board then. */
+  function removes(nodes: readonly NodeId[]): void {
+    store.remove(nodes);
+    focuses(stage.hidden ? flip : stage);
   }
 
   function clear(): void {
@@ -537,7 +565,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const close = button("Close", closeCard);
     opened.replaceChildren(openCard.element, close);
     opened.hidden = false;
-    close.focus();
+    focuses(close);
   }
 
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */
@@ -788,7 +816,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     old.delete(of.node);
     const made = mount(of, drawing, why);
     made.element.addEventListener("compositionend", () => waiting.delete(of.node) && sync());
-    made.element.classList.toggle("cv-picked", selected.includes(of.node));
+    dress(of.node, made);
     if (held) {
       made.inside.append(...held.made.inside.children);
       held.made.element.replaceWith(made.element);
@@ -908,6 +936,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
     trouble.textContent = store.trouble ?? "";
+    undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.
     const ended = store.standing === "over" || store.standing === "fault";
     again.hidden = !ended;
@@ -919,8 +948,15 @@ export function canvasView(options: CanvasOptions): CanvasView {
     world.changed();
   }
 
+  /** Where everything stands that lies on the board itself. */
+  const standing = (): Placed[] => store.inside().flatMap((of) => (of.rect && !of.hidden ? [of.rect] : []));
+  /** All of the board, with the line above each node. */
   function everything(): Placed | undefined {
-    const all = store.inside().flatMap((of) => (of.rect && !of.hidden ? [of.rect] : []));
+    const all = store.inside().flatMap((of) => {
+      if (!of.rect || of.hidden) return [];
+      const line = (ACTED as readonly string[]).includes(kindOf(of)) ? LINE_HIGH.told : LINE_HIGH.other;
+      return [{ x: of.rect.x, y: of.rect.y - line, w: Math.max(of.rect.w, LINE_WIDE), h: of.rect.h + line }];
+    });
     if (all.length === 0) return undefined;
     const [x, y] = [Math.min(...all.map((rect) => rect.x)), Math.min(...all.map((rect) => rect.y))];
     return { x, y, w: Math.max(...all.map((rect) => rect.x + rect.w)) - x, h: Math.max(...all.map((rect) => rect.y + rect.h)) - y };
@@ -930,7 +966,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (world.isShown) return world.fit();
     const all = everything();
     fitted = true;
-    if (all) camera.fit(all, size);
+    // The bar floats over the head of the stage, and begins beside the messages where those lie over it too.
+    const [on, over] = [onScreen(stage), onScreen(bar)];
+    if (all) camera.fit(all, size, { left: over.x - on.x, top: over.y + over.h - on.y });
     sync();
     tell();
   }
@@ -1000,7 +1038,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.classList?.contains("cv-form") || ["button", "input", "label", "select", "textarea"].includes(over.tagName?.toLowerCase())) return true;
     return false;
   };
-  /** A pointer on what a node itself says is that node's: typing, selecting and pressing work as anywhere. */
+  /** Whether a pointer is on what a node itself says, or on a button. */
   const native = (target: EventTarget | null): boolean => {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) {
       // A scene that has not the focus takes no gesture: what reaches the board from it is the board's, as on empty space.
@@ -1013,6 +1051,20 @@ export function canvasView(options: CanvasOptions): CanvasView {
     for (let over = target as HTMLElement | null; over && over !== stage; over = over.parentElement) if (over.getAttribute?.("data-node")) return over.getAttribute("data-node") as NodeId;
     return undefined;
   };
+  /**
+   * Whether a pointer that goes down there stays the node's own, so that
+   * typing, pressing, scrolling and selecting work as anywhere: on a control
+   * and on a scrollbar, under a finger, and on words that are selected or
+   * cannot be moved. A mouse on any other words takes hold of their node.
+   */
+  const keeps = (event: PointerEvent, node: NodeId | undefined): boolean => {
+    if (!native(event.target)) return false;
+    const of = node === undefined ? undefined : store.view(node);
+    if (!of || event.pointerType === "touch" || event.button !== 0 || of.locked || selects(of.node) || (ACTED as readonly string[]).includes(kindOf(of)) || quiet(event.target)) return true;
+    // Whatever is in line with the words has no size of its own, and no scrollbar.
+    const { clientWidth, clientHeight } = event.target as HTMLElement;
+    return clientWidth > 0 && (event.offsetX > clientWidth || event.offsetY > clientHeight);
+  };
   let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Placed; made: number }> } | undefined;
   /** Puts back what a hand held: nothing of it is written. */
   const dropped = () => {
@@ -1022,18 +1074,20 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   stage.addEventListener("pointerdown", (event: PointerEvent) => {
     // A second finger joins the first wherever it comes down, on a node's own words too.
-    if (!gestures.active && native(event.target)) {
-      const node = nodeOf(event.target);
-      if (node !== undefined && !selected.includes(node) && !quiet(event.target)) choose(node, undefined, undefined, event.shiftKey);
-      return;
+    const on = nodeOf(event.target);
+    if (!gestures.active && keeps(event, on)) {
+      if (on === undefined || selected.includes(on) || quiet(event.target)) return;
+      read = on;
+      return choose(on, undefined, undefined, event.shiftKey);
     }
     // A second finger ends what the first one held: the board is pinched, and nothing is moved.
     if (gestures.active) dropped();
     const where = at(event);
-    const node = nodeOf(event.target) ?? under(camera.toBoard(where, size));
+    const node = on ?? under(camera.toBoard(where, size));
     const touch = event.pointerType === "touch";
     const below: Under = node === undefined ? "empty" : selected.includes(node) ? "selected" : "node";
-    stage.setPointerCapture(event.pointerId);
+    // Until it moves, a mouse on words is theirs too: a row of a table that is pressed hears of it.
+    if (touch || !native(event.target)) stage.setPointerCapture(event.pointerId);
     const first = !gestures.active;
     gestures.down(event.pointerId, where, touch, below, event.button === 1 || event.altKey);
     // A mouse moves the node it went down on: it is picked at once.
@@ -1052,6 +1106,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     cursor = camera.toBoard(where, size);
     const motion = gestures.move(event.pointerId, where);
     if (!motion) return tell();
+    stage.setPointerCapture(event.pointerId);
     if ("pan" in motion && !("pinch" in motion)) camera.pan(motion.pan.x, motion.pan.y);
     else if ("pinch" in motion) {
       camera.zoomAt(motion.pinch, motion.at, size);
@@ -1060,6 +1115,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const [from, to] = [camera.toBoard({ x: motion.marquee.x, y: motion.marquee.y }, size), camera.toBoard({ x: motion.marquee.x + motion.marquee.w, y: motion.marquee.y + motion.marquee.h }, size)];
       marquee = { x: from.x, y: from.y, w: to.x - from.x, h: to.y - from.y };
     } else if (pressed) {
+      if (read !== undefined) {
+        read = undefined;
+        for (const [node, { made }] of mounted) dress(node, made);
+      }
       dragging = new Map();
       for (const [node, { rect, made }] of pressed.from) {
         const held = { ...rect, x: Math.round(rect.x + motion.drag.x / camera.zoom), y: Math.round(rect.y + motion.drag.y / camera.zoom) };
@@ -1087,7 +1146,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
       chosen();
     } else if (ended === "press") {
       if (pressed?.node === undefined) clear();
-      else choose(pressed.node, undefined, undefined, pressed.add);
+      else {
+        read = cancelled ? undefined : pressed.node;
+        choose(pressed.node, undefined, undefined, pressed.add);
+      }
     }
     if (ended !== "none") [dragging, marquee, pressed] = [undefined, undefined, undefined];
     sync();
@@ -1095,8 +1157,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
   };
   stage.addEventListener("pointerup", (event: PointerEvent) => up(event, false));
   stage.addEventListener("pointercancel", (event: PointerEvent) => up(event, true));
-  stage.addEventListener("pointerleave", () => {
+  stage.addEventListener("pointerleave", (event: PointerEvent) => {
     cursor = undefined;
+    // One that left before it moved anything holds nothing any more: that it is let go is heard elsewhere.
+    up(event, true);
     tell();
   });
   stage.addEventListener(
@@ -1125,6 +1189,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
     event.preventDefault();
     sync();
     tell();
+  });
+  // On the board or in the outline, and never where a person types or presses something. A Mac's own Delete is said to be Backspace.
+  element.addEventListener("keydown", (event: KeyboardEvent) => {
+    const on = event.target as HTMLElement;
+    if (!["Delete", "Backspace"].includes(event.key) || selected.length === 0 || quiet(on) || !(stage.contains(on) || outline.element.contains(on))) return;
+    event.preventDefault();
+    store.remove(selected);
   });
   follow.addEventListener("change", () => {
     presence.followed = follow.checked;

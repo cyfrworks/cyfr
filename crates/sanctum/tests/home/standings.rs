@@ -8,7 +8,7 @@ use arca::{AthanorGrant, WriteTx};
 use prima::SessionId;
 use prima::teller::CredentialKind;
 use sanctum::authority::StandingKind;
-use sanctum::ops::{ChannelCreate, ChannelRevoke, ChannelUpdate};
+use sanctum::ops::{ChannelCreate, ChannelRevoke, ChannelUpdate, SystemReenable};
 use sanctum::testing::StandingFacts;
 use sanctum::{STANDING_CHANGED, Standings};
 
@@ -472,6 +472,49 @@ async fn every_standing_of_a_person_is_suspended_with_their_place() {
         // Nor does a chat that never sent its code act by being given back.
         assert!(home.gives_back(person, waiting).await.is_err());
         assert_eq!(home.gives_back_signed(&me, waiting).await, not_so);
+    }
+}
+
+/// Whoever signs for something to act again reads which it is: what they call
+/// it, and its id beside that only where another of that kind has the same name.
+#[tokio::test]
+async fn the_card_that_gives_something_back_says_what_it_is_called() {
+    let home = home();
+    let me = home.alice().await;
+    let person = person_of(&me);
+    let mut named = Vec::new();
+    for (kind, called) in [
+        (StandingKind::Schedule, "Morning"),
+        (StandingKind::Webhook, "Pushes"),
+        (StandingKind::Feed, "Pushes"),
+        (StandingKind::Webhook, "Orders"),
+        (StandingKind::Webhook, "Orders"),
+    ] {
+        let id = home.mints(person, kind).await;
+        let names = &home.open.called;
+        names.lock().unwrap().insert(id, called.to_owned());
+        named.push(id);
+    }
+    let (chat, _) = home.connects_chat(&me, "WeChat").await;
+    named.push(chat);
+    testing::suspend_all(&home.sanctum, person, "restore").await;
+    let says = async |id: StandingId| {
+        let args = raw(json!({ "item": id.to_string() }));
+        let refused = call!(home, &me, SystemReenable, SystemHandlers::reenable, args);
+        let card = home.card(&me, asked(refused)).await;
+        let what = card.facts.into_iter().find(|fact| fact.label == "What");
+        what.unwrap().value
+    };
+    let expected = [
+        "The schedule “Morning”".to_owned(),
+        "The webhook “Pushes”".to_owned(),
+        "The feed “Pushes”".to_owned(),
+        format!("The webhook “Orders” ({})", named[3]),
+        format!("The webhook “Orders” ({})", named[4]),
+        "The chat “WeChat”".to_owned(),
+    ];
+    for (id, expected) in named.into_iter().zip(expected) {
+        assert_eq!(says(id).await, expected);
     }
 }
 
@@ -1270,7 +1313,8 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
         assert_eq!(administers(admits(&started).await).await, Ok(false));
     }
 
-    // He is made one, and is one no more in the transaction that says so.
+    // He is made one, and is one no more in the transaction that says so. A
+    // call of his own goes on.
     let turns = |person: PersonId, administers: bool| {
         let sanctum = home.sanctum.clone();
         home.sanctum.store().write(Lane::Normal, move |tx| {
@@ -1285,7 +1329,7 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
         testing::administers(&sanctum, tx, him, false)?;
         Ok::<_, Refusal>((before, call.administers(tx)))
     });
-    assert_eq!(demoted.await, Ok((Ok(true), Err(ended.clone()))));
+    assert_eq!(demoted.await, Ok((Ok(true), Ok(false))));
     assert_eq!(administers(admits(&bob).await).await, Ok(false));
 
     // Someone the home lets in no more is told that and nothing else.

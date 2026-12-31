@@ -22,7 +22,7 @@ use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
 use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
-use opus::ports::LocusDial;
+use opus::ports::{Called, LocusDial};
 pub use opus::testkit::locus::runtime::Runtime;
 pub use opus::testkit::locus::worker::*;
 use opus::testkit::{Hosts, Papers, Tools};
@@ -109,8 +109,8 @@ impl opus::ports::RunReaders for Threads {
         &self,
         _rows: &AthanorRead<'_, '_>,
         _thread: ThreadId,
-    ) -> Result<Option<String>, Refusal> {
-        Ok(Some(self.0.lock().unwrap().clone()))
+    ) -> Result<Option<Called>, Refusal> {
+        Ok(Some(Called::Titled(self.0.lock().unwrap().clone())))
     }
 }
 
@@ -656,7 +656,18 @@ impl Home {
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
         // A component that does nothing, and its WIT says so.
         let nothing = b"\0asm\x0d\0\x01\0";
-        let shipped = [shipped(name, number, declares, nothing)];
+        self.holds_bytes(name, number, declares, nothing).await;
+    }
+
+    /// The same of these bytes, a component that exports nothing.
+    pub async fn holds_bytes(
+        &self,
+        name: &str,
+        number: &str,
+        declares: serde_json::Value,
+        bytes: &[u8],
+    ) {
+        let shipped = [shipped(name, number, declares, bytes)];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
     }

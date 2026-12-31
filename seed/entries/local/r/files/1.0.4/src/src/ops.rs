@@ -22,6 +22,9 @@ use crate::exports::api::{
 /// text; a raw `read` is bounded by the run's output room instead.
 pub(crate) const MAX_ANSWER_BYTES: usize = 256_000;
 
+/// Where a call that names no path begins: the one folder the manifest names.
+const ROOT: &str = "data/";
+
 type Walk<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
 fn failure(error: Error) -> Failure {
@@ -288,7 +291,7 @@ pub(crate) async fn edit<S: Storage>(
 }
 
 pub(crate) async fn list<S: Storage>(s: &S, path: Option<&str>) -> Result<Vec<String>, Failure> {
-    s.list(path.unwrap_or("")).await.map_err(failure)
+    s.list(path.unwrap_or(ROOT)).await.map_err(failure)
 }
 
 pub(crate) async fn delete<S: Storage>(s: &S, path: &str) -> Result<bool, Failure> {
@@ -307,7 +310,7 @@ pub(crate) async fn search<S: Storage>(
     base_path: Option<&str>,
 ) -> Result<Vec<String>, Failure> {
     let pattern = pattern.unwrap_or("**/*");
-    let base = base_path.unwrap_or("");
+    let base = base_path.unwrap_or(ROOT);
     let mut found = Vec::new();
     walk_glob(s, base.to_string(), base, pattern, &mut found).await?;
     found.sort();
@@ -360,7 +363,7 @@ pub(crate) async fn grep<S: Storage>(
         matches: Vec::new(),
         truncated: false,
     };
-    walk_grep(s, path.unwrap_or("").to_string(), &mut state).await?;
+    walk_grep(s, path.unwrap_or(ROOT).to_string(), &mut state).await?;
     let answer = json!({
         "matches": state.matches.iter().map(|m| json!({
             "file": m.file,
@@ -450,7 +453,7 @@ pub(crate) async fn tree<S: Storage>(
     path: Option<&str>,
     depth: Option<u32>,
 ) -> Result<TreeView, Failure> {
-    let path = path.unwrap_or("");
+    let path = path.unwrap_or(ROOT);
     let depth = depth.unwrap_or(3) as usize;
     let mut drawn = format!("{}\n", if path.is_empty() { "." } else { path });
     let mut count = 0usize;

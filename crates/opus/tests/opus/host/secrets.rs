@@ -16,7 +16,7 @@ use sanctum::{Reader, VaultEntry};
 use super::children::{asks_for, guest};
 use super::events::deltas;
 use super::*;
-use crate::teller::{SECRET, Teller};
+use crate::teller::{KEY_FILE, SECRET, Teller};
 
 const SIGNER: &str = "r:local.signer";
 
@@ -700,30 +700,49 @@ async fn where_the_mask_cannot_be_had_nothing_is_kept() {
     assert_eq!(shown.said().await, [r#"{"text":"before"}"#]);
 }
 
+/// It is masked as it came and as it is shown: neither what nobody sees in a
+/// credential, nor what was put into one, lets any of it by.
 #[tokio::test]
 async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
-    for away in [false, true] {
+    let (one, other) = SECRET.split_at(4);
+    for (away, error) in [
+        (false, format!("no {SECRET}")),
+        (false, format!("no {KEY_FILE}")),
+        (false, format!("no {one}\u{7}{other}")),
+        (false, format!("no {one}\u{1b}[0m{other}")),
+        (false, format!("no {one}\u{200b}{other}")),
+        (true, format!("no {SECRET}")),
+    ] {
         let mut shown = Shown::new().await;
         shown.teller.goes_away(away);
-        let failed = json!({ "outcome": {
-            "abandoned": false, "attempt": shown.runner.attempt.attempt, "error": format!("no {SECRET}"),
-            "execution_id": shown.runner.attempt.execution_id, "fence": 1, "status": "failed",
-            "uncertain": [],
-        }});
-        let told = shown
-            .runner
-            .call(Callback::Fail, &failed.to_string())
-            .await
-            .ok();
-        let expected = if away {
-            "It did not finish."
+        let failed = fails(&shown.runner, &error);
+        let told = shown.runner.call(Callback::Fail, &failed).await.ok();
+        let (answered, kept) = if away {
+            ("It did not finish.", "It did not finish.")
         } else {
-            "no [REDACTED]"
+            (
+                "no [REDACTED]",
+                r#"It did not finish. What was said of it: "no [REDACTED]""#,
+            )
         };
-        assert_eq!(told.as_text(), Some(expected));
+        assert_eq!(told.as_text(), Some(answered), "{error:?}");
         let state = shown.home.run(shown.run).await.unwrap().state;
-        assert!(matches!(state, RunState::Ended(RunEnd::Failed(_))));
+        let RunState::Ended(RunEnd::Failed(why)) = state else {
+            panic!("{error:?}: {state:?}")
+        };
+        assert_eq!(why.message, kept, "{error:?}");
     }
+    // That it ran out of time is the home's own to say, with no teller there.
+    let mut shown = Shown::new().await;
+    shown.teller.goes_away(true);
+    let late = fails(&shown.runner, "Execution timeout after 30000ms");
+    shown.runner.call(Callback::Fail, &late).await.ok();
+    let state = shown.home.run(shown.run).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why))
+            if why.reason.as_str() == "run_timed_out" && why.message == "It ran out of time."),
+        "{state:?}"
+    );
 }
 
 /// The teller looks once at what a holder asks its person, and what it finds

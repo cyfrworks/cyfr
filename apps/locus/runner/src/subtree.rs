@@ -64,7 +64,7 @@ use prima::locus::worker::Assignment;
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
-use crate::attempt::{self, Answer, Ended, Start};
+use crate::attempt::{self, Ended, Start, Told};
 use crate::control::{Environment, Lines, Message, Received, Writer};
 use crate::engine::Engine;
 use crate::relay::Relay;
@@ -161,7 +161,7 @@ struct Launch {
     start: Start,
     runner: attempt::Runner,
     stop: Stop,
-    waiter: Option<tokio::sync::oneshot::Sender<Answer>>,
+    waiter: Option<tokio::sync::oneshot::Sender<Told>>,
 }
 
 #[derive(Default)]
@@ -250,7 +250,7 @@ impl Tree {
         start: Start,
         runner: attempt::Runner,
         stop: Stop,
-        waiter: Option<tokio::sync::oneshot::Sender<Answer>>,
+        waiter: Option<tokio::sync::oneshot::Sender<Told>>,
     ) -> Result<(), (Unstarted, Box<Start>)> {
         let execution_id = start.assignment.attempt.execution_id.clone();
         let attempt = start.assignment.attempt.attempt.clone();
@@ -319,9 +319,9 @@ impl Tree {
         let mut state = self.lock();
         let reported = execution_id.clone();
         let task = tokio::task::spawn_local(async move {
-            let (ended, answer) = attempt::run(start, runner, stop).await;
+            let (ended, told) = attempt::run(start, runner, stop).await;
             if let Some(waiter) = waiter {
-                let _ = waiter.send(answer);
+                let _ = waiter.send(told);
             }
             tree.report(&reported, ended);
         });

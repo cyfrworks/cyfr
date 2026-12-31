@@ -33,6 +33,12 @@ aside q, dd, pre, .row p { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 /* The cards that were set aside, counted. */
 .aside { white-space: nowrap; }
+/* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */
+.aside, .time { display: grid; font-variant-numeric: tabular-nums; }
+.time { margin: 8px 0 0; color: var(--quiet); }
+.time > span, .time::before { grid-area: 1 / 1; }
+.time::before, .aside::after { content: attr(data-room); visibility: hidden; }
+.aside::after { height: 0; white-space: pre; }
 .row { gap: 8px; padding: 6px 0; }
 .row p { flex: 1 1 12rem; margin: 0; }
 h3 { margin: 16px 0 4px; font-size: 1rem; }
@@ -71,6 +77,9 @@ label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 
 label.check { display: flex; align-items: baseline; gap: 8px; }
 input, select, textarea, button { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
 button { cursor: pointer; }
+/* What a press does nothing to yet looks so, and comes to be itself as its wait ends. */
+[data-waits] { transition: opacity 120ms; }
+[data-held~="guard"] [data-waits="guard"], [data-held~="all"] [data-waits="all"] { opacity: 0.45; cursor: default; transition: none; }
 aside a, main a, button.approve { background: var(--accent); color: light-dark(#ffffff, #10131a); }
 button.approve { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

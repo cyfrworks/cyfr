@@ -2619,9 +2619,13 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
         .map(s)
         .collect();
     let limits = prima::locus::authority::Limits::default();
+    let to = http::To {
+        scheme: "https".to_owned(),
+        host: "api.example.test".to_owned(),
+    };
     for code in cases(&v["codes"]["fetch_end"], "fetch_end") {
         let code = s(&code["code"]);
-        let answered = http::ended_with(code, "api.example.test", &limits);
+        let answered = http::ended_with(code, &to, &limits);
         assert!(
             fetch.contains(&answered.kind.as_str()),
             "{code}: {answered:?}"
@@ -2641,7 +2645,7 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
         "elsewhere",
         "expired",
     ]) {
-        let answered = http::pin_refusal(why, "api.example.test");
+        let answered = http::pin_refusal(why, &to);
         assert!(fetch.contains(&answered.kind.as_str()), "{why}");
         assert!(
             relay::FETCH_END_CODES.contains(&format!("pin_{why}").as_str()),

@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::core::fire::{self, Due};
 use crate::files::has_read;
-use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, Starts, When};
+use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, StartedToday, Starts, When};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleInspect, ScheduleInspectAnswer, ScheduleList,
     ScheduleListAnswer, SchedulePause, SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer,
@@ -54,6 +54,10 @@ pub struct ScheduleFired {
     pub schedule: StandingId,
     /// The time it was due, in Unix milliseconds.
     pub due_at: u64,
+    /// How far the clock it goes by is from UTC, in minutes. None for one that
+    /// is due once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<i64>,
 }
 
 const NO_TIME: Refusal = Refusal::new(
@@ -73,6 +77,11 @@ const NOT_FOUND: Refusal = Refusal::new(
     "There is no such schedule here.",
 );
 
+const OF_A_DAY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("thread_of_a_day"),
+    "That thread is of one day alone. Name no thread, and each note is said under Today.",
+);
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_changed"),
@@ -205,13 +214,16 @@ fn startable<O: Operation>(
     Ok(())
 }
 
-/// When something starts, as a card says it.
-fn said(when: &When) -> String {
+/// When something starts, as a card says it: a line of five fields in words
+/// too, where few of them say it.
+pub(crate) fn said(when: &When) -> String {
     match when {
         When::Cron(Cron { expression, zone }) => {
-            let ahead = if *zone < 0 { '-' } else { '+' };
-            let (hours, minutes) = (zone.abs() / 60, zone.abs() % 60);
-            format!("{expression} at UTC{ahead}{hours:02}:{minutes:02}")
+            let zone = fire::zone_said(*zone);
+            match fire::often(expression) {
+                Some(often) => format!("{often}, {zone} ({expression})"),
+                None => format!("{expression} at {zone}"),
+            }
         }
         When::At(at) => fire::utc(*at),
     }
@@ -247,7 +259,7 @@ fn setting(
         }
         Starts::Thread(note) => {
             let place = triggers::place(&*opus.readers, rows, note.thread);
-            let of = [note.thread.to_string(), place].map(|it| format!("a note in {it}"));
+            let of = [triggers::noted_in(note.thread), place].map(|it| format!("a note in {it}"));
             let [starts, called] = of;
             (starts, called, None)
         }
@@ -437,16 +449,21 @@ fn came_due(
 }
 
 /// Has the schedule `id` say a note, which was written from what `drew_on`
-/// names, as it fires for `due_at` by the revision `by` of its standing.
+/// names, as it fires for `due_at`, one of the times `when` names, by the
+/// revision `by` of its standing.
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
     (id, by): (StandingId, Revision),
-    due_at: u64,
+    (due_at, when): (u64, &When),
     (note, drew_on): (&Note, &ScopeSet),
 ) -> Result<(), Refusal> {
     let fired = ScheduleFired {
         schedule: id,
         due_at,
+        zone: match when {
+            When::Cron(cron) => Some(cron.zone),
+            When::At(_) => None,
+        },
     };
     let record = OutboxRecord {
         kind: SCHEDULE_FIRED,
@@ -482,7 +499,12 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
             .map(Some),
         Starts::Thread(note) => {
             let said = (note, &schedule.drew_on);
-            says(rows, (id, acts.live.revision()), due_at, said)?;
+            says(
+                rows,
+                (id, acts.live.revision()),
+                (due_at, &schedule.when),
+                said,
+            )?;
             Ok(None)
         }
     };
@@ -496,7 +518,9 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
 fn started(starts: &Starts) -> Started {
     match starts {
         Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
-        Starts::Thread(note) => Started::Thread(note.thread),
+        Starts::Thread(note) => note
+            .thread
+            .map_or(Started::Today(StartedToday {}), Started::Thread),
     }
 }
 
@@ -577,6 +601,12 @@ impl Schedules<'_> {
                 .as_ref()
                 .map(|(it, stands)| Ok::<_, arca::StoreError>((it, state(&rows, it, *stands)?)));
             let own = tx.read_athanor(&grant);
+            let is_as_it_was = before
+                .as_ref()
+                .is_some_and(|(it, _)| it.starts == args.starts);
+            if !is_as_it_was && triggers::is_of_a_day(&opus, &own, &args.starts) {
+                return Err(OF_A_DAY);
+            }
             let about = setting((&opus, &own), args, was.transpose()?)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });

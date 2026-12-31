@@ -156,6 +156,8 @@ async function slice() {
   // A form of the kernel's that is opened from another one, whose key had the focus and went with it: the form has the focus, and another window for a moment takes the application down no more than under a card.
   await page.call(KERNEL, click, "header button", "Security");
   await page.waitFor(KERNEL, "the page for what may act", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
+  // It stands at the end of the page, which is longer than its window.
+  await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form button")].find((made) => made.textContent === "Invite someone").scrollIntoView({ block: "center" }));
   await sleep(GUARD_MS + 100);
   await press(await spot("dialog.form button", "Invite someone"));
   await page.waitFor(KERNEL, "the form for an invitation", () => document.querySelector("dialog.form[open] h2")?.textContent === "Invite someone");
@@ -234,8 +236,15 @@ async function slice() {
     await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: code });
     await sleep(120);
   };
-  /** Presses the form's key as a screen reader does, and says whether the form was sent: what it says under its fields is written anew then. */
+  /** Presses the form's key as a screen reader does, and says whether the form was sent: what it says under its fields is written anew then. Which app the list was left on is for the pointer to say that rests over it, so the form is sent for one that asks for nothing to be filled in. */
   const reads = async () => {
+    await page.call(KERNEL, () => {
+      const app = document.querySelector("dialog.form select");
+      app.value = "telegram";
+      app.dispatchEvent(new Event("change"));
+    });
+    // What an app asks for stands above the key and moves it, which has all wait anew.
+    await sleep(GUARD_MS + 100);
     await page.call(KERNEL, () => {
       document.querySelector("dialog.form .status").textContent = "untouched";
       document.querySelector("dialog.form button[type=submit]").click();

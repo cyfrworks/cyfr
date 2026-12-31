@@ -23,17 +23,19 @@ use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
 use prima::{
-    AthanorId, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet, Seq, StandingId,
-    ThreadId,
+    AthanorId, Class, EntryRef, OpName, Operation, Reason, Refusal, Revision, RunId, ScopeSet, Seq,
+    StandingId, ThreadId,
 };
 use sanctum::asking::{About, Doing};
-use sanctum::cards::{Fact, spelled};
+use sanctum::cards::{Also, Defining, Fact, spelled};
+use sanctum::ops::SystemReenable;
+use sanctum::ops::system::SystemReenableArgs;
 use sanctum::{CallKey, StandingLive};
 
-use crate::card::{MAX_LINE_CHARS, cut};
+use crate::card::{self, MAX_LINE_CHARS, cut, said};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
-use crate::ports::RunReaders;
+use crate::ports::{Called, RunReaders};
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
@@ -76,6 +78,11 @@ const UNUSED: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_active"),
     "No version of this reagent is in use. Choose one first.",
+);
+const OVER: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("schedule_over"),
+    "Its time has passed. Give it another first.",
 );
 const NO_FUNCTION: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -546,6 +553,181 @@ pub(crate) fn wake<'x>(
     pause(opus, tx, owner, id)
 }
 
+/// How much of what something is given, or writes, a confirmation shows, in bytes
+/// as its record holds them: what is left beside all else it says.
+const GIVEN_BYTES: usize = 5_000;
+
+/// A text that may be longer than a confirmation has room for, and what it is
+/// said by there: itself, and how much of it is not.
+struct Long {
+    names: [&'static str; 2],
+    labels: [&'static str; 2],
+    text: String,
+}
+
+impl Long {
+    fn writes(note: &str) -> Self {
+        Self {
+            names: ["writes", "writes_more"],
+            labels: ["What it writes there", "Not shown of what it writes"],
+            text: spelled(note),
+        }
+    }
+
+    /// Nothing for what is given nothing.
+    fn with(input: &json::Value) -> Option<Self> {
+        let is_any = input.as_object().is_none_or(|input| !input.is_empty());
+        is_any.then(|| Self {
+            names: ["with", "with_more"],
+            labels: ["With", "Not shown of what it is given"],
+            text: spelled(&json::write(input)),
+        })
+    }
+
+    fn holds_to(shape: &json::Value) -> Self {
+        Self {
+            names: ["holds_to", "holds_to_more"],
+            labels: ["Holds to", "Not shown of what it holds to"],
+            text: spelled(&json::write(shape)),
+        }
+    }
+
+    /// What `c` takes in a record, which is JSON.
+    fn bytes_of(c: char) -> usize {
+        c.len_utf8() + usize::from(matches!(c, '"' | '\\'))
+    }
+
+    fn bytes(&self) -> usize {
+        self.text.chars().map(Self::bytes_of).sum()
+    }
+
+    /// It in `room` bytes, and how much is left out where that is not all.
+    fn shown(&self, room: usize) -> Vec<Also> {
+        let mut left = room;
+        let ends = self.text.char_indices().find(|(_, c)| {
+            let bytes = Self::bytes_of(*c);
+            let is_over = bytes > left;
+            left = left.saturating_sub(bytes);
+            is_over
+        });
+        let ends = ends.map_or(self.text.len(), |(at, _)| at);
+        let (told, rest) = self.text.split_at(ends);
+        let mut shown = vec![card::text(self.names[0], self.labels[0], told)];
+        if !rest.is_empty() {
+            let more = format!("{} more characters", rest.chars().count());
+            shown.push(card::text(self.names[1], self.labels[1], &more));
+        }
+        shown
+    }
+}
+
+/// All of `texts` in the room there is, in their order: each has its even part
+/// of it at the least, and what the others leave.
+fn told(texts: &[Long]) -> Vec<Also> {
+    let mut room = GIVEN_BYTES;
+    let mut told = Vec::new();
+    for (at, text) in texts.iter().enumerate() {
+        let after = &texts[at + 1..];
+        let even = room / (after.len() + 1);
+        let wanted: usize = after.iter().map(Long::bytes).sum();
+        let its = even.max(room.saturating_sub(wanted));
+        room -= its.min(text.bytes());
+        told.extend(text.shown(its));
+    }
+    told
+}
+
+/// What `starts` does, as a confirmation shows it, and what it starts as that
+/// is now: a reagent by the version in use, whose content is said beside it.
+/// Refused where there is no such function to start.
+fn doing(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    starts: &Starts,
+) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
+    match starts {
+        Starts::Thread(note) => {
+            let place = place_shown(readers, rows, note.thread);
+            let mut shown = vec![card::text("writes_in", "Writes in the thread", &place)];
+            shown.extend(told(&[Long::writes(&note.note)]));
+            Ok((shown, None))
+        }
+        Starts::Reagent(it) => {
+            let (version, _) = function(rows, &it.entry, &it.function)?;
+            let what = format!("{} of {}", it.function, it.entry);
+            let with = Long::with(it.input.value());
+            running(rows, (&what, &version), &Vec::from_iter(with))
+        }
+    }
+}
+
+/// The same of a function that is said to be `what`, of `version`, by all that
+/// is `given` of it.
+fn running(
+    rows: &impl ScopedRead,
+    (what, version): (&str, &EntryRef),
+    given: &[Long],
+) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
+    let mut shown = vec![
+        card::text("starts", "Starts", &spelled(what)),
+        card::text("version", "Version in use", &version.to_string()),
+    ];
+    shown.extend(told(given));
+    Ok((shown, Some(compendium::content(rows, version)?)))
+}
+
+/// What a confirmation of `system.reenable` shows of a schedule, a webhook or a
+/// feed: when it starts something, and all of what, as far as there is room and
+/// how much more there is. It holds for all of it, for the revision it was set at
+/// and for the very reagent there is now. Nobody is asked
+/// for one that would be paused again as soon as it was signed for (`wake`), or
+/// that would start nothing. None of any other operation, and of whatever else
+/// is given back.
+pub(crate) fn goes_on(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    operation: &OpName,
+    args: &str,
+) -> Result<Option<Defining>, Refusal> {
+    if *operation != SystemReenable::NAME {
+        return Ok(None);
+    }
+    let args: SystemReenableArgs = said(args)?;
+    let Ok(id) = StandingId::parse(&args.item) else {
+        return Ok(None);
+    };
+    let (when, (does, content), revision) = if let Some(it) = schedules::find(rows, id)? {
+        if later(rows, id, &it.due, rows.now().0)?.is_none() {
+            return Err(OVER);
+        }
+        let when = schedules::said(&it.when);
+        (when, doing(readers, rows, &it.starts)?, Some(it.revision))
+    } else if let Some(it) = webhooks::find(rows, id)? {
+        let path = webhooks::path(&it.slug);
+        let when = format!("Whenever something signed is sent to {path}");
+        (when, doing(readers, rows, &it.starts)?, None)
+    } else if let Some(it) = feeds::find(rows, id)? {
+        let when = format!("At once, and then every {} minutes", it.binding.minutes);
+        function(rows, &it.version, &it.binding.function)?;
+        let what = it.binding.starts(&it.version.unversioned());
+        let mut given = Vec::from_iter(Long::with(&it.binding.args));
+        given.push(Long::holds_to(&it.binding.shape.write()));
+        let does = running(rows, (&what, &it.version), &given)?;
+        (when, does, Some(it.revision))
+    } else {
+        return Ok(None);
+    };
+    let mut first = vec![card::text("when", "When", &when)];
+    first.extend(does);
+    let content = content.map(|content| content.to_string());
+    let kept = serde_json::to_vec(&(revision, content)).map_err(|_| CORRUPT)?;
+    Ok(Some(Defining {
+        first,
+        kept: Some(Digest::of(&kept)),
+        ..Defining::default()
+    }))
+}
+
 /// Stops some of the runs `open` of this athanor. Whether there are more.
 pub(crate) fn stop(rows: &AthanorTx<'_, '_>, open: &[RunId]) -> Result<bool, Refusal> {
     for run in open.iter().take(STOPS) {
@@ -634,14 +816,18 @@ pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) ->
     }
 }
 
-/// The same of `thread` alone.
+/// The same of `thread` alone: of none, Today, which is a place of its own and
+/// no thread of any day.
 pub(crate) fn place(
     readers: &dyn RunReaders,
     rows: &AthanorRead<'_, '_>,
-    thread: ThreadId,
+    thread: Option<ThreadId>,
 ) -> String {
+    let Some(thread) = thread else {
+        return "Today".to_owned();
+    };
     match readers.called(rows, thread) {
-        Ok(Some(called)) => titled(&called, thread),
+        Ok(Some(Called::Daily(called) | Called::Titled(called))) => titled(&called, thread),
         Ok(None) | Err(_) => thread.to_string(),
     }
 }
@@ -651,16 +837,33 @@ pub(crate) fn place(
 pub(crate) fn place_shown(
     readers: &dyn RunReaders,
     rows: &AthanorRead<'_, '_>,
-    thread: ThreadId,
+    thread: Option<ThreadId>,
 ) -> String {
+    let Some(thread) = thread else {
+        return "Today".to_owned();
+    };
     match readers.called(rows, thread) {
-        Ok(Some(called)) => {
+        Ok(Some(Called::Daily(called) | Called::Titled(called))) => {
             let called = spelled(&json::write(&called.as_str().into()));
             let which = format!(" ({thread})");
             format!("{}{which}", cut(&called, MAX_LINE_CHARS - which.len()))
         }
         Ok(None) | Err(_) => thread.to_string(),
     }
+}
+
+/// Whether `starts` names the thread of one day, in which nothing is said after
+/// that day. One that does not read is not known to.
+pub(crate) fn is_of_a_day(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> bool {
+    let Starts::Thread(Note {
+        thread: Some(thread),
+        ..
+    }) = starts
+    else {
+        return false;
+    };
+    let called = opus.readers.called(rows, *thread);
+    matches!(called, Ok(Some(Called::Daily(_))))
 }
 
 /// Ends `id` for good: nobody finds it from this commit on, and it takes no
@@ -1014,6 +1217,15 @@ fn carry_over(
     Ok((due.last().map(|waits| waits.standing), left))
 }
 
+/// What stands for Today where a note names its thread: no thread has it as its
+/// id.
+const TODAY: &str = "today";
+
+/// The thread a note is said in as a row, an approval and a canvas name it.
+pub(crate) fn noted_in(thread: Option<ThreadId>) -> String {
+    thread.map_or_else(|| TODAY.to_owned(), |thread| thread.to_string())
+}
+
 /// Has `id` say `note`, by the revision `by` of its standing: owes `record` to
 /// whoever says it, and keeps what is said and where for them as it is now,
 /// however `id` is set until they hear. A record never says what a person
@@ -1026,7 +1238,7 @@ pub(crate) fn says(
 ) -> Result<(), Refusal> {
     let (source, sources) = (record.source_id.clone(), rows::write_scopes(drew_on)?);
     let owed = rows.emit(record)?;
-    let (id, thread) = (id.to_string(), note.thread.to_string());
+    let (id, thread) = (id.to_string(), noted_in(note.thread));
     let kept = [
         ("source_id", Value::Text(&source)),
         ("standing_id", Value::Text(&id)),
@@ -1069,7 +1281,10 @@ impl Record for Noted {
         Ok(Self {
             by: (standing(row)?, Revision(by)),
             note: Note {
-                thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
+                thread: match row.text("thread_id")? {
+                    TODAY => None,
+                    thread => Some(ThreadId::parse(thread).map_err(|_| CORRUPT)?),
+                },
                 note: row.text("note")?.to_owned(),
             },
             drew_on: rows::read_scopes(row.text("source_scopes")?)?,

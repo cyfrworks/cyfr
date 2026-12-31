@@ -27,7 +27,7 @@ fn sent() -> Value {
     json!({ "header": "X-Hub-Signature-256", "prefix": "sha256=", "delivery": "X-GitHub-Delivery" })
 }
 
-fn webhook(starts: Value) -> Value {
+pub fn webhook(starts: Value) -> Value {
     let entry = EntryId::mint(1, [6; 10]);
     json!({ "title": "Pushes", "signed_with": entry, "sent": sent(), "starts": starts })
 }
@@ -38,7 +38,7 @@ pub fn noting() -> Value {
 }
 
 /// One that starts a function which takes a delivery.
-fn pushing(function: &str, input: Value) -> Value {
+pub fn pushing(function: &str, input: Value) -> Value {
     webhook(json!({ "reagent": { "entry": "r:local.hook", "function": function, "input": input } }))
 }
 
@@ -477,7 +477,7 @@ async fn a_body_too_large_for_a_run_is_not_taken() {
 }
 
 /// A credential that is sent nowhere, the one of this `number`.
-fn secret(number: u8, live: bool) -> VaultEntry {
+pub fn secret(number: u8, live: bool) -> VaultEntry {
     VaultEntry {
         entry: EntryId::mint(1, [number; 10]),
         revision: 1,
@@ -499,7 +499,7 @@ fn secret(number: u8, live: bool) -> VaultEntry {
 
 /// Makes the webhook `args` in a home that asks its person to sign for it, who
 /// is at `browser` and may have signed `card`.
-async fn makes(
+pub async fn makes(
     home: &Home,
     browser: &Caller,
     args: &Value,
@@ -659,6 +659,25 @@ async fn a_thread_that_is_renamed_as_its_webhook_is_made_is_asked_about_anew() {
     makes(&home, &browser, &noting(), Some(again))
         .await
         .unwrap();
+}
+
+/// One whose note names no thread says that it writes under Today, in the same
+/// place.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_today_where_it_names_no_thread() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let args = webhook(json!({ "thread": { "note": "Look at the push" } }));
+    let said = card_of(&home, &browser, &args).await.unwrap();
+    let label = "Writes in the thread";
+    assert_eq!(said.first(), facts(&[(label, "Today")]).first());
+    assert_eq!(said.iter().filter(|(it, _)| it == label).count(), 1);
+    assert!(said.contains(&(
+        "What it writes there".to_owned(),
+        "Look at the push".to_owned()
+    )));
 }
 
 /// What stands before a signature may be nothing, and that takes other

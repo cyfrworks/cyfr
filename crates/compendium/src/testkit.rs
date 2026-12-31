@@ -18,6 +18,7 @@ use sanctum::{EntryFacts, Sanctum};
 
 use crate::activation::Active;
 use crate::bundle::Files;
+use crate::component;
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ops::registry::Registry;
 use crate::registry;
@@ -132,6 +133,8 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             bytes: bytes.len() as u64,
             wit: None,
             functions: None,
+            // Bytes that nobody reads may be no component.
+            libraries: component::libraries(&bytes).unwrap_or_default(),
             scroll,
             provenance: Provenance::Seed {},
             drew_on: ScopeSet::new(),

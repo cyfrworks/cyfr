@@ -53,7 +53,7 @@
 //! kept for 15 minutes by digest, and leaves when they pass.
 //!
 //! **A run** of a reagent whose instantiation would make more memories
-//! than one more than the libraries its assignment says CYFR verified in
+//! than one more than the libraries its assignment says CYFR counted in
 //! it is refused before anything else, in its sentence
 //! (`words::memories_past_libraries`); so is one the engine cannot count
 //! before instantiating it, in its own (`words::memories_uncounted`).
@@ -312,7 +312,7 @@ impl Engine {
         input: Zeroizing<Vec<u8>>,
     ) -> Result<Zeroizing<String>, Failure> {
         // The run's store holds one memory more than the libraries CYFR
-        // verified in the reagent: a reagent whose instantiation would make
+        // counted in the reagent: a reagent whose instantiation would make
         // more is refused before anything of it is instantiated. Fewer run.
         // The engine's count is every memory each core module the reagent
         // instantiates defines, once per instantiation, as the store counts

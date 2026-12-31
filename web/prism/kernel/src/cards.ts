@@ -122,6 +122,8 @@ export class Guard {
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
   #away = false;
+  /** Hears whenever something begins to be held back, or the line comes to say who is signed in. That the guard's time is over is told to nobody. */
+  shows: () => void = () => {};
   readonly #now: () => number;
 
   constructor(now: () => number) {
@@ -132,16 +134,23 @@ export class Guard {
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
     this.#press = this.#up = undefined;
+    this.shows();
   }
 
   /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
   sure(is: boolean): void {
     if (is) this.arm();
     this.#sure = is;
+    this.shows();
   }
 
   get holds(): boolean {
     return this.#now() < this.#until;
+  }
+
+  /** What is held back now, by what it waits for: a press of it does nothing yet. */
+  get held(): Waits[] {
+    return this.holds ? ["guard", "all"] : this.#sure ? [] : ["all"];
   }
 
   /**
@@ -257,6 +266,7 @@ export class Guard {
       else event.preventDefault();
     };
     this.#pressed.set(within, { control, waits });
+    control.setAttribute("data-waits", waits);
     control.addEventListener("click", heard);
     if (control.tagName.toLowerCase() === "a") control.addEventListener("auxclick", heard);
     return control;
@@ -284,6 +294,23 @@ export class Guard {
 const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", sign: "Sign" };
 const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
 const said = (value: unknown) => typeof value === "string" && value !== "";
+
+/** Under how much time what is left is said in seconds, which count down. */
+const SHORT_MS = 2 * 60_000;
+/** How long something may still be answered that runs out at `deadline`, by this browser's clock: to the second that has begun, and nothing once that is over. What came of it then is the home's to say, however long that takes. */
+export function lasts(deadline: number): string | undefined {
+  const left = deadline - Date.now();
+  if (left >= SHORT_MS) {
+    const [day, at] = [new Date(deadline), new Date(deadline).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })];
+    return `until ${day.toDateString() === new Date().toDateString() ? "" : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `}${at}`;
+  }
+  const seconds = Math.ceil(left / 1_000);
+  return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : undefined;
+}
+/** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
+export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 00:00"] as const;
+/** What a card says once its time is over: the longest of all it says of its time. */
+const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
 
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
@@ -343,6 +370,8 @@ export class SystemLayer {
   #shown: Card | undefined;
   /** The cards its person set aside, for as long as this page lives: each waits, and none is shown until they are taken up again. */
   readonly #aside = new Set<string>();
+  /** How long the shown card may still be answered, where it runs out. A browser that translates the page leaves it as it is: it would write over each second, and this over that again, and the answers would move with every one. */
+  readonly #time = el("span");
   /** What the shown card is made of, its safe answer the first of its buttons. */
   #made: HTMLElement[] = [];
   /** How far down the shown card its reader is. */
@@ -447,13 +476,22 @@ export class SystemLayer {
     this.#draw();
   }
 
-  #draw(): void {
-    const first = this.#first();
-    this.#answers.state(first !== undefined, this.#waiting.size);
+  /** Says how long the card that is asked, and the first that runs out of those that were set aside, may still be answered. It is said again as time passes. */
+  passes(): void {
+    const deadline = this.#first()?.deadline;
+    const left = deadline === undefined ? undefined : lasts(deadline);
+    const says = left === undefined ? OVER : `This can be answered ${left}.`;
+    if (this.#time.textContent !== says) this.#time.textContent = says;
     // What was set aside is counted while it is known to wait: over a gap in the stream it is kept, and counted again as its card is told again.
     const aside = [...this.#aside].flatMap((card) => this.#waiting.get(card) ?? []);
     const until = aside.flatMap(({ deadline }) => deadline ?? []);
     this.#answers.later(aside.length, until.length > 0 ? Math.min(...until) : undefined);
+  }
+
+  #draw(): void {
+    const first = this.#first();
+    this.#answers.state(first !== undefined, this.#waiting.size);
+    this.passes();
     if (!first) {
       this.#shown = undefined;
       if (this.dialog.open) this.dialog.close();
@@ -488,6 +526,7 @@ export class SystemLayer {
       el("dl", {}, ...facts),
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
+      ...(first.deadline === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
       el("div", { class: "answers" }, ...buttons, ...later),
       this.notice,
     ];

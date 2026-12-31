@@ -55,6 +55,7 @@ export const operations = {
       "labels": {
         "channel": "Chat"
       },
+      "sentence": "It reaches your Aqua no more, and what it asked for that still runs is stopped. To use it again, pair it anew.",
       "title": "End this chat"
     }
   }

@@ -377,7 +377,10 @@ async fn nobody_but_its_owner_learns_of_a_share_or_changes_it() {
             assert_eq!(refusal(refused), missing);
         }
     }
-    let told = json!({ "share": share, "subject": KEY, "name": "OpenAI", "owner": rows.owner });
+    let told = json!({
+        "share": share, "name": "OpenAI", "kind": "api_key", "hosts": ["api.example.com"],
+        "owner": rows.owner,
+    });
     assert_eq!(rows.offered(rows.other).await, [told]);
     let used = answer(rows.list(rows.owner, json!({ "share": share })).await);
     assert_eq!(used, json!({ "uses": { "share": share, "uses": [] } }));
@@ -413,7 +416,7 @@ async fn what_is_shared_with_a_thread_is_offered_to_who_sits_there() {
 async fn a_list_goes_on_where_its_last_page_ended() {
     let rows = Rows::keeping().await;
     let mut all = Vec::new();
-    for number in 0..205 {
+    for number in 0..69 {
         let (owner, subject, audience) = if number % 3 == 0 {
             (rows.other, OTHER, json!({ "person": rows.owner }))
         } else {
@@ -441,8 +444,42 @@ async fn a_list_goes_on_where_its_last_page_ended() {
         }
     }
     all.sort();
-    assert_eq!(pages, [100, 100, 5]);
+    assert_eq!(pages, [32, 32, 5]);
     assert_eq!(seen, all);
+}
+
+/// A page has every host of what is on it, and one that is full of credentials
+/// that go to as many as one may, by names as long as there are, is one frame
+/// of a host's.
+#[tokio::test]
+async fn a_full_page_with_every_host_is_one_frame() {
+    const FRAME_BYTES: usize = 256 * 1024;
+    let rows = Rows::new().await;
+    let label = "h".repeat(63);
+    let hosts: Vec<_> = (10..26)
+        .map(|nth| format!("{nth}{}.{label}.{label}.{}", &label[2..], &label[2..]))
+        .collect();
+    assert!(hosts.iter().all(|host| host.len() == 253));
+    let wide = VaultEntry {
+        name: "\u{1f511}".repeat(80),
+        destination: serde_json::from_value(json!({
+            "hosts": hosts, "scheme": "https", "port": 443, "methods": ["POST"],
+            "paths": ["/v1"],
+        }))
+        .unwrap(),
+        ..lendable()
+    };
+    testing::store(&rows.sanctum, rows.owner, CredentialKind::ApiKey, wide).await;
+    for _ in 0..33 {
+        let _ = rows.lends(KEY, json!({ "everyone": {} })).await;
+    }
+    let page = answer(rows.list(rows.other, json!({})).await);
+    let offered = page["shares"]["offered"].as_array().unwrap();
+    assert_eq!((offered.len(), &page["shares"]["more"]), (32, &json!(true)));
+    assert!(offered.iter().all(|it| it["hosts"] == json!(hosts)));
+    // With room for what a frame says of the call beside it.
+    let bytes = page.to_string().len();
+    assert!(bytes < FRAME_BYTES - 1024, "{bytes}");
 }
 
 /// A credential of `kind` as its form stores it. A bundle is for code to see,

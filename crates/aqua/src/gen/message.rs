@@ -130,6 +130,12 @@ pub mod message {
             skip_serializing_if = "Option::is_none"
         )]
         pub thread: Option<::prima::ThreadRef>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub zone: Option<i64>,
     }
     ::prima::object_only!(MessageSendArgs);
     impl ::std::fmt::Debug for MessageSendArgs {
@@ -195,6 +201,9 @@ pub mod message {
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
             }
+            if let Some(value) = &self.zone {
+                ::prima::op::check_integer("zone", i128::from(*value), -840, 840)?;
+            }
             ::prima::op::check_message_content(
                 "body",
                 Self::has_words(&self.body),
@@ -238,6 +247,7 @@ pub mod message {
                 ("body", "Message"),
                 ("pointing", "Pointing at"),
                 ("thread", "Thread"),
+                ("zone", "Your clock"),
             ],
             whether: &[],
             as_written: &["body"],

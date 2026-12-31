@@ -15,7 +15,8 @@ use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
 use prima::locus::envelope::MAX_BODY_BYTES;
 use prima::locus::worker::{
-    self, Assignment, AttemptKeys, Dispatched, Reagent, Start, Token, seal_attempt_keys,
+    self, Assignment, AttemptKeys, Dispatched, MAX_LIBRARIES, Reagent, Start, Token,
+    seal_attempt_keys,
 };
 use prima::{
     CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
@@ -929,7 +930,8 @@ impl Opus {
                 digest: runnable.artifact.digest,
                 declared_needs: needs.collect(),
                 activation_digest: None,
-                libraries: 0,
+                // Whatever holds more is refused by its runner, which says so.
+                libraries: runnable.libraries.min(MAX_LIBRARIES),
             },
             input_digest: Digest::of(given.input.as_bytes()),
             timeout_ms: timeout_ms(runnable)?,

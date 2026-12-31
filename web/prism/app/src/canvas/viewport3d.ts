@@ -11,7 +11,7 @@
 // picture. A lost context leaves each scene that picture, or words that say
 // there is none, and is made again from the document.
 
-import { button, el } from "../dom.ts";
+import { button, el, focuses } from "../dom.ts";
 import { common, leftOf, onScreen } from "./camera.ts";
 import { type Clock, CLOCK } from "./presence.ts";
 import { checked, plus, times } from "./checked.ts";
@@ -295,6 +295,8 @@ export class Viewports {
     this.#release(scene, shown);
     unsurfaced(this.ledger, shown.poster);
     for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
+    // Where the last one was, nothing is drawn over it but the empty stage.
+    if (this.#shown.size === 0) this.#ask();
   }
 
   /** Calls off reads when the home is lost and resumes interrupted scenes when it returns. */
@@ -951,11 +953,11 @@ export class Viewports {
       this.#ask();
     };
     // A finger turns a scene only once a tap has given it the focus: until then it moves the board.
-    slot.addEventListener("click", () => slot.focus());
+    slot.addEventListener("click", () => focuses(slot));
     slot.addEventListener("pointerdown", (event: PointerEvent) => {
       if (event.pointerType === "touch" && document.activeElement !== slot) return;
       event.stopPropagation();
-      slot.focus();
+      focuses(slot);
       slot.setPointerCapture(event.pointerId);
       down.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (down.size === 1) moved = 0;

@@ -637,6 +637,10 @@ pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> 
 
 /// What a card of a line that a run asked names its asker by.
 const RUN: &str = "run:";
+/// The same of a line that a turn asked.
+const TURN: &str = "turn:";
+/// The operation by which a turn deletes a file or a folder.
+const DELETING: &str = "file.delete";
 
 /// How the card of a line names who asked it: one attempt of a run, which is
 /// its fence, or a turn. A turn's fence rises with each of its steps, and it
@@ -645,7 +649,7 @@ const RUN: &str = "run:";
 pub(crate) fn asker(by: Actor, fence: Generation) -> Option<String> {
     match by {
         Actor::Run { id, .. } => Some(format!("{RUN}{id}:{}", fence.get())),
-        Actor::Turn { id, .. } => Some(format!("turn:{id}")),
+        Actor::Turn { id, .. } => Some(format!("{TURN}{id}")),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => None,
     }
 }
@@ -1012,8 +1016,15 @@ pub(crate) fn item(
 fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let line = row.line.as_deref().unwrap_or_default();
     let card = answered_as(catalog, row);
-    let asks = if line_of(line) == Some(LineName::Operation) {
-        let named = line.split(':').nth(1).and_then(OpName::parse);
+    // A turn's card for deleting is of the path, and names no operation. What a
+    // reagent deletes is its own to say.
+    let deletes = row.asker.starts_with(TURN) && line.starts_with("storage:delete:");
+    let named = match line_of(line) {
+        Some(LineName::Operation) => line.split(':').nth(1),
+        _ => deletes.then_some(DELETING),
+    };
+    let asks = if let Some(named) = named {
+        let named = OpName::parse(named);
         named.and_then(|name| catalog.operation(&name)?.sentence)
     } else {
         match card {
@@ -1320,13 +1331,16 @@ fn is_confirmed(
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
     called.extend(lent);
+    let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
+    let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
+    also.extend(needs);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
     let kept = |also: Vec<Also>| {
         let asked = Content {
             args: asked,
             called: &called,
-            first: defining.said.clone(),
+            first: named.iter().chain(&defining.said).cloned().collect(),
             also,
         };
         let preview = preview(home.clone(), athanor.name.clone(), decl, asked);
@@ -1409,7 +1423,11 @@ impl Stands {
 /// Whether what a confirmation of `decl` shows is of a thing whose owner knows
 /// it (`defining`): it is asked again as the change is made.
 pub(crate) fn is_judged(decl: &OpDecl) -> bool {
-    let judged = [Fresh::ProgramDefinition, Fresh::CredentialIssuance];
+    let judged = [
+        Fresh::ProgramDefinition,
+        Fresh::CredentialIssuance,
+        Fresh::RestoreReenable,
+    ];
     decl.fresh.is_some_and(|row| judged.contains(&row))
 }
 
@@ -1435,7 +1453,7 @@ pub(crate) fn defining<'x>(
     let shown = core
         .definitions
         .shows(&owned, &decl.name, &args, &lost, &fits);
-    let Defining { first, given } = shown?;
+    let Defining { first, given, kept } = shown?;
     // The card of a webhook that starts a reagent says what it was asked with,
     // and that alone.
     if first.is_empty() && given.is_empty() {
@@ -1446,7 +1464,7 @@ pub(crate) fn defining<'x>(
         let entry = own_entry(&rows, athanor, id, |_| true)?;
         credentials.push((id, entry.as_ref().map(bound).transpose()?));
     }
-    Stands::of(first, &credentials)
+    Stands::of(first, &(credentials, kept.map(|kept| kept.to_string())))
 }
 
 /// The credentials `definition` was signed for with that it is not given any
@@ -2008,6 +2026,7 @@ fn named(
                 execution: None,
                 taking: None,
                 reduces: false,
+                of_the_home: false,
             };
             let grant = core.enter(tx, &basis)?;
             let declared = core.tools.tool(&tx.read_athanor(&grant), server, tool);
@@ -3821,7 +3840,7 @@ pub(crate) fn withdraw(
     let rows = core.rows_mut(tx);
     let (name, person) = match asker {
         Actor::Run { id, principal } => (format!("{RUN}{id}"), principal),
-        Actor::Turn { id, person } => (format!("turn:{id}"), person),
+        Actor::Turn { id, person } => (format!("{TURN}{id}"), person),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => return Ok(()),
     };
     let Some(athanor) = rows.athanor_of(person)? else {
