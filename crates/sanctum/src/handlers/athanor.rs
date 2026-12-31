@@ -5,11 +5,11 @@
 //! someone who was removed left behind.
 
 use arca::Lane;
+use prima::identity::directory::Name;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
 use crate::door::erase;
-use crate::names::Name;
 use crate::ops::athanor::AthanorGetAthanorState;
 use crate::ops::{AthanorErase, AthanorEraseAnswer, AthanorGet, AthanorGetAnswer, AthanorHandlers};
 use crate::rows::AthanorState;
