@@ -1155,7 +1155,7 @@
     none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
     none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
-    already_held: "What you chose has your passkey already. Press Add a passkey again and choose another device or a security key, or use your recovery code.",
+    already_held: "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.",
     timed_out: "That took too long. Try again.",
     label_empty: "Give the key a name.",
     label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
@@ -1262,7 +1262,7 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, name, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, and every browser and device it let in is signed out. You can let a device of yours in again there, under Security.` }) {
+  function keyRow(doc, { kid: kid2, name, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.` }) {
     const row = doc.createElement("li");
     row.setAttribute("data-kid", kid2);
     const text = doc.createElement("span");
