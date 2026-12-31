@@ -23,6 +23,8 @@ use crate::signin::SignIn;
 pub enum DeviceState {
     Unlocked,
     Locked,
+    /// The device is open, and what keeps its key is not.
+    KeyLocked,
     Suspended,
     Unknown,
 }
@@ -102,6 +104,12 @@ impl Keys {
         }
     }
 
+    /// Has the person asked to open what keeps the key, where that alone is
+    /// locked.
+    pub fn asks_to_open(&self) {
+        self.holder.asks_to_open();
+    }
+
     pub fn is_unlocked(&self) -> bool {
         self.state() == DeviceState::Unlocked
     }
@@ -119,7 +127,7 @@ impl Keys {
         if !self.is_unlocked() {
             return None;
         }
-        match self.holder.sign_unattended(Unattended::Trial) {
+        match leaving_no_seed(|| self.holder.sign_unattended(Unattended::Trial)) {
             Ok(_) => Some(true),
             Err(HolderError::Absent | HolderError::Unavailable) => Some(false),
             Err(
@@ -196,6 +204,7 @@ mod tests {
         assert!(keys.sign_unattended(Unattended::Proof(&proof)).is_ok());
         for state in [
             DeviceState::Locked,
+            DeviceState::KeyLocked,
             DeviceState::Suspended,
             DeviceState::Unknown,
         ] {
@@ -367,6 +376,9 @@ mod tests {
             keys.sign_unattended(Unattended::SignIn(&request)).unwrap();
         };
         assert_eq!(left_by(&store, signs_in), 0, "to sign in at a home");
+
+        let tries = || assert_eq!(keys.opens(), Some(true));
+        assert_eq!(left_by(&store, tries), 0, "to see whether it opens");
 
         let record = ConfirmRecord::read(&confirm_signing(&home(), "Store", 1), &home()).unwrap();
         let standing = Standing::new();

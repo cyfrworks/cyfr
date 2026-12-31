@@ -30,7 +30,8 @@ main a { display: inline-block; margin: 16px; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
 aside p, aside q, .row p, dialog p, dialog h2, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre, .row p { white-space: pre-wrap; }
-.own { display: flex; gap: 8px; }
+.own, .beside { display: flex; gap: 8px; }
+.beside { flex-wrap: wrap; }
 /* The cards that were set aside, counted. */
 .aside { white-space: nowrap; }
 /* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */

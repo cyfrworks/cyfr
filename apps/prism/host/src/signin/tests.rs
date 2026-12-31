@@ -70,7 +70,7 @@ impl Device {
     fn answered(&self) -> Directory {
         Directory::Answered {
             log: self.log.values(),
-            handle: "alice".to_owned(),
+            handle: Called::Held("alice".to_owned()),
         }
     }
 
@@ -95,7 +95,7 @@ fn shown(acts: &[Act]) -> Option<&Step> {
 }
 
 fn is_confirming(acts: &[Act]) -> bool {
-    matches!(shown(acts), Some(Step::ConfirmAccount(account)) if account.handle == "alice")
+    matches!(shown(acts), Some(Step::ConfirmAccount(account)) if account.handle.as_deref() == Some("alice"))
 }
 
 fn link(pending: &Pending, account: Identifier) -> String {
@@ -308,7 +308,7 @@ fn a_log_that_cannot_be_trusted_adopts_nothing() {
         let back = device.done(&pending, pending.kid);
         device.sign_in.returned(&back, 1);
         let log = spoil(&mut device);
-        let handle = "alice".to_owned();
+        let handle = Called::Held("alice".to_owned());
         let acts = device.sign_in.read(
             &device.log.account(),
             &Directory::Answered { log, handle },
@@ -319,6 +319,63 @@ fn a_log_that_cannot_be_trusted_adopts_nothing() {
         assert_eq!(device.sign_in.known(), known, "{why}");
         assert!(!device.sign_in.is_signed_in());
     }
+}
+
+/// The registry says what an account is called, and nothing else goes by it: a
+/// name that is not to be read holds up no sign-in, and takes none away.
+#[test]
+fn a_name_is_what_was_read_last() {
+    let named = |device: &Device, handle| Directory::Answered {
+        log: device.log.values(),
+        handle,
+    };
+    let alice = || Some("alice".to_owned());
+    // As an account is found, by an app that knew it as alice's or did not.
+    for (is_known, handle, called) in [
+        (false, Called::Unread, None),
+        (true, Called::Unread, alice()),
+        (true, Called::Nothing, None),
+        (false, Called::Held("alice".to_owned()), alice()),
+    ] {
+        let mut device = Device::signed_out();
+        if !is_known {
+            device.sign_in.account = None;
+        }
+        let pending = device.start(0);
+        device.log.add(device.offered(&pending));
+        let back = device.done(&pending, pending.kid);
+        device.sign_in.returned(&back, 1);
+        let directory = named(&device, handle);
+        let acts = device.sign_in.read(&device.log.account(), &directory, 2);
+        let Some(Step::ConfirmAccount(account)) = shown(&acts) else {
+            panic!("{acts:?}");
+        };
+        assert_eq!(account.handle, called, "{is_known}, {directory:?}");
+        assert_eq!(Account::read(&account.to_json()).as_ref(), Ok(account));
+    }
+    // And as its log is read again. A key that is gone from it is gone, whether
+    // or not the name was read.
+    let mut device = Device::signed_out();
+    device.sign_in.confirm(1);
+    device.sign_in.account.as_mut().unwrap().signed_in = true;
+    for (handle, called, is_new) in [
+        (Called::Unread, alice(), false),
+        (Called::Held("ada".to_owned()), Some("ada".to_owned()), true),
+        (Called::Unread, Some("ada".to_owned()), false),
+        (Called::Nothing, None, true),
+    ] {
+        device.sign_in.check();
+        let directory = named(&device, handle);
+        let acts = device.sign_in.read(&device.log.account(), &directory, 3);
+        assert_eq!(device.sign_in.account().unwrap().handle, called);
+        assert_eq!(acts.len(), usize::from(is_new), "{acts:?}");
+    }
+    device.log.remove(device.holder.key().kid());
+    device.sign_in.check();
+    let directory = named(&device, Called::Unread);
+    device.sign_in.read(&device.log.account(), &directory, 4);
+    assert!(!device.sign_in.is_signed_in());
+    assert_eq!(device.holder.holds(), Holds::Nothing);
 }
 
 /// The same entries but for one that was replaced: a log that forks from the
@@ -334,7 +391,7 @@ fn a_log_that_forks_is_not_trusted() {
     let read = |log: &FakeLog| {
         let directory = Directory::Answered {
             log: log.values(),
-            handle: String::new(),
+            handle: Called::Unread,
         };
         reconcile(&directory, &account, Some(seen), &key(2).kid(), None)
     };
@@ -641,7 +698,7 @@ fn a_log_that_lists_the_device_no_more_signs_its_person_out() {
     // is shorter than what was seen.
     let before = device.log.values()[..1].to_vec();
     for log in [FakeLog::new(2).values(), before] {
-        let handle = "alice".to_owned();
+        let handle = Called::Held("alice".to_owned());
         let other = Directory::Answered { log, handle };
         assert!(
             device
@@ -763,7 +820,7 @@ fn a_stale_record_never_costs_the_device_its_key() {
     device.log.remove(known.unwrap().kid());
     let log = device.log.values()[..1].to_vec();
     device.sign_in.account = None;
-    let handle = String::new();
+    let handle = Called::Unread;
     device.sign_in.read(
         &device.log.account(),
         &Directory::Answered { log, handle },
@@ -914,5 +971,27 @@ fn whoever_was_in_by_a_key_that_does_not_open_says_anew_that_the_account_is_thei
         .sign_in
         .returned(&device.done(pending, pending.kid), 11);
     assert!(is_confirming(&device.read(11)));
+    assert!(!device.sign_in.is_signed_in());
+}
+
+/// A keyring that is locked is no failure to have a key: its person can open
+/// it, and begin again.
+#[test]
+fn a_key_store_that_is_locked_is_said() {
+    let mut device = Device::signed_out();
+    let locked = Some(Step::Failed(Failure::KeyLocked));
+    device.holder.lock(true);
+    let acts = device.sign_in.start("Laptop", &device.draw, 0);
+    assert_eq!((acts.len(), shown(&acts)), (1, locked.as_ref()));
+    assert!(!device.sign_in.is_under_way());
+
+    // It was open as the key was made, and is locked as the account lists it.
+    device.holder.lock(false);
+    let pending = device.start(0);
+    device.log.add(device.offered(&pending));
+    let back = device.done(&pending, pending.kid);
+    device.sign_in.returned(&back, 1);
+    device.holder.lock(true);
+    assert_eq!(shown(&device.read(2)), locked.as_ref());
     assert!(!device.sign_in.is_signed_in());
 }
