@@ -29,7 +29,7 @@ use prima::json::{Members, Value, object};
 use prima::words::titled;
 
 use crate::curves::Curves;
-use crate::keys::{Holder, PublicKey};
+use crate::keys::{Holder, HolderError, PublicKey};
 use crate::links::{AttemptId, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::wire::{Fields, Text, Unfit};
@@ -183,6 +183,26 @@ pub enum Failure {
     Unreachable,
     /// The device could not make a key, or keep one.
     NoKey,
+    /// What keeps the device's key is locked. Its own window may be asking
+    /// the person to open it.
+    KeyLocked,
+    /// The device does not say when it is locked, so its key would sign
+    /// nothing.
+    LockUnwatched,
+}
+
+impl From<HolderError> for Failure {
+    fn from(error: HolderError) -> Self {
+        match error {
+            HolderError::Locked => Self::KeyLocked,
+            HolderError::Absent
+            | HolderError::SignedOut
+            | HolderError::OtherRecord
+            | HolderError::PresenceExpired
+            | HolderError::Cancelled
+            | HolderError::Unavailable => Self::NoKey,
+        }
+    }
 }
 
 /// What the person is shown of it.
@@ -241,8 +261,6 @@ pub struct SignIn {
     /// Where the account pages are.
     origin: String,
     account: Option<Account>,
-    /// The key this device already has.
-    known: Option<PublicKey>,
     phase: Phase,
 }
 
@@ -273,19 +291,12 @@ pub fn device_name(written: &str) -> String {
 }
 
 impl SignIn {
-    /// `origin` is the account pages' own, and `known` the key the holder has
-    /// as the device's own.
-    pub fn new(
-        holder: Arc<dyn Holder>,
-        origin: &str,
-        account: Option<Account>,
-        known: Option<PublicKey>,
-    ) -> Self {
+    /// `origin` is the account pages' own.
+    pub fn new(holder: Arc<dyn Holder>, origin: &str, account: Option<Account>) -> Self {
         Self {
             holder,
             origin: origin.to_owned(),
             account,
-            known,
             phase: Phase::Idle,
         }
     }
@@ -320,11 +331,11 @@ impl SignIn {
 
     /// The device's own key.
     pub fn known(&self) -> Option<PublicKey> {
-        self.known
+        self.holder.key()
     }
 
     fn known_kid(&self) -> Option<Digest> {
-        self.known.map(|key| key.kid())
+        self.known().map(|key| key.kid())
     }
 
     /// The process started, with the record `kept` of a pending key and the
@@ -367,8 +378,9 @@ impl SignIn {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
         };
-        let Ok(key) = self.holder.create_pending(&attempt) else {
-            return vec![Act::Show(Step::Failed(Failure::NoKey))];
+        let key = match self.holder.create_pending(&attempt) {
+            Ok(key) => key,
+            Err(error) => return vec![Act::Show(Step::Failed(error.into()))],
         };
         let pending = Pending {
             attempt,
@@ -560,22 +572,21 @@ impl SignIn {
                 return acts;
             }
             Reconciled::Listed(state) => {
-                let adopted = match state.key(&pending.kid) {
-                    // A process that ended between adopting the key and
-                    // forgetting its record finds it the device's already.
-                    _ if self.known_kid() == Some(pending.kid) => self.known,
-                    Some(Key::Device { public }) if self.holder.adopt().is_ok() => {
-                        Some(PublicKey(*public))
-                    }
-                    Some(_) | None => None,
+                // A process that ended between adopting the key and forgetting
+                // its record finds it the device's already.
+                let has_it = |it: &Self| it.known_kid() == Some(pending.kid);
+                let adopted = if has_it(self) {
+                    Ok(())
+                } else {
+                    let adopted = self.holder.adopt();
+                    adopted.and_then(|()| has_it(self).then_some(()).ok_or(HolderError::Absent))
                 };
-                if adopted.is_none() {
+                if let Err(error) = adopted {
                     self.phase = Phase::Idle;
                     let mut acts = self.destroys();
-                    acts.push(Act::Show(Step::Failed(Failure::NoKey)));
+                    acts.push(Act::Show(Step::Failed(error.into())));
                     return acts;
                 }
-                self.known = adopted;
                 state
             }
             Reconciled::ListedAsKnown(state) => {
@@ -685,7 +696,6 @@ impl SignIn {
     pub fn removed(&mut self) -> Vec<Act> {
         self.phase = Phase::Idle;
         self.account = None;
-        self.known = None;
         // Neither is of use any more, and either may be there alone.
         let _ = self.holder.destroy_pending();
         let _ = self.holder.destroy_device();

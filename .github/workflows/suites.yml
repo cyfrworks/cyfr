@@ -309,11 +309,39 @@ jobs:
       - name: Test them
         run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
+      - name: Test what Linux brings at a desktop's own services
+        run: apps/prism/platform/proof/linux/run.sh
+
       - *cargo-deny-cache
       - *cargo-deny
 
       - name: Check its dependency bans, licences and sources
         run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
+
+  # What each of the two systems brings is compiled there alone, and the lints
+  # that have each piece of unsafe code say why it is sound are clippy's.
+  prism-native-systems:
+    name: Prism's native client on ${{ matrix.system }}
+    if: contains(format(' {0} ', inputs.suites), ' prism-native ')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple silicon, the only Mac CYFR is for.
+          - { system: macOS, runner: macos-latest }
+          - { system: Windows on amd64, runner: windows-latest }
+          - { system: Windows on arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *rust
+
+      - name: Lint every crate of it
+        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
+
+      - name: Test them
+        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
   enterprise:
     name: The hosting daemon

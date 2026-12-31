@@ -21,8 +21,6 @@ multiple_unsafe_ops_per_block = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
-ed25519-dalek.workspace = true
-getrandom.workspace = true
 prism-host.workspace = true
 zeroize.workspace = true
 
@@ -33,4 +31,10 @@ zbus.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
 prism-host = { workspace = true, features = ["testkit"] }
+
+# What `linux` brings, held to a desktop's own services (proof/linux/run.sh).
+[[example]]
+name = "linux-proof"
+path = "proof/linux/main.rs"

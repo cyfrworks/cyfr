@@ -22,7 +22,7 @@ impl Device {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::empty(watch));
         Self {
-            sign_in: SignIn::new(holder.clone(), ORIGIN, None, None),
+            sign_in: SignIn::new(holder.clone(), ORIGIN, None),
             holder,
             draw: FakeDraw::default(),
             log: FakeLog::new(1),
@@ -84,8 +84,7 @@ impl Device {
     /// The process ends and another starts, with what was kept.
     fn restarted(&mut self, kept: Option<Pending>, link: Option<&str>, now: Millis) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        let known = self.sign_in.known();
-        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account, known);
+        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account);
         self.sign_in.started(kept, link, now)
     }
 }
@@ -624,7 +623,7 @@ fn a_stale_record_never_costs_the_device_its_key() {
         }
         let known = Some(device.holder.key());
         let account = device.sign_in.account().cloned();
-        device.sign_in = SignIn::new(device.holder.clone(), ORIGIN, account, known);
+        device.sign_in = SignIn::new(device.holder.clone(), ORIGIN, account);
         device.sign_in.started(Some(pending.clone()), None, 5);
         (device, pending, known)
     };
@@ -657,4 +656,26 @@ fn a_stale_record_never_costs_the_device_its_key() {
     let handle = String::new();
     device.sign_in.read(&Directory::Answered { log, handle }, 6);
     assert_eq!(Some(device.holder.key()), known);
+}
+
+/// A keyring that is locked is no failure to have a key: its person can open
+/// it, and begin again.
+#[test]
+fn a_key_store_that_is_locked_is_said() {
+    let mut device = Device::signed_out();
+    let locked = Some(Step::Failed(Failure::KeyLocked));
+    device.holder.lock(true);
+    let acts = device.sign_in.start("Laptop", &device.draw, 0);
+    assert_eq!((acts.len(), shown(&acts)), (1, locked.as_ref()));
+    assert!(!device.sign_in.is_under_way());
+
+    // It was open as the key was made, and is locked as the account lists it.
+    device.holder.lock(false);
+    let pending = device.start(0);
+    device.log.add(device.offered(&pending));
+    let back = device.done(&pending, pending.kid);
+    device.sign_in.returned(&back, 1);
+    device.holder.lock(true);
+    assert_eq!(shown(&device.read(2)), locked.as_ref());
+    assert!(!device.sign_in.is_signed_in());
 }

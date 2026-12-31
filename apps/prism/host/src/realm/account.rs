@@ -33,6 +33,8 @@ fn page_of(step: Step) -> SignInPage {
                 Failure::NotTrusted => "not_trusted",
                 Failure::Unreachable => "unreachable",
                 Failure::NoKey => "no_key",
+                Failure::KeyLocked => "key_locked",
+                Failure::LockUnwatched => "lock_unwatched",
             }
             .to_owned(),
         },
@@ -59,13 +61,23 @@ impl Homes {
         acts
     }
 
+    /// The page of the sign-in as it stands. Where the device's lock cannot be
+    /// watched nothing is ever signed, and the page says that and no more.
+    fn sign_in_shown(&self) -> Page {
+        Page::SignIn(match self.keys.fault() {
+            Some(_) => page_of(Step::Failed(Failure::LockUnwatched)),
+            None => self.step.clone(),
+        })
+    }
+
     /// Presents the page of the sign-in, where there is none and nobody is
-    /// signed in.
+    /// signed in, or whoever is would wait for what never comes.
     pub(super) fn ask_to_sign_in(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if self.is_signed_in() || self.sign_in_page.is_some() {
+        let is_well = self.is_signed_in() && self.keys.fault().is_none();
+        if is_well || self.sign_in_page.is_some() {
             return;
         }
-        let page = Page::SignIn(self.step.clone());
+        let page = self.sign_in_shown();
         let (number, shown) = self.surface.queue_page(None, page, now.steady);
         self.opened.insert(number, Opened::Own);
         self.dismissed = false;
@@ -103,7 +115,7 @@ impl Homes {
         let Some(number) = self.sign_in_page else {
             return self.ask_to_sign_in(now, acts);
         };
-        let page = Page::SignIn(self.step.clone());
+        let page = self.sign_in_shown();
         let shown = self.surface.replace_page(number, page, now.steady);
         self.surfaced(shown, now, acts);
     }
@@ -111,19 +123,11 @@ impl Homes {
     /// What the person sent from the sign-in's page.
     pub(super) fn sign_in_step(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
         let done = match act {
+            // An account would list a key that signs nothing.
+            SignInAct::Start if self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
             SignInAct::Confirm => self.sign_in.confirm(now.wall),
-            SignInAct::Recover { code } => {
-                let submit = crate::system::page::Submit::SignIn(SignInAct::Recover { code });
-                let (number, home) = (self.sign_in_page.unwrap_or_default(), None);
-                acts.push(Act::Submitted {
-                    number,
-                    home,
-                    submit,
-                });
-                return;
-            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));
@@ -154,6 +158,17 @@ impl Homes {
                 self.signed(done, now, &mut acts);
             }
             None => {}
+        }
+        acts
+    }
+
+    /// The window that the system had open for a page of the host's own was
+    /// closed by its person: a sign-in that waits for it is cancelled.
+    pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if self.sign_in.is_under_way() {
+            let done = self.sign_in.cancel(now.wall);
+            self.signed(done, now, &mut acts);
         }
         acts
     }

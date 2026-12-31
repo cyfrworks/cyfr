@@ -1381,7 +1381,7 @@ fn an_attempt_expires_by_the_date() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    let sign_in = SignIn::new(holder, "https://account.example", None, None);
+    let sign_in = SignIn::new(holder, "https://account.example", None);
     app.homes = homes_of(keys, sign_in);
     let now = app.now();
     let acts = app.homes.begin(None, None, now);
@@ -1619,7 +1619,7 @@ fn a_program_that_shows_nothing_ends() {
         let holder = Arc::new(FakeHolder::empty(watch.clone()));
         let mut app = App::new();
         let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, "https://account.example", None, None);
+        let sign_in = SignIn::new(holder, "https://account.example", None);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
         let acts = app.homes.begin(None, None, now);
@@ -1742,5 +1742,27 @@ fn a_program_that_can_show_nothing_ends() {
             assert_eq!(ends, main != main_first, "{last:?}");
         }
         assert!(!last.is_empty());
+    }
+}
+
+/// A device that does not say when it is locked signs nothing, ever. Whoever
+/// is at it is told so, signed in or not, and adds no key to their account.
+#[test]
+fn nobody_signs_in_where_the_lock_cannot_be_watched() {
+    for signed_in in [false, true] {
+        let watch = Arc::new(FakeLockWatch::refusing("no login manager"));
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        let mut app = App::new();
+        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+        app.homes = homes_of(keys, following(&holder, signed_in));
+        let now = app.now();
+        let acts = app.homes.begin(None, None, now);
+        app.done(acts);
+        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched"});
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        assert!(app.did().is_empty());
+        assert_eq!(holder.holds(), Holds::Own);
     }
 }

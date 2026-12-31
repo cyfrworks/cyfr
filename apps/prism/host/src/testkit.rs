@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::pin::pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
@@ -18,11 +18,11 @@ use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature,
 use prima::json::Value;
 use prima::op::OpName;
 use prima::task::BoxFuture;
-use prima::{AthanorId, PersonId};
+use prima::{AthanorId, CardId, PersonId};
 
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
-    PresenceKind, PublicKey, Signature, Unattended,
+    PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
@@ -213,10 +213,16 @@ pub enum Holds {
 pub struct FakeHolder {
     watch: Arc<dyn LockWatch>,
     seeds: Mutex<Seeds>,
+    /// Whether what keeps them is locked itself.
+    is_locked: AtomicBool,
+}
+
+fn opened(seed: &[u8; 32]) -> Seed {
+    Seed::new((*seed).into())
 }
 
 fn public(seed: &[u8; 32]) -> PublicKey {
-    PublicKey(SigningKey::from_bytes(seed).verifying_key().to_bytes())
+    opened(seed).key()
 }
 
 impl FakeHolder {
@@ -235,6 +241,7 @@ impl FakeHolder {
         Self {
             watch,
             seeds: Mutex::default(),
+            is_locked: AtomicBool::new(false),
         }
     }
 
@@ -242,6 +249,18 @@ impl FakeHolder {
     pub fn of_seed(seed: [u8; 32]) -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
         Self::new(seed, watch)
+    }
+
+    /// Locks what keeps the keys, or opens it.
+    pub fn lock(&self, is_locked: bool) {
+        self.is_locked.store(is_locked, Ordering::Release);
+    }
+
+    fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
+        if self.is_locked.load(Ordering::Acquire) {
+            return Err(HolderError::Locked);
+        }
+        Ok(held(&self.seeds))
     }
 
     /// The public half of the device's own key.
@@ -262,9 +281,8 @@ impl FakeHolder {
         if self.watch.state() != DeviceState::Unlocked {
             return Err(HolderError::Locked);
         }
-        let seed = held(&self.seeds).own.ok_or(HolderError::Absent)?;
-        let signature = SigningKey::from_bytes(&seed).sign(message);
-        Ok(Signature(signature.to_bytes()))
+        let seed = self.open()?.own.ok_or(HolderError::Absent)?;
+        Ok(opened(&seed).sign(message))
     }
 }
 
@@ -273,25 +291,29 @@ impl Holder for FakeHolder {
         HolderKind::Chip
     }
 
+    fn key(&self) -> Option<PublicKey> {
+        held(&self.seeds).own.as_ref().map(public)
+    }
+
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
         let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
-        held(&self.seeds).pending = Some(seed);
+        self.open()?.pending = Some(seed);
         Ok(public(&seed))
     }
 
     fn adopt(&self) -> Result<(), HolderError> {
-        let mut seeds = held(&self.seeds);
+        let mut seeds = self.open()?;
         seeds.own = Some(seeds.pending.take().ok_or(HolderError::Absent)?);
         Ok(())
     }
 
     fn destroy_pending(&self) -> Result<(), HolderError> {
-        let gone = held(&self.seeds).pending.take();
+        let gone = self.open()?.pending.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
     fn destroy_device(&self) -> Result<(), HolderError> {
-        let gone = held(&self.seeds).own.take();
+        let gone = self.open()?.own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
@@ -319,13 +341,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         head,
         signed_in,
     };
-    let known = Some(holder.key());
-    SignIn::new(
-        holder.clone(),
-        "https://account.example",
-        Some(account),
-        known,
-    )
+    SignIn::new(holder.clone(), "https://account.example", Some(account))
 }
 
 /// `holder`'s key behind `watch`, for a person who is signed in.
@@ -370,9 +386,20 @@ impl Presence for FakePresence {
             }
         })
     }
+}
 
-    /// Whoever is asked has answered by the time anybody could.
-    fn end(&self, _: u64) {}
+/// What the prompt for the decision `number` says it is for: the change that
+/// `record` is of.
+pub fn face_of(record: &ConfirmRecord, number: u64) -> CardFace {
+    let card = (CardId::mint(1, [1; 10]), 0);
+    let standing = Standing::new();
+    CardFace::new(
+        number,
+        "Store this credential",
+        card,
+        record.digest(),
+        &standing,
+    )
 }
 
 /// What a card's `signing` holds for the `nth` change `home` asks a
