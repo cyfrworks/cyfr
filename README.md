@@ -215,7 +215,7 @@ Keep the app and your CYFR at the same release. If it cannot open your CYFR, it 
 
 ## In Prism
 
-Prism is one page at CYFR's address. The strip on its left holds your threads, and under them the pages.
+Prism is one page at CYFR's address, with your threads and the pages below.
 
 **Threads**
 
@@ -234,7 +234,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
 - **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it: the bar at the top counts what waits, and pressing the count asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. It also shows where you are signed in, and signs another browser or computer out. The passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security** lists what you answered for good, and takes it back. It also shows where you are signed in, and signs another browser or computer out. The passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.
 
@@ -367,7 +367,7 @@ server {
 
 ## Letting people in
 
-An administrator invites someone from **Security**, in the bar at the top: **Invite someone**, with a word for who it is for. It makes one link, shown once.
+An administrator invites someone from **Security**: **Invite someone**, with a word for who it is for. It makes one link, shown once.
 
 - One person can join with this link; someone already admitted or separately allowed signs in without using it up. The word you typed is a note for you and holds nobody to it, so send the link privately to that person alone.
 - It works once, and for 7 days.
@@ -380,7 +380,7 @@ The newcomer signs in with their own `@name` and has an athanor of their own. A 
 
 From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes.
 
-1. **If it ran the CYFR app:** in each of your CYFRs, press **Security** at the top. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
+1. **If it ran the CYFR app:** in each of your CYFRs, press **Security**. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
 2. In **Security**, under **Where you are signed in**, press **Sign out** at every place that does not say *this browser* or *this app*.
 3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four. If you missed them, go by the date it was added, or remove each **Device** you are unsure of.
 4. **If it had a passkey of yours:**
