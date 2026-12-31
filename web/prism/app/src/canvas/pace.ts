@@ -5,7 +5,7 @@
 // between one frame and the next. Where a second of them is slow, fewer
 // pixels are drawn, and where the fewest are so slow that nobody turns
 // anything by them, it is drawn no more. Nothing is asked of the graphics
-// card: a slow one and none measure the same, and an engine may name one that
+// chip: a slow one and none measure the same, and an engine may name one that
 // is not there.
 
 import { pixelRatio } from "./preflight.ts";
