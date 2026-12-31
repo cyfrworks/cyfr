@@ -205,3 +205,5 @@ try {
 } finally {
   await ends(process.exitCode);
 }
+// Whoever still waits for an answer of this proof's waits no more.
+process.exit();
