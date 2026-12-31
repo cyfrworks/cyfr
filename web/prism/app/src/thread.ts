@@ -27,8 +27,8 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
-export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard });
+/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. A turn that was `stopped` stands where that was, under what it was asked. */
+export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard } | { stopped: true });
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -79,7 +79,7 @@ const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
 
 /** Whether it is something an Aqua said. */
 const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
-const madeAt = (item: Item): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
+const madeAt = (item: Item & ({ said: Said } | { card: PlacedCard })): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
 
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
@@ -217,7 +217,7 @@ export class Thread {
    * does not say which turn it came of: it may be any that was begun by then and changed since, or goes on, as one that waits
    * while another is answered. Where those are not all of one, it is nobody's.
    */
-  #whose(item: Item): { member?: string; unsigned?: true } {
+  #whose(item: Parameters<typeof madeAt>[0]): { member?: string; unsigned?: true } {
     const { place } = item;
     const next = this.#changes.find((change) => change.place > place);
     const between = () => this.state.items.filter((one) => one.place > place && one.place < (next?.place ?? 0) && isWord(one)).length;
@@ -233,13 +233,14 @@ export class Thread {
     this.#changes = [...this.#changes.filter((change) => change.turn.id !== turn.id), { place, turn, begun }].sort((one, other) => one.place - other.place);
     const items = this.state.items.map((item) => {
       // What was there before the turn is none of its.
-      if (madeAt(item) < begun || !("card" in item || isWord(item))) return item;
+      if ("stopped" in item || madeAt(item) < begun || !("card" in item || isWord(item))) return item;
       const { member, unsigned, ...is } = item;
       const of = this.#whose(item);
       // What was signed rightly is the thing it was, and is not drawn anew.
       return of.unsigned !== unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
     });
     this.#set({ turn: this.#changes.at(-1)?.turn ?? turn, items });
+    if (turn.state === "stopped") this.#hear({ place, stopped: true, ...(turn.member !== undefined && { member: turn.member }) });
   }
 
   /** Nothing is held of it any more: it is read from its start. */

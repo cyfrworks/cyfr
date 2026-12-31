@@ -1460,12 +1460,19 @@ test("one of the crew to begin a thread with is chosen of those there are, witho
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
   whom.value = "scout";
   whom.dispatch("change");
+  await press("New thread", folded);
+  assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Give it a title first."]);
   (folded.tagged("input")[0] as Page).value = "Finds";
   await press("New thread", folded);
   assert.deepEqual(asked("thread.create"), [{ title: "Finds", member: "scout" }]);
   assert.notEqual(heading(), "Today");
-  crew = () => ({ crew: { members: [member("aqua")] } });
-  assert.deepEqual(await opens(), ["Nobody else is in your crew yet."]);
+  // Where nobody is left, the way to where one is added stands there.
+  const adds = folded.button("Add one to your crew");
+  assert.equal(adds.hidden, true);
+  crew = () => ({ crew: { members: [member("aqua"), member("ada", true)] } });
+  assert.deepEqual([await opens(), adds.hidden], [["Nobody else is in your crew yet."], false]);
+  adds.click();
+  assert.equal(heading(), "Your Aqua");
 });
 
 test("Threads leads back to the thread that was open last, for as long as its person sits there, and else to today's", async () => {
