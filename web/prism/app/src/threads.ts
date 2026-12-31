@@ -37,6 +37,8 @@ export interface Stands {
   kind?: "group" | "pair";
   others?: string[];
   seated?: number;
+  /** Of a shared one: the home said that the person sits there no more. */
+  over?: true;
   /** Whether the person put it away. */
   archived?: boolean;
   /** Of a shared one: whether what is said there reaches the person's Aqua. */
@@ -176,6 +178,8 @@ export class Threads {
   #own: string[] = [];
   /** None before the home said which. */
   #sits: string[] | undefined;
+  /** Those the home ended for the person, until it lists them again or lets them be read. */
+  readonly #over = new Set<string>();
   /** Each asking of the home is one later than the one before. What an earlier one says of a thread counts for nothing once a later one has said it. */
   #asking = 0;
   #answers: Answers = "known";
@@ -260,7 +264,7 @@ export class Threads {
 
   /** Whether the person may still say something in `thread`, for all that is known. */
   sits(thread: string): boolean {
-    return !isShared(thread) || !this.#sits || this.#sits.includes(thread);
+    return !this.#over.has(thread) && (!isShared(thread) || !this.#sits || this.#sits.includes(thread));
   }
 
   #listed(): Thread[] {
@@ -270,7 +274,7 @@ export class Threads {
   /** How `thread` stands. */
   stands(thread: string | undefined): Stands {
     if (thread === undefined) return this.daily(day()) === null ? { empty: this.#isNew ? "first" : "day" } : {};
-    return { ...this.#said.get(thread), ...((this.#asks.has(thread) || this.#old.has(thread)) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
+    return { ...this.#said.get(thread), ...(!this.sits(thread) && { over: true as const }), ...((this.#asks.has(thread) || this.#old.has(thread)) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
   }
 
   /**
@@ -436,7 +440,10 @@ export class Threads {
   #readShared(): Promise<void> {
     const asked = ++this.#asking;
     return this.#part("shared", shared(this.#ground), (sits) => {
-      for (const [id, is] of sits) this.#says(id, is, asked);
+      for (const [id, is] of sits) {
+        this.#says(id, is, asked);
+        this.#over.delete(id);
+      }
       this.#sits = [...sits.keys()];
     }, "The threads you share could not be read.", () => this.#readShared());
   }
@@ -574,6 +581,20 @@ export class Threads {
       this.#draw();
       this.#changed();
     }
+  }
+
+  /** The home shows the person `thread` no more. It stays on the screen as it is, and the list is read again. */
+  over(thread: string): void {
+    this.#over.add(thread);
+    this.#changed();
+    void this.read();
+  }
+
+  /** The home lets the person read `thread` again, whatever it said before: they sit there. */
+  sitsAgain(thread: string): void {
+    this.#over.delete(thread);
+    if (!this.#sits?.includes(thread)) this.#sits?.push(thread);
+    void this.read();
   }
 
   /** The person sits in `thread` no more. */

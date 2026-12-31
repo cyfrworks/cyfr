@@ -8,10 +8,10 @@
 pub(super) fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "There is no key here for its model. Add one from the model’s provider, then ask again. A key somebody shares with you works once the model’s address is the one it is for."
+            "There was no key here for its model. Add one from the model’s provider, then ask again. A key somebody shares with you works once the model’s address is the one it is for."
         }
         "key_elsewhere" => {
-            "No key fits where this model is asked, at the address you set as its base_url. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
+            "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
         }
         "key_refused" => {
             "The model’s provider did not take the key. Replace it with one that works, then ask again."

@@ -104,9 +104,6 @@ function chooses(made: Page, legend: string, which: "all" | "only" | "", names: 
   }
 }
 
-/** What it comes to that someone is added to a shared thread, and that they leave it. */
-const [ADDS, LEAVES] = [words("shared_thread.add").sentence, words("shared_thread.remove").sentence];
-
 /** The part `label` of a row, which is one a person can see. */
 function partIn(row: Page, label: string): Page {
   const part = row.tagged("input", "select", "textarea").find((one) => one.getAttribute("aria-label") === label);
@@ -3559,7 +3556,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.ok(manage.textContent.includes(`Whoever leaves or is removed: ${LEAVES}`));
+  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays."));
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -3600,7 +3597,7 @@ test("someone is added to a group by what they are called, of those who are not 
   // What it comes to is asked first, at the button, with who it is.
   manage.button("Add someone").click();
   await settle();
-  assert.deepEqual([manage.classed("asks")[0]?.textContent, kernel.asked("shared_thread.add")], [`Add @eve: press again${ADDS}`, []]);
+  assert.deepEqual([manage.classed("asks")[0]?.textContent, kernel.asked("shared_thread.add")], ["Add @eve: press againThey read everything in this thread, also what was said before they came.", []]);
   manage.button("Add @eve: press again").click();
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.deepEqual([kernel.asked("shared_thread.add"), changes, words(), who.value], [[{ thread: SHARED, person: EVE }], [{}], ["Nobody is left to add."], ""]);
@@ -4161,7 +4158,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
+  assert.match(told(), /^Your Aqua could not answer\. There was no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -4175,7 +4172,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   ends("provider_silent", 3);
   assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
   ends("key_elsewhere", 4);
-  assert.match(told(), /at the address you set as its base_url\. If somebody shared a key with you, they may have ended that\./);
+  assert.match(told(), /at the address you set for it\. If somebody shared a key with you, they may have ended that\./);
   kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
   assert.equal(told(), "Your Aqua is working…");
 });
