@@ -749,11 +749,25 @@ await proof(async (keep) => {
       await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
     }
   }
-  home.canvas = { revision: 1, nodes, assets };
+  step("what somebody else begins, writes and titles is there without a reload, marked in the list and at the tab until it is before its person's eyes, with nothing pressed");
+
+  // A page that opens under a page of the kernel's, as one does once a call was answered.
   await page.resize(1280, 860);
+  await page.call(KERNEL, click, "button", "Security");
+  await page.waitFor(KERNEL, "the kernel's own page", () => document.querySelector("dialog.form[open] h2")?.textContent === "Security");
+  await press("Files", ".rail button");
+  await page.waitFor(APP, "the files, under it", isHeading, "Files");
+  // The kernel looks every 50 ms for whoever took the keyboard.
+  await sleep(200);
+  assert.deepEqual(await page.call(KERNEL, () => [document.activeElement.textContent, document.querySelectorAll("iframe").length, document.querySelector("dialog.form .notice").hidden]), ["Close", 1, true]);
+  await page.call(KERNEL, shut, GUARD_MS);
+  await page.waitFor(APP, "the page at hand", () => document.hasFocus() && document.activeElement === document.querySelector("main.page"));
+  assert.equal(await page.call(APP, isHeading, "Files"), true);
+  step("a page that opens under one of the kernel's leaves the keyboard there, stays as it is, and has it once that is closed");
+
+  home.canvas = { revision: 1, nodes, assets };
   await press("Today", ".thread-link");
   await page.waitFor(APP, "today's thread", isHeading, "Today");
-  step("what somebody else begins, writes and titles is there without a reload, marked in the list and at the tab until it is before its person's eyes, with nothing pressed");
 
   // A picture that is still being read as the session ends is refused, and the browser writes that down as an error.
   await textured("drawn once more");

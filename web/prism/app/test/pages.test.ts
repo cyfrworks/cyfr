@@ -32,7 +32,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, happens, page, settle } from "./page.ts";
+import { Page, comesToFront, happens, page, settle } from "./page.ts";
 
 /** What a thread's page asks of the list above it, where nothing is asked. */
 const update = async () => {};
@@ -6321,6 +6321,24 @@ test("a form announces its own error and Cancel or Escape returns focus to its s
   let stopped = false;
   folded.dispatch("keydown", { key: "Escape", stopPropagation: () => void (stopped = true) });
   assert.deepEqual([folded.getAttribute("open"), stopped, document.activeElement], [null, true, summary]);
+});
+
+test("a form that closes under a card of the kernel's, or behind another window, takes the keyboard from neither: its summary has it once the page does, unless something else there got it first", async () => {
+  const { ground: on } = await ground();
+  const made = await shown(entries(on));
+  const folded = form(made, "Get an entry from a registry");
+  const [summary, field] = [folded.tagged("summary")[0], folded.tagged("input")[0]] as [Page, Page];
+  for (const isElsewhere of [false, true]) {
+    folded.setAttribute("open", "");
+    field.focus();
+    comesToFront(false);
+    folded.button("Cancel").click();
+    assert.deepEqual([folded.getAttribute("open"), document.activeElement], [null, field]);
+    const other = made.tagged("select", "button")[0] as Page;
+    if (isElsewhere) other.focus();
+    comesToFront(true);
+    assert.equal(document.activeElement, isElsewhere ? other : summary);
+  }
 });
 
 const details: [string, string, (on: Ground) => View, string][] = [
