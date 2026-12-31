@@ -791,6 +791,7 @@ describe("/account/device and /account/devices", () => {
     assert.equal(kept({storage}).length, 64)
     assert.deepEqual([...names.listed(state("k5", "k6", "k69"))], [["k6", "Laptop 6"], ["k69", "Desk"]])
     assert.deepEqual(kept({storage}), ["Laptop 6", "Desk"])
+    assert.equal(names.listed({identifier: "per_b", keys: [{kid: "k6"}]}).size, 0, "a name is of a device on one account")
     const throws = () => {
       throw new Error("denied")
     }
