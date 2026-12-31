@@ -204,6 +204,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".github/",
             "Dockerfile*",
             "apps/codex/.goreleaser.yml",
+            // What a release has of the desktop app.
+            "apps/prism/package/released.json",
             "docker-compose.yml",
             "scripts/",
             "tests/apt-key-*",

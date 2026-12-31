@@ -8,10 +8,14 @@ name: Release rehearsal
 # for. Then it sets a CYFR up from them, and does with it all that a person
 # does by `cyfr`.
 #
-# It is no release and can be taken for none. Nothing leaves the runner: it
-# may write nothing here, has no secret, logs in to no registry, keeps no
-# artifact and answers to no tag, and what it packs is signed by nobody, so
-# there is nothing that a `cyfr` would take. release.yml alone publishes.
+# Started by hand on main it makes the desktop app too (desktop.yml). That
+# needs the keys that sign it, which no pull request is handed.
+#
+# It is no release and can be taken for none. It may write nothing here, logs
+# in to no registry and answers to no tag, and what it packs for `cyfr` is
+# signed by nobody, so there is nothing that a `cyfr` would take. The app's
+# packages are kept with the run for a day, and trust the test key for their
+# updates, so none ever becomes a release. release.yml alone publishes.
 
 on:
   push:
@@ -99,3 +103,17 @@ jobs:
 
       - name: Test a CYFR that is set up from a release
         run: scripts/release/smoke.sh --image cyfr:ci --locus cyfr-locus:ci
+
+  app:
+    name: The desktop app
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/desktop.yml
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      UPDATES_KEY: ${{ secrets.UPDATES_KEY }}

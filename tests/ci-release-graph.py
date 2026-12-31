@@ -33,6 +33,11 @@
 # is made once however often the rest is tried (check_retries); and the tags
 # name the merged digests.
 #
+# The desktop app (desktop.yml): a signing key is read in a step of a job that
+# compiles nothing, that no cache reaches, and that is bound to the environment
+# `signing`, and by no other workflow; and what a release has of the app is set
+# out of the packages of every system, once each was checked.
+#
 # Beside it: that each job of suites.yml that runs an image of this tree's
 # runs the one release.yml pushed when it is a release's, by the artifact the
 # merge reads too (.github/actions/candidate-image), and builds none;
@@ -87,6 +92,7 @@ RELEASE = os.path.join(WORKFLOWS, "release.yml")
 FULL = os.path.join(WORKFLOWS, "full.yml")
 SUITES = os.path.join(WORKFLOWS, "suites.yml")
 CODEX_CI = os.path.join(WORKFLOWS, "codex-ci.yml")
+DESKTOP = os.path.join(WORKFLOWS, "desktop.yml")
 ACTIONS = os.path.join(ROOT, ".github", "actions")
 IMAGE_BUILD = "./.github/actions/image-build"
 CANDIDATE = "./.github/actions/candidate-image"
@@ -255,6 +261,10 @@ echo "version=$declared" >> "$GITHUB_OUTPUT"
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+# What signs the desktop app, which its workflow alone is handed, by name.
+SIGNING = ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNING_IDENTITY", "APPLE_TEAM_ID",
+           "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER", "UPDATES_KEY"]
+HANDED = {name: "${{ secrets." + name + " }}" for name in SIGNING}
 # The schema's archive, of the image that the release publishes and the
 # fingerprint release.json has, before anything is signed.
 SCHEMA_RUN = """set -euo pipefail
@@ -719,6 +729,87 @@ def check_tokens(wf):
         for name in SECRET_REF.findall(text):
             if name != "GITHUB_TOKEN":
                 return f"release.yml reads the secret {name} at {where}"
+    return None
+
+
+# --- the desktop app ---
+
+DESKTOP_ON = {"workflow_dispatch": None, "workflow_call": {
+    "inputs": {"release": {"description": "Whether it is a release's", "type": "boolean", "default": False}},
+    "secrets": {name: {"required": True} for name in SIGNING}}}
+# Which key the app trusts for its updates, wherever it is compiled, checked and
+# signed for, and how long what a later job reads is there.
+DESKTOP_ENV = {"FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && 30 || 1 }}"}
+KEPT = "${{ env.KEPT_DAYS }}"
+# The one of them that is public: it stands in every signature.
+NO_KEY = {"APPLE_TEAM_ID"}
+# What runs the code of a dependency, or a program that npm or Cargo brought.
+COMPILES = re.compile(r"\b(cargo|npm|npx|node|rustup|tauri\.sh|make|pip)\b")
+SET_UP = ("./.github/actions/rust", "actions/setup-node", "actions/cache", "Swatinem/rust-cache")
+SET_OUT_APP = {"env": {"UPDATES_KEY": "${{ secrets.UPDATES_KEY }}"}, "run": "python3 -I scripts/release/app.py set-out packages app"}
+
+
+def check_desktop(desktop, workflows):
+    """The desktop app's workflow, and that no other reads what signs it."""
+    if desktop.get("on", desktop.get(True)) != DESKTOP_ON:
+        return f"desktop.yml is started by {desktop.get('on', desktop.get(True))}, not {DESKTOP_ON}"
+    if desktop.get("permissions") != READS or (desktop.get("concurrency") or {}).get("cancel-in-progress") != "${{ !inputs.release }}":
+        return "desktop.yml may write, or a release's can be cancelled"
+    if {key: desktop["env"].get(key) for key in DESKTOP_ENV} != DESKTOP_ENV:
+        return f"desktop.yml has {desktop['env']}, not {DESKTOP_ENV}"
+    for name, job in desktop["jobs"].items():
+        if "permissions" in job or "continue-on-error" in job or "timeout-minutes" not in job or "env" in job:
+            return f"desktop.yml's {name} has permissions or an environment of its own, may fail, or has no bound"
+        steps, keys = job["steps"], set()
+        for step in steps:
+            what = f"desktop.yml's {name}, {step.get('name') or step.get('uses')!r}"
+            uses = str(step.get("uses", ""))
+            if "continue-on-error" in step or IGNORED.search(str(step.get("run", ""))):
+                return f"{what} ignores a failure"
+            if uses and not uses.startswith("./") and not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses):
+                return f"{what} uses {uses}, not an action at a commit"
+            if "cache" in uses or uses.startswith("actions/setup-node") and step["with"].get("package-manager-cache") is not False:
+                return f"{what} reads or writes a cache"
+            if uses.startswith("actions/upload-artifact") and step["with"].get("retention-days") != KEPT:
+                return f"{what} keeps what it uploads for {step['with'].get('retention-days')!r}, not {KEPT}"
+            if set(DESKTOP_ENV) & set(step.get("env") or {}):
+                return f"{what} says for itself whether it is a release's"
+            for path, text in strings_in(step):
+                if SECRET_INDEX.search(text) or SECRET_REF.search(text) and (path[0] != "env" or text not in HANDED.values()):
+                    return f"{what} reads a secret in {'/'.join(map(str, path))}, not one that signs the app in its environment"
+                keys |= set(SECRET_REF.findall(text)) - NO_KEY
+        if not keys:
+            continue
+        if job.get("environment") != "signing":
+            return f"desktop.yml's {name} reads {sorted(keys)} outside the environment signing"
+        if sum(bool(set(step.get("env") or {}) & keys) for step in steps) != 1:
+            return f"desktop.yml's {name} gives its keys to more than one step"
+        for step in steps:
+            if str(step.get("uses", "")).split("@")[0] in SET_UP or COMPILES.search(str(step.get("run", ""))):
+                return f"desktop.yml's {name} has a signing key, and runs what may be others': {step.get('name')!r}"
+    # What a release has is set out of every system's package, once it was
+    # checked.
+    last = desktop["jobs"].get("packages") or {}
+    if sorted(needs_of(last)) != sorted(name for name in desktop["jobs"] if name.endswith("-check")) or "if" in last:
+        return f"desktop.yml's packages needs {needs_of(last)}, not each system's check, whatever else holds"
+    systems = [f"cyfr-{system}" for system in json.loads(read_text("apps", "prism", "package", "released.json"))]
+    taken = [step["with"] for step in steps_using(last, "actions/download-artifact")]
+    if taken != [{"name": name, "path": f"packages/{name}"} for name in systems]:
+        return f"desktop.yml's packages takes {taken}, not those of {systems}"
+    steps = [{key: value for key, value in step.items() if key != "name"} for step in last["steps"]]
+    if SET_OUT_APP not in steps or "app.py held app" not in str(steps[steps.index(SET_OUT_APP) + 1].get("run")):
+        return "desktop.yml's packages does not set out what a release has, and then hold it to that"
+    if [(step["with"]["name"], step["with"]["path"]) for step in steps_using(last, "actions/upload-artifact")] != [("app", "app/*")]:
+        return "desktop.yml's packages does not hand on what it set out"
+    for name, workflow in sorted(workflows.items()):
+        for path, text in strings_in(workflow):
+            hands = name == "release-rehearsal.yml" and path[:3] == ("jobs", "app", "secrets")
+            if name != "desktop.yml" and not hands and set(SECRET_REF.findall(text)) & set(SIGNING):
+                return f"{name} reads what signs the desktop app at {'/'.join(map(str, path))}"
+    rehearsed = workflows["release-rehearsal.yml"]["jobs"].get("app") or {}
+    if {key: value for key, value in rehearsed.items() if key != "name"} != {
+            "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", "uses": "./.github/workflows/desktop.yml", "secrets": HANDED}:
+        return f"release-rehearsal.yml makes the desktop app by {rehearsed}, not by desktop.yml when it is started by hand on main, as what is no release"
     return None
 
 
@@ -2797,6 +2888,54 @@ MUTANTS = [
 ]
 
 
+def desktop_step(job, holds, change):
+    def mutate(desktop, _):
+        steps = desktop["jobs"][job]["steps"]
+        change(next(step for step in steps if holds in json.dumps(step)), steps)
+
+    return mutate
+
+
+SIGNS_MAC, SETS_OUT = "mac/package.sh", "app.py set-out"
+# Mutants of desktop.yml, and of what else could read a signing key, each
+# refused by check_desktop.
+DESKTOP_MUTANTS = [
+    ("started by a pull request", lambda d, _: d["on" if "on" in d else True].update(pull_request=None)),
+    ("started by a push", lambda d, _: d["on" if "on" in d else True].update(push=None)),
+    ("a release's unless it is said", lambda d, _: d["on" if "on" in d else True]["workflow_call"]["inputs"]["release"].update(default=True)),
+    ("that may write", lambda d, _: d.update(permissions={"contents": "write"})),
+    ("a job that may write", lambda d, _: d["jobs"]["packages"].update(permissions={"contents": "write"})),
+    ("a release's that can be cancelled", lambda d, _: d["concurrency"].update({"cancel-in-progress": True})),
+    ("the test key for a release", lambda d, _: d["env"].update(FOR_RELEASE="false")),
+    ("the test key for a release's compile", desktop_step("mac-compile", "tauri.sh", lambda s, _: s.update(env={"FOR_RELEASE": "false"}))),
+    ("a package gone when a job is run again", desktop_step("mac-sign", "upload-artifact", lambda s, _: s["with"].update({"retention-days": 1}))),
+    ("a key where the app is compiled", desktop_step("mac-compile", "tauri.sh", lambda s, _: s.update(env={"APPLE_CERTIFICATE": HANDED["APPLE_CERTIFICATE"]}))),
+    ("a key where the app is opened", desktop_step("mac-check", "check.sh", lambda s, _: s["env"].update(UPDATES_KEY=HANDED["UPDATES_KEY"]))),
+    ("a key for a whole job", lambda d, _: d["jobs"]["mac-sign"].update(env=dict(HANDED))),
+    ("a key on a command line", desktop_step("packages", SETS_OUT, lambda s, _: s.update(run=s["run"] + " ${{ secrets.UPDATES_KEY }}"))),
+    ("a key by index", desktop_step("packages", SETS_OUT, lambda s, _: s["env"].update(UPDATES_KEY="${{ secrets['UPDATES_KEY'] }}"))),
+    ("another secret", desktop_step("packages", SETS_OUT, lambda s, _: s["env"].update(OTHER="${{ secrets.HOMEBREW_TAP_TOKEN }}"))),
+    ("a key for two steps", desktop_step("packages", "app.py held", lambda s, _: s.update(env={"UPDATES_KEY": HANDED["UPDATES_KEY"]}))),
+    ("keys outside the environment", lambda d, _: d["jobs"]["mac-sign"].pop("environment")),
+    ("the updates' key outside the environment", lambda d, _: d["jobs"]["packages"].update(environment="other")),
+    ("keys beside a compiler", desktop_step("mac-sign", SIGNS_MAC, lambda _, steps: steps.insert(1, {"name": "x", "uses": "./.github/actions/rust"}))),
+    ("keys beside what npm brought", desktop_step("mac-sign", SIGNS_MAC, lambda _, steps: steps.insert(1, {"name": "x", "run": "npm ci"}))),
+    ("a cache", desktop_step("mac-compile", "tauri.sh", lambda _, steps: steps.insert(1, {"name": "x", "uses": "actions/cache@" + "0" * 40}))),
+    ("npm's cache", desktop_step("mac-compile", "setup-node", lambda s, _: s["with"].pop("package-manager-cache"))),
+    ("an action by its tag", desktop_step("mac-sign", "download-artifact", lambda s, _: s.update(uses="actions/download-artifact@v8"))),
+    ("a check that may fail", desktop_step("mac-check", "check.sh", lambda s, _: s.update({"continue-on-error": True}))),
+    ("a check whose failure is ignored", desktop_step("mac-check", "check.sh", lambda s, _: s.update(run=s["run"].rstrip() + " || true"))),
+    ("a package that is not checked", lambda d, _: d["jobs"]["packages"].update(needs=["mac-sign"])),
+    ("packages whatever the checks said", lambda d, _: d["jobs"]["packages"].update({"if": "always()"})),
+    ("a system without its package", desktop_step("packages", "cyfr-macos-arm64", lambda s, steps: steps.remove(s))),
+    ("packages that nothing holds to what a release has", desktop_step("packages", "app.py held", lambda s, steps: steps.remove(s))),
+    ("packages of another run", desktop_step("packages", "cyfr-macos-arm64", lambda s, _: s["with"].update({"run-id": "1"}))),
+    ("a signing key in another workflow", lambda _, w: w["full.yml"]["jobs"].update(x={"steps": [{"env": {"KEY": HANDED["UPDATES_KEY"]}}]})),
+    ("a rehearsal that is a release's", lambda _, w: w["release-rehearsal.yml"]["jobs"]["app"].update({"with": {"release": True}})),
+    ("a rehearsal for a pull request that is handed the keys", lambda _, w: w["release-rehearsal.yml"]["jobs"]["app"].pop("if")),
+]
+
+
 # Mutants of CI's image builds, each refused by check_ci_builds.
 def ci_step(where, holds):
     return next(s for s in where["steps"] if holds(s))
@@ -2972,7 +3111,7 @@ GORELEASER_MUTANTS = [
     ("release.json attached from the workdir", attach(lambda files: files[2].update(glob="release.json"))),
     ("the bundle attached by a wildcard", attach(lambda files: files[3].update(glob="{{ .Env.RELEASE_MANIFEST_DIR }}/*"))),
     ("a second release.json attached", attach(lambda files: files.append({"glob": "dist/release.json"}))),
-    ("an installer of an app attached", attach(lambda files: files.append({"glob": "dist/cyfr-app_{{ .Version }}.deb"}))),
+    ("an installer of an app attached that nobody held to anything", attach(lambda files: files.append({"glob": "dist/CYFR-{{ .Version }}-linux-amd64.deb"}))),
     ("checksums.txt signed into the legacy bundle", sign_args([a for a in CHECKSUM_SIGN_ARGS if a != "--new-bundle-format"])),
     ("checksums.txt signed without a bundle", sign_args(["cosign", "sign-blob", "--new-bundle-format", "${artifact}", "--yes"])),
     ("checksums.txt signed once", lambda c: c["signs"][0].update(cmd="cosign", args=CHECKSUM_SIGN_ARGS[1:])),
@@ -3024,7 +3163,7 @@ def graph_mode():
     def loaded(path):
         return plain(yaml.safe_load(read_text(path)))
 
-    real, full, suites, codex_ci, goreleaser = map(loaded, (RELEASE, FULL, SUITES, CODEX_CI, GORELEASER))
+    real, full, suites, codex_ci, desktop, goreleaser = map(loaded, (RELEASE, FULL, SUITES, CODEX_CI, DESKTOP, GORELEASER))
     files, ci = dockerfiles(), ci_build_sources()
     candidate, security = (suites, ci[1]["candidate-image"]), ci[0]["security.yml"]
     for name, reason in [
@@ -3032,6 +3171,7 @@ def graph_mode():
         ("suites.yml", check_publish_test(suites, full)),
         ("the images the suites run on", check_candidate(*candidate)),
         ("security.yml", check_advisories(security)),
+        ("desktop.yml", check_desktop(desktop, ci[0])),
         ("the Dockerfiles", check_apt_layers(files)),
         ("CI's image builds", check_ci_builds(*ci)),
         (".goreleaser.yml", check_goreleaser(goreleaser) or check_ignored(CHECKOUT_WRITES)),
@@ -3050,6 +3190,7 @@ def graph_mode():
     failures += documents_accepted("suites.yml", suites, SUITES_MUTANTS, lambda wf: check_publish_test(wf, full))
     failures += documents_accepted("the images the suites run on", candidate, CANDIDATE_MUTANTS, lambda mutant: check_candidate(*mutant))
     failures += documents_accepted("security.yml", security, ADVISORIES_MUTANTS, check_advisories)
+    failures += documents_accepted("desktop.yml", (desktop, ci[0]), DESKTOP_MUTANTS, lambda mutant: check_desktop(*mutant))
     failures += documents_accepted("codex-ci.yml", codex_ci, REHEARSAL_MUTANTS, lambda wf: check_rehearsal(wf, real))
     failures += documents_accepted("CI's image builds", ci, CI_BUILD_MUTANTS, lambda mutant: check_ci_builds(*mutant))
     failures += documents_accepted(".goreleaser.yml", goreleaser, GORELEASER_MUTANTS, check_goreleaser)
@@ -3122,11 +3263,11 @@ def graph_mode():
         return 1
     accepted, no_versions = version_vectors()
     print(
-        f"tag pipeline ok: release.yml, suites.yml's publication test, .goreleaser.yml and its rehearsal, CI's image builds and "
+        f"tag pipeline ok: release.yml, desktop.yml, suites.yml's publication test, .goreleaser.yml and its rehearsal, CI's image builds and "
         f"the Dockerfiles; the tag check run in {tags} cases, the scaffold, bump.sh and release.sh for {len(accepted)} versions and against "
         f"{len(no_versions)}, release.json made and refused, the release note, and {modes} manifest-mode cases, under {range_locale()}, "
         f"{'with' if shutil.which('cargo') else 'without'} the real cargo; "
-        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, "
+        f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, {len(DESKTOP_MUTANTS)} of desktop.yml, "
         f"{len(REHEARSAL_MUTANTS)} of codex-ci.yml, {len(CI_BUILD_MUTANTS)} of CI's image builds, {len(GORELEASER_MUTANTS)} of .goreleaser.yml, "
         f"{len(layers)} of the Dockerfiles, {len(VERSION_SH_MUTANTS)} of version.sh, {len(SCAFFOLD_MUTANTS)} of scaffold.sh, "
         f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(BUMP_MUTANTS)} of bump.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "
