@@ -37,7 +37,7 @@ use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 use super::login::Watch;
-use super::sealed::{ALGORITHM, Agreed, Offer};
+use super::sealed::{ALGORITHM, Agreed, agree};
 use super::{ANSWERS_WITHIN, NOWHERE, Service, asked, connected, property, signals, starts};
 
 pub const SERVICE: Service = Service {
@@ -324,12 +324,14 @@ impl Ring {
 
     /// Where secrets pass, and the key they pass under.
     fn session(&self) -> Result<(OwnedObjectPath, Agreed), Shut> {
-        let offer = Offer::drawn();
-        let says = (ALGORITHM, Value::from(offer.public().to_vec()));
         let keeper = self.at(SERVICE.under, KEEPER)?;
-        let (theirs, path): (OwnedValue, OwnedObjectPath) = keeper.call("OpenSession", &says)?;
-        let theirs: Vec<u8> = theirs.try_into()?;
-        Ok((path, offer.agreed(&theirs).ok_or(Shut::Failed)?))
+        let agreed = agree(|mine| {
+            let says = (ALGORITHM, Value::from(mine.to_vec()));
+            let (theirs, path): (OwnedValue, OwnedObjectPath) =
+                keeper.call("OpenSession", &says)?;
+            Ok::<_, Shut>((theirs.try_into()?, path))
+        });
+        agreed?.ok_or(Shut::Failed)
     }
 
     fn read(&self, key: &PublicKey) -> Result<Seed, Shut> {
