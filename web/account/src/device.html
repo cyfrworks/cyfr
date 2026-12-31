@@ -6,11 +6,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Add a device</title>
+<title>Sign in to the CYFR app</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
 </head>
-<body data-page="add">
+<body data-page="device">
 <header><span class="mark">CYFR</span></header>
 <main>
 <section id="refused" hidden>
@@ -18,22 +18,26 @@
 <p id="refused-text"></p>
 </section>
 <section id="ask" hidden>
-<h1>Add this device to your account?</h1>
-<p>Check that your device shows this code:</p>
+<h1>Sign in to the CYFR app?</h1>
+<p>Check that the app shows this name and code. If it does not, cancel.</p>
+<p class="account"><strong><bdi id="device-name"></bdi></strong></p>
 <p class="code" id="device-code"></p>
-<div class="actions"><button type="button" class="primary" id="add">Add with your passkey</button></div>
+<div class="actions">
+<button type="button" class="primary" id="match">They match</button>
+<button type="button" id="cancel">Cancel</button>
+</div>
+<p class="hint">You may be asked for your passkey twice.</p>
 <p class="error" id="ask-error" role="alert" hidden></p>
 <p>No passkey on this device? <a href="recover">Use your recovery code</a>.</p>
 </section>
-<section id="sending" hidden>
-<h1>Adding the device</h1>
-<p class="error" id="sending-error" role="alert" hidden></p>
-<div class="actions"><button type="button" class="primary" id="retry">Try again</button></div>
-</section>
 <section id="added" hidden>
-<h1>Added</h1>
-<p>Your device is on your account. Go on there.</p>
+<h1>Your device is on your account</h1>
+<p>Go back to the CYFR app to finish.</p>
 </section>
+<section id="cancelled" hidden>
+<h1>You are not signed in</h1>
+</section>
+<p class="actions"><a class="button primary" id="return" hidden>Return to the CYFR app</a></p>
 </main>
 <footer>
 <a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>

@@ -64,7 +64,7 @@
 #                                      published to and got from, here its own
 #   GET  /account/{name}               with --pages DIR, the account pages
 #                                      of that built bundle
-#                                      (web/account/dist): new, sign, add,
+#                                      (web/account/dist): new, sign, device,
 #                                      recover, devices and publishing from
 #                                      their .html files, and sw.js, account.js and
 #                                      account.css, each with the quoted
@@ -131,7 +131,7 @@ MAX_BODY = 16_384
 PAGES = [
     ("new", "new.html", "text/html; charset=utf-8"),
     ("sign", "sign.html", "text/html; charset=utf-8"),
-    ("add", "add.html", "text/html; charset=utf-8"),
+    ("device", "device.html", "text/html; charset=utf-8"),
     ("recover", "recover.html", "text/html; charset=utf-8"),
     ("devices", "devices.html", "text/html; charset=utf-8"),
     ("publishing", "publishing.html", "text/html; charset=utf-8"),

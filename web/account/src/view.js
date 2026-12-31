@@ -14,6 +14,7 @@ const WORDS = {
   too_large: "This link does not work here.",
   invalid_fragment: "This link does not work here.",
   bad_link: "This link does not work here.",
+  no_request: "The CYFR app opens this page when you sign in there.",
   bad_config: "This page is not set up correctly. Try again later.",
   gone: "This account no longer exists.",
   not_found: "This account is not known here.",

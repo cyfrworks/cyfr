@@ -7,6 +7,7 @@
 
 import {Refusal, b64, directoryOrigin, jcs, refuse, sha256, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
+import {shortCode} from "../native_sign_in.js"
 import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
@@ -130,9 +131,6 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
 /** How each of `items` is called, in their order: its `text`, ended with its `code` where another's reads alike. */
 export const toldApart = (items, text, code) =>
   items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
-
-/** A key's short code, as a device shows it: the first 16 hex digits of its kid. */
-export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16)
 
 /** When each listed key was added, the `at` of the entry that listed it last, and a passkey's maker where that entry named one this page knows. */
 function addedAt(entries) {

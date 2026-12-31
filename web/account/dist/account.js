@@ -572,16 +572,116 @@
     };
   }
 
-  // pages/add.js
-  var add_exports = {};
-  __export(add_exports, {
+  // pages/device.js
+  var device_exports = {};
+  __export(device_exports, {
     adding: () => adding,
     readDevice: () => readDevice,
     run: () => run
   });
 
+  // sign_in.js
+  var PROTOCOL2 = "cyfr-sign-in/v1";
+  var CHALLENGE_BYTES = 32;
+  var MAX_FRAGMENT_BYTES = 32768;
+  var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"];
+  var BY_PURPOSE = { sign_in: [], confirm: ["subject"] };
+  var OPTIONAL = { sign_in: [], confirm: ["record", "title"] };
+  var MAX_TITLE_BYTES = 255;
+  function readRequest(map) {
+    if (!isObject(map)) refuse("invalid_field", { field: "request" });
+    protocol(map, PROTOCOL2);
+    if (!Object.hasOwn(map, "purpose")) refuse("missing_field", { field: "purpose" });
+    if (!Object.hasOwn(BY_PURPOSE, map.purpose)) refuse("invalid_field", { field: "purpose" });
+    fields(map, [...REQUIRED, ...BY_PURPOSE[map.purpose]], OPTIONAL[map.purpose]);
+    check(map, "audience", isHome);
+    binary(map, "challenge", CHALLENGE_BYTES);
+    check(map, "expires_at", isMs);
+    check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience);
+    if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
+    if (Object.hasOwn(map, "record")) check(map, "record", isObject);
+    if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
+    else if (Object.hasOwn(map, "record")) refuse("missing_field", { field: "title" });
+    return map;
+  }
+  var isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES;
+  function isText(value) {
+    return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+  }
+  async function named(request) {
+    if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;
+    if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
+    const { preview } = request.record;
+    const facts = isObject(preview) ? factsOf(preview) : null;
+    const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
+    if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
+    return { what: [request.title, ...named2].join(" "), facts };
+  }
+  function factsOf({ athanor, home, details = {}, labels }) {
+    if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
+    const names2 = Object.keys(details).sort();
+    const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
+    if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
+    if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
+    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
+  }
+  var digest = (request) => sha256(utf8(jcs(request)));
+  function answer(request, { identifier: identifier2, credentialId, authenticatorData, clientData: clientData2, signature: signature2 }) {
+    return {
+      challenge: request.challenge,
+      identifier: identifier2,
+      credential_id: b64(credentialId),
+      authenticator_data: b64(authenticatorData),
+      client_data: b64(clientData2),
+      signature: b64(signature2)
+    };
+  }
+  function fragment(object) {
+    return b64(utf8(jcs(object)));
+  }
+  function parseFragment(text) {
+    if (typeof text !== "string") refuse("invalid_fragment");
+    if (text.length > MAX_FRAGMENT_BYTES || utf8(text).length > MAX_FRAGMENT_BYTES) refuse("too_large");
+    try {
+      const bytes2 = fromB64url(text);
+      if (b64(bytes2) !== text) refuse("invalid_fragment");
+      const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
+      const object = JSON.parse(json);
+      if (!isObject(object) || jcs(object) !== json) refuse("invalid_fragment");
+      return object;
+    } catch (_error) {
+      return refuse("invalid_fragment");
+    }
+  }
+
+  // native_sign_in.js
+  var VERSION = 1;
+  var ATTEMPT_BYTES = 32;
+  var KEY_BYTES2 = 32;
+  var MAX_NAME_BYTES = 64;
+  var HOLDERS = ["chip", "software"];
+  var FIELDS = ["v", "attempt", "key", "kid", "code", "name", "holder_kind"];
+  var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
+  var grouped = (code) => code.match(/.{4}/g).join(" ");
+  async function readRequest2(map) {
+    if (!isObject(map)) invalid("request");
+    fields(map, FIELDS, ["known"]);
+    check(map, "v", (v) => v === VERSION);
+    binary(map, "attempt", ATTEMPT_BYTES);
+    const device = await keyOf({ pub: binary(map, "key", KEY_BYTES2) });
+    check(map, "kid", (kid2) => kid2 === device.kid);
+    check(map, "code", (code) => code === shortCode(device.kid));
+    check(map, "name", (name) => isText(name) && utf8(name).length <= MAX_NAME_BYTES);
+    check(map, "holder_kind", (kind) => HOLDERS.includes(kind));
+    if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
+    return { attempt: map.attempt, name: map.name, device, known: map.known };
+  }
+  var doneLink = ({ attempt: attempt2 }, { account, kid: kid2 }) => `run.cyfr.app:/account/done?attempt=${attempt2}&account=${account}&kid=${kid2}`;
+  var noneLink = ({ attempt: attempt2 }) => `run.cyfr.app:/account/none?attempt=${attempt2}`;
+
   // registry.js
-  var PROTOCOL2 = "cyfr-registry-request/v2";
+  var PROTOCOL3 = "cyfr-registry-request/v2";
   var HANDLE_PROTOCOL = "cyfr-handle/v1";
   var MAX_BYTES = 16384;
   var LIFETIME_MS = 12e4;
@@ -638,7 +738,7 @@
   }
   function compose({ registry: registry2, operation, identifier: identifier2, signer, nonce, now, body }) {
     return {
-      protocol: PROTOCOL2,
+      protocol: PROTOCOL3,
       registry: registry2,
       operation,
       identifier: identifier2,
@@ -956,6 +1056,7 @@
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
+    no_request: "The CYFR app opens this page when you sign in there.",
     bad_config: "This page is not set up correctly. Try again later.",
     gone: "This account no longer exists.",
     not_found: "This account is not known here.",
@@ -1248,7 +1349,6 @@
     return dir.read(identifier2);
   }
   var toldApart = (items, text, code) => items.map((item) => items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item));
-  var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
   function addedAt(entries) {
     const added = /* @__PURE__ */ new Map();
     for (const entry of entries) {
@@ -1271,57 +1371,57 @@
     return `${what}${current2 ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`;
   }
 
-  // pages/add.js
-  async function readDevice(params) {
-    const pub = unb64(params.get("key"), 32);
-    if (!pub || params.get("alg") !== "ed25519" || params.get("kind") !== "device") refuse("bad_link");
-    const key = await keyOf({ pub });
-    if (shortCode(key.kid) !== params.get("code")) refuse("bad_link");
-    return key;
+  // pages/device.js
+  async function readDevice(text) {
+    if (text === "") refuse("no_request");
+    try {
+      return await readRequest2(parseFragment(text));
+    } catch (_error) {
+      return refuse("bad_link");
+    }
   }
-  function adding(env2, place, device) {
-    let session = null;
-    let signed3 = null;
-    return {
-      async sign() {
-        session = await namedByPasskey(env2, place.directory);
-        if (session.state.keys.some((key) => key.kid === device.kid)) return "listed";
-        signed3 = await deviceAdded(env2, session, device);
-        return "signed";
-      },
-      send: () => place.directory.append(session.identifier, signed3)
+  function adding(env2, place, { device, known }) {
+    let kept = null;
+    return async () => {
+      const retry = kept !== null;
+      if (!retry) {
+        const session = await namedByPasskey(env2, place.directory);
+        const account2 = session.identifier;
+        const listed3 = [device.kid, known].find((kid2) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid2));
+        if (listed3) return { account: account2, kid: listed3 };
+        kept = { account: account2, entry: await deviceAdded(env2, session, device) };
+      }
+      const { account, entry } = kept;
+      await appendOnce(place.directory, account, entry, retry, () => kept = null);
+      return { account, kid: device.kid };
     };
   }
   async function run(doc, env2) {
-    let device;
+    let request;
     let place;
     try {
-      const params = new URLSearchParams(env2.location.hash.slice(1));
-      device = await readDevice(params);
+      request = await readDevice(env2.location.hash.slice(1));
       place = await here(env2);
     } catch (error) {
       say(doc, "refused-text", words(error));
       only(doc, "refused");
       return;
     }
-    $(doc, "device-code").textContent = shortCode(device.kid);
+    $(doc, "device-name").textContent = request.name;
+    $(doc, "device-code").textContent = grouped(shortCode(request.device.kid));
     only(doc, "ask");
-    const flow = adding(env2, place, device);
-    const send = async () => {
-      await flow.send();
-      only(doc, "added");
+    const goBack2 = (section, link2) => {
+      const back = $(doc, "return");
+      back.setAttribute("href", link2);
+      back.hidden = false;
+      only(doc, section);
+      back.focus();
+      env2.navigate(link2);
     };
-    const button = $(doc, "add");
-    const retry = $(doc, "retry");
-    button.addEventListener("click", async () => {
-      let signed3 = null;
-      await attempt(doc, button, "ask-error", async () => signed3 = await flow.sign());
-      if (signed3 === "listed") only(doc, "added");
-      if (signed3 !== "signed") return;
-      only(doc, "sending");
-      await attempt(doc, retry, "sending-error", send);
-    });
-    retry.addEventListener("click", () => attempt(doc, retry, "sending-error", send));
+    const add = adding(env2, place, request);
+    const match = $(doc, "match");
+    match.addEventListener("click", () => attempt(doc, match, "ask-error", async () => goBack2("added", doneLink(request, await add()))));
+    $(doc, "cancel").addEventListener("click", () => goBack2("cancelled", noneLink(request)));
   }
 
   // pages/devices.js
@@ -1415,7 +1515,7 @@
   });
 
   // recovery_code.js
-  var PROTOCOL3 = "cyfr-recovery-code/v1";
+  var PROTOCOL4 = "cyfr-recovery-code/v1";
   var PREFIX2 = "CYFR";
   var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   var DIGEST_BYTES = 32;
@@ -1480,7 +1580,7 @@
     return bytes2;
   }
   function checked(digest2, secret) {
-    const protocol2 = new TextEncoder().encode(PROTOCOL3);
+    const protocol2 = new TextEncoder().encode(PROTOCOL4);
     const bytes2 = new Uint8Array(protocol2.length + 1 + digest2.length + secret.length);
     bytes2.set(protocol2);
     bytes2.set(digest2, protocol2.length + 1);
@@ -1521,83 +1621,6 @@
     showAsked: () => showAsked,
     sign: () => sign
   });
-
-  // sign_in.js
-  var PROTOCOL4 = "cyfr-sign-in/v1";
-  var CHALLENGE_BYTES = 32;
-  var MAX_FRAGMENT_BYTES = 32768;
-  var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"];
-  var BY_PURPOSE = { sign_in: [], confirm: ["subject"] };
-  var OPTIONAL = { sign_in: [], confirm: ["record", "title"] };
-  var MAX_TITLE_BYTES = 255;
-  function readRequest(map) {
-    if (!isObject(map)) refuse("invalid_field", { field: "request" });
-    protocol(map, PROTOCOL4);
-    if (!Object.hasOwn(map, "purpose")) refuse("missing_field", { field: "purpose" });
-    if (!Object.hasOwn(BY_PURPOSE, map.purpose)) refuse("invalid_field", { field: "purpose" });
-    fields(map, [...REQUIRED, ...BY_PURPOSE[map.purpose]], OPTIONAL[map.purpose]);
-    check(map, "audience", isHome);
-    binary(map, "challenge", CHALLENGE_BYTES);
-    check(map, "expires_at", isMs);
-    check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience);
-    if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
-    if (Object.hasOwn(map, "record")) check(map, "record", isObject);
-    if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
-    else if (Object.hasOwn(map, "record")) refuse("missing_field", { field: "title" });
-    return map;
-  }
-  var isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES;
-  function isText(value) {
-    return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
-  }
-  async function named(request) {
-    if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;
-    if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
-    const { preview } = request.record;
-    const facts = isObject(preview) ? factsOf(preview) : null;
-    const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
-    if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
-    return { what: [request.title, ...named2].join(" "), facts };
-  }
-  function factsOf({ athanor, home, details = {}, labels }) {
-    if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
-    const names2 = Object.keys(details).sort();
-    const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
-    if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
-    if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
-    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
-    return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
-  }
-  var digest = (request) => sha256(utf8(jcs(request)));
-  function answer(request, { identifier: identifier2, credentialId, authenticatorData, clientData: clientData2, signature: signature2 }) {
-    return {
-      challenge: request.challenge,
-      identifier: identifier2,
-      credential_id: b64(credentialId),
-      authenticator_data: b64(authenticatorData),
-      client_data: b64(clientData2),
-      signature: b64(signature2)
-    };
-  }
-  function fragment(object) {
-    return b64(utf8(jcs(object)));
-  }
-  function parseFragment(text) {
-    if (typeof text !== "string") refuse("invalid_fragment");
-    if (text.length > MAX_FRAGMENT_BYTES || utf8(text).length > MAX_FRAGMENT_BYTES) refuse("too_large");
-    try {
-      const bytes2 = fromB64url(text);
-      if (b64(bytes2) !== text) refuse("invalid_fragment");
-      const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes2);
-      const object = JSON.parse(json);
-      if (!isObject(object) || jcs(object) !== json) refuse("invalid_fragment");
-      return object;
-    } catch (_error) {
-      return refuse("invalid_fragment");
-    }
-  }
-
-  // pages/sign.js
   var describe = ({ purpose, audience }) => purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR";
   function showAsked(doc, id, request, change) {
     $(doc, id).textContent = change ? change.what : describe(request);
@@ -2398,7 +2421,7 @@
   }
 
   // main.js
-  var PAGES = { new: new_exports, sign: sign_exports, add: add_exports, recover: recover_exports, devices: devices_exports, publishing: publishing_exports };
+  var PAGES = { new: new_exports, sign: sign_exports, device: device_exports, recover: recover_exports, devices: devices_exports, publishing: publishing_exports };
   function storage() {
     try {
       return window.localStorage;
