@@ -23,6 +23,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const text = async (done) => (await done).stdout.toString().trim();
 /** One line of Windows' own shell. */
 const shell = (line) => text(run("pwsh", ["-NoProfile", "-NonInteractive", "-Command", line]));
+/** Has the rule `name` of `key` hold for this Windows. */
+const rules = (key, name) => run("reg", ["add", key, "/v", name, "/t", "REG_DWORD", "/d", 1, "/f"]);
 
 const WINDOWS = {
   python: "python",
@@ -52,9 +54,9 @@ const WINDOWS = {
     const password = `Ada-${randomBytes(9).toString("hex")}!`;
     await writeFile(own, password);
     await run("net", ["user", process.env.USERNAME, password]);
-    await shell("Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System DisableCAD 1 -Type DWord");
+    await rules("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "DisableCAD");
     // Their browser is past its welcome.
-    await shell("New-Item -Force HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge | Set-ItemProperty -Name HideFirstRunExperience -Value 1 -Type DWord");
+    await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     const session = await shell("(Get-Process -Id $PID).SessionId");
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
