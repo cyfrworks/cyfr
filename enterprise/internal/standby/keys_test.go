@@ -182,13 +182,30 @@ func asks(t *testing.T, s *side, home string) {
 	if err := s.transfers.Ask(home); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "that one has said that it has the home", func() bool {
+	s.answered(home)
+}
+
+// answered waits until the node that has the home by its claim has said that it has it, to this one, on
+// which the home is barred. It is moving while that one is asked, and barred again by the answer.
+func (s *side) answered(home string) {
+	s.Helper()
+	eventually(s.T, "that one has said that it has the home", func() bool {
 		all, err := s.transfers.List()
 		return err == nil && len(all) > 0 && !slices.ContainsFunc(all, func(one transfer.Listed) bool { return !one.State.Finished() })
 	}, s)
 	if is := s.state(home); is != store.Barred {
-		t.Errorf("it is %s", is)
+		s.Errorf("it is %s", is)
 	}
+}
+
+// looked waits until a node that was put back has looked for the homes that are barred here and another's
+// by their claims, which it does once. One that is barred after that stays so until somebody asks.
+func (s *side) looked() {
+	s.Helper()
+	eventually(s.T, "it has looked at what is here", func() bool {
+		is, err := s.rows.Misses()
+		return err == nil && !is
+	}, s)
 }
 
 // The home's own node is away for a moment as the other one is cleared, where the home is barred for
@@ -324,6 +341,7 @@ func TestTheKeysStayWhereNobodySaysThatItHasTheHome(t *testing.T) {
 	b.again()
 	b.says(home, "nothing of it is deleted", "standby clear "+home)
 	b.has(home, store.Standby, has)
+	b.looked()
 	told, err := b.Standbys.Clear(t.Context(), home)
 	if err != nil || !strings.Contains(told, "nothing of it is deleted") || !strings.Contains(told, "node unbar") {
 		t.Fatalf("it is told %q, %v", told, err)
@@ -370,6 +388,7 @@ func TestADismissalFromBeforeARestoreDoesNotCount(t *testing.T) {
 			has := b.keyring(home)
 			b.says(home, "hostd.db was put back", "standby clear "+home)
 			if !removed {
+				b.looked()
 				b.Standbys.Answers = 100 * time.Millisecond
 			}
 			told, err := b.Standbys.Clear(t.Context(), home)

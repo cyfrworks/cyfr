@@ -212,7 +212,7 @@ func TestLine4AHomeThatWasTakenOverSinceIsNotSignedOver(t *testing.T) {
 	if err := a.Node.Open(t.Context(), home); err == nil {
 		t.Error("it opens where it was")
 	}
-	eventually(t, "the node that has it said so", func() bool { return a.state(home) == store.Barred }, a, b)
+	a.answered(home) // It is barred before that one is asked, too, and does not go while it is.
 	if err := a.Node.Remove(t.Context(), home); err != nil {
 		t.Error(err)
 	}
@@ -399,6 +399,7 @@ func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
 			if is := b.keyring(home); is == "" || is != had || b.state(home) != store.Standby {
 				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
 			}
+			b.looked()
 			if err := b.clear(home); err != nil {
 				t.Fatal(err)
 			}

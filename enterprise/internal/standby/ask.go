@@ -605,16 +605,17 @@ func (e *Standbys) List() ([]Listed, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for i, one := range all {
-		// By the state that was read, which may be another by now.
-		if t := e.under[one.ID]; t != nil {
-			all[i].Stood, all[i].Why = t.watch.Stood(), cmp.Or(t.why, t.shut)
-		} else if one.State.Finished() {
+		// By the state that was read, which may be another by now: one that is over on the disk may be
+		// under way here for a moment still.
+		if one.State.Finished() {
 			all[i].Why = e.lately[one.ID]
 			if yet := e.yet[one.ID]; yet != "" && all[i].Why != "" {
 				all[i].Why += ". And " + yet
 			} else if yet != "" {
 				all[i].Why = yet
 			}
+		} else if t := e.under[one.ID]; t != nil {
+			all[i].Stood, all[i].Why = t.watch.Stood(), cmp.Or(t.why, t.shut)
 		}
 	}
 	return all, nil
