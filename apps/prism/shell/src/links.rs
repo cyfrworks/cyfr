@@ -63,14 +63,21 @@ pub(crate) fn one_program() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 /// The system handed over `link`, or started the program again without one.
 /// Its person is on their way back here, whatever it says.
+///
+/// Whoever tells it waits for nothing that is done about it. On Linux that is
+/// a thread the answers of the bus come by, and the keyring is asked over the
+/// bus. On the others it is the one that draws.
 pub(crate) fn came(app: &AppHandle, link: Option<String>) {
-    let link = link.and_then(|link| app.state::<Early>().keep(link));
-    if let Some(shell) = app.try_state::<Shell>() {
-        if let Some(link) = link {
-            shell.with(|homes, now| homes.returned(&link, now));
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let link = link.and_then(|link| app.state::<Early>().keep(link));
+        if let Some(shell) = app.try_state::<Shell>() {
+            if let Some(link) = link {
+                shell.with(|homes, now| homes.returned(&link, now));
+            }
+            windows::front(&app);
         }
-        windows::front(app);
-    }
+    });
 }
 
 #[cfg(test)]
