@@ -56,15 +56,17 @@ pub(crate) fn close(asking: &impl IsA<Window>) {
 }
 
 /// The popups that are open and were not opened from `asking`, nor from one of
-/// the system's own dialogs, which the host has open. One that leads back to no
-/// window is taken for the application's.
+/// the system's own dialogs, which the host has open. The engine names an owner
+/// for each that it opens for a page. One that leads back to no window is an input
+/// method's, which tells the display alone whose it is: on Wayland fcitx offers
+/// its characters so.
 fn beside(asking: &Window) -> impl Iterator<Item = Window> {
     let windows = Window::list_toplevels().into_iter();
     windows
         .filter_map(|window| window.downcast::<Window>().ok())
         .filter(|window| window.window_type() == WindowType::Popup && window.is_visible())
         .filter(move |open| {
-            !opened_from(open).is_some_and(|from| from == *asking || from.is::<Dialog>())
+            opened_from(open).is_some_and(|from| from != *asking && !from.is::<Dialog>())
         })
 }
 

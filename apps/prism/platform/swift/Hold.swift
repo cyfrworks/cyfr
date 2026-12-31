@@ -86,7 +86,12 @@ private let pressed: NSEvent.EventTypeMask = [
 /// opened from its page alone, by whatever asks for one, or what a press for a
 /// menu there brings a moment later. A page's script needs no press for a list.
 /// Should WebKit lay no such view there one day, or always one, no list is taken
-/// for the asking window's: its own goes then too, and none of a page's stays.
+/// for the asking window's: its own goes then too.
+///
+/// One limit: what comes in the second after a press for a menu on the asking
+/// window passes for that menu. A menu that a page had been pressed for before,
+/// and held back until then, stands over the asking window until its person
+/// presses beside it. So would a page's list, should WebKit lay no such view.
 @MainActor private func isOfWhatAsks() -> Bool {
   let (its, others) = (NSApplication.shared.windows).reduce(into: (false, false)) { has, window in
     guard hasListOpen(window) else { return }
