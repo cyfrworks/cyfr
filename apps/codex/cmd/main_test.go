@@ -78,6 +78,7 @@ func testMachine(system string) machineSeams {
 		there:          func(string) bool { return false },
 		installedByRPM: func(string) bool { return false },
 		localData:      func() (string, error) { return testAccountFolder("Local") },
+		localCache:     func() (string, error) { return testAccountFolder("Cache") },
 		running:        func() bool { return false },
 		groups:         func(context.Context, string) []string { return nil },
 		portTaken:      func(int) bool { return false },
