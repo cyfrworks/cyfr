@@ -16,9 +16,10 @@ use tauri::{
 
 use crate::Shell;
 
-/// Whether the window CYFR asks in has the keyboard, as the platform last
-/// said.
-static ASKING_HAS_FOCUS: AtomicBool = AtomicBool::new(false);
+/// Whether the window CYFR asks in had the keyboard as it was to go. It is
+/// noted before the window is taken away: a platform says that a window
+/// lost the focus before it says that the window is gone.
+static ASKING_HAD_FOCUS: AtomicBool = AtomicBool::new(false);
 
 const TITLE: &str = "CYFR";
 /// The title while something is there that the person has not seen. It stands
@@ -119,11 +120,11 @@ pub(crate) fn make<R: Resource>(
             WindowEvent::Focused(true) if label == MAIN => {
                 shell.with(|homes, now| homes.wake(now));
             }
-            WindowEvent::Focused(has) if label == SYSTEM => {
-                ASKING_HAS_FOCUS.store(*has, Ordering::Release);
-                disturbed(&shell);
-            }
-            WindowEvent::Moved(_)
+            // Its person closes what asks: the keyboard is theirs to have
+            // back in the application.
+            WindowEvent::CloseRequested { .. } => leaves(&app),
+            WindowEvent::Focused(_)
+            | WindowEvent::Moved(_)
             | WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. }
                 if label == SYSTEM =>
@@ -141,6 +142,14 @@ pub(crate) fn make<R: Resource>(
 fn is_in_front(app: &AppHandle) -> bool {
     let main = app.get_webview_window(MAIN);
     main.is_none_or(|main| main.is_focused().unwrap_or(true))
+}
+
+/// The window CYFR asks in is about to go. Whether it has the keyboard is
+/// noted now, for `arrange` to give it back to the application.
+pub(crate) fn leaves(app: &AppHandle) {
+    let system = app.get_webview_window(SYSTEM);
+    let had = system.is_some_and(|system| system.is_focused().unwrap_or(false));
+    ASKING_HAD_FOCUS.store(had, Ordering::Release);
 }
 
 fn disturbed(shell: &Shell) {
@@ -212,13 +221,16 @@ pub(crate) fn arrange(app: &AppHandle) {
         return;
     };
     let system = app.get_webview_window(SYSTEM);
+    // A window that is disabled may lose the focus by that: who has it is
+    // asked first.
+    let had = main.is_focused().unwrap_or(false);
     let _ = main.set_enabled(system.is_none());
     // The keyboard goes from one of CYFR's windows to the other, and is
     // taken from no other program: what asks has it where the application
     // had it, and gives it back where it had it itself.
     let _ = match system {
-        Some(system) if main.is_focused().unwrap_or(false) => system.set_focus(),
-        None if ASKING_HAS_FOCUS.swap(false, Ordering::AcqRel) => main.set_focus(),
+        Some(system) if had => system.set_focus(),
+        None if ASKING_HAD_FOCUS.swap(false, Ordering::AcqRel) => main.set_focus(),
         Some(_) | None => Ok(()),
     };
 }
