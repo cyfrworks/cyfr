@@ -47,7 +47,7 @@ case $package in
     version=$(dpkg-deb --field "$package" Version)
     ;;
   *.rpm)
-    quietly dnf install -y --setopt=install_weak_deps=False dbus-x11 glib2 procps-ng python3 which xorg-x11-server-Xvfb xauth xwininfo
+    quietly dnf install -y --setopt=install_weak_deps=False dbus-x11 diffutils glib2 procps-ng python3 which xorg-x11-server-Xvfb xauth xwininfo
     install() { quietly dnf install -y --setopt=install_weak_deps=False "$package"; }
     remove() { quietly dnf remove -y cyfr; }
     files() { rpm --query --list cyfr; }
