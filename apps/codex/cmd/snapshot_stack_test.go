@@ -165,9 +165,13 @@ func TestAStalledStackReadIsEnded(t *testing.T) {
 	saved, reads := standInAsRoot, 0
 	t.Cleanup(func() { standInAsRoot = saved })
 	standInAsRoot = func() func() {
-		// The last read before the one that stalls.
-		if reads++; reads == readsBeforeStop {
+		// The one that stalls comes third after the stop: names no restore writes
+		// back are looked for once more, and the storage is listed.
+		switch reads++; {
+		case reads == readsBeforeStop+2:
 			endsStalls(t, 300*time.Millisecond)
+		case reads > readsBeforeStop+2:
+			t.Error("a read that does its work comes after the bound for the one that stalls")
 		}
 		return func() {}
 	}
