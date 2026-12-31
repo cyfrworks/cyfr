@@ -119,6 +119,8 @@ pub enum Act {
     Open(Text),
     /// Opens the home itself in the system's browser.
     Visit(Home),
+    /// Opens `links::GUIDE` there, and nothing a page said.
+    Guide,
     /// Reads the account's log. `Homes::account_read` is told what came.
     Read(Identifier),
     /// Opens a provider's page, and says so by `Homes::replied`. Its return is
@@ -1773,6 +1775,10 @@ impl Homes {
             // What was pressed is done, and the list stands.
             Submit::Homes(HomesAct::Unlock) => {
                 self.keys.asks_to_open();
+                self.show_rows(now, acts);
+            }
+            Submit::Homes(HomesAct::Guide) => {
+                acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
             Submit::SignIn(act) => self.signs_in(act, now, acts),

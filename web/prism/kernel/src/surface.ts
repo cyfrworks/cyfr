@@ -7,7 +7,7 @@
 // answer counts, by its own guard, and which calls a form may make: nothing
 // here is more than a wish.
 
-import { KEYRING_LOCKED, account, quoted } from "../../shared/src/names.ts";
+import { KEYRING_LOCKED, account, idEnd, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
@@ -68,6 +68,14 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]>
   unlike: ["It and this app do not match. Update both.", "browser"],
   stopped: ["It stopped again and again on this computer.", "open"],
 };
+/** What the first window says to whoever has no account: it is got where one signs in. */
+const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
+/** What the letters behind an account's name are, where its person is asked whether it is theirs: so it is "this" account, which the account's pages call "your" to whoever has just made it. Of an account that holds no name, nothing is said of one. */
+const idSaid = ({ id, name }: AccountFace): string => `${quoted(idEnd(id))} is the end of this account’s ID.${name === undefined ? "" : " Its @name can change, the ID never does."}`;
+/** What a list with no CYFR in it says: what one is and that this app needs one, and the two ways to one. */
+const NO_CYFR_YET = "A CYFR is a workspace for working with AI. It runs on your own computer, or on the computer of someone who invites you. This app only opens CYFRs, so you need one first.";
+const INVITED = "Were you invited to one? Paste the link you were given.";
+const OWN = "Do you want one of your own? On the computer where it is to live, install the “cyfr” command and run “cyfr up”. Paste the link it prints. The button opens the guide in your browser.";
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 /** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
@@ -248,13 +256,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     };
     switch (page.step) {
       case "start":
-        return void form.ask("Sign in to CYFR", "Your browser opens on your account’s page. Use your passkey there, and you come back here.", held(page), () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+        return void form.ask("Sign in to CYFR", "Your browser opens. Sign in there with your passkey, and you come back here.", page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
       case "failed":
         return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
       case "waiting":
-        return void form.ask("Go on in your browser", "Its page shows the same name and the same code as here. Go on there only if both are the same.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
+        return void form.ask("Go on in your browser", "The page is in your browser, perhaps in front of this window. If the name or the code is not the same there, press Cancel.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
       case "confirm_account":
-        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, account(page.account.id, page.account.name))], () => act({ confirm: {} }), { sends: "This is me", callsOff: true });
+        return void form.ask("Is this you?", "Your browser added this computer to the account below. If it is yours, this app uses it from now on.", [el("p", { class: "account" }, account(page.account.id, page.account.name)), el("p", {}, idSaid(page.account))], () => act({ confirm: {} }), { sends: "This is me", callsOff: true });
     }
   }
 
@@ -263,7 +271,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const does = (act: Act): Submission => ({ page: "homes", act });
     const again = () => homes(mine, form, page);
     // What is typed there stays while the list becomes another one, but for a CYFR that came of it.
-    const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "https://" });
+    const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "Paste it here" });
     if (adding && page.homes.length <= adding.homes) address.value = adding.address.value || adding.typed;
     adding = { address, homes: page.homes.length, typed: "" };
     const row = ({ home, name, origin, state, note, waiting, shown }: HomeRow) => {
@@ -283,8 +291,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     };
     /** Why it is locked, where that is the keyring: the system's own window for it may have been put away, and a press asks for it again. */
     const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
-    const first = "Paste a CYFR’s address, or a link you were invited by. For a new one, run “cyfr up” on the computer where it is to live, and paste the link it prints.";
-    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...keyring, ...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
+    /** Whoever has none yet is told what one is and the two ways to one. The page that says how to start one is the host's own to name. */
+    const none = page.homes.length > 0 ? [] : [el("p", {}, INVITED), el("div", { class: "row" }, el("p", {}, OWN), goes(mine, form, "How to install cyfr", does({ guide: {} })))];
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...keyring, ...page.homes.map(row), ...none, el("h3", {}, "Add a CYFR"), field("A link to it, or its address", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
