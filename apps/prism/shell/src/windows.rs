@@ -192,7 +192,7 @@ fn is_in_front(app: &AppHandle) -> bool {
 
 /// The window CYFR asks in is about to go. Whether it has the keyboard is
 /// noted now, for `arrange` to give it back to the application.
-pub(crate) fn leaves(app: &AppHandle) {
+pub fn leaves(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     let had = system.is_some_and(|system| system.is_focused().unwrap_or(false));
     ASKING_HAD_FOCUS.store(had, Ordering::Release);

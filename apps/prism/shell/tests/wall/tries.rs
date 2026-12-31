@@ -249,8 +249,10 @@ fn open(app: &AppHandle, label: &'static str) {
     );
 }
 
+/// Takes it away as the shell does.
 fn close(app: &AppHandle, label: &'static str) {
     there(app, move |app| {
+        windows::leaves(app);
         let window = app.get_webview_window(label).expect("it is open");
         window.destroy().expect("it goes");
     });
