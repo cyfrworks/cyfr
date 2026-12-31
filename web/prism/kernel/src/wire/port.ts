@@ -217,7 +217,8 @@ function isAct(act: unknown, arg: unknown): boolean {
     case "open_link":
       return isPage(arg);
     case "copy":
-      return text(arg, LIMITS.copy_chars);
+      // A clipboard ends a text at a zero.
+      return text(arg, LIMITS.copy_chars) && !arg.includes("\0");
     case "download":
       if (!isObject(arg)) return false;
       if (arg.kind === "file") return only(arg, "kind", "path") && text(arg.path, LIMITS.path_chars);
