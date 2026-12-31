@@ -822,6 +822,51 @@ fn a_card_that_a_call_of_the_application_waits_for_is_not_set_aside() {
     assert!(app.homes.surface.instance().is_some());
 }
 
+#[test]
+fn the_programs_menu_leads_to_what_is_the_hosts_own() {
+    let mut app = App::live();
+    let presses = |app: &mut App, entry: Entry| {
+        let now = app.now();
+        let acts = app.homes.pressed(entry, now);
+        app.done(acts);
+    };
+    presses(&mut app, Entry::Security);
+    let page = &app.shown["page"];
+    assert_eq!(
+        (&page["page"], &page["form"]),
+        (&"form".into(), &"security".into())
+    );
+    assert_eq!(
+        app.shown["showing"]["home"]["origin"],
+        "https://alice.example"
+    );
+    // Nothing of it opens over what is presented.
+    presses(&mut app, Entry::Homes);
+    assert_eq!(app.shown["page"]["page"], "form");
+    app.closes();
+    presses(&mut app, Entry::Homes);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    app.closes();
+    // The cards that were set aside are counted for it, and asked again.
+    app.card("bob", &line(1));
+    app.closes();
+    assert_eq!(app.homes.aside(), 1);
+    assert!(!app.homes.surface.is_open());
+    presses(&mut app, Entry::Cards);
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    assert_eq!(app.homes.aside(), 0);
+    // Signing out takes it and everything else away.
+    presses(&mut app, Entry::SignOut);
+    assert!(!app.homes.is_signed_in());
+    assert_eq!(
+        app.shown["page"],
+        json!({"page": "sign_in", "step": "start"})
+    );
+    // With no home shown there is no page of one.
+    presses(&mut app, Entry::Security);
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+}
+
 /// A call is kept for its card in the session it was made in, and no longer.
 #[test]
 fn a_call_that_waits_for_a_card_ends_with_its_session() {

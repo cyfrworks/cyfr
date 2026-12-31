@@ -42,7 +42,11 @@ pub fn run() {
             commands::system_closed,
             commands::system_call,
         ])
+        .on_menu_event(|app, event| menu::pressed(app, &event))
         .setup(|app| {
+            app.manage(menu::Waiting::default());
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu::bar(app.handle())?)?;
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());

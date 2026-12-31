@@ -66,6 +66,12 @@ pub(crate) fn make<R: Resource>(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = generation;
+    // A Mac has the program's menu whatever window there is. Elsewhere a
+    // menu is a window's, and the application's has it.
+    #[cfg(not(target_os = "macos"))]
+    if label == MAIN {
+        window = window.menu(crate::menu::bar(app)?);
+    }
     if label == SYSTEM {
         window = window.inner_size(520.0, 640.0).resizable(false).center();
         if let Some(main) = app.get_webview_window(MAIN) {

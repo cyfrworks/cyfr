@@ -44,6 +44,7 @@ use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Older, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
+use crate::system::menu::Entry;
 use crate::system::page::{Fact, HomeRow, HomesAct, MAX_LISTED, Notice, Page, SignInPage, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Busy, Place, Settle, Surface};
@@ -1862,6 +1863,35 @@ impl Homes {
         };
         Page::Homes {
             homes: self.homes.iter().enumerate().map(row).collect(),
+        }
+    }
+
+    /// How many cards wait that their person set aside, of every home.
+    pub fn aside(&self) -> usize {
+        self.surface.aside()
+    }
+
+    /// An entry of the program's menu was pressed. Nothing of it opens over
+    /// what is presented, and a page of a home is of the one that is shown.
+    pub fn pressed(&mut self, entry: Entry, now: Now) -> Vec<Act> {
+        match entry {
+            Entry::Homes => self.open_switcher(now),
+            Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
+            Entry::SignOut => self.sign_out(now),
+            Entry::Security => {
+                let mut acts = Vec::new();
+                if let Some(home) = self.shown().cloned() {
+                    let form = Form::Security;
+                    let page = self.form_page(form, None, None);
+                    let open = Open {
+                        follows: form.follows(),
+                        ..Open::of(&home, None, form)
+                    };
+                    self.open(&home, page, Opened::Form(open), now, &mut acts);
+                    self.tell(&mut acts);
+                }
+                acts
+            }
         }
     }
 

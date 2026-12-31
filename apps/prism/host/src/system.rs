@@ -43,6 +43,7 @@
 
 pub mod card;
 pub mod form;
+pub mod menu;
 pub mod page;
 pub mod port;
 
