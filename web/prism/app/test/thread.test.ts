@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fixtureId } from "../../test/fixture-names.ts";
 
 import { FILE_BYTES, type State, Thread, attachment, forgets } from "../src/thread.ts";
+import { Refused } from "../src/kernel.ts";
 import { FakeKernel, refusal } from "./home.ts";
 
 const OWN = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -15,13 +16,15 @@ const sent = (thread = OWN, seq = 4) => ({ "message.send": { sent: { message: "m
 /** Words as a person writes them, for everyone in the thread, with nothing else. */
 const words = (text: string, more: object = {}) => ({ text, aside: false, files: [], ...more });
 const message = (id: string, body: string, author: object) => ({ message: { id, body, author, at: 1 } });
+/** Says `draft` in `thread` as that says it. */
+const sends = (thread: Thread, draft: Parameters<Thread["says"]>[0], key?: string) => thread.send(thread.says(draft), key);
 const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : "tile" in item ? [item.place, item.tile.title] : [item.place, "stopped"]));
 
 test("the first message says which thread is today's, whose history stands before it", async () => {
   const kernel = new FakeKernel(sent());
   const thread = new Thread(kernel.as, () => {});
   assert.equal(kernel.reading.size, 0);
-  assert.deepEqual(await thread.send(words("What is the weather?")), { message: "msg_1" });
+  assert.deepEqual(await sends(thread, words("What is the weather?")), { message: "msg_1" });
   assert.deepEqual(kernel.calls, [["message.send", { body: "What is the weather?", zone: 0 - new Date().getTimezoneOffset() }]]);
 
   // The home replays what it holds: what was said before stands before, and nothing stands twice.
@@ -33,7 +36,7 @@ test("the first message says which thread is today's, whose history stands befor
   kernel.says(OWN, { turn: { id: "t", state: "answered" } }, 7);
   assert.equal(thread.working, false);
   assert.deepEqual(bodies(thread.state), [[1, true, "Good morning"], [4, true, "What is the weather?"], [6, false, "Sunny."]]);
-  await thread.send(words("And tomorrow?"));
+  await sends(thread, words("And tomorrow?"));
   assert.deepEqual(kernel.asked("message.send").at(-1), { body: "And tomorrow?", thread: OWN });
 });
 
@@ -46,10 +49,10 @@ test("a message that its thread said before its sending was answered stays as th
   } });
   const thread = new Thread(kernel.as, () => {}, OWN);
   const times = () => thread.state.items.map((item) => ("said" in item ? item.said.at : undefined));
-  await thread.send(words("hi"));
+  await sends(thread, words("hi"));
   assert.deepEqual(times(), [7]);
   isSaid = false;
-  await thread.send(words("hi"));
+  await sends(thread, words("hi"));
   assert.deepEqual(times(), [7, undefined]);
   kernel.says(OWN, { message: { id: "msg_1", body: "hi", author: { person: ME }, at: 9 } }, 5);
   assert.deepEqual(times(), [7, 9]);
@@ -61,7 +64,7 @@ test("today's thread found in the list is taken for the one that was meant, once
   thread.adopt(OWN);
   thread.adopt(SHARED);
   assert.deepEqual([...kernel.reading.keys()], [OWN]);
-  await thread.send(words("hi"));
+  await sends(thread, words("hi"));
   assert.deepEqual(kernel.asked("message.send"), [{ body: "hi", thread: OWN }]);
 });
 
@@ -98,10 +101,10 @@ test("what is said to one's Aqua alone beside a shared thread is no part of it, 
   const kernel = new FakeKernel({ "message.send": ({ aside, thread }: { aside?: boolean; thread: string }) => ({ sent: { message: aside ? "msg_a" : "msg_b", seq: aside ? 1 : 9, thread: aside ? OWN : thread } }) });
   const thread = new Thread(kernel.as, () => {}, SHARED, ME);
   kernel.says(SHARED, message("m1", "theirs", { person: "usr_2" }), 1);
-  assert.deepEqual(await thread.send(words("what do you make of this?", { aside: true })), { message: "msg_a", asked: { message: "msg_a", thread: OWN } });
+  assert.deepEqual(await sends(thread, words("what do you make of this?", { aside: true })), { message: "msg_a", asked: { message: "msg_a", thread: OWN } });
   // Neither its place nor its thread is this one's: what stood there stands, and it is said where it went.
   assert.deepEqual([bodies(thread.state), thread.state.thread, [...kernel.reading.keys()]], [[[1, false, "theirs"]], SHARED, [SHARED]]);
-  assert.deepEqual(await thread.send(words("to everyone")), { message: "msg_b" });
+  assert.deepEqual(await sends(thread, words("to everyone")), { message: "msg_b" });
   assert.deepEqual(kernel.asked("message.send").at(-1), { body: "to everyone", thread: SHARED });
   kernel.says(SHARED, message("m2", "theirs too", { person: "usr_2" }), 10);
   assert.deepEqual(bodies(thread.state), [[1, false, "theirs"], [9, true, "to everyone"], [10, false, "theirs too"]]);
@@ -114,7 +117,7 @@ test("a thread nobody looks at any more reads nothing and changes nothing, whate
       const kernel = new FakeKernel({ "message.send": new Promise((resolve) => (answer = resolve)), "thread.stop": refusal("x", "No.") });
       let drawn = 0;
       const thread = new Thread(kernel.as, () => drawn++, named);
-      const saying = thread.send(words("hi"));
+      const saying = sends(thread, words("hi"));
       const stopping = thread.stop();
       thread.end();
       const before = drawn;
@@ -131,10 +134,10 @@ test("a refusal is said and nothing is shown as said, a turn is stopped, and wha
   const states: State[] = [];
   const thread = new Thread(kernel.as, (state) => void states.push(state));
   await thread.stop();
-  assert.deepEqual(await thread.send(words("hi")), { why: "Wait a moment." });
+  assert.deepEqual(await sends(thread, words("hi")), { why: "Wait a moment." });
   assert.deepEqual([kernel.calls.length, thread.state], [1, { items: [] }]);
   kernel.answers = sent(OWN);
-  await thread.send(words("See attached.", { files: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], aside: true }));
+  await sends(thread, words("See attached.", { files: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], aside: true }));
   assert.deepEqual(kernel.asked("message.send").at(-1), { body: "See attached.", attachments: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }], aside: true });
   assert.equal(thread.state.trouble, undefined);
   const [first] = thread.state.items;
@@ -168,12 +171,12 @@ test("a file of a message's is read a piece at a time and whole, and no further 
 test("a message is said under the key its sender gives, and a refusal says with its reason whether the thing left, and whether anybody knows", async () => {
   const kernel = new FakeKernel(sent());
   const thread = new Thread(kernel.as, () => {}, OWN);
-  await thread.send(words("first"), "k1");
-  await thread.send(words("first"), "k1");
+  await sends(thread, words("first"), "k1");
+  await sends(thread, words("first"), "k1");
   assert.deepEqual(kernel.keys, ["k1", "k1"]);
   const refused = async (answer: unknown) => {
     kernel.answers["message.send"] = () => Promise.reject(answer);
-    return thread.send(words("again"), "k2");
+    return sends(thread, words("again"), "k2");
   };
   // Its host took it no more: it never left, and is said in the next session.
   assert.deepEqual(await refused(refusal("epoch_over", "This session is over.", "stale")), { why: "This session is over.", later: true });
@@ -181,6 +184,28 @@ test("a message is said under the key its sender gives, and a refusal says with 
   assert.deepEqual(await refused(refusal("uncertain", "Your CYFR's answer was lost: this may or may not have been done.", "uncertain")), { why: "Your CYFR's answer was lost: this may or may not have been done.", lost: true });
   // The home's own no is neither: it was not done, and why is said.
   assert.deepEqual(await refused(refusal("too_long", "That is too long.")), { why: "That is too long." });
+  // Trouble of the home's own that met it before its owner had it, as that the first saying is still being answered, says nothing of it: it is asked again.
+  const met = (cls: string, reason: string, stage: string) => refused(new Refused({ class: cls, reason, message: "No.", stage }));
+  for (const [cls, reason, stage] of [["unavailable", "closing", "room"], ["unavailable", "call_in_progress", "once"], ["rate_limited", "rate_limited", "may"], ["internal", "internal", "recorded"], ["unauthenticated", "session_changed", "surface"]] as const) {
+    assert.deepEqual(await met(cls, reason, stage), { why: "No.", again: true }, reason);
+  }
+  // What its owner refused is refused, whatever the class, and so is all that is no trouble.
+  for (const [cls, reason, stage] of [["unavailable", "aqua_away", "handler"], ["conflict", "idempotency_key_reused", "once"], ["forbidden", "not_seated", "may"], ["invalid_argument", "malformed_arguments", "shaped"]] as const) {
+    assert.deepEqual(await met(cls, reason, stage), { why: "No." }, reason);
+  }
+});
+
+test("a message is said to the thread that is known as it is first said, by the clock of then, and again as that though the thread is known since", async () => {
+  const kernel = new FakeKernel(sent());
+  const thread = new Thread(kernel.as, () => {});
+  const said = thread.says(words("Good morning"));
+  assert.deepEqual(Object.keys(said).sort(), ["body", "zone"]);
+  thread.adopt(OWN);
+  await thread.send(said, "k1");
+  await thread.send(said, "k1");
+  assert.deepEqual([kernel.calls.map(([, args]) => args), kernel.keys], [[said, said], ["k1", "k1"]]);
+  // What is said from now on is said to it by name.
+  assert.equal(thread.says(words("And tomorrow?")).thread, OWN);
 });
 
 test("a page that opens a thread out of reach shows what the last page of it had read, and reads it from the home in reach, when the home began again, and when its person may read it no more", () => {

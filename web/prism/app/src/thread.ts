@@ -9,11 +9,11 @@
 // application runs, and nowhere else.
 
 import { fromBase64, joined } from "./blobs.ts";
-import type { Draft, Outcome } from "./drafts.ts";
+import type { Draft, Outcome, Wording } from "./drafts.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedTile, ThreadEvent, TurnChange } from "./gen/thread.ts";
-import { type FileOf, type Kernel, Refused } from "./kernel.ts";
+import { type FileOf, type Kernel, Refused, saysNothing } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { zone } from "./starting.ts";
 import { UNOPENED, isWithSession, stopped } from "./stopped.ts";
@@ -92,12 +92,14 @@ export const isShared = (thread: string | undefined): boolean => thread?.startsW
 /**
  * What a refusal says of whether the thing was done, beyond why. Its host took it no more, since the session it was said in is
  * over (`epoch_over`): it never left, and is said in the next (`later`). Or its answer did not come (`uncertain`): it is `lost`,
- * and nobody here knows.
+ * and nobody here knows. Or the home had trouble of its own, or is still at it: that says nothing of the message, and it is
+ * asked `again`. All else is the home's word that it was not said.
  */
-const became = (error: unknown): { later?: true; lost?: true } => {
+const became = (error: unknown): { later?: true; lost?: true; again?: true } => {
   if (!(error instanceof Refused)) return {};
   if (error.refusal.reason === "epoch_over") return { later: true };
-  return error.refusal.class === "uncertain" ? { lost: true } : {};
+  if (error.refusal.class === "uncertain") return { lost: true };
+  return saysNothing(error.refusal) ? { again: true } : {};
 };
 
 /** What a page of a thread had read as it was left, with how its turns stood. */
@@ -178,20 +180,19 @@ export class Thread {
     return this.#live ? undefined : READ.get(this.#kernel)?.get(thread);
   }
 
-  /** Says `draft` here, or to the person's Aqua alone, under `key`: said again under it, the home says it once. */
-  async send({ text: body, aside, files, pointing }: Draft, key?: string): Promise<Outcome> {
+  /** What `draft` is said as here, or to the person's Aqua alone: to the thread this is now, by the clock as it stands now. Whoever says it again says this. */
+  says({ text: body, aside, files, pointing }: Draft): Wording {
+    const { thread } = this.state;
     const attachments = files.filter((file) => file.base64.length > 0);
+    return { body, ...(thread ? { thread } : {}), ...(attachments.length > 0 ? { attachments } : {}), ...(aside ? { aside } : {}), ...(pointing ? { pointing } : {}), zone: zone() };
+  }
+
+  /** Says it, under `key`: said again under it, the home says it once. */
+  async send(said: Wording, key?: string): Promise<Outcome> {
+    const { body, thread, attachments = [] } = said;
     this.#set({ trouble: undefined });
     try {
-      const { thread } = this.state;
-      const { sent } = await this.#kernel.call("message.send", {
-        body,
-        ...(thread ? { thread } : {}),
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(aside ? { aside } : {}),
-        ...(pointing ? { pointing } : {}),
-        zone: zone(),
-      }, key);
+      const { sent } = await this.#kernel.call("message.send", said, key);
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
       if (thread !== undefined && sent.thread !== thread) return { message: sent.message, asked: { message: sent.message, thread: sent.thread } };
       if (this.#ended) return { message: sent.message };

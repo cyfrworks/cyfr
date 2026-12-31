@@ -118,7 +118,8 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
-      if (restarted) forgets(kernel);
+      // What was read is shown no more once the home began again, or lets this computer in no more.
+      if (restarted || home.state === "signed_out") forgets(kernel);
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);

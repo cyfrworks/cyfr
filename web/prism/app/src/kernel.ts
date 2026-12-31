@@ -25,6 +25,11 @@ export interface Refusal {
   stage: string;
 }
 
+/** The classes of trouble of a home's own, which may pass (`Class::is_trouble` in `crates/prima/src/refusal.rs`). */
+const TROUBLE = ["unauthenticated", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "internal"];
+/** Whether `refusal` says nothing of what became of the call, which can be made again as it was: trouble that met it before its owner had it, as that the same call is still being answered. What its owner refused is refused (`GateRejection::says_nothing`). */
+export const saysNothing = ({ class: kind, stage }: Refusal): boolean => TROUBLE.includes(kind) && stage !== "handler";
+
 export class Refused extends Error {
   readonly refusal: Refusal;
 

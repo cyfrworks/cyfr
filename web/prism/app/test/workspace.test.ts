@@ -1362,7 +1362,8 @@ test("a session ends while the home is in reach: what its host took no more neve
   }
 });
 
-test("an answer that is lost while the home stayed in reach is said as it is: nobody knows whether that was sent, and it is not sent again by itself", async () => {
+test("an answer that is lost while the home stayed in reach is said as it is: nobody knows whether that was sent, and it is not sent again by itself", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 40_000_000 });
   const at = await opened(1200, { ...inGarden(), "message.send": new Promise(() => {}) });
   const { type, stands, unsent, said, lost, open } = reach(at);
   await open("Garden");
@@ -1372,9 +1373,94 @@ test("an answer that is lost while the home stayed in reach is said as it is: no
   type("another");
   lost(0, 1);
   await at.turns();
+  // The home's next word is waited for, for a moment: its host may say right after that it is away.
+  t.mock.timers.tick(300);
+  await at.turns();
   const UNKNOWN = "It is not known whether this was sent. Your CYFR's answer was lost. Look whether it stands in the thread before you send it again.";
   assert.deepEqual([stands()[0], unsent(), said().length], ["another", [`${UNKNOWN}For everyone here: Line oneSend againDiscard`], 1]);
   assert.equal((at.body.classed("unsent")[0] as Page).children.map((one) => (one as Page).getAttribute("aria-label"))[0], "Not known whether it was sent");
+});
+
+const REFUSALS: Record<string, Json> = {
+  closing: { class: "unavailable", reason: "closing", message: "Your CYFR is closing.", stage: "room" },
+  at_work: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" },
+};
+
+test("the first message of a day whose answer is lost is said again as it was said, to the letter, though its thread is known since and the clock is of another zone", async () => {
+  for (const what of ["its thread is known since", "another zone"]) {
+    const threads: Json[] = what === "another zone" ? [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }] : [];
+    const at = await opened(1200, { "message.send": () => new Promise(() => {}), "thread.list": () => ({ threads: { threads } }) });
+    const { type, sends, lost, unsent } = reach(at);
+    const zone = process.env.TZ;
+    type("Good morning");
+    await at.press("Send");
+    at.home("lost");
+    lost(0, 1);
+    await at.turns();
+    if (what === "another zone") process.env.TZ = "Asia/Tokyo";
+    else {
+      // The home has it, and with it today's thread: the page reads that as it is back, and is lost again before the answer.
+      threads.push({ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 });
+      at.home("live", { epoch: 2 });
+      await at.turns();
+      at.home("lost");
+      lost(1, 2);
+      await at.turns();
+    }
+    at.home("live", { epoch: 3 });
+    await at.turns();
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+    const [first, ...again] = sends().map(({ args, idem }) => JSON.stringify([args, idem]));
+    assert.deepEqual([again.length, again.every((said) => said === first), unsent()], [what === "another zone" ? 1 : 2, true, []], what);
+  }
+});
+
+test("a line that is said again and meets trouble of the home's own, or is still being said, stays on its way with what the home said, holds the next behind it, and is asked again under its key", async (t) => {
+  for (const why of ["closing", "at_work"]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 40_000_000 });
+    let nth = 0;
+    const at = await opened(1200, { "message.send": () => (++nth < 3 ? new Promise(() => {}) : sent(nth)) });
+    const { type, sends, said, lost, unsent, stands } = reach(at);
+    type("Did this go?");
+    await at.press("Send");
+    type("And this is the next");
+    await at.press("Send");
+    at.home("lost");
+    lost(0, 1);
+    await at.turns();
+    at.home("live", { epoch: 2 });
+    await at.turns();
+    at.tells({ epoch: 2, msg: { t: "ret", id: sends()[1]?.id, refusal: REFUSALS[why] } });
+    await at.turns();
+    // Nothing is given back, and nothing calls it unsent: the home said nothing of it.
+    assert.deepEqual([stands()[0], unsent(), at.body.classed("trouble").map(({ textContent }) => textContent).join("")], ["", [`On its way:Did this go?${REFUSALS[why]?.message} It is asked again by itself.And this is the nextTake back`], ""], why);
+    t.mock.timers.tick(1_000);
+    await at.turns();
+    const keys = said().map(([, key]) => key);
+    assert.deepEqual([said().map(([body]) => body), keys[0] === keys[1], keys[1] === keys[2], keys[2] === keys[3], unsent()], [["Did this go?", "Did this go?", "Did this go?", "And this is the next"], true, true, false, []], why);
+  }
+});
+
+test("lines that were sent after one the home refused wait for their writer, say so right below it, and go once it is sent again or discarded", async () => {
+  const WAITS = "Waiting for the one above. It goes once that is sent again or discarded.";
+  for (const then of ["Send again", "Discard"]) {
+    let nth = 0;
+    const answered = later<unknown>();
+    const at = await opened(1200, { "message.send": () => (++nth === 1 ? answered.promise : sent(nth)) });
+    const { type, said, unsent } = reach(at);
+    type("Line one");
+    await at.press("Send");
+    type("Line two, which means nothing without the first");
+    await at.press("Send");
+    answered.resolve(undefined);
+    await at.turns();
+    assert.deepEqual([unsent(), said().length], [["Not sent. No message.send.Line oneSend againDiscard", `${WAITS}Line two, which means nothing without the firstTake back`], 1], then);
+    await at.press(then);
+    await at.turns();
+    assert.deepEqual([unsent(), said().map(([body]) => body)], [[], [...(then === "Send again" ? ["Line one", "Line one"] : ["Line one"]), "Line two, which means nothing without the first"]], then);
+  }
 });
 
 test("a thread that was read is shown as it was by a page that opens it out of reach, one that was not says so, and both are read from the home once it is back", async () => {
@@ -1411,6 +1497,16 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   at.home("lost");
   await open("Today");
   assert.deepEqual(talk(), []);
+  // A computer that is put out shows nothing more of what it read: locked it does, and let in no more it does not.
+  at.home("live");
+  await at.turns();
+  message(THREAD, "for whoever is let in");
+  for (const [state, shown] of [["locked", 1], ["signed_out", 0], ["lost", 0]] as const) {
+    await open("Move the blog");
+    at.home(state);
+    await open("Today");
+    assert.deepEqual(shows("for whoever is let in"), [shown], state);
+  }
 });
 
 test("a shared thread says how it goes with what was asked there of one's Aqua alone, and is the way to where that is answered, until its person goes there or sends another thing", async (t) => {

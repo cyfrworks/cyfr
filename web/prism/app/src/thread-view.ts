@@ -307,35 +307,49 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ]));
     if (attached !== many > 0) canvas?.attached((attached = many > 0));
     const waiting = drawGoing(going);
+    const { holds } = desk;
+    const others = desk.unsent.filter((one) => one !== holds).map(drawUnsent);
     unsent.hidden = waiting.length === 0 && desk.unsent.length === 0;
-    unsent.replaceChildren(...waiting, ...desk.unsent.map(drawUnsent));
+    // Those that wait for one that was given back stand right below it.
+    unsent.replaceChildren(...(holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others]));
     trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
     send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
   /**
    * Those that its person sent and that are not said yet. Out of reach they stand there from the press on, with that they
-   * wait and for what: nothing that was sent is ever out of sight. In reach one is in the thread within a moment, and is
-   * said to be on its way only where that takes longer.
+   * wait and for what: nothing that was sent is ever out of sight. So do those that wait for one that was given back, and
+   * one that the home is asked again for. In reach one is in the thread within a moment, and is said to be on its way only
+   * where that takes longer.
    */
   function drawGoing(going: readonly Going[]): HTMLElement[] {
     clearTimeout(looksAgain);
     looksAgain = undefined;
     const now = Date.now();
-    const late = going.filter(({ since }) => !desk.live || now - since >= ON_ITS_WAY_MS);
+    // All of them where they wait for something that is said there: for the home, for the one above, or for the home to be asked again.
+    const waits = !desk.live || desk.holds !== undefined || going.some(({ why }) => why !== undefined);
+    const late = going.filter(({ since }) => waits || now - since >= ON_ITS_WAY_MS);
     const next = going.find((one) => !late.includes(one));
     if (next && !over) {
       looksAgain = setTimeout(composes, next.since + ON_ITS_WAY_MS - now);
       (looksAgain as { unref?(): void }).unref?.();
     }
     if (late.length === 0) return [];
-    const says = desk.live ? "On its way:" : late.length === 1 ? "Waiting to be sent. It goes by itself once your CYFR is back in reach." : "Waiting to be sent. They go by themselves, in this order, once your CYFR is back in reach.";
+    const [it, they] = desk.holds
+      ? ["Waiting for the one above. It goes once that is sent again or discarded.", "Waiting for the one above. They go, in this order, once that is sent again or discarded."]
+      : ["Waiting to be sent. It goes by itself once your CYFR is back in reach.", "Waiting to be sent. They go by themselves, in this order, once your CYFR is back in reach."];
+    const says = desk.live && !desk.holds ? "On its way:" : late.length === 1 ? it : they;
     return [el("div", { role: "group", "aria-label": "Waiting to be sent" },
       el("p", { role: "status" }, el("strong", {}, says)),
       ...late.map((one) => {
         const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
         // One that has left may have been said: only what never left is taken back.
-        return el("div", { class: "going" }, ...brief(one.draft, whom && el("strong", {}, whom)), ...(one.left ? [] : [el("div", { class: "acts" }, button("Take back", () => desk.back(one)))]));
+        return el("div", { class: "going" },
+          ...brief(one.draft, whom && el("strong", {}, whom)),
+          // What the home said, where that was nothing of this one.
+          ...(one.why === undefined ? [] : [el("p", {}, `${one.why} It is asked again by itself.`)]),
+          ...(one.left ? [] : [el("div", { class: "acts" }, button("Take back", () => desk.back(one)))]),
+        );
       }),
     )];
   }
@@ -631,7 +645,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { text, files } = again?.draft ?? desk.draft;
     // What is written stays, and is sent when its person sends it again, knowing to whom.
     if (!isKnown() || !hasMessage(text, files)) return;
-    const outcome = await desk.send((draft, key) => thread.send(draft, key), again);
+    const outcome = await desk.send(thread, again);
     if (!outcome || "why" in outcome) return;
     if (files.length > 0) sentHere.set(outcome.message, files);
     if (outcome.asked) kept.asked?.(outcome.asked.thread);
