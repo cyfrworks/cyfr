@@ -72,8 +72,9 @@ const WINDOWS = {
       },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      /** They press its window, which need not be in front, and then the keys that close it. */
       async closes() {
-        await hand("goes", "prism");
+        await desk.presses("title bar", "CYFR");
         await wait(500);
         await desk.keys("alt+F4");
         await until("the app's end", async () => !(await isRunning()));

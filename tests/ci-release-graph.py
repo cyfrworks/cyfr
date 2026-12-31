@@ -3175,14 +3175,22 @@ DESKTOP_MUTANTS = [
     ("a package taken that another job put there", desktop_step("packages", "download-artifact", lambda s, _: s.update({"with": {"pattern": "cyfr-*", "path": "app", "merge-multiple": True}}))),
     ("packages of another run", desktop_step("packages", "download-artifact", lambda s, _: s["with"].update({"run-id": "1"}))),
     ("a system that is not checked", in_desktop(lambda d: d["jobs"]["packages"]["needs"].remove("windows-check"))),
+    # Nor does one go on that was not held to its wall and its lock.
+    *[mutant for system in ("mac", "windows", "linux") for mutant in (
+        (f"a proof of {system}'s that nobody waits for", in_desktop(lambda d, job=f"{system}-proof": d["jobs"]["packages"]["needs"].remove(job))),
+        (f"packages whatever {system}'s proof said", in_desktop(lambda d, word=f" && needs.{system}-proof.result == 'success'": d["jobs"]["packages"].update(
+            {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(word, "")}))),
+        (f"a proof of {system}'s that does nothing", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run="true"))),
+        (f"a proof of {system}'s that is passed over", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update({"if": False}))),
+        (f"a proof of {system}'s with one app twice", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("taken/taken", "package/*")))))],
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
     ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),
     *[(f"packages of what {check} was cut off from", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
         {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one, one.replace("== 'success'", "!= 'failure'"))})))
-      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+      for check, one in zip(("the Mac's checks", "Windows' checks", "Linux's checks"), CHECKED)],
     *[(f"packages without {check}'s own word", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
         {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one + " && ", "")})))
-      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+      for check, one in zip(("the Mac's checks", "Windows' checks", "Linux's checks"), CHECKED)],
     ("packages that nothing holds to what a release has", desktop_step("packages", "app.py packed", lambda s, steps: steps.remove(s))),
     ("something else handed on", desktop_step("packages", "upload-artifact", lambda s, _: s["with"].update(path="other/*"))),
     ("the number of something else handed on", in_desktop(lambda d: d["jobs"]["packages"]["outputs"].update(packages="${{ needs.mac-sign.outputs.package }}"))),
