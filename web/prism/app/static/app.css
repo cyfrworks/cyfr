@@ -1137,7 +1137,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-strip::after, .cv-status::after { content: ""; position: absolute; inset: 100% 0 auto; height: 4px; }
 .cv-strip > span + span::before { content: "· "; }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
-.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
+/* It stays for a moment once a pointer left the node: it may be wider, and the way to its end leads past the node's corner. */
+.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; transition: opacity 0s 400ms, pointer-events 0s 400ms allow-discrete; }
 .cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-poster { position: absolute; }
@@ -1219,7 +1220,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-outline li:hover, .cv-outline li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-outline li[aria-selected="true"] { font-weight: var(--weight-semibold); }
 .cv-outline ul:focus-visible li.cv-active { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } }
+@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { transition-duration: 120ms, 0s; } }
 
 
 /* A theme's frame, on every plate that holds words. */

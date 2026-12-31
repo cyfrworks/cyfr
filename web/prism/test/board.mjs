@@ -24,6 +24,8 @@ const node = (node, is, x, y, w, h, more = {}) => ({ node, is, order: 0, made: 1
 const face = `sha256:${"ab".repeat(32)}`;
 const NODES = [
   node("todo", { note: { text: "Order the rooms by Friday" } }, 0, 0, 200, 200),
+  // The line above it is far wider than it is.
+  node("slim", { note: { text: "Glue" } }, 560, 20, 60, 160),
   node("plan", { markdown: { text: "Measure the boards, then saw." } }, 240, 0, 280, 80),
   node("costs", { table: { columns: [{ key: "item", label: "Item" }, { key: "eur", label: "EUR", holds: "figure" }], rows: [{ key: "wood", cells: ["Wood", "12.50"] }, { key: "glue", cells: ["Glue", "3.99"] }] } }, 240, 140, 280, 160),
   node("lunch", { form: { title: "Lunch", fields: [{ key: "dish", label: "Dish", asks: "words" }] } }, 0, 240, 200, 180, { face }),
@@ -64,10 +66,10 @@ await proof(async (keep) => {
   let mouse = { x: 640, y: 700 };
   let held = 0;
   const send = (type, more = {}) => page.devtools("Input.dispatchMouseEvent", { type, ...mouse, button: held ? "left" : "none", buttons: held, ...more });
-  /** Goes to a place as a hand does: a few pixels at a time. `each` is asked after every step. */
-  const goes = async (to, each) => {
+  /** Goes to a place as a hand does: `by` pixels at a time. `each` is asked after every step. */
+  const goes = async (to, each, by = 3) => {
     const from = mouse;
-    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 3));
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / by));
     for (let nth = 1; nth <= steps; nth++) {
       mouse = { x: from.x + ((to.x - from.x) * nth) / steps, y: from.y + ((to.y - from.y) * nth) / steps };
       await send("mouseMoved");
@@ -107,6 +109,13 @@ await proof(async (keep) => {
   await drags(line, { x: -30, y: 24 });
   let at = await stands("todo", { x: 0, y: 0 }, { x: -30, y: 24 }, "by the line above it");
   assert.equal(await selected(), "");
+  // The line is wider than the note: straight to its far end the mouse goes past the note's corner, and is on the line all the same.
+  await goes({ x: 1240, y: 830 }, undefined, 20);
+  await goes(await place(of("slim")), undefined, 20);
+  const end = await place(of("slim", " > .cv-strip"), 0.96);
+  assert.ok(end.x > (await place(of("slim"), 1)).x + 60, "the line ends beside the note");
+  await goes(end, undefined, 12);
+  assert.equal(await page.call(APP, () => document.querySelector('[data-node="slim"] > .cv-strip').matches(":hover")), true, "the mouse is on the line's end");
   step("the mouse goes from a note over the gap to the line above it, and drags the note by it");
 
   // By its words, twice in a row: it was moved, and not pressed, so its words still move it.
@@ -231,7 +240,7 @@ await proof(async (keep) => {
   for (const how of ["beside the messages", "with the messages over it"]) {
     if (how !== "beside the messages") await page.call(APP, () => document.querySelector('[aria-label="Keep beside the canvas"]').click());
     await page.call(APP, click, ".cv-bar button", "Fit");
-    assert.deepEqual([await page.call(APP, () => document.querySelectorAll(".cv-plane > .cv-node").length), await page.call(APP, under)], [10, []], how);
+    assert.deepEqual([await page.call(APP, () => document.querySelectorAll(".cv-plane > .cv-node").length), await page.call(APP, under)], [11, []], how);
   }
   step("Fit shows everything, with the line above each item, beneath the bar, and beside the messages wherever they are");
 
