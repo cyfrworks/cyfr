@@ -12,6 +12,7 @@ import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
+import { zone } from "./starting.ts";
 import { UNOPENED, stopped } from "./stopped.ts";
 import { givenAt } from "../../shared/src/names.ts";
 
@@ -146,6 +147,7 @@ export class Thread {
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(aside ? { aside } : {}),
         ...(pointing ? { pointing } : {}),
+        zone: zone(),
       });
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
       if (thread !== undefined && sent.thread !== thread) return { message: sent.message, asked: { message: sent.message, thread: sent.thread } };

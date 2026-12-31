@@ -611,12 +611,13 @@ async fn a_program_goes_on_once_its_person_said_yes_and_is_told_what_its_call_ca
     assert!(came.contains(r#"{"notes":{"notes":[]}}"#), "{came}");
 }
 
+/// What `blocks` say, without when each was sent.
 pub(super) fn texts(blocks: &Value) -> Vec<String> {
     let blocks = blocks.as_array().cloned().unwrap_or_default();
-    let texts = blocks
-        .iter()
-        .map(|it| it["text"].as_str().unwrap().to_owned());
-    texts.collect()
+    let texts = blocks.iter().map(|it| it["text"].as_str().unwrap());
+    let texts = texts.filter(|it| !it.starts_with("Sent on "));
+    let texts = texts.map(|it| it.split("\n\nSent on ").next().unwrap());
+    texts.map(str::to_owned).collect()
 }
 
 /// A program that goes on with its session heard what was said to it and

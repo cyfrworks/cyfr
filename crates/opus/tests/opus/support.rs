@@ -22,7 +22,7 @@ use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
 use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
-use opus::ports::LocusDial;
+use opus::ports::{Called, LocusDial};
 pub use opus::testkit::locus::runtime::Runtime;
 pub use opus::testkit::locus::worker::*;
 use opus::testkit::{Hosts, Papers, Tools};
@@ -101,8 +101,8 @@ impl opus::ports::RunReaders for Threads {
         &self,
         _rows: &AthanorRead<'_, '_>,
         _thread: ThreadId,
-    ) -> Result<Option<String>, Refusal> {
-        Ok(Some("The \"garden\"".to_owned()))
+    ) -> Result<Option<Called>, Refusal> {
+        Ok(Some(Called::Titled("The \"garden\"".to_owned())))
     }
 }
 

@@ -5,7 +5,7 @@
 //! for some work, and those with one of their crew. A shared thread is
 //! Sanctum's, and has no row here.
 
-use arca::{AthanorTx, ScopedRead, ScopedTx, Value};
+use arca::{AthanorTx, ScopedRead, ScopedTx, Value, WallTime};
 use prima::{Class, Reason, Refusal, Seq, ThreadId, ThreadRef};
 use sanctum::CallKey;
 
@@ -116,10 +116,9 @@ impl Threads {
         Ok(waiting.into_iter().map(|NamedRow(id)| id).collect())
     }
 
-    /// Today's Daily thread, made if this is the first that is said in it.
-    /// A day is one of UTC.
-    pub(crate) fn daily(rows: &AthanorTx<'_, '_>) -> Result<ThreadId, Refusal> {
-        let at = rows.now();
+    /// The Daily thread of the day that `at` is in, made if this is the first
+    /// that is said in it. A day is one of UTC.
+    pub(crate) fn daily(rows: &AthanorTx<'_, '_>, at: WallTime) -> Result<ThreadId, Refusal> {
         let day = integer(at.0 / DAY_MS);
         if let Some(thread) = rows.one::<_, ThreadRow>(DAILY, [("day", day)])? {
             return Ok(thread.id);

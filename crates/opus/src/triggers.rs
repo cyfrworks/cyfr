@@ -35,7 +35,7 @@ use sanctum::{CallKey, StandingLive};
 use crate::card::{self, said};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
-use crate::ports::RunReaders;
+use crate::ports::{Called, RunReaders};
 use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
@@ -816,16 +816,34 @@ pub(crate) fn named(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) ->
     }
 }
 
-/// The same of `thread` alone.
+/// The same of `thread` alone: of none, Today, which is a place of its own and
+/// no thread of any day.
 pub(crate) fn place(
     readers: &dyn RunReaders,
     rows: &AthanorRead<'_, '_>,
-    thread: ThreadId,
+    thread: Option<ThreadId>,
 ) -> String {
+    let Some(thread) = thread else {
+        return "Today".to_owned();
+    };
     match readers.called(rows, thread) {
-        Ok(Some(called)) => titled(&called, thread),
+        Ok(Some(Called::Daily(called) | Called::Titled(called))) => titled(&called, thread),
         Ok(None) | Err(_) => thread.to_string(),
     }
+}
+
+/// Whether `starts` names the thread of one day, in which nothing is said after
+/// that day. One that does not read is not known to.
+pub(crate) fn is_of_a_day(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> bool {
+    let Starts::Thread(Note {
+        thread: Some(thread),
+        ..
+    }) = starts
+    else {
+        return false;
+    };
+    let called = opus.readers.called(rows, *thread);
+    matches!(called, Ok(Some(Called::Daily(_))))
 }
 
 /// Ends `id` for good: nobody finds it from this commit on, and it takes no
@@ -1179,6 +1197,15 @@ fn carry_over(
     Ok((due.last().map(|waits| waits.standing), left))
 }
 
+/// What stands for Today where a note names its thread: no thread has it as its
+/// id.
+const TODAY: &str = "today";
+
+/// The thread a note is said in as a row, an approval and a canvas name it.
+pub(crate) fn noted_in(thread: Option<ThreadId>) -> String {
+    thread.map_or_else(|| TODAY.to_owned(), |thread| thread.to_string())
+}
+
 /// Has `id` say `note`, by the revision `by` of its standing: owes `record` to
 /// whoever says it, and keeps what is said and where for them as it is now,
 /// however `id` is set until they hear. A record never says what a person
@@ -1191,7 +1218,7 @@ pub(crate) fn says(
 ) -> Result<(), Refusal> {
     let (source, sources) = (record.source_id.clone(), rows::write_scopes(drew_on)?);
     let owed = rows.emit(record)?;
-    let (id, thread) = (id.to_string(), note.thread.to_string());
+    let (id, thread) = (id.to_string(), noted_in(note.thread));
     let kept = [
         ("source_id", Value::Text(&source)),
         ("standing_id", Value::Text(&id)),
@@ -1234,7 +1261,10 @@ impl Record for Noted {
         Ok(Self {
             by: (standing(row)?, Revision(by)),
             note: Note {
-                thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
+                thread: match row.text("thread_id")? {
+                    TODAY => None,
+                    thread => Some(ThreadId::parse(thread).map_err(|_| CORRUPT)?),
+                },
                 note: row.text("note")?.to_owned(),
             },
             drew_on: rows::read_scopes(row.text("source_scopes")?)?,

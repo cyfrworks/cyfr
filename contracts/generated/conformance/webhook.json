@@ -859,8 +859,7 @@
                 "input": {}
               },
               "thread": {
-                "note": "a",
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                "note": "a"
               }
             },
             "title": "a"
@@ -1346,7 +1345,6 @@
             "starts": {
               "thread": {
                 "note": "a",
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798",
                 "x_unknown": 1
               }
             },
@@ -1386,9 +1384,7 @@
             },
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": {
-              "thread": {
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
-              }
+              "thread": {}
             },
             "title": "a"
           },
@@ -1404,8 +1400,7 @@
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": {
               "thread": {
-                "note": null,
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                "note": null
               }
             },
             "title": "a"
@@ -1422,8 +1417,7 @@
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": {
               "thread": {
-                "note": "",
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                "note": ""
               }
             },
             "title": "a"
@@ -1445,8 +1439,7 @@
                     "a",
                     513
                   ]
-                },
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                }
               }
             },
             "title": "a"
@@ -1468,8 +1461,7 @@
                     "a",
                     512
                   ]
-                },
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                }
               }
             },
             "title": "a"
@@ -1486,8 +1478,7 @@
             "signed_with": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "starts": {
               "thread": {
-                "note": 1,
-                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                "note": 1
               }
             },
             "title": "a"
@@ -1509,7 +1500,7 @@
             },
             "title": "a"
           },
-          "expect": "refused",
+          "expect": "accepted",
           "why": "starts thread thread left out"
         },
         {
@@ -1877,7 +1868,7 @@
                       },
                       "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "starts": {
-                        "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                        "today": {}
                       },
                       "state": "paused",
                       "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

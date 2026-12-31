@@ -16,7 +16,7 @@ use super::pressed;
 use crate::engine::Engine;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
-use crate::threads;
+use crate::threads::{self, Threads};
 
 pub(crate) struct Wake(pub(crate) Engine);
 
@@ -39,12 +39,12 @@ impl Consumer for Wake {
         if record.is(ACTED) {
             return used(engine, (tx, &rows), record);
         }
-        let (standing, surface) = if record.is(SCHEDULE_FIRED) {
-            let ScheduleFired { schedule, .. } = record.read()?;
-            (schedule, "schedule")
+        let (standing, surface, zone) = if record.is(SCHEDULE_FIRED) {
+            let ScheduleFired { schedule, zone, .. } = record.read()?;
+            (schedule, "schedule", zone)
         } else {
             let WebhookReceived { webhook } = record.read()?;
-            (webhook, "webhook")
+            (webhook, "webhook", None)
         };
         let note = engine.opus.take_note(tx, &rows, record)?;
         // What fired acts for its person still, or it begins nothing. One that
@@ -56,12 +56,17 @@ impl Consumer for Wake {
             Err(why) => return Err(why),
         };
         // It may have been paused, and its thread thrown away, since.
-        let thread = match &note {
-            Some((note, _)) => threads::find(&rows, note.thread)?,
-            None => None,
-        };
-        let (Some((note, drew_on)), Some(_)) = (note, thread) else {
+        let Some((note, drew_on)) = note else {
             return Ok(Reaction::Done);
+        };
+        // Under Today is in the thread of the day it fired, however late that is
+        // heard here.
+        let thread = match note.thread {
+            None => Threads::daily(&rows, record.at())?,
+            Some(thread) => match threads::find(&rows, thread)? {
+                Some(thread) => thread.id,
+                None => return Ok(Reaction::Done),
+            },
         };
         let key = format!(
             "home:{surface}:{}:{}",
@@ -76,10 +81,12 @@ impl Consumer for Wake {
             surface,
             key: &key,
             read: &drew_on,
+            zone,
+            fired: Some(record.at()),
             asked: Some(record.seq()),
         };
-        messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
-        let next = engine.turns(tx, &rows).begins_next(note.thread)?;
+        messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
+        let next = engine.turns(tx, &rows).begins_next(thread)?;
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }
@@ -107,6 +114,8 @@ fn used<'x>(
         surface: "canvas",
         key: &key,
         read: &told.source_scopes,
+        zone: None,
+        fired: Some(record.at()),
         asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
