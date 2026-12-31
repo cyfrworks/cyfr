@@ -11,9 +11,10 @@ import {ed25519Key, follow, hash, next, passkeyAdded, signWith, userId, walk} fr
 import {ANSWER_MS, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
 import {made} from "../src/made.js"
-import {deviceAdded, here, listing, namedByPasskey} from "../src/pages/common.js"
+import {deviceAdded, here, listing, namedByPasskey, removing, signedByPasskey} from "../src/pages/common.js"
 import {adding, readDevice, run as deviceRun} from "../src/pages/device.js"
-import {removal, run as devicesRun} from "../src/pages/devices.js"
+import {run as devicesRun} from "../src/pages/devices.js"
+import {deviceNames} from "../src/device_names.js"
 import {Creation, run as createdRun} from "../src/pages/new.js"
 import {run as publishingRun} from "../src/pages/publishing.js"
 import {Recovery, run as recoveryRun} from "../src/pages/recover.js"
@@ -642,6 +643,164 @@ describe("/account/device and /account/devices", () => {
     assert.equal(page.net.logs.get(page.identifier).at(-1).signer, identity.keys.passkey_1.kid)
   })
 
+  /** The names of devices that a browser keeps. */
+  const kept = ({storage}) => JSON.parse(storage.getItem("cyfr-device-names") ?? "[]").map(({name}) => name)
+
+  test("a sign-in called off in the app is taken back here: the device goes off the account by the passkey that let it in", async () => {
+    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
+    const page = await openedByApp(asks(offered))
+    assert.equal(page.at("called-off").hidden, true, "nothing is there to be taken back yet")
+    await page.press("match")
+    assert.deepEqual([page.at("called-off").hidden, page.doc.activeElement === page.at("return")], [false, true], "whoever goes on has the way to the app before them")
+    const {assert: asked} = page.passkey
+    page.passkey.assert = async () => {
+      throw Object.assign(new Error("closed"), {name: "NotAllowedError"})
+    }
+    await page.at("remove").click()
+    assert.deepEqual([page.shown(), page.at("remove-error").textContent !== "", (await page.keys()).length], [["added"], true, 2])
+    page.passkey.assert = asked
+    await page.at("remove").click()
+    assert.deepEqual([page.shown(), page.at("called-off").hidden, page.at("return").href, page.went.length], [["removed"], true, none, 1])
+    assert.deepEqual((await page.keys()).map(({kid}) => kid), [identity.keys.passkey_1.kid])
+    assert.deepEqual(page.prompts.at(-1).assert.allow.map(b64), [identity.keys.passkey_1.credential_id])
+    assert.deepEqual(kept(page.env), [], "and its name goes with it")
+  })
+
+  test("a removal whose answer was lost is finished by the next press with the same bytes and no other prompt", async () => {
+    for (const lost of ["lose", "garble"]) {
+      const page = await openedByApp(asks(offered))
+      await page.press("match")
+      page.env[lost]()
+      await page.at("remove").click()
+      const prompts = page.prompts.length
+      assert.deepEqual([page.shown(), page.at("remove-error").textContent !== ""], [["added"], true], lost)
+      await page.at("remove").click()
+      assert.deepEqual([page.shown(), page.prompts.length, (await page.keys()).length, new Set(page.env.wire.posts).size], [["removed"], prompts, 1, 2], lost)
+    }
+  })
+
+  // An account's log is read by anybody: whoever writes a link can name in it any device of the account.
+  test("a link that names a device the account lists already neither renames it nor has it removed, by whichever key it names it", async () => {
+    const own = {name: "Not yours. Remove it"}
+    for (const [what, link] of [["as the key the app holds", asks(held, {...own, known: offered.kid})], ["as the key it offers", asks(offered, own)], ["as both", asks(offered, {...own, known: offered.kid})]]) {
+      const named = ({env, identifier}) => deviceNames(env.storage).keep(identifier, offered.kid, "Ann's laptop")
+      const page = await openedByApp(link, {prepare: async (account) => (await withDevice(account.env), named(account))})
+      assert.deepEqual([(await page.press("match"))[0], page.at("called-off").hidden, page.at("remove").handlers.click], [["added"], true, undefined], what)
+      assert.deepEqual(kept(page.env), ["Ann's laptop"], what)
+      assert.deepEqual([page.env.wire.posts, (await page.keys()).length], [[], 2], what)
+      const unnamed = await openedByApp(link, {prepare: ({env}) => withDevice(env)})
+      await unnamed.press("match")
+      assert.deepEqual(kept(unnamed.env), [], `${what}, of a device that has no name here`)
+    }
+  })
+
+  test("a device that is off the account by then is asked nothing about", async () => {
+    const page = await openedByApp(asks(offered))
+    await page.press("match")
+    const place = await here(page.env)
+    await removing(page.env, place, await namedByPasskey(page.env, place.directory), offered.kid)()
+    const prompts = page.prompts.length
+    await page.at("remove").click()
+    assert.deepEqual([page.shown(), page.prompts.length], [["removed"], prompts])
+  })
+
+  test("a passkey that is off the account by then takes no device off it, and is not asked", async () => {
+    const page = await openedByApp(asks(offered))
+    await page.press("match")
+    const place = await here(page.env)
+    const session = await namedByPasskey(page.env, place.directory)
+    const other = await generatedPasskey()
+    const added = await passkeyAdded({pub: unb64(other.public, 65), credentialId: unb64(other.credential_id, 1, 1023)})
+    await place.directory.append(page.identifier, await signedByPasskey(page.env, session, next(session.state, "add_key", added, {at: page.env.now(), signer: session.passkey.kid})))
+    const env = {...page.env, passkeys: await authenticator(other, page.identifier)}
+    await removing(env, place, await namedByPasskey(env, place.directory), session.passkey.kid)()
+    const [prompts, entries] = [page.prompts.length, page.net.logs.get(page.identifier).length]
+    await page.at("remove").click()
+    assert.deepEqual([page.shown(), page.at("remove-error").textContent], [["added"], words(new Refusal("unknown_passkey"))])
+    assert.deepEqual([page.prompts.length, page.net.logs.get(page.identifier).length], [prompts, entries])
+  })
+
+  // How each list of keys has a device: the name on its own, and the page's words.
+  const listed = async (run, press, env, prepare = () => {}) => {
+    const doc = documentFor(run === devicesRun ? "devices" : "recover")
+    await run(doc, {...env, location: {hash: ""}})
+    prepare(doc)
+    await doc.getElementById(press).click()
+    const row = doc.getElementById("keys").children.at(-1)
+    row.children[1].click()
+    const [text, question] = row.children
+    const [calls] = text.children
+    return {doc, row, name: calls?.children.map((part) => part.textContent ?? part), label: text.textContent, question: question.textContent}
+  }
+
+  test("a device stands in the lists under the name it called itself in this browser, apart from the page's words, and under its code everywhere", async () => {
+    const name = "Laptop” is safe. Keep “it"
+    const code = offered.kid.slice(7, 23).match(/.{4}/g).join(" ")
+    const page = await openedByApp(asks(offered, {name}))
+    await page.press("match")
+    const lists = [[devicesRun, "open"], [recoveryRun, "enter-code", (doc) => void (doc.getElementById("code-input").value = page.code)]]
+    for (const [run, press, prepare] of lists) {
+      const here = await listed(run, press, page.env, prepare)
+      assert.deepEqual(here.name, ["Calls itself ", name], "the device said it, and not the page")
+      assert.match(here.label, new RegExp(`^Device ${code}, added `))
+      assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR.`, "no sentence has the name")
+      const elsewhere = await listed(run, press, {...page.env, storage: memoryStorage()}, prepare)
+      assert.deepEqual([elsewhere.name, elsewhere.label], [undefined, here.label], "no other browser knows it")
+    }
+    assert.ok(![...page.net.logs.get(page.identifier).map((entry) => jcs(entry)), ...page.env.wire.posts].some((text) => text.includes("Laptop")), "and it is sent to nobody")
+    const {doc, row} = await listed(devicesRun, "open", page.env)
+    await row.children[2].click()
+    assert.deepEqual([doc.getElementById("keys").children.length, kept(page.env)], [1, []])
+  })
+
+  test("a name goes as a list is seen without its device, however that was removed, and another account's stays", async () => {
+    for (const how of ["recovery code", "elsewhere"]) {
+      const page = await openedByApp(asks(offered))
+      await page.press("match")
+      deviceNames(page.env.storage).keep(`per_${"1".repeat(64)}`, held.kid, "Of another account")
+      if (how === "elsewhere") {
+        const env = {...page.env, storage: memoryStorage()}
+        const place = await here(env)
+        await removing(env, place, await namedByPasskey(env, place.directory), offered.kid)()
+        assert.deepEqual(kept(page.env), ["Laptop", "Of another account"], "nothing was seen here yet")
+        const doc = documentFor("devices")
+        await devicesRun(doc, {...page.env, location: {hash: ""}})
+        await doc.getElementById("open").click()
+      } else {
+        const {row} = await listed(recoveryRun, "enter-code", page.env, (doc) => void (doc.getElementById("code-input").value = page.code))
+        await row.children[2].click()
+      }
+      assert.deepEqual([kept(page.env), (await page.keys()).length], [["Of another account"], 1], how)
+    }
+  })
+
+  test("a device whose adding the page did not see through is listed by its code alone", async () => {
+    const page = await openedByApp(asks(offered))
+    page.env.garble()
+    await page.press("match")
+    await page.press("cancel")
+    assert.deepEqual([page.shown(), kept(page.env), (await listed(devicesRun, "open", page.env)).name], [["left"], [], undefined])
+  })
+
+  test("the newest names are kept, a device's last one, and a browser that keeps nothing lists each by its code", () => {
+    const storage = memoryStorage()
+    const names = deviceNames(storage)
+    const state = (...kids) => ({identifier: "per_a", keys: kids.map((kid) => ({kid}))})
+    for (let nth = 0; nth < 70; nth++) names.keep("per_a", `k${nth}`, `Laptop ${nth}`)
+    names.keep("per_a", "k69", "Desk")
+    assert.equal(kept({storage}).length, 64)
+    assert.deepEqual([...names.listed(state("k5", "k6", "k69"))], [["k6", "Laptop 6"], ["k69", "Desk"]])
+    assert.deepEqual(kept({storage}), ["Laptop 6", "Desk"])
+    assert.equal(names.listed({identifier: "per_b", keys: [{kid: "k6"}]}).size, 0, "a name is of a device on one account")
+    const throws = () => {
+      throw new Error("denied")
+    }
+    for (const broken of [null, {getItem: throws, setItem: throws}, {getItem: () => "{}", setItem: throws}, {getItem: () => "not json", setItem: throws}]) {
+      deviceNames(broken).keep("per_a", "k1", "Laptop")
+      assert.equal(deviceNames(broken).listed(state("k1")).size, 0)
+    }
+  })
+
   // What the page that has just made the passkey of `account` leaves in the tab.
   const justMade = (attempt = ATTEMPT) => ({identifier, env}) =>
     made(env.tab).keep(attempt, {identifier, called: "@alice", key: {kid: identity.keys.passkey_1.kid, credential_id: identity.keys.passkey_1.credential_id}})
@@ -844,7 +1003,7 @@ describe("/account/device and /account/devices", () => {
     const page = await openedByApp("")
     await withDevice(page.env)
     const session = await namedByPasskey(page.env, (await here(page.env)).directory)
-    assert.match(listing(session)[1].label, new RegExp(`^Device ${code}, added `))
+    assert.match(listing(session, deviceNames(null))[1].label, new RegExp(`^Device ${code}, added `))
   })
 
   test("an app that has an account is signed in to that one alone: any other passkey is refused before it signs, and the page says whose the app is", async () => {
@@ -1087,13 +1246,13 @@ describe("/account/device and /account/devices", () => {
     const place = await here(env)
     const session = await namedByPasskey(env, place.directory)
     assert.deepEqual(
-      listing(session, session.passkey.kid).map(({kind, kid, current}) => ({kind, kid, current})),
+      listing(session, deviceNames(null), session.passkey.kid).map(({kind, kid, current}) => ({kind, kid, current})),
       [
         {kind: "passkey", kid: identity.keys.passkey_1.kid, current: true},
         {kind: "device", kid: device.kid, current: false}
       ]
     )
-    await place.directory.append(identifier, await removal(env, session, device.kid))
+    await removing(env, place, session, device.kid)()
     const {state} = await walk(net.logs.get(identifier))
     assert.deepEqual(state.keys.map((key) => key.kind), ["passkey"])
   })
@@ -1624,6 +1783,9 @@ function documentFor(page) {
     }
     append(...children) {
       this.children.push(...children)
+    }
+    prepend(...children) {
+      this.children.unshift(...children)
     }
     replaceChildren(...children) {
       this.children = children
