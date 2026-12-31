@@ -29,7 +29,7 @@ use prima::json::{Members, Value, object};
 use prima::words::titled;
 
 use crate::curves::Curves;
-use crate::keys::{Holder, PublicKey};
+use crate::keys::{Holder, PublicKey, leaving_no_seed};
 use crate::links::{AttemptId, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::wire::{Fields, Text, Unfit};
@@ -358,7 +358,7 @@ impl SignIn {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
         };
-        let Ok(key) = self.holder.create_pending(&attempt) else {
+        let Ok(key) = leaving_no_seed(|| self.holder.create_pending(&attempt)) else {
             return vec![Act::Show(Step::Failed(Failure::NoKey))];
         };
         let pending = Pending {
