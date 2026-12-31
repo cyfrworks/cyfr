@@ -6,6 +6,7 @@ package transfer
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -90,9 +91,26 @@ func (p *trip) has(s *side) bool {
 	return fakehome.Keyring(filepath.Join(s.root, "homes", p.home, "teller")) == p.keyring
 }
 
-// settles waits until the nodes have nothing more to do by themselves: nothing changes for a while, and
-// each transfer that is not over says what it waits for, which it does once its step is done, however
-// long that takes a machine that has much to do.
+// turns has each transfer that is under way on the node do a step, and the node look at all that is said,
+// each of them from its beginning to its end.
+func (s *side) turns() {
+	s.Helper()
+	if s.rests {
+		return // Nothing goes on by itself.
+	}
+	s.Transfers.mu.Lock()
+	all := slices.Collect(maps.Values(s.under))
+	s.Transfers.mu.Unlock()
+	for _, t := range all {
+		_ = s.Transfers.once(t) // Why it fails is what it says.
+	}
+	from := s.looked.Load()
+	eventually(s.T, "it has looked", func() bool { return s.looked.Load() >= from+2 }, s)
+}
+
+// settles waits until the nodes have nothing more to do by themselves: nothing changes for a while, nor by
+// what each does next, however long that takes a machine that has much to do, and each transfer that is not
+// over says what it waits for.
 func (p *trip) settles() {
 	p.Helper()
 	is := func() (all string, says bool) {
@@ -111,8 +129,19 @@ func (p *trip) settles() {
 	}
 	last, says := is()
 	since := time.Now()
-	for until := time.Now().Add(15 * time.Second); (!says || time.Since(since) < 400*time.Millisecond) && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		still := says && time.Since(since) >= 400*time.Millisecond
+		if still {
+			for _, s := range p.sides {
+				if s.runs {
+					s.turns()
+				}
+			}
+		}
 		now, saysNow := is()
+		if still && saysNow && now == last {
+			return
+		}
 		if says = saysNow; now != last {
 			last, since = now, time.Now()
 		}

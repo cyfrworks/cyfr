@@ -300,6 +300,7 @@ func TestAHomeThatWasHandedOverUnheardIsNotTakenBack(t *testing.T) {
 	})
 	id := begins(t, a, b, home, false)
 	<-handed
+	a.stands = 10 * time.Second // Which the other has to take the home, however much the machine has to do.
 	a.again()
 	if row := a.transfer(id); row.State != store.TransferShipped || claimOf(t, bucket, home).OfferedTo != b.key.ID() {
 		t.Fatalf("it is %+v, and the claim %+v", row, claimOf(t, bucket, home))

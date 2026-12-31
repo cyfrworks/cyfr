@@ -75,6 +75,11 @@ type side struct {
 	// answers is how long it waits for another node's word that it has a home, or as briefly as a test
 	// can that has none come.
 	answers time.Duration
+	// stands is how long a claim has to stand before this node takes the home by it, or as briefly as a test
+	// can that waits for that.
+	stands time.Duration
+	// looked is how often it has begun to look at what the nodes say.
+	looked atomic.Int64
 	// waits has no transfer go on while hostd.db holds something for a restore, as is so of
 	// cyfr-hostd.
 	waits bool
@@ -95,6 +100,19 @@ func groupOf(t *testing.T, bucket *replicatest.Bucket, node string, log *slog.Lo
 		Storage: &replica.S3{Bucket: replicatest.Name, Region: replicatest.Region, Endpoint: bucket.URL, Key: key, Client: replica.NewClient(), Now: time.Now},
 		Node:    node, Prefix: "group/", Log: log,
 	}
+}
+
+// looking is the storage of a node, by which it is known how often that has begun to look.
+type looking struct {
+	replica.Storage
+	began *atomic.Int64
+}
+
+func (l looking) List(ctx context.Context, under, after string) (replica.Is, []replica.Listed, bool) {
+	if under == "group/"+replica.Transfers && after == "" {
+		l.began.Add(1)
+	}
+	return l.Storage.List(ctx, under, after)
 }
 
 // at is a node of the bucket's with the hosting root, which runs.
@@ -118,6 +136,8 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 		HomeLimits: homes.HomeLimits, TellerLimits: homes.TellerLimits, DrainWithin: homes.DrainWithin,
 		Group: groupOf(t, bucket, key.ID(), log), Node: key.ID(),
 	}
+	group := s.host.Group.(*replica.Group)
+	group.Storage = looking{group.Storage, &s.looked}
 	s.starts()
 	t.Cleanup(s.stops)
 	return s
@@ -173,7 +193,7 @@ func (s *side) starts() {
 	if s.knows != nil {
 		s.book.Rows = s.knows(rows)
 	}
-	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Silent: standsFor, Answers: cmp.Or(s.answers, standsFor)}
+	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Silent: cmp.Or(s.stands, standsFor), Answers: cmp.Or(s.answers, standsFor)}
 	if held, _ := rows.Restoring(); held && s.waits {
 		s.Transfers = still(moves)
 	} else {
