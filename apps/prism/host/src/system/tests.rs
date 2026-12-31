@@ -260,7 +260,7 @@ impl Desk {
 
     fn locks(&mut self) -> Vec<String> {
         self.watch.enter(DeviceState::Locked);
-        assert!(!self.keys.changed(DeviceState::Locked));
+        assert!(!self.keys.is_unlocked());
         let now = self.now();
         let acts = self.surface.locked(now);
         self.heard(acts)
@@ -663,11 +663,22 @@ fn a_revision_is_another_question() {
         desk.card("alice", card_of(1, json!({"revision": 2})))
             .is_empty()
     );
-    let conflict = refused(Class::Conflict, "card_changed", "It changed.");
+    // The home says that it changed: what it became is asked, and nothing
+    // is said of an answer that was nobody's.
+    let changed = || Err(refused(Class::Stale, "card_changed", "It changed."));
+    assert_eq!(desk.settled(1, changed()), ["shown"]);
+    assert_eq!(desk.shown["card"]["revision"], 2);
+    // Until what it became has come, the card stands as it was.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(desk.settled(1, changed()), ["shown"]);
+    assert_eq!(desk.shown["card"]["revision"], 0);
     assert_eq!(
-        desk.settled(1, Err(conflict)),
-        ["closed settled_elsewhere", "shown"]
+        desk.card("alice", card_of(1, json!({"revision": 1}))),
+        ["shown"]
     );
+    assert_eq!(desk.shown["card"]["revision"], 1);
 }
 
 #[test]
@@ -744,7 +755,7 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::SignIn(SignInPage::Start);
+    let page = || Page::SignIn(SignInPage::Start { account: None });
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -837,7 +848,7 @@ fn a_surface_that_is_gone_answers_nothing() {
 #[test]
 fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
-    desk.page(Page::SignIn(SignInPage::Start));
+    desk.page(Page::SignIn(SignInPage::Start { account: None }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
 }
@@ -952,9 +963,22 @@ fn a_card_that_ends_before_its_persons_eyes_is_said_to_have() {
     let mut desk = Desk::showing(line(1));
     desk.arm();
     desk.verdict("deny");
-    let late = Err(refused(Class::Conflict, "settled", "It was answered."));
-    assert_eq!(desk.settled(1, late), ["closed settled_elsewhere", "shown"]);
-    assert_eq!(desk.shown["page"]["why"], "settled_elsewhere");
+    // An answer that came to a card that was over is told what the home
+    // said became of it, in the home's words: nobody is said to have
+    // answered where the card ran out or was taken back.
+    for says in ["This card has expired.", "This card was withdrawn."] {
+        let mut desk = Desk::showing(line(1));
+        desk.arm();
+        desk.verdict("deny");
+        let late = Err(refused(Class::Conflict, "card_settled", says));
+        assert_eq!(desk.settled(1, late), ["closed settled_elsewhere", "shown"]);
+        let notice = json!({"page": "notice", "notice": "late", "title": "Card 1", "says": says});
+        assert_eq!(desk.shown["page"], notice);
+        assert_eq!(
+            desk.closed(),
+            ["unanswered", "closed answered", "destroyed"]
+        );
+    }
     let mut desk = Desk::showing(confirmation(1));
     desk.arm();
     desk.verdict("sign");
@@ -1202,6 +1226,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         name: "alice".into(),
         origin: "https://alice.example".into(),
         state: State::Live,
+        note: None,
         waiting: 0,
         shown: false,
     }];
@@ -1238,7 +1263,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 #[test]
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     let before = desk.token.clone();
@@ -1394,7 +1419,7 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1429,7 +1454,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start));
+    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));

@@ -61,8 +61,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["shell.ts", '"Try again"', '"nothing"'],
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
-  // And there are controls that wait for everything: the bar's own key, a form's, what opens another CYFR in the desktop app, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["surface.ts", '"Open"']]);
+  // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app, and no fewer.
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["surface.ts", "label"], ["surface.ts", '"Rename"'], ["surface.ts", '"Remove"']]);
 });
 
 test("the way on has the focus on a page that gives nothing away by it, each of which is named here", () => {
@@ -71,8 +71,6 @@ test("the way on has the focus on a page that gives nothing away by it, each of 
     // Opens the account's page in the browser, where a passkey is asked for.
     ["surface.ts", '"Sign in"'],
     ["surface.ts", '"Try again"'],
-    // Has the app open its homes as that account. *Sign out* is one press away from then on.
-    ["surface.ts", '"This is me"'],
   ]);
   assert.equal(sources.flatMap(([, text]) => [...text.matchAll(/onward: /g)]).length, onward.length);
 });

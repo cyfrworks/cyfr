@@ -124,6 +124,13 @@ async function run(keep, pictures) {
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");
+  const lists = { "homes-first": { page: "homes", homes: [] }, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
+  for (const [name, page] of Object.entries(lists)) {
+    await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
+    await arms(name);
+    await picture(name);
+    await says({ t: "close", token: name, why: "replaced" });
+  }
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");
   await picture("homes");
@@ -170,14 +177,17 @@ async function run(keep, pictures) {
     const token = `sign-in-${nth}`;
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
-    await picture(`sign-in-${signIn.step}`);
-    // Return goes on, and calls off nothing where there is no way on.
+    await picture(`sign-in-${signIn.step}${signIn.step !== "confirm_account" && signIn.account ? "-again" : ""}`);
+    // Return begins a sign-in, and neither calls one off that is under way nor says whose account it is.
     const before = (await asked()).length;
     await page.type("\n");
-    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => Object.keys(submit.act)), { start: [["start"]], waiting: [], confirm_account: [["confirm"]], failed: [["start"]] }[signIn.step], signIn.step);
+    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => submit.act), ["start", "failed"].includes(signIn.step) ? [{ start: {} }] : [], signIn.step);
+    if (signIn.step === "failed") await says({ t: "say", token, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "surface" } });
   }
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { start: {} } }, token: "sign-in-3" }]);
-  step("each step of a sign-in is shown in the app's window, and Return goes on from it");
+  await sleep(450);
+  await press("Use another account");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { another: {} } }, token: "sign-in-5" }]);
+  step("each step of a sign-in is shown in the app's window, and Return begins one and ends none");
 
   const answers = {
     ...HELD,

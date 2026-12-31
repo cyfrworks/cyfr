@@ -8,6 +8,7 @@
 use prism_host::bridge::Reply;
 use prism_host::links::Page;
 use prism_host::prima::GateRejection;
+use prism_host::prima::identity::grammar::Home;
 use prism_host::realm::Asker;
 use tauri::Manager as _;
 
@@ -27,6 +28,17 @@ pub(crate) fn address(shell: &Shell, address: &str) {
             eprintln!("no browser could be opened");
             let shell = app.state::<Shell>();
             shell.with(|homes, now| homes.not_returned(now));
+        }
+    });
+}
+
+/// Opens a home as anybody opens it, for a person whom this app cannot show
+/// it.
+pub(crate) fn home(home: &Home) {
+    let address = home.as_str().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        if opened(&address).is_err() {
+            eprintln!("no browser could be opened");
         }
     });
 }

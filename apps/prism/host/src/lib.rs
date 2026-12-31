@@ -18,10 +18,12 @@ pub mod assets;
 pub mod bridge;
 pub mod catalog;
 pub mod catalog_digest;
+pub mod channel;
 pub mod commands;
 mod curves;
 #[path = "gen/mod.rs"]
 mod generated;
+pub mod kept;
 pub mod keys;
 pub mod links;
 pub mod lock;
@@ -38,6 +40,7 @@ pub mod system;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 pub mod transport;
+pub mod way;
 mod wire;
 
 pub use prima;

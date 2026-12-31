@@ -11,7 +11,7 @@ use hyper::header::{
     CONNECTION, HeaderName, HeaderValue, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE,
 };
 use prima::b64;
-use sha1::{Digest as _, Sha1};
+use prima::websocket::accept_of;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use crate::site::only;
@@ -76,13 +76,6 @@ impl From<io::Error> for Broken {
 }
 
 const PROTOCOL: Broken = Broken::Refused(Closing::Protocol);
-
-/// The `Sec-WebSocket-Accept` of whoever read `key`.
-pub(crate) fn accept_of(key: &str) -> String {
-    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
-    b64::encode(&digest)
-}
 
 /// The `Sec-WebSocket-Accept` of a request that asks for a WebSocket, or
 /// none for one that does not.

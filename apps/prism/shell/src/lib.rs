@@ -13,6 +13,7 @@
 compile_error!("on a handheld the system surface is a view of the platform's own, not a window");
 
 mod commands;
+mod computer;
 mod links;
 mod menu;
 mod rest;
@@ -27,6 +28,7 @@ use prism_host::outside::{Clock, SystemClock};
 use tauri::{Manager as _, RunEvent, WindowEvent};
 
 use shell::Shell;
+use store::Store;
 
 /// Runs the program until it is quit.
 pub fn run() {
@@ -50,10 +52,17 @@ pub fn run() {
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
-            let kept = store::read();
+            let (store, kept) = Store::open(folder);
+            let account = kept.as_ref().ok().and_then(|kept| kept.account.clone());
             rest::begin(app.handle())?;
-            app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
-            app.state::<Shell>().begin(kept.pending);
+            app.manage(Shell::new(
+                app.handle().clone(),
+                clock,
+                platform,
+                store,
+                account,
+            ));
+            app.state::<Shell>().begin(kept);
             Ok(())
         })
         .build(tauri::generate_context!())
