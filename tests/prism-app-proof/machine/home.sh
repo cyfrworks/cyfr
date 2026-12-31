@@ -53,5 +53,11 @@ while :; do
   group=$teller as $teller /built/cyfr-teller --dir /teller --socket /run/teller/teller.sock --home-uid $cyfrd --locus-identities /run/cyfr-locus/locus.json || code=$?
   echo "ended with $code"
 done 2>&1 | says teller &
-# What it writes its state to is the home's own user's, as it asks.
-as $cyfrd sh -c '/built/cyfrd serve --description /run/home/description.json 5>&1 2>&1 | cat' | says cyfrd
+# A home that did nothing for 14 s gives itself up, as where the whole machine
+# is put away and brought back, and whoever keeps it starts it again. What it
+# writes its state to is the home's own user's, as it asks.
+while :; do
+  as $cyfrd sh -c '/built/cyfrd serve --description /run/home/description.json 5>&1 2>&1 | cat'
+  echo "ended"
+  sleep 1
+done | says cyfrd

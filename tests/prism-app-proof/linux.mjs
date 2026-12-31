@@ -152,7 +152,7 @@ async function desktop({ home, work, image, packages, pictures }) {
       await desk.presses("button", label);
     },
     shows: () => hand("shows", "prism"),
-    /** The locker is one more window, and what is behind it can be read. A Mac and Windows show nothing of a locked session to anybody. */
+    /** The locker is one more window, and what stands behind it can be read as ever. */
     isReadLocked: true,
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
