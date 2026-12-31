@@ -487,7 +487,7 @@ Chat security rules:
 2. **Signature verification.** Every inbound message is verified over raw bytes using the platform's cryptographic signature before parsing. Invalid or replayed payloads are dropped and counted.
 3. **Unpaired senders.** Unpaired senders receive one fixed reply; their text is never parsed further or passed to a model.
 4. **Shared-thread actions.** Actions triggered via chat targeting a shared thread run under the user's live seat and trigger `aloud` lines identically to Prism.
-5. **Platform visibility.** External chat platforms see message contents, and on a card for something that was begun from the chat, the names of whoever reads it or is given it; the pairing confirmation states this explicitly by platform name.
+5. **Platform visibility.** External chat platforms see message contents, and on a card for something that was begun from the chat the names of whoever reads it or is given it, and of some who sit in a shared thread that it is said in or draws on; the pairing confirmation says both, by platform name.
 6. **Bot tokens.** Platform bot tokens live in the vault and are attached by Teller like any other secret.
 7. **Instant suspension.** A declared restore, member denial, or manual toggle in settings suspends the channel immediately.
 

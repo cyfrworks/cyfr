@@ -356,6 +356,15 @@ async fn nobody_is_asked_about_more_readers_than_a_card_can_name() {
         "{}",
         why.message
     );
+
+    // Where it is the words that are too long, it says so, and counts nobody.
+    sits(sanctum, thread(1), &all[..101]).await;
+    let wider = clears(sanctum, (thread(1), me), &said).await;
+    let long = Line {
+        facts: Fact::whole("Words", &"x".repeat(512 * 28)),
+        ..asks(&said, 2, wider.unwrap().unwrap())
+    };
+    assert_eq!(refused(home.checks(long).await), "line_not_shown");
 }
 
 /// Whoever was seated last is on the card that is raised since somebody else
