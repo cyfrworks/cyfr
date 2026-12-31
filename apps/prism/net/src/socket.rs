@@ -163,12 +163,20 @@ impl Open {
         self.writes(Kind::Text, text.as_bytes(), TAKEN_WITHIN).await
     }
 
-    /// Closes it, once what was said is on its way.
+    /// Closes it, once what was said is on its way, and waits a moment for the
+    /// home to close in turn. Whoever goes with something of the other end's
+    /// unread has the connection broken off, and Windows throws away what
+    /// whoever listens there had yet to read of it: the lock of a session too.
     pub(crate) async fn leaves(mut self) {
         let done = DONE.to_be_bytes();
-        if self.writes(Kind::Close, &done, LEFT_WITHIN).await.is_some() {
-            let _ = timeout(LEFT_WITHIN, self.stream.shutdown()).await;
-        }
+        let closes = async {
+            self.writes(Kind::Close, &done, LEFT_WITHIN).await?;
+            self.stream.shutdown().await.ok()?;
+            let mut bytes = [0; READ_BYTES];
+            while self.stream.read(&mut bytes).await.ok()? > 0 {}
+            Some(())
+        };
+        let _ = timeout(LEFT_WITHIN, closes).await;
     }
 
     /// Sends the home's ping back.
