@@ -10,6 +10,7 @@
 
 import { spawn } from "node:child_process";
 import { X509Certificate, createHash, createHmac, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,15 +34,22 @@ export const PARTS = ["cyfrd", "teller", "locus", "world", "edge"];
  * Runs a program to its end. One that fails ends the proof, unless `check` is
  * false, and is told of by what it was, which part it was for and how it
  * ended: never by what it wrote, nor by all it was told, some of which is a key.
+ * One with a `ready` says on its error stream that it stands ready, and is
+ * given its `input` once `ready` is through.
  */
-export async function run(command, args, { input, check = true, ...options } = {}) {
+export async function run(command, args, { input, ready, check = true, ...options } = {}) {
   const child = spawn(command, args.map(String), { stdio: ["pipe", "pipe", "pipe"], ...options });
   const [out, err] = [[], []];
   child.stdout?.on("data", (piece) => out.push(piece));
   child.stderr?.on("data", (piece) => err.push(piece));
   child.stdin?.on("error", () => {});
-  child.stdin?.end(input);
-  const code = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
+  const ended = new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
+  try {
+    if (ready && (await Promise.race([once(child.stderr, "data"), ended.then(() => false)]))) await ready();
+  } finally {
+    child.stdin?.end(input);
+  }
+  const code = await ended;
   const done = { code, stdout: Buffer.concat(out), stderr: Buffer.concat(err) };
   const named = args.indexOf("--name");
   const part = named < 0 ? "" : ` for ${args[named + 1]}`;
@@ -233,13 +241,22 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
       start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", host, ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
     ]);
 
-    /** What `works` comes to while a part stands still. */
-    const still = async (role, works) => {
-      await docker("pause", `${name}-${role}`);
+    /**
+     * What the shell's `reads` writes in a container of its own, given `input`,
+     * while a part stands still. The container is there before the part is
+     * stopped, which stands no longer than it is read: a home that has not run
+     * for some seconds has lost its lease, and ends.
+     */
+    const still = async (role, options, reads, input) => {
+      let stands = false;
+      const ready = async () => {
+        await docker("pause", `${name}-${role}`);
+        stands = true;
+      };
       try {
-        return await works();
+        return await run("docker", ["run", "--rm", "-i", ...options, IMAGE, "sh", "-c", `echo ready >&2; ${reads}`], { input, ready });
       } finally {
-        await docker("unpause", `${name}-${role}`);
+        if (stands) await docker("unpause", `${name}-${role}`);
       }
     };
     const steer = async (path, body = {}) => (await fetch(`http://${world}:8080${path}`, { method: "POST", body: JSON.stringify(body) })).json();
@@ -283,14 +300,15 @@ export async function stack({ kept = false, host = "home.test", id = HOME, direc
       },
       /** What of `wanted` the first process of a part holds in its memory, all of it read while it stands still. */
       async memory(role, wanted) {
-        const look = ["run", "--rm", "-i", "--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof"), IMAGE, "node", "/proof/scan.mjs", 1];
-        return JSON.parse(await text(still(role, () => run("docker", look, { input: written(wanted) }))));
+        const options = ["--pid", `container:${name}-${role}`, "--privileged", "--user", 0, ...given("proof")];
+        return JSON.parse(await text(still(role, options, "exec node /proof/scan.mjs 1", written(wanted))));
       },
       /** Every file of the home's folder, one after another, all of them read while the home stands still or has ended: a log that is written to as it is read is not read whole. */
       async folder() {
-        const reads = () => docker("run", "--rm", ...volume("home", "/v:ro"), IMAGE, "tar", "-C", "/v", "-cf", "-", ".");
+        const [options, reads] = [volume("home", "/v:ro"), "tar -C /v -cf - ."];
         const running = await text(docker("inspect", "-f", "{{.State.Running}}", `${name}-cyfrd`));
-        return (await (running === "true" ? still("cyfrd", reads) : reads())).stdout;
+        const read = running === "true" ? still("cyfrd", options, `cat; ${reads}`) : docker("run", "--rm", ...options, IMAGE, "sh", "-c", reads);
+        return (await read).stdout;
       },
       /** Asks the home to end, and answers what it ended with. */
       async stop() {
