@@ -84,6 +84,7 @@ impl Chip for Failing {
     }
 }
 
+#[expect(unsafe_code, reason = "a key of Windows' has no safe way in")]
 fn made() -> Owned<NCRYPT_KEY_HANDLE> {
     let mut provider = NCRYPT_PROV_HANDLE::default();
     // SAFETY: `provider` is written to, and the name is a constant.
@@ -112,6 +113,7 @@ fn made() -> Owned<NCRYPT_KEY_HANDLE> {
 }
 
 #[test]
+#[expect(unsafe_code, reason = "a key of Windows' has no safe way in")]
 fn a_chip_seals_or_there_is_no_key() {
     let key = made();
     let (kind, by_chip) = holds(&Windows(Kept));

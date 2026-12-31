@@ -9,11 +9,6 @@
 //! A machine that has the chip seals with it or not at all. A key says how it
 //! was sealed, so one from before a chip was switched on opens as it did.
 
-#![expect(
-    unsafe_code,
-    reason = "Windows' data protection and its keys have no safe way in"
-)]
-
 use std::ffi::c_void;
 use std::slice;
 
@@ -57,6 +52,7 @@ impl Chip for Tpm {
     const SEALS: NCRYPT_FLAGS = NCRYPT_FLAGS(NCRYPT_SEALING_FLAG);
 
     /// Whether Windows has one of version 2.0. One of an earlier kind is none.
+#[expect(unsafe_code, reason = "Windows alone knows of the chip")]
     fn is_there(&self) -> Result<bool> {
         let mut tpm = TPM_DEVICE_INFO::default();
         let (size, to) = (size_of_val(&tpm), (&raw mut tpm).cast());
@@ -120,6 +116,7 @@ type Crypt = unsafe fn(
 ) -> Result<()>;
 
 /// What the chip's key makes of `bytes` by `crypt`.
+#[expect(unsafe_code, reason = "a key of Windows' has no safe way in")]
 fn by<C: Chip>(crypt: Crypt, bytes: &[u8]) -> Result<Open> {
     let mut provider = NCRYPT_PROV_HANDLE::default();
     // SAFETY: `provider` is written to, and the name is a constant.
@@ -161,6 +158,7 @@ fn read_only(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
 }
 
 /// `bytes` under the person's own data-protection key.
+#[expect(unsafe_code, reason = "Windows' data protection has no safe way in")]
 fn protect(bytes: &[u8]) -> Result<Vec<u8>> {
     let (bytes, mut made) = (read_only(bytes), CRYPT_INTEGER_BLOB::default());
     // SAFETY: both are there for the call, which reads the one and writes the
@@ -180,6 +178,7 @@ fn protect(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(unsafe { taken(made) }.to_vec())
 }
 
+#[expect(unsafe_code, reason = "Windows' data protection has no safe way in")]
 fn unprotect(bytes: &[u8]) -> Result<Open> {
     let (bytes, mut made) = (read_only(bytes), CRYPT_INTEGER_BLOB::default());
     // SAFETY: both are there for the call, which reads the one and writes the
@@ -204,6 +203,7 @@ fn unprotect(bytes: &[u8]) -> Result<Open> {
 /// # Safety
 ///
 /// `made` is what a call of the data protection filled, and is given once.
+#[expect(unsafe_code, reason = "what Windows made is in memory of its own")]
 unsafe fn taken(made: CRYPT_INTEGER_BLOB) -> Open {
     // SAFETY: it is Windows' to free, and freed nowhere else.
     let _memory = unsafe { Owned::new(HLOCAL(made.pbData.cast())) };
