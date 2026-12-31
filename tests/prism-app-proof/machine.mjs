@@ -58,7 +58,8 @@ function asked(words) {
   return "";
 }
 
-const listens = (server, port = 0) => new Promise((resolve, reject) => server.once("error", reject).listen(port, () => resolve(server.address().port)));
+/** Has it listen to this computer alone, and says at which port. */
+const listens = (server, port = 0) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", () => resolve(server.address().port)));
 /** Ports of this computer's that nobody has. */
 async function ports(many) {
   const servers = Array.from({ length: many }, () => createServer());
@@ -98,11 +99,11 @@ async function door(names, port) {
 /**
  * Begins the homes `homes`, each a name and an id, in the machine whose kernel
  * and root are in `folder`, and resolves once each says that it is ready. They
- * ask for accounts at the name `directory`, which `accounts` answers for: given
- * the folder of the certificates, it begins whoever serves it and says at which
- * port.
+ * ask for accounts at the name `directory`. What else there is on this computer,
+ * `beside` begins: given the folder of the certificates, it says at which port
+ * each other name is answered, `directory` among them.
  */
-export async function machine({ folder, homes, directory, accounts, keeps }) {
+export async function machine({ folder, homes, directory, beside, keeps }) {
   const scratch = await mkdtemp(join(tmpdir(), "cyfr-machine-"));
   const children = [];
   const doors = [];
@@ -123,7 +124,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         const match = line.exec(await said());
         if (match) return match;
         const isOver = child.why !== undefined || child.exitCode !== null;
-        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? "ended" : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
+        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? `ended with ${child.exitCode}` : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     };
@@ -141,7 +142,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
     const tls = join(scratch, "tls");
     const names = homes.map(({ host }) => host);
     const { root } = await certificates(tls, [...names, directory]);
-    const pages = await accounts(tls, begins);
+    const others = await beside(tls, begins);
     const inside = {};
     const begun = [];
     // All at once: one that is free again could be given twice.
@@ -149,7 +150,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
     for (const [nth, { host, id }] of homes.entries()) {
       const [world, steered, home, whole, edge] = free.splice(0, 5);
       const said = await begins(`world-${nth}`, process.execPath, join(ROOT, "tests/slice-proof/world.mjs"), tls, join(ROOT, "contracts/vectors/directory_wire.json"), world, steered);
-      const out = await door({ [directory]: pages, ...Object.fromEntries(OUTSIDE.map((name) => [name, world])) });
+      const out = await door({ [directory]: others[directory], ...Object.fromEntries(OUTSIDE.map((name) => [name, world])) });
       doors.push(out);
       const { description, known, policy, environment } = told({ id, host, directory, root, port: 4200 + nth });
       const says = { "description.json": JSON.stringify(description), "known.json": JSON.stringify(known), "policy.json": JSON.stringify(policy), id, locus: environment.join("\n"), names: `${[directory, ...OUTSIDE].join("\n")}\n`, outside: String(out.port) };
@@ -167,7 +168,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         }) });
     }
     files["tls/root.crt"] = root;
-    const front = await door({ [directory]: pages, ...inside }, 443);
+    const front = await door({ ...others, ...inside }, 443);
     doors.push(front);
 
     const start = join(scratch, "root");
@@ -202,7 +203,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
       };
       home.report = async (role) => `${role} of ${home.host}: ended with ${(await ends()).join(", ") || "nothing yet"}`;
     }
-    return { homes: begun, tls, names: [...names, directory, ...OUTSIDE], begins, count: front.count, remove, log: says };
+    return { homes: begun, tls, names: [...names, ...Object.keys(others), ...OUTSIDE], begins, count: front.count, remove, log: says };
   } catch (why) {
     await remove(true);
     throw why;

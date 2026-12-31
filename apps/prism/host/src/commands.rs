@@ -159,10 +159,6 @@ pub fn admitted(
 /// files, a day, a colour, a screen, a device, a passkey, or a program to share
 /// with is not there; nor is the page as the whole screen, a picture that
 /// floats over every window, or a pointer that is kept from its person.
-///
-/// WebKit does not run it in the empty document that stands in a frame until
-/// the frame's own has come, or for good where the policy keeps that out. So
-/// there each of these is the engine's to refuse too (prism.md §5.3).
 pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "RTCPeerConnection", undefined],
   [globalThis, "webkitRTCPeerConnection", undefined],
@@ -178,7 +174,6 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [globalThis, "showOpenFilePicker", undefined],
   [globalThis, "showSaveFilePicker", undefined],
   [HTMLInputElement.prototype, "showPicker", undefined],
-  [HTMLSelectElement.prototype, "showPicker", undefined],
   [Element.prototype, "requestFullscreen", undefined],
   [Element.prototype, "requestPointerLock", undefined],
   [Element.prototype, "webkitRequestFullScreen", undefined],

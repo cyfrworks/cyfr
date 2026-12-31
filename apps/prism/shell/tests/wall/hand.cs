@@ -61,10 +61,8 @@ static class Hand {
         foreach (var window in Windows(its)) Console.WriteLine("{0} {1}", window.Key, window.Value);
         return 0;
       case "press":
-      case "menu":
-        // It moves, and the left button or the right one goes down and up.
         SetCursorPos(int.Parse(said[1]), int.Parse(said[2]));
-        foreach (var what in said[0] == "press" ? new uint[] { 1, 2, 4 } : new uint[] { 1, 8, 16 }) {
+        foreach (var what in new uint[] { 1, 2, 4 }) {
           mouse_event(what, 0, 0, 0, UIntPtr.Zero);
           Thread.Sleep(50);
         }
@@ -84,7 +82,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, close PID or end PID");
+        Console.Error.WriteLine("windows PID, press X Y, key, close PID or end PID");
         return 2;
     }
   }

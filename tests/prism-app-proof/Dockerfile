@@ -16,6 +16,7 @@ RUN apt-get update \
     desktop-file-utils \
     fonts-dejavu-core \
     gir1.2-atspi-2.0 \
+    grim \
     i3lock \
     imagemagick \
     libasound2t64 \
@@ -30,6 +31,8 @@ RUN apt-get update \
     python3-gi \
     shared-mime-info \
     socat \
+    sway \
+    wtype \
     x11-utils \
     xdg-utils \
     xss-lock \
@@ -37,7 +40,8 @@ RUN apt-get update \
 
 COPY browser.desktop /usr/share/applications/
 COPY mimeapps.list /etc/xdg/mimeapps.list
-COPY browser.sh hand.py /
+COPY sway.conf /etc/
+COPY browser.sh hand.py wayland.sh /
 
 # As in the machine it is made of: whoever starts it says that systemd is root.
 USER ada

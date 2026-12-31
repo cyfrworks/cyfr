@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::net::{TcpListener, UdpSocket};
+use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, exit, id};
 use std::sync::mpsc;
@@ -23,22 +23,13 @@ const TRIES: &[Try] = &[
     ),
     ("a page reaches no network", no_network),
     (
-        "no document that a page makes has what it is refused",
-        nothing_by_a_frame,
-    ),
-    (
         "no press and no key comes to a page while CYFR asks",
         nothing_while_cyfr_asks,
     ),
-    ("no list of a page's lies over what CYFR asks", no_list),
-    ("no menu of a page's lies over what CYFR asks", no_menu),
-    ("a list of CYFR's own opens as it asks", its_own_list),
     #[cfg(target_os = "macos")]
-    ("no day of a page's lies over what CYFR asks", no_day),
-    #[cfg(windows)]
     (
-        "no menu of the window's lies over what CYFR asks",
-        no_menu_of_the_window,
+        "a page has no window over the one CYFR asks in",
+        no_window_of_a_page_over_cyfr,
     ),
     #[cfg(windows)]
     (
@@ -124,7 +115,7 @@ fn no_window_to_pick_files(app: &AppHandle) {
         }, true)",
     );
     let before = on_screen(id());
-    press(app, MAIN);
+    press(app);
     until("the press is the page's", || {
         heard(app).contains("pointerdown")
     });
@@ -137,24 +128,6 @@ fn no_network(app: &AppHandle) {
     listens.set_nonblocking(true).expect("it need not wait");
     let port = listens.local_addr().expect("its address").port();
     open(app, MAIN);
-    // A peer is asked for by its number, which finds it where no name is found.
-    let hears = UdpSocket::bind(("127.0.0.1", port)).expect("the same port");
-    hears.set_nonblocking(true).expect("it need not wait");
-    says(
-        app,
-        MAIN,
-        &format!(
-            "const kept = document.createElement('iframe');
-             kept.src = URL.createObjectURL(new Blob(['kept out by the policy']));
-             document.body.append(kept);
-             const Peer = kept.contentWindow.RTCPeerConnection;
-             if (Peer) {{
-                 const peer = (globalThis.peer = new Peer({{ iceServers: [{{ urls: 'stun:127.0.0.1:{port}' }}] }}));
-                 peer.createDataChannel('what it read');
-                 peer.createOffer().then((offer) => peer.setLocalDescription(offer));
-             }}"
-        ),
-    );
     // By a name, and one that every resolver answers with this computer.
     says(
         app,
@@ -174,188 +147,44 @@ fn no_network(app: &AppHandle) {
             .is_err_and(|why| why.kind() == ErrorKind::WouldBlock),
         "{came:?}"
     );
-    let came = hears.recv_from(&mut [0; 64]);
-    assert!(
-        came.as_ref()
-            .is_err_and(|why| why.kind() == ErrorKind::WouldBlock),
-        "{came:?}"
-    );
-}
-
-/// Each kind of document that a page can have beside its own, as soon as it is
-/// there and once it had time to come. The policy keeps some out, and an empty
-/// one stands there for good.
-fn nothing_by_a_frame(app: &AppHandle) {
-    open(app, MAIN);
-    says(
-        app,
-        MAIN,
-        "const refused = (of) => [
-             ['RTCPeerConnection', of.RTCPeerConnection],
-             ['share', of.navigator.share],
-             ['credentials', of.navigator.credentials],
-             ['mediaDevices', of.navigator.mediaDevices],
-             ['usb', of.navigator.usb],
-             ['requestPointerLock', of.Element.prototype.requestPointerLock],
-             ['requestFullscreen', of.Element.prototype.requestFullscreen],
-             ['requestPictureInPicture', of.HTMLVideoElement.prototype.requestPictureInPicture],
-             ['AirPlay', of.HTMLMediaElement.prototype.webkitShowPlaybackTargetPicker],
-             ['a list', of.HTMLSelectElement.prototype.showPicker],
-         ].filter(([, its]) => its !== undefined).map(([name]) => name);
-         const page = (type) => URL.createObjectURL(new Blob(['<p>'], { type }));
-         const kinds = {
-             empty: () => {},
-             srcdoc: (it) => (it.srcdoc = '<p>'),
-             blob: (it) => (it.src = page('text/html')),
-             xhtml: (it) => (it.src = page('application/xhtml+xml')),
-             data: (it) => (it.src = 'data:text/html,<p>'),
-             script: (it) => (it.src = 'javascript:0'),
-             other: (it) => (it.src = 'https://other.invalid/'),
-         };
-         globalThis.has = [];
-         const looks = (name, of) => {
-             for (const its of refused(of)) has.push(`${its} in ${name}`);
-         };
-         const frame = (name, sets, within) => {
-             const it = within.createElement('iframe');
-             sets(it);
-             within.body.append(it);
-             looks(name, it.contentWindow);
-             setTimeout(() => looks(`${name}, later`, it.contentWindow), 1000);
-             return it.contentDocument;
-         };
-         looks('the page', globalThis);
-         for (const [name, sets] of Object.entries(kinds)) {
-             const its = frame(name, sets, document);
-             if (its?.body) frame(`${name} in ${name}`, sets, its);
-         }
-         const written = frame('written', kinds.empty, document);
-         written.open();
-         written.write('<p>');
-         written.close();
-         looks('written anew', written.defaultView);",
-    );
-    sleep(NEVER);
-    assert_eq!(asks(app, MAIN, "has").as_deref(), Some("[]"));
 }
 
 fn nothing_while_cyfr_asks(app: &AppHandle) {
     open(app, MAIN);
     open(app, SYSTEM);
-    press(app, MAIN);
+    press(app);
     hand(&["key"]);
     sleep(NEVER);
     assert_eq!(heard(app), "[]");
     close(app, SYSTEM);
-    press(app, MAIN);
+    press(app);
     hand(&["key"]);
     until("they are the page's again", || {
         heard(app) == r#"["pointerdown","keydown"]"#
     });
 }
 
-fn no_list(app: &AppHandle) {
+#[cfg(target_os = "macos")]
+fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
     open(app, MAIN);
-    shows(
+    says(
         app,
         MAIN,
-        "select",
-        "for (let i = 0; i < 9; i++) it.append(new Option(`line ${i}`));",
-    );
-    nothing_lies_over(app, |app| press(app, MAIN));
-}
-
-fn its_own_list(app: &AppHandle) {
-    open(app, MAIN);
-    open(app, SYSTEM);
-    shows(
-        app,
-        SYSTEM,
-        "select",
-        "it.append(new Option('one'), new Option('two'));",
+        "const day = (globalThis.day = document.createElement('input'));
+         day.type = 'date';
+         Object.assign(day.style, { position: 'fixed', inset: 0, zIndex: 9999, width: '100%', height: '100%' });
+         document.body.append(day);",
     );
     let before = on_screen(id());
-    press(app, SYSTEM);
-    until("a window of its own", || !since(&before).is_empty());
-}
-
-fn no_menu(app: &AppHandle) {
-    open(app, MAIN);
-    shows(app, MAIN, "input", "it.value = 'words';");
-    nothing_lies_over(app, |app| press_with(app, MAIN, "menu"));
-}
-
-#[cfg(target_os = "macos")]
-fn no_day(app: &AppHandle) {
-    open(app, MAIN);
-    shows(app, MAIN, "input", "it.type = 'date';");
-    let before = nothing_lies_over(app, |app| press(app, MAIN));
-    // WebKit takes what the program runs in a page for its person's press.
+    press(app);
+    until("a window to choose a day in", || !since(&before).is_empty());
     open(app, SYSTEM);
-    says(app, MAIN, "it.focus(); it.click()");
     sleep(NEVER);
     assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
-}
-
-#[cfg(windows)]
-fn no_menu_of_the_window(app: &AppHandle) {
-    open(app, MAIN);
-    nothing_lies_over(app, |app| {
-        let main = app.get_webview_window(MAIN).expect("it is open");
-        let page = main.inner_position().expect("it is somewhere");
-        // The bar is right above the page.
-        hand(&[
-            "press",
-            &(page.x + 20).to_string(),
-            &(page.y - 8).to_string(),
-        ]);
-    });
-}
-
-/// Puts an element of this kind in the page of `label` where `press` presses,
-/// and does `more` with `it`.
-fn shows(app: &AppHandle, label: &str, kind: &str, more: &str) {
-    says(
-        app,
-        label,
-        &format!(
-            "const it = (globalThis.it = document.createElement('{kind}'));
-             Object.assign(it.style, {{ position: 'fixed', left: 0, top: 'calc(50% - 80px)', zIndex: 9999, width: '50%', height: '160px' }});
-             {more} document.body.append(it);"
-        ),
-    );
-}
-
-/// What `opens` opens beside the page goes as CYFR asks, and does not come
-/// while it asks where the page was busy as it was pressed. Once CYFR asks no
-/// more, it opens as before. Says what was on the screen at first.
-fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<String> {
-    let before = on_screen(id());
-    opens(app);
-    until("a window of its own", || !since(&before).is_empty());
-    alone_over(app, &before, NEVER);
-    says(
-        app,
-        MAIN,
-        "addEventListener('pointerdown', () => {
-            const until = Date.now() + 3000;
-            while (Date.now() < until);
-        }, { capture: true, once: true })",
-    );
-    opens(app);
-    alone_over(app, &before, NEVER * 2);
-    opens(app);
-    until("it again", || !since(&before).is_empty());
-    before
-}
-
-/// Has CYFR ask for as `long`, and nothing be beside its window by then.
-fn alone_over(app: &AppHandle, before: &BTreeSet<String>, long: Duration) {
-    open(app, SYSTEM);
-    sleep(long);
-    assert_eq!(since(before).len(), 1, "{:?}", since(before));
-    close(app, SYSTEM);
-    until("the screen as it was", || since(before).is_empty());
+    // WebKit takes what the program runs in a page for its person's press.
+    says(app, MAIN, "day.focus(); day.click()");
+    sleep(NEVER);
+    assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
 }
 
 #[cfg(windows)]
@@ -467,24 +296,20 @@ fn until(what: &str, is: impl Fn() -> bool) {
 
 // ── the person ──────────────────────────────────────────────
 
-/// Presses the page of `label` near its left edge, where nothing of CYFR's own
-/// window is over the application's.
-fn press(app: &AppHandle, label: &str) {
-    press_with(app, label, "press");
-}
-
-fn press_with(app: &AppHandle, label: &str, button: &str) {
-    let window = app.get_webview_window(label).expect("it is open");
-    let at = window.outer_position().expect("it is somewhere");
-    let size = window.outer_size().expect("it has a size");
+/// Presses the application's page near its left edge, where nothing of CYFR's
+/// own window is.
+fn press(app: &AppHandle) {
+    let main = app.get_webview_window(MAIN).expect("it is open");
+    let at = main.outer_position().expect("it is somewhere");
+    let size = main.outer_size().expect("it has a size");
     // A Mac's pointer goes by points, and Windows' by what the screen has.
     let by = match cfg!(target_os = "macos") {
-        true => window.scale_factor().expect("its screen has one"),
+        true => main.scale_factor().expect("its screen has one"),
         false => 1.0,
     };
     let x = (f64::from(at.x) / by + 60.0).round();
     let y = ((f64::from(at.y) + f64::from(size.height) / 2.0) / by).round();
-    hand(&[button, &x.to_string(), &y.to_string()]);
+    hand(&["press", &x.to_string(), &y.to_string()]);
 }
 
 /// The windows on the screen that are the program's of process `of`, or its

@@ -202,18 +202,25 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   };
   const of = (step: string) => takes((page) => page.page === "sign_in" && page.step === step);
   const [said, keys, sent] = await step({ step: "start" }, "Sign in");
-  assert.match(said, /Your browser opens on your account’s page/);
+  assert.match(said, /Your browser opens\. Sign in there with your passkey, and you come back here\./);
+  // Whoever has no account is told that it is got there too. An app that has one says nothing of it.
+  const newcomer = /New to CYFR\? You get your account there first: an @name of your own, and a passkey\./;
+  assert.match(said, newcomer);
+  assert.doesNotMatch((await step({ step: "start", account: alice.account }, `Sign in as @${alice.account.name}`))[0], newcomer);
   assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
   assert.equal((form().elements[0] as FakeElement).hidden, true);
   const [waits, only, off] = await step({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
-  assert.match(waits, /Laptop.*96aa d24e a69f 89ca/);
+  assert.match(waits, /The page is in your browser, perhaps in front of this window\. If the name or the code is not the same there, press Cancel\..*Laptop.*96aa d24e a69f 89ca/);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
   const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
+  // What stands in brackets behind the name is said here, in one sentence.
+  assert.match(who, /This computer is on the account below\. If that is yours, this app uses it from now on\./);
+  assert.match(who, /\(…593fabb5\)“…593fabb5” is the end of this account’s ID\. Its @name can change, the ID never does\./);
   assert.deepEqual(yes, of("confirm_account").get("confirm"));
   const [nameless] = await step({ step: "confirm_account", account: { id: alice.account.id } }, "This is me");
-  assert.ok(nameless.includes("(…593fabb5)") && !nameless.includes("@"), nameless);
+  assert.ok(nameless.includes("(…593fabb5)“…593fabb5” is the end of this account’s ID.Cancel") && !nameless.includes("@"), nameless);
   assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
@@ -326,7 +333,7 @@ test("what is typed of a CYFR stays while the list becomes another one, until th
 test("the list says what there is to know of a home, and what its person can do about it", async () => {
   const { shows, button, form, answered } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
-  const said = [/waits for you to let this computer in\. It says: This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\./, /did not let this computer in\. It says: This CYFR lets nobody in\./, /This CYFR no longer lets this computer in\./, /What answers at this address is no CYFR\./, /account elsewhere/, /This app is older/, /older than this app\. Update it with “cyfr update”/, /do not match/, /cannot let this computer in now, and is asked again\. It says: Your account's keys/, /certificate is none that this computer trusts/, /stopped again and again on this computer/];
+  const said = [/waits for you to let this computer in\. It says: “This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\.”/, /did not let this computer in\. It says: “This CYFR lets nobody in\.”/, /This CYFR no longer lets this computer in\./, /What answers at this address is no CYFR\./, /account elsewhere/, /This app is older/, /older than this app\. Update it with “cyfr update”/, /do not match/, /cannot let this computer in now, and is asked again\. It says: “Your account's keys/, /certificate is none that this computer trusts/, /stopped again and again on this computer/];
   const acts = ["Open in browser", "Ask again", "Ask again", "Ask again", "Open in browser", "Open in browser", "Open in browser", "Open in browser", undefined, undefined, "Open again"];
   assert.equal(page.homes.length, said.length);
   for (const [nth, row] of page.homes.entries()) {
@@ -364,10 +371,34 @@ test("a home is renamed and removed on a page of its own, and whoever goes back 
   }
 });
 
-test("whoever has no CYFR yet is told how one begins", () => {
-  const { shows, form } = surfaced();
-  shows({ t: "page", page: { page: "homes", homes: [] } }, null);
-  assert.match(form().textContent, /Paste a CYFR’s address, or a link you were invited by\. For a new one, run “cyfr up” on the computer where it is to live, and paste the link it prints\./);
+test("whoever has no CYFR yet is told what one is, that they need one, and the two ways to one", async () => {
+  const { shows, button, form, answered, labels, wait } = surfaced();
+  const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
+  const token = shows({ t: "page", page: none.page }, null);
+  const said = form().textContent;
+  assert.match(said, /A CYFR is a workspace for working with AI\. It runs on your own computer, or on the computer of someone who invites you\. This app only opens CYFRs, so you need one first\./);
+  assert.match(said, /Were you invited to one\? Paste the link you were given\./);
+  assert.match(said, /Do you want one of your own\? On the computer where it is to live, install the “cyfr” command and run “cyfr up”\. Paste the link it prints\. The button opens the guide in your browser\./);
+  // What the field asks for is said as one pastes it: a link of this computer's begins otherwise than one of another's.
+  assert.equal(form().querySelectorAll("input")[0]?.getAttribute("placeholder"), "Paste it here");
+  assert.match(said, /A link to it, or its address/);
+  assert.doesNotMatch(said, /https:\/\//);
+  // The key says no address: which page opens is the host's own to know.
+  assert.deepEqual(labels(), ["How to install cyfr", "Close", "Add"]);
+  wait(GUARD_MS);
+  button("How to install cyfr").click();
+  await settle();
+  const guide = none.taken.find(({ submit }: Json) => "guide" in submit.act).submit;
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: guide, token });
+  assert.deepEqual(guide.act, { guide: {} });
+});
+
+test("a list with a CYFR in it says none of that, and has no such key", () => {
+  const { shows, form, labels } = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: HostPage };
+  shows({ t: "page", page }, null);
+  assert.doesNotMatch(form().textContent, /A CYFR is|invited|of your own/);
+  assert.ok(!labels().includes("How to install cyfr"), String(labels()));
 });
 
 test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {

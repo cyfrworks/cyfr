@@ -216,7 +216,7 @@ static class Hand
             var now = OnScreen();
             lock (Came) foreach (var (window, whose) in now) if (known.Add(window)) Came.Add(whose);
             known.IntersectWith(now.Select(it => it.Window));
-            Thread.Sleep(25);
+            Thread.Sleep(5);
         }
     }
 

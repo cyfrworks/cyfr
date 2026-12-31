@@ -7,9 +7,9 @@
 //! of it comes, whoever asks and whatever was pressed: it would lie over the
 //! system window, and what a person picks is the host's to ask for
 //! (`rest/pick.rs`). It is the engine that is told, each what it has a word for:
-//! prism.md §5.3 lists them. What WebView2 has none for has no name in a page
-//! (`DOCUMENT_START`), and what an engine asks a person's leave for is denied
-//! where the window is made.
+//! prism.md §5.3 lists them. What it has none for has no name in a page
+//! (`DOCUMENT_START`), and what it asks a person's leave for is denied where the
+//! window is made.
 
 use tauri::WebviewWindow;
 
@@ -25,7 +25,6 @@ pub(crate) fn every_window(of: &WebviewWindow) -> tauri::Result<()> {
             "print",
             "run-color-chooser",
             "run-file-chooser",
-            "script-dialog",
         ] {
             webview.connect_local(asks, false, |_| Some(true.to_value()));
         }
@@ -34,9 +33,11 @@ pub(crate) fn every_window(of: &WebviewWindow) -> tauri::Result<()> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn every_window(of: &WebviewWindow) -> tauri::Result<()> {
-    Ok(prism_platform::refuse(of.ns_window()?)?)
+    prism_platform::refuse(of.ns_window()?);
+    Ok(())
 }
 
+/// A WebView that refuses to be told so is not left open.
 #[cfg(windows)]
 pub(crate) fn every_window(of: &WebviewWindow) -> tauri::Result<()> {
     crate::windows::tell(of, |webview| prism_platform::refuse(&webview.controller()))

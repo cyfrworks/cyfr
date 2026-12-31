@@ -10,7 +10,7 @@
 // and what that shows is a person's to press.
 
 import { randomBytes } from "node:crypto";
-import { appendFile, readdir, writeFile } from "node:fs/promises";
+import { access, appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,8 +56,13 @@ const WINDOWS = {
     await writeFile(own, password);
     await run("net", ["user", process.env.USERNAME, password]);
     await rules("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "DisableCAD");
-    // Their browser is past its welcome.
+    // They are past the welcome of a computer that is new, which lies over the
+    // screen on arm64, and past their browser's.
+    await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
+    // GitHub's own agent asks after Windows' Linux every half a minute, which has
+    // a window come up on arm64: nothing is started in its place.
+    await run("reg", ["add", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\wsl.exe", "/v", "Debugger", "/t", "REG_SZ", "/d", "rundll32.exe", "/f"]);
     const session = await shell("(Get-Process -Id $PID).SessionId");
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
@@ -70,14 +75,24 @@ const WINDOWS = {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
         await run(file, ["/S"]);
       },
+      version: () => shell(`(Get-Item '${app}' -ErrorAction Ignore).VersionInfo.ProductVersion`),
+      /** They remove it, since an older one does not go over it. What it keeps for them stays. */
+      async removes() {
+        await run(join(process.env.LOCALAPPDATA, "CYFR", "uninstall.exe"), ["/S"]);
+        await until("the app's removal", () => access(app).then(() => false, () => true));
+      },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
-      /** They press its window, which need not be in front, and then the keys that close it. */
+      /** By its window's own button. An app that was opened under the lock takes their first press as what brings it to them, and they press again. */
       async closes() {
-        await desk.presses("title bar", "CYFR");
-        await wait(500);
-        await desk.keys("alt+F4");
-        await until("the app's end", async () => !(await isRunning()));
+        for (let presses = 1; ; presses++) {
+          await desk.presses("button", "Close");
+          try {
+            return await until("the app's end", async () => !(await isRunning()), 5000);
+          } catch (why) {
+            if (presses === 2) throw why;
+          }
+        }
       },
       /** Windows locks the session, as by the key for it. */
       async locks() {
@@ -99,6 +114,8 @@ const WINDOWS = {
     // time they do.
     await its.locks();
     await its.unlocks();
+    // Nothing of Windows' own stays open over the desktop, such as its menu.
+    await hand("keys", "Escape");
     return its;
   },
 };
