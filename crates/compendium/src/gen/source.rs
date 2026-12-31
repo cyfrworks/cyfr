@@ -92,7 +92,7 @@ pub mod source {
             ),
             title: "Write this source",
             sentence: Some(
-                "Nothing runs by this. Read it under Entries before you let it be used.",
+                "Nothing runs by this. Read the source under Entries before you let it be used.",
             ),
         };
         type Args = SourceWriteArgs;
