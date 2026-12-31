@@ -175,7 +175,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const stack = el("div", { class: "cv-stack", hidden: "" });
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
-  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "A tile of this thread", hidden: "" });
+  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "What Aqua put in this thread", hidden: "" });
   const body = el("div", { class: "cv-body" }, stage, stack, alone, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
   const lens = () => options.appearance?.get().lens ?? "studio";

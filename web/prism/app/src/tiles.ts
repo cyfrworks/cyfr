@@ -64,7 +64,7 @@ export class Tiles {
    */
   #follow(): void {
     if (!this.#live || this.#follows || this.#ended) return;
-    this.#stream = reading(this.#kernel, "this thread’s tiles", "tiles.changes", { thread: this.thread }, {
+    this.#stream = reading(this.#kernel, "what Aqua put in this thread", "tiles.changes", { thread: this.thread }, {
       item: (item) => {
         if ("resync" in item) return this.#again();
         if ("snapshot" in item) return this.#compare();
@@ -396,7 +396,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, placed, brief }: Show
       const title = placed && el("h3", {}, placed.title);
       const kind = placed && el("p", { class: "tile-kind quiet" }, kindName(placed.tile_kind));
       if (held.state === "failed") return shows(head, placed && by, kind, title, el("p", { class: "trouble", role: "alert" }, held.why), button("Try again", () => tiles.read(id)));
-      return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This is in this thread no more." : "Reading it…"));
+      return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This is in the thread no more." : "Reading it…"));
     }
     const { answer } = tile;
     const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill(tile.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "warn") : undefined;

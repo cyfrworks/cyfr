@@ -131,7 +131,7 @@ test("the canvas has the whole of the room while its messages are hidden, and th
 });
 
 test("that a thread's tiles are followed no more is said over its messages, and over the canvas while the messages are out of sight", async () => {
-  const says = "Your CYFR stopped sending this thread’s tiles. Read it again.Try again";
+  const says = "Your CYFR stopped sending what Aqua put in this thread. Read it again.Try again";
   for (const posture of ["desk", "hand"] as const) {
     const { ground: on, kernel } = await ground([approve], posture);
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -151,7 +151,7 @@ test("that a thread's tiles are followed no more is said over its messages, and 
 });
 
 test("a window made narrower or wider brings what is said of a thread's stopped tiles to where its person sees them, whether they stopped before that or after", async () => {
-  const says = "Your CYFR stopped sending this thread’s tiles. Read it again.Try again";
+  const says = "Your CYFR stopped sending what Aqua put in this thread. Read it again.Try again";
   for (const stops of ["before", "after"] as const) {
     const { ground: on, kernel, resized } = await ground([approve]);
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));

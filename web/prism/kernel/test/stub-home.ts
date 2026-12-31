@@ -478,14 +478,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const held = [...tiles.values()].filter((held) => held.thread === (args.thread ?? thread)).map(({ tile }) => tile);
         const inside = args.inside && within(args.inside);
         const asked = held.filter((tile) => (args.tile ? tile.tile === args.tile : inside ? inside.includes(tile) && tile.stands !== "dropped" : (tile.stands !== "open") === (args.closed ?? false)));
-        if ((args.tile && asked.length === 0) || (args.inside && !held.some(({ tile }) => tile === args.inside))) return { refusal: refusal("not_found", "tile_not_found", "There is no such tile.", "handler") };
+        if ((args.tile && asked.length === 0) || (args.inside && !held.some(({ tile }) => tile === args.inside))) return { refusal: refusal("not_found", "tile_not_found", "This is in the thread no more.", "handler") };
         return { ok: { tiles: { tiles: asked.slice(0, 15).map((tile) => ({ ...tile, holds: holds(tile.tile) })) } } };
       }
       case "tile.act": {
         const acted: Json[] = [];
         for (const [at, act] of (args.acts as Json[]).entries()) {
           const held = tiles.get((act.answer ?? act.dismiss ?? act.change).tile);
-          if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "tile_not_found", "There is no such tile.", "handler") };
+          if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "tile_not_found", "This is in the thread no more.", "handler") };
           const { tile } = held;
           if (tile.stands !== "open") return { refusal: refusal("conflict", "tile_closed", "This tile is closed.", "handler") };
           if (act.answer ? act.answer.question !== tile.question : (act.change?.base ?? act.dismiss.seen) !== tile.revision || (act.dismiss && act.dismiss.holds !== holds(tile.tile))) return { ok: { refused: { reason: "stale", at, revision: tile.revision } } };

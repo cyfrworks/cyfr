@@ -31,7 +31,7 @@ use crate::threads::{self, Threads};
 pub(crate) const NO_TILE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tile_not_found"),
-    "There is no such tile.",
+    "This is in the thread no more.",
 );
 const CLOSED: Refusal = Refusal::new(
     Class::Conflict,

@@ -1171,7 +1171,7 @@ test("what a box holds is cut where it reaches past the box, and the strip besid
 test("a box that shows a tile of the thread is read where it stands, says who put it, and is answered once it is opened whole", async () => {
   const asks = { tile: fixtureId("til", 1), by: "per_ana", holds: "0".repeat(16), key: "T4", revision: 1, tile_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
   const nodes = [view("ask", { box: { title: "Hosting", shows: fixtureId("til", 1) } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { box: { shows: fixtureId("til", 9) } }, at(400, 40, 320, 200))];
-  const refused = Object.assign(new Error("There is no such tile."), { name: "Refused" });
+  const refused = Object.assign(new Error("This is in the thread no more."), { name: "Refused" });
   const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "tile.list": ({ tile }: { tile: string }) => (tile === fixtureId("til", 1) ? { tiles: { tiles: [asks] } } : refused), "tile.act": { acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } } } });
   await settle();
   const shown = node("ask").classed("tile")[0] as Page;
@@ -1182,7 +1182,7 @@ test("a box that shows a tile of the thread is read where it stands, says who pu
   const strip = node("ask").classed("cv-strip")[0] as Page;
   assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open in full")), strip.classList.contains("cv-told")], [0, 0, false, true]);
   strip.button("Open in full").click();
-  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A tile of this thread") as Page;
+  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "What Aqua put in this thread") as Page;
   assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tile-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
   (whole.tagged("input")[1] as Page).checked = true;
   // Whoever is called something else by now is said so in both drawings, and what was picked stays.

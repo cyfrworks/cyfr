@@ -34,7 +34,7 @@ function home(tiles: Tile[], acts: unknown = (args: Json) => ({ acted: { tiles: 
   /** All inside a tile, however deep, that is not dropped. */
   const within = (outer: string): Tile[] => [...held.values()].filter((one) => one.inside === outer && one.stands !== "dropped").flatMap((one) => [one, ...within(one.tile)]);
   const kernel = new FakeKernel({
-    "tile.list": ({ tile: id, inside }: Json) => (inside ? { tiles: { tiles: within(inside) } } : held.has(id) ? { tiles: { tiles: [held.get(id)] } } : refusal("tile_not_found", "There is no such tile.", "not_found")),
+    "tile.list": ({ tile: id, inside }: Json) => (inside ? { tiles: { tiles: within(inside) } } : held.has(id) ? { tiles: { tiles: [held.get(id)] } } : refusal("tile_not_found", "This is in the thread no more.", "not_found")),
     "tile.act": acts,
   });
   return { kernel, held };
@@ -186,9 +186,9 @@ test("a tile that cannot be read says so with the way to try again, and one that
   assert.match(made.classed("tile-head")[0]?.textContent ?? "", /Where should it run\?.*Your CYFR is busy\. Try again\. It may be another by now\.Read again$/);
   assert.deepEqual(choices(made), [["Netlify", false], ["Fly", false]]);
 
-  kernel.answers["tile.list"] = refusal("tile_not_found", "There is no such tile.", "not_found");
+  kernel.answers["tile.list"] = refusal("tile_not_found", "This is in the thread no more.", "not_found");
   const gone = await drawn(tiles, fixtureId("til", 9), { title: "Old", tile_kind: "note", by: () => "bob’s Aqua" });
-  assert.equal(gone.classed("tile-head")[0]?.textContent, "bob’s AquaNoteOldThis is in this thread no more.");
+  assert.equal(gone.classed("tile-head")[0]?.textContent, "bob’s AquaNoteOldThis is in the thread no more.");
 });
 
 test("a dismissal is asked for twice, and drops the tile for good", async () => {
@@ -357,7 +357,7 @@ test("tiles that the home follows no more say why, and are followed again and re
   const stream = `tiles.changes ${OWN}`;
   assert.equal(stopped.textContent, "");
   kernel.stops(stream, "too_many");
-  assert.equal(stopped.textContent, "Too much is open at once to read this thread’s tiles. Close a tab or a page, then read it again.Try again");
+  assert.equal(stopped.textContent, "Too much is open at once to read what Aqua put in this thread. Close a tab or a page, then read it again.Try again");
   assert.equal(stopped.children[0] instanceof Page && stopped.children[0].getAttribute("role"), "status");
   // What was read stands, and what changed since is read as the stream begins again.
   assert.equal(choices(made).length, 2);
@@ -371,7 +371,7 @@ test("tiles that the home follows no more say why, and are followed again and re
 
   // A home that went out of reach and is back is followed again unasked, and nothing is said any more.
   kernel.stops(stream, "ended");
-  assert.equal(stopped.textContent, "Your CYFR stopped sending this thread’s tiles. Read it again.Try again");
+  assert.equal(stopped.textContent, "Your CYFR stopped sending what Aqua put in this thread. Read it again.Try again");
   tiles.reach(false, false);
   const before = kernel.reading.get(stream);
   tiles.reach(true, false);
