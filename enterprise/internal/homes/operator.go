@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -399,6 +400,9 @@ type Unbarred struct {
 	// Elsewhere are those that are another node's by their claims, or nobody's. No restore of
 	// them is declared, and none waits for them: they open here for nobody.
 	Elsewhere []Another
+	// Keyless are those that nothing here opens, where all were asked for. They stay barred, and hold
+	// up no other and no restore: their operator has them be had back elsewhere, or removed.
+	Keyless []string
 	// Unasked is whether nobody could be asked for a claim, since this node has no object
 	// storage.
 	Unasked bool
@@ -414,7 +418,12 @@ var ErrNoneHeld = errors.New("no home is held for a restore, and none was declar
 // opened again; and of each that is held and on its way to another node, which is on it
 // still, and opens here by its restore if it stays. Without an id it is every one there is,
 // and where there are homes and none is held that is an error: whoever restored them would
-// take it that all is declared. What was done before one failed is answered too.
+// take it that all is declared. One that fails, for whatever is its own, holds up no other: the others
+// are declared all the same, and what is answered with that is which failed, and why. Only where the
+// object storage does not answer, as it would not for the next one either, is that the end.
+//
+// One that nothing here opens is not declared. Named, it is refused. Else it stays barred and no
+// restore waits for it (Unbarred.Keyless).
 //
 // The home's claim is asked for first, whatever is written down of the home here: it may have
 // been put in the object storage since, and be open on another node. Where that does not answer
@@ -438,6 +447,7 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 			return is, ErrNoneHeld
 		}
 	}
+	var failed []error
 	for _, home := range all {
 		from := []store.State{store.Barred}
 		if home.isHeld() {
@@ -463,6 +473,21 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 				is.Elsewhere = append(is.Elsewhere, Another{home.row.ID, whose.Why})
 				return nil
 			}
+			if whose.Claimed {
+				// It was open somewhere, by what its teller kept there. One that is started without that
+				// makes keys of its own, and another node that has the real ones would let go of them.
+				_, err := n.Machine.Custody(ctx, home.told())
+				if errors.Is(err, ErrKeyless) && len(ids) == 0 {
+					if err := home.letsGo(); err != nil {
+						return err
+					}
+					is.Keyless = append(is.Keyless, home.row.ID)
+					return nil
+				}
+				if errors.Is(err, ErrKeyless) {
+					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", ErrKeyless)
+				}
+			}
 			restore, err := n.Machine.Declare(ctx, home.told())
 			if err != nil {
 				return err
@@ -474,10 +499,13 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 			return nil
 		})
 		if err != nil {
-			return is, fmt.Errorf("%s: %w", home.row.ID, err)
+			failed = append(failed, fmt.Errorf("%s: %w", home.row.ID, err))
+		}
+		if errors.Is(err, replica.ErrSilent) || ctx.Err() != nil {
+			break
 		}
 	}
-	return is, nil
+	return is, errors.Join(failed...)
 }
 
 // asked is what a home that was put back is by its claim, and has it be known as one that is
@@ -545,6 +573,9 @@ type Part struct {
 	// Home and Teller are its folders. Kept is the folder of what its
 	// programs keep, or empty where they keep nothing.
 	Home, Teller, Kept string
+	// Rest is what else there is beside its folders, of what is on the disk alone (OnDisk): a
+	// snapshot has no use for it.
+	Rest []string
 }
 
 // Parts is what a snapshot of the node is made of. There is an answer only

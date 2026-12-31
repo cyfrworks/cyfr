@@ -50,6 +50,7 @@ type node struct {
 	// elsewhere are the homes that are other nodes' by their claims, and unasked is whether
 	// there is nobody to ask.
 	elsewhere []homes.Another
+	keyless   []string
 	unasked   bool
 	// at is the node that has the home which is removed here, or taken from it.
 	at string
@@ -133,7 +134,7 @@ func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
 }
 
 func (n *node) Unbar(_ context.Context, ids ...string) (homes.Unbarred, error) {
-	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Unasked: n.unasked}
+	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Keyless: n.keyless, Unasked: n.unasked}
 	if len(ids) == 0 {
 		is.Skipped = []string{two}
 		return is, nil
@@ -810,6 +811,20 @@ func TestANodeSaysHowItStands(t *testing.T) {
 	}
 }
 
+// A home that nothing here opens is told of beside those that were declared, with what leads out. The
+// command did what it is for.
+func TestAHomeWithoutKeysIsToldOfBesideTheOthers(t *testing.T) {
+	answer, _ := Run(t.Context(), &node{keyless: []string{two}}, database, Command{Do: "node unbar"})
+	if answer.Exit != Done || !strings.HasSuffix(answer.Out, "CYFR_RESTORE_DECLARED=1\n") {
+		t.Errorf("%+v", answer)
+	}
+	for _, what := range []string{"the home " + two + " stays barred", "nothing is here that opens it", "cyfr-hostd node unbar " + two, "a later backup", "cyfr-hostd home remove " + two} {
+		if !strings.Contains(answer.Err, what) {
+			t.Errorf("it says %q, and nothing of %q", answer.Err, what)
+		}
+	}
+}
+
 // What a restore waits for yet is said by the command that is typed last before that ends: first
 // whom this node is to trust again, and then that it is to be started again. The trust is given
 // by the command that is of no home by name alone.
@@ -887,6 +902,24 @@ func TestAHomeIsTakenFromANodeByWhoMeansItAlone(t *testing.T) {
 	c, _, err = Read([]string{"transfer", "abandon", underWay, "--yes"})
 	if is := takes(c); err != nil || is.Exit != Done || <-did != "abandon "+underWay {
 		t.Errorf("%+v, %v", is, err)
+	}
+}
+
+// Whoever clears a standby may clear the last copy: the home's own node says that it has the home, and
+// is lost, or put back, before the copy at the other one is deleted. That is said before anything is done, and not after it.
+func TestAClearSaysBeforeItIsDoneWhatItMayCost(t *testing.T) {
+	var said strings.Builder
+	c, _, err := Read([]string{"standby", "clear", "home.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Confirmed(t.Context(), false, strings.NewReader(""), &said); err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"home.example", "deletes its copy by this", "keys too", "If that node is lost or put back before the copy is deleted, nothing opens the home any more"} {
+		if !strings.Contains(said.String(), what) {
+			t.Errorf("it says %q, and nothing of %q", said.String(), what)
+		}
 	}
 }
 

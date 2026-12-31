@@ -289,6 +289,53 @@ func TestAHomeThatWasOnItsWayIsHeldWhereItWasPutBack(t *testing.T) {
 	a.ends(a.terminate)
 }
 
+// A home left this node and came back since the backup, and has other users here by that. All of the
+// machine is put back by README's steps: the home is as it was then, its restore is declared, and it
+// opens. Each home has users of its own only where the programs are the real ones.
+func TestAHomeOfTheRealProgramsThatCameBackSinceIsRestored(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	group := apart(t, first)
+	a := realIn(t, group, first, args...)
+	b := realIn(t, apart(t, second), second, append(others, "--first-user", "52000", "--last-user", "52999")...)
+	home := makes(t, first, "home.example")
+	if !a.reaches("home.example") {
+		t.Fatalf("it does not open; the daemon wrote down\n%s", a.ends(a.terminate))
+	}
+	does(t, first, "home", "replicate", home)
+	to, from := knows(t, first, second), knows(t, second, first)
+	does(t, first, "home", "close", home)
+	a.ends(a.terminate)
+	puts := copied(t, first)
+	was := rows(t, first)
+	a = realIn(t, group, first, args...)
+	id := transfers(t, first, home, to)
+	comes(t, first, id, "done")
+	id = transfers(t, second, home, from)
+	comes(t, second, id, "done")
+	comes(t, first, id, "done")
+	if !a.reaches("home.example") {
+		t.Fatal("it did not come back")
+	}
+	a.ends(a.terminate)
+	if now := rows(t, first); now["home.example"].UIDCyfrd == was["home.example"].UIDCyfrd {
+		t.Errorf("it has the users that it had: %+v, and %+v", now, was)
+	}
+	puts()
+	a = realIn(t, group, first, args...)
+	does(t, first, "node", "unbar")
+	a.ends(a.terminate)
+	a = realIn(t, group, first, args...)
+	does(t, first, "home", "open", home)
+	if !a.reaches("home.example") {
+		t.Errorf("it does not open; the daemon wrote down\n%s", a.ends(a.terminate))
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
 // apart is a cgroup that only the daemon at root is in with its homes, as each of
 // two nodes has one that are two machines: a home has one id on both. It is none
 // where the groups are not this test's.

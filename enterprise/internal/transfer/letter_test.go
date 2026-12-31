@@ -276,10 +276,12 @@ func TestTheClaimIsBelievedAndNoNodeAgainstIt(t *testing.T) {
 		free := holds(bucket, puts(handedOff))
 		id := begins(t, a, b, home, false)
 		a.comes(id, store.TransferHandedOff)
+		eventually(t, "it is signed over", func() bool { return a.signed(home).To == b.key.ID() }, a)
 		speaks(t, bucket, a, b.key.ID(), id, abandon, said{Home: home, Host: host})
-		eventually(t, "it is not believed", func() bool { return strings.Contains(b.why(id), "the home's claim that it does") }, b)
-		if rows, err := b.rows.Homes(); err != nil || len(rows) != 1 || rows[0].State != store.Moving {
-			t.Errorf("there is %+v, %v", rows, err)
+		// What is here of the home stays, and it comes, as the claim has it: by what was sent.
+		eventually(t, "it is open there", func() bool { return b.state(home) == store.Open }, b)
+		if is := b.is(host); is.Home != home || is.Teller.Keyring != was.Teller.Keyring {
+			t.Errorf("it is another home: %+v", is.Teller)
 		}
 		free()
 		arrives(t, bucket, a, b, home, id, was)

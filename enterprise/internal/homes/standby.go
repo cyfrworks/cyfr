@@ -92,7 +92,7 @@ func (n *Node) Keys(ctx context.Context, id string) error {
 	home.mu.Lock()
 	state, declared := home.state, home.declared
 	home.mu.Unlock()
-	if state == store.Moving || state == store.Barred || state == store.Closed && declared {
+	if state == store.Moving || state == store.Barred || state == store.Removed || state == store.Closed && declared {
 		return n.held(ctx, id, []store.State{state}, has)
 	}
 	return n.asks(ctx, id, func(ctx context.Context, home *Home, _ bool) error { return has(ctx, home) })
