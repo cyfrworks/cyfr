@@ -15,7 +15,7 @@
 #            release's version
 #   missing  without the scaffold, GoReleaser fails naming it, and writes no
 #            checksums.txt: the release stops before any upload
-#   noapp    nor does it without the desktop app
+#   noapp    nor does it without what the desktop app updates by
 #   nocask   GoReleaser writes nothing for Homebrew
 #
 # What a release attaches beside its archives GoReleaser reads only when it
@@ -115,8 +115,8 @@ without() {
     pass "$1: without $2 GoReleaser fails naming it, writing no checksums.txt"
   fi
 }
-rm -r "$RUN/manifest/app"
-without noapp "the desktop app" manifest/app
+rm "$RUN/manifest/app/latest.json"
+without noapp "what the desktop app updates by" app/latest.json
 rm "$CODEX/cyfr-scaffold.tar.gz"
 without missing "the scaffold" cyfr-scaffold.tar.gz
 

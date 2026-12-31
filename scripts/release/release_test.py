@@ -159,6 +159,8 @@ class App(unittest.TestCase):
         (self.tree / "apps/prism/package").mkdir(parents=True)
         for script in ("app.py", "version.sh"):
             shutil.copy(HERE / script, self.tree / "scripts/release")
+        (self.tree / "contracts/vectors").mkdir(parents=True)
+        shutil.copy(ROOT / "contracts/vectors/app_packages.json", self.tree / "contracts/vectors")
         (self.tree / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
         self.let_in(*self.SYSTEMS)
         self.packages, self.out = self.folder / "packages", self.folder / "out"
@@ -205,6 +207,24 @@ class App(unittest.TestCase):
         self.assertEqual(self.app("set-out", self.packages, self.out).returncode, 0)
         self.assertEqual(self.app("trusts").stdout, said.stdout)
 
+    def test_the_names(self):
+        """Every system that is let in or left out has its names, and each is
+        of that system and of the version alone."""
+        names = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
+        self.assertEqual([it["system"] for it in names["systems"]], self.SYSTEMS)
+        for it in names["systems"]:
+            for name in (*it["installed"], *it["updates"].values()):
+                self.assertRegex(name, "^" + re.escape(f"CYFR-{names['version']}-{it['system']}") + r"(\.[a-z]+)+$")
+        (self.tree / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{names["version"]}"\n')
+        self.assertEqual(self.app("set-out", self.packages, self.out).returncode, 0)
+        self.assertEqual({it.name for it in self.out.iterdir()}, {"latest.json", *(name for it in names["systems"] for name in (*it["installed"], *it["updates"].values()))})
+        self.assertEqual(self.app("held", self.out).returncode, 0)
+        for it in names["refused"]:
+            with self.subTest(it["why"]):
+                (self.out / it["name"]).write_text("x")
+                self.refused(re.escape(it["name"]), "held", self.out)
+                (self.out / it["name"]).unlink()
+
     def test_a_release(self):
         own = self.own()
         self.assertEqual((self.folder / "key").stat().st_mode & 0o777, 0o600)
@@ -220,7 +240,9 @@ class App(unittest.TestCase):
         self.assertEqual(latest["version"], "1.2.3")
         self.assertEqual({target: it["url"] for target, it in latest["platforms"].items()}, {
             "darwin-aarch64": f"https://github.com/cyfrworks/cyfr/releases/download/1.2.3/{names[2]}",
-            "windows-x86_64": f"https://github.com/cyfrworks/cyfr/releases/download/1.2.3/{names[4]}"})
+            "windows-x86_64": f"https://github.com/cyfrworks/cyfr/releases/download/1.2.3/{names[4]}",
+            "linux-x86_64-deb": f"https://github.com/cyfrworks/cyfr/releases/download/1.2.3/{names[0]}",
+            "linux-x86_64-rpm": f"https://github.com/cyfrworks/cyfr/releases/download/1.2.3/{names[1]}"})
         # The updater binds a signature to its version by this field.
         self.assertIn(f"trusted comment: file:{names[2]}\tversion:1.2.3\n", base64.b64decode(latest["platforms"]["darwin-aarch64"]["signature"]).decode())
         self.assertEqual(self.app("held", self.out, FOR_RELEASE="true").returncode, 0)
@@ -271,7 +293,7 @@ class App(unittest.TestCase):
         self.refused("no key of its own", "trusts", FOR_RELEASE="true")
         test = self.app("trusts").stdout
         self.assertEqual(self.app("set-out", self.packages, self.out).returncode, 0)
-        self.assertEqual(len(json.loads((self.out / "latest.json").read_text())["platforms"]), 3)
+        self.assertEqual(len(json.loads((self.out / "latest.json").read_text())["platforms"]), 7)
         self.assertEqual(self.app("held", self.out).returncode, 0)
         own = self.own()
         self.assertNotEqual(self.app("trusts", FOR_RELEASE="true").stdout, test)

@@ -357,7 +357,7 @@ NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/di
 # Both signatures run through scripts/ci/retry.sh: a keyless signing is
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
-APP_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/app/*"
+APP_GLOBS = ["{{ .Env.RELEASE_MANIFEST_DIR }}/app/CYFR-*", "{{ .Env.RELEASE_MANIFEST_DIR }}/app/latest.json"]
 PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
 SCHEMA_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
 SCAFFOLD_RUN = """set -euo pipefail
@@ -1066,7 +1066,7 @@ ATTACHED = [
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
     PRISM_KERNEL_GLOB,
     SCHEMA_GLOB,
-    APP_GLOB,
+    *APP_GLOBS,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -1094,13 +1094,18 @@ def check_goreleaser(config):
         return f".goreleaser.yml's release has prerelease {release.get('prerelease')!r}, not auto"
     if release.get("make_latest") is not False:
         return f".goreleaser.yml's release has make_latest {release.get('make_latest')!r}, not false"
+    # GoReleaser makes a draft, uploads into it, and publishes that as its last
+    # act. What could say otherwise is not here: a release that stays a draft,
+    # one published without its files, or files put into one that is there.
+    if set(release) != {"github", "prerelease", "make_latest", "extra_files"}:
+        return f".goreleaser.yml's release has {sorted(release)}, so it may be seen before all of its files are up, or never"
     attached = [e.get("glob") for e in release.get("extra_files") or []]
     if attached != ATTACHED:
         return f".goreleaser.yml's release attaches {attached}, not exactly {ATTACHED}"
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB, APP_GLOB]:
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB, *APP_GLOBS]:
         return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel, the schema's archive and the desktop app"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
@@ -3140,7 +3145,10 @@ GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
     ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
     ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop(2)),
-    ("the desktop app not summed", lambda c: c["checksum"]["extra_files"].pop()),
+    ("the desktop app not summed", lambda c: c["checksum"]["extra_files"].pop(3)),
+    ("what the app updates by not summed", lambda c: c["checksum"]["extra_files"].pop()),
+    *[(f"a release with {key}", lambda c, key=key: c["release"].update({key: True})) for key in (
+        "draft", "skip_upload", "use_existing_draft", "replace_existing_artifacts", "disable")],
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),

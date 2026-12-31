@@ -50,10 +50,12 @@ checksum:
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
     # The update proof takes the archive of the release's schema by this line.
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
-    # The desktop app's packages and what an installed one updates by, which
-    # the release workflow has held to what a release has of it
-    # (scripts/release/app.py). There is one at the least, or this fails.
-    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/app/*"
+    # The desktop app's packages, and what an installed one updates by. A
+    # pattern that finds nothing fails nothing here, and a file that is not
+    # there does: that the packages are what a release has of the app is held
+    # before this runs (scripts/release/app.py).
+    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/app/CYFR-*"
+    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/app/latest.json"
 
 signs:
   # Repeated up to three times, as release.yml signs release.json, and for
@@ -80,6 +82,10 @@ release:
   github:
     owner: cyfrworks
     name: cyfr
+  # GoReleaser starts every release as a draft, which nobody else sees, and
+  # publishes it once each file is up: nothing here says otherwise, so a
+  # release that can be seen has all of its files.
+  #
   # A tag with a pre-release (0.6.0-alpha.1) publishes a GitHub pre-release,
   # which install.sh's latest and `cyfr update` skip.
   prerelease: auto
@@ -98,4 +104,5 @@ release:
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json"
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
-    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/app/*"
+    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/app/CYFR-*"
+    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/app/latest.json"

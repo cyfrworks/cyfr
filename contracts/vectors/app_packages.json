@@ -1,0 +1,19 @@
+{
+  "comment": "What a release calls the packages of the desktop app, and what latest.json calls each that an app updates by. scripts/release/app.py names them so and signs each update under that name, and apps/prism/host (src/update.rs) takes only what is signed as the one for its own system. Each name is CYFR-VERSION-SYSTEM and an ending. refused are names that are no package of this version, which neither makes or takes.",
+  "version": "1.2.3-alpha.4",
+  "downloads": "https://github.com/cyfrworks/cyfr/releases/download",
+  "systems": [
+    {"system": "macos-arm64", "installed": ["CYFR-1.2.3-alpha.4-macos-arm64.dmg"], "updates": {"darwin-aarch64": "CYFR-1.2.3-alpha.4-macos-arm64.app.tar.gz"}},
+    {"system": "windows-x64", "installed": ["CYFR-1.2.3-alpha.4-windows-x64.exe"], "updates": {"windows-x86_64": "CYFR-1.2.3-alpha.4-windows-x64.exe"}},
+    {"system": "windows-arm64", "installed": ["CYFR-1.2.3-alpha.4-windows-arm64.exe"], "updates": {"windows-aarch64": "CYFR-1.2.3-alpha.4-windows-arm64.exe"}},
+    {"system": "linux-amd64", "installed": ["CYFR-1.2.3-alpha.4-linux-amd64.deb", "CYFR-1.2.3-alpha.4-linux-amd64.rpm"], "updates": {"linux-x86_64-deb": "CYFR-1.2.3-alpha.4-linux-amd64.deb", "linux-x86_64-rpm": "CYFR-1.2.3-alpha.4-linux-amd64.rpm"}},
+    {"system": "linux-arm64", "installed": ["CYFR-1.2.3-alpha.4-linux-arm64.deb", "CYFR-1.2.3-alpha.4-linux-arm64.rpm"], "updates": {"linux-aarch64-deb": "CYFR-1.2.3-alpha.4-linux-arm64.deb", "linux-aarch64-rpm": "CYFR-1.2.3-alpha.4-linux-arm64.rpm"}}
+  ],
+  "refused": [
+    {"name": "CYFR-1.2.3-macos-arm64.app.tar.gz", "why": "it is of another version"},
+    {"name": "CYFR-1.2.3-alpha.4-macos-x64.app.tar.gz", "why": "the app is for no such system"},
+    {"name": "CYFR-1.2.3-alpha.4-linux-amd64.exe", "why": "that system has no such package"},
+    {"name": "cyfr-1.2.3-alpha.4-linux-amd64.deb", "why": "it is written otherwise"},
+    {"name": "CYFR.app.tar.gz", "why": "it says neither version nor system"}
+  ]
+}
