@@ -28,7 +28,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 | Word | What it is |
 |---|---|
-| **Athanor** | One person's own place in a CYFR: their threads, files, credentials, schedules and Aqua. Nobody else can read it, administrators included |
+| **Athanor** | One person's own place in a CYFR: their threads, files, credentials, schedules and Aqua. No one else reads it through CYFR, its administrators included. Whoever runs the computer it is on, or has [a copy of it](#backup-and-restore), has all of it: you trust them |
 | **Aqua** | Your assistant. Each person has one, and it works for that person alone |
 | **Thread** | Where you talk. Some are yours, and some you share with other people |
 | **Canvas** | The page each thread has beside its messages: text, tables, charts, controls, a board and 3D scenes |
@@ -110,7 +110,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** requires an OpenRouter account and API key for `openrouter.ai` for both paid and [free-tier `:free` models](https://openrouter.ai/docs/guides/routing/model-variants/free) (subject to provider rate limits and terms).
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again), then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and enter its name in **For a program: its name**. For a crew member, talk to it under **With your crew**.
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again), then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and enter its name in **For a program: its name**. To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -118,11 +118,13 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
 3. CYFR asks you to sign for it with your passkey. You come back to the same tab.
 
-When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server and program that goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
+When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server, program, webhook and paired chat that has the old one, and says whether it goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
+
+To ask a service that answers as OpenAI's does, open `r:local.openai` under **Entries**, press **Change its defaults**, and set `base_url` to its `https` address, without a port or a path, like `{"base_url": "https://models.example.com"}`. Your key has to be for that address. It then holds for all that uses that reagent.
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). For a crew member, open it under **With your crew** in the left strip to talk to it.
+For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
 
 ## In Prism
 
@@ -132,8 +134,8 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 - **Today** is your daily thread with Aqua, one a day.
 - **Your threads** are for one piece of work each. **Begin a thread** makes one.
-- **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own.
-- **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can add or remove people, rename it and draw on its canvas. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
+- **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own. You begin a thread with one under **Begin a thread**, as **With one of your crew**, and it stands here from then on.
+- **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can rename it and draw on its canvas, and in a group each can add or remove people. A pair stays the two of you. Whoever is added reads everything in the thread, also what was said before they came. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
 - A dot beside a thread, and before CYFR in the browser tab's title, says that there is something you have not seen.
 
 **Pages**
@@ -144,13 +146,13 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
 - **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Later** sets a card aside without answering it: it waits, the bar at the top counts what waits, and pressing the count asks again. A card runs out all the same where it has a time to, and the count says when. A card for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you. That run is over: what you always allow there holds from the next one on.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version of it you choose. **Later** sets a card aside without answering it: it waits, the bar at the top counts what waits, and pressing the count asks again. A card of a run goes with the run's time all the same, and the count says when. That is 30 seconds for the whole of the run, unless its reagent says more, whatever of it has passed when it asks. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which has no time. That run is over: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and read what you call it, and never see what it holds.
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A chat can say no to a card. It can say yes once only where you allowed that, and never always.
 
-**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script that holds it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
+**A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script is a chat like any other: it talks with your Aqua, and Aqua decides which tools to use. It has three calls, `message.send`, `thread.stop` and `system.settle`, and two streams, `thread.events` and `system.cards`. With the token it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
 
 What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
 
@@ -203,7 +205,7 @@ CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list 
 
 ### Programs
 
-A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. Add one under **Automation → Programs**, with a name, the command, and one of three uses:
+A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. A program is held to a bound of memory, whatever it asks for. In such a computer, all the programs of one person share at most 8 GiB, or less where the machine has less. Without one, each session has at most half of the memory Locus has for its work. The memory a program sees is no promise. Add one under **Automation → Programs**, with a name, the command, and one of three uses:
 
 | Use | For |
 |---|---|
@@ -219,7 +221,7 @@ On the program's row under **Automation → Programs**, end a terminal session b
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.0/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.1/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
@@ -483,7 +485,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.2.0/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.2.1/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |
