@@ -16,29 +16,31 @@ import { mkdir, rm } from "node:fs/promises";
 /** The most a program takes to end once it is asked to. */
 const END_MS = 5_000;
 
-/** Starts `program` with what else it starts in a group of its own, and tells how it ended once it has. */
+/** Ends all of the group that `pid` leads. It is asked as the leader ends and not later: once none of them is left, the system gives the number to somebody else. */
+function killed(pid) {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // None of them is left.
+  }
+}
+
+/** Starts `program` in a group of its own, and tells how it ended once it has. What else it started ends with it. */
 function starts(program, args, options) {
   const child = spawn(program, args, { ...options, detached: true });
-  const ended = new Promise((resolve) => child.once("exit", (code, signal) => resolve(signal ?? `exit ${code}`)).once("error", ({ message }) => resolve(message)));
+  const ended = new Promise((resolve) => {
+    child.once("exit", (code, signal) => (killed(child.pid), resolve(signal ?? `exit ${code}`)));
+    child.once("error", ({ message }) => resolve(message));
+  });
   return { child, ended };
 }
 
-/** Ends a program and all of its group, whether or not it ends when it is asked to. */
+/** Ends a program, whether or not it ends when it is asked to. */
 async function ends({ child, ended }) {
-  const { pid } = child;
-  if (pid === undefined) return;
-  const killed = () => {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // None of them is left.
-    }
-  };
   child.kill();
-  const stays = setTimeout(killed, END_MS);
+  const stays = setTimeout(() => killed(child.pid), END_MS);
   await ended;
   clearTimeout(stays);
-  killed();
 }
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {});

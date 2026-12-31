@@ -87,7 +87,8 @@ export async function proof(run, deadline = 180_000) {
  * its `folder`, which is gone with it: a proof's own files may be there too.
  */
 export async function browser({ flags = [], windows = false } = {}) {
-  const folder = join(tmpdir(), `prism-proof-${randomBytes(4).toString("hex")}`);
+  // Its name is short: Chrome has a socket two folders further in, whose whole path is held to some hundred letters.
+  const folder = join(tmpdir(), `prism-${randomBytes(4).toString("base64url")}`);
   const profile = join(folder, "profile");
   const args = [...(windows ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"];
   const keeper = spawn(process.execPath, [KEEPER, folder, windows ? "windows" : "headless", CHROME, ...args], { stdio: ["pipe", "ignore", "pipe"], detached: true });
