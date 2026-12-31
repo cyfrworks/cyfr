@@ -620,7 +620,7 @@ The application implements the workspace on the generated client: the thread lis
 - **Android switches by restarting** *(Not built yet — mobile builds are refused at compile time)*. One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
 - **A draft for each home.** What the person has typed and not sent would otherwise end with the realm. The application hands it to the host as `draft`: the words of each thread, and whether they are for the person's own Aqua alone, without the files that go with them. Where the host holds less than all of them, those written longest ago are left out, whatever became of them since. The host keeps the newest for that home, in memory alone, and gives it back in the first `home` message of that home's next generation and to no other. It is dropped when the home is removed, at sign-out, and when the process ends, an Android switch included. A browser host, whose page ends at every visit to the account's pages, keeps it in the tab's session storage as well, with the ID of the session it was written in: a visit, a reload, and a home that comes back as another release lose none of it. There it is dropped once nothing is unsent, as the session ends, when the next page is of another session or of none, and as a link that sets up a home or invites to it is opened. It ends with the tab, but where a browser opens a closed tab again it is there for the same session. What is typed into a form of the kernel's is never in it.
 - **One renderer.** There is one WebGL2 context and one allocation ledger at a time, on every device.
-- **How long a switch takes** is measured on the reference devices and recorded with the release (§6.4); no figure is promised here.
+- **How long a switch takes** is measured on the devices of [VERIFICATION.md](../VERIFICATION.md) §8.1 and recorded with the release; no figure is promised here.
 
 ### 4.13 The canvas renderer
 
@@ -965,25 +965,13 @@ Full-stack proofs on the real stack: `scripts/stack-smoke.sh --browsers` starts 
 | Keyboard and screen reader | Every page, card, and canvas node operates by keyboard; a card is announced as a modal dialog labeled by its question; the outline reaches every node. |
 | Text | A 10,000-line transcript selects and copies natively; Chinese and Japanese composition loses and duplicates nothing in the composer or a canvas form. |
 | Handheld | At 360 px width nothing scrolls sideways; the composer stays above the keyboard. |
-| Frame time | On each engine's reference device, orbiting the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms. |
+| Frame time | On each engine's device of [VERIFICATION.md](../VERIFICATION.md) §8.1, orbiting the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms. |
 | Recovery | Reloading or returning from the background restores the same thread, canvas, and pending card; a lost context returns within 2 s without a reload. |
 | Offline | A dropped socket shows at once on close and within 10 s on a silent stall, and resumes without a reload. |
 
 ### 6.4 Native platform gate
 
-A platform ships the native client only while all five rows hold for it. Each row is measured on the packaged, signed program, never a development build, and a simulator or emulator closes none of them.
-
-**Reference devices** (**Default**): two Linux machines in three configurations—one on integrated graphics (Intel N100 class, 8 GB, Mesa) under X11 and again under Wayland, and one on NVIDIA's proprietary driver under Wayland; macOS on an 8 GB Apple-silicon laptop; Windows on integrated graphics (Iris Xe class, 8 GB); an iPhone with 4 GB and Face ID; an Android 12 phone with 6 GB and a class-3 fingerprint sensor.
-
-**Evidence kept with the release for every row:** the package's digest, the device model, the operating system and engine versions, the renderer string the engine reports, the frame-time trace, the time a switch of home took, and a screen recording of each biometric and return-link step.
-
-| # | Row | Passes when |
-|---|---|---|
-| 1 | **Linux WebKitGTK, 200,000 triangles** | After 10 s of warm-up, a scripted 60 s orbit holds §6.3's frame-time row in all three Linux configurations, with a hardware renderer reported; first frame within 2 s of the bytes; a pick resolves within 50 ms. |
-| 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
-| 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
-| 4 | **Input methods and accessibility** | §6.3's text and keyboard rows hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
-| 5 | **Trusted path and returns** | `tests/trusted-path-proof` *(Not built yet)* and `tests/prism-app-proof` *(Not built yet)* pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+When a system gets the native client, and what only a person can show of it, is [VERIFICATION.md](../VERIFICATION.md) §8.1.
 
 ## 7. Test doubles and integration contracts
 
