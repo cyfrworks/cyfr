@@ -1502,6 +1502,40 @@ test("whoever is added again while the thread they were removed from is still op
   assert.deepEqual([at.heading(), audience(at.body), composer(at).words().disabled], ["Garden", SHOWN, false]);
 });
 
+test("whoever is let in again while the thread they were removed from is still open has it opened anew by what comes in it, also where the list cannot be read", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const { open, words } = composer(at);
+  const reading = () => at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id;
+  await open("Garden");
+  answers["shared_thread.list"] = undefined;
+  for (const reason of ["revoked", "refused"]) {
+    await ends(at, SHARED, "revoked");
+    const before = reading();
+    // The connection comes back, and the thread is asked for once more.
+    at.home("lost");
+    at.home("live");
+    await at.turns();
+    assert.notEqual(reading(), before);
+    if (reason === "refused") {
+      await ends(at, SHARED, "refused");
+      at.home("lost");
+      at.home("live");
+      await at.turns();
+    }
+    assert.deepEqual([audience(at.body), words().disabled], [OUT, true]);
+    const says = () => at.says({ t: "ev", id: reading(), seq: "1", data: { message: { id: "m1", at: 1, author: { person: ME }, body: "Back again." } } });
+    says();
+    await at.turns();
+    // The page that was opened anew reads it from its start.
+    says();
+    await at.turns();
+    assert.deepEqual([at.heading(), audience(at.body), words().disabled], ["Garden", SHOWN, false], reason);
+    assert.match(at.body.classed("said")[0]?.textContent ?? "", /Back again\./);
+    assert.ok(!at.body.classed("trouble").some(({ textContent }) => textContent.startsWith("You may read this thread no more")));
+  }
+});
+
 test("a thread that does not open for a moment keeps what was written there, and Threads leads back to it", async () => {
   for (const [called, thread] of [["Garden", SHARED], ["Move the blog", THREAD.replace("8798", "8799")]] as const) {
     const at = await opened(1200, inGarden());
