@@ -182,12 +182,19 @@ func asks(t *testing.T, s *side, home string) {
 	if err := s.transfers.Ask(home); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "that one has said that it has the home", func() bool {
+	s.answered(home)
+}
+
+// answered waits until the node that has the home by its claim has said that it has it, to this one, on
+// which the home is barred. It is moving while that one is asked, and barred again by the answer.
+func (s *side) answered(home string) {
+	s.Helper()
+	eventually(s.T, "that one has said that it has the home", func() bool {
 		all, err := s.transfers.List()
 		return err == nil && len(all) > 0 && !slices.ContainsFunc(all, func(one transfer.Listed) bool { return !one.State.Finished() })
 	}, s)
 	if is := s.state(home); is != store.Barred {
-		t.Errorf("it is %s", is)
+		s.Errorf("it is %s", is)
 	}
 }
 
