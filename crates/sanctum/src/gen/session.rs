@@ -284,7 +284,7 @@ pub mod session {
             None
         }
     }
-    /// Where you are signed in, each time that is another place.
+    /// That where you are signed in is not as it was.
     pub struct SessionChanges;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -316,7 +316,7 @@ pub mod session {
             kernel_only: false,
         };
         type Subject = SessionChangesSubject;
-        type Item = ::prima::op::Projected<GoingOn>;
+        type Item = ::prima::op::Projected<Others>;
         fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
             None
         }
@@ -425,26 +425,15 @@ pub mod session {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct GoingOn {
-        pub sessions: Vec<::prima::SessionId>,
-    }
-    ::prima::object_only!(GoingOn);
-    impl ::std::fmt::Debug for GoingOn {
+    pub struct Others {}
+    ::prima::object_only!(Others);
+    impl ::std::fmt::Debug for Others {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("GoingOn")
+            f.write_str("Others")
         }
     }
-    impl ::prima::op::Bounded for GoingOn {
+    impl ::prima::op::Bounded for Others {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_len("sessions", self.sessions.len(), 0, 64)?;
-            ::prima::op::check_each(
-                "sessions",
-                &self.sessions,
-                |item| {
-                    ::prima::op::check_written("sessions", item, 40, 40)?;
-                    Ok(())
-                },
-            )?;
             Ok(())
         }
     }
@@ -513,7 +502,7 @@ pub mod session {
             &self,
             call: ::sanctum::Admitted<SessionUnlock>,
         ) -> ::prima::task::BoxFuture<'_, Result<SessionUnlockAnswer, ::prima::Refusal>>;
-        /// Where you are signed in, each time that is another place.
+        /// That where you are signed in is not as it was.
         fn changes(
             &self,
             grant: ::sanctum::Grant<SessionChanges>,
@@ -521,7 +510,7 @@ pub mod session {
         ) -> ::prima::task::BoxFuture<
             '_,
             Result<
-                ::sanctum::Source<::sanctum::Event<::prima::op::Projected<GoingOn>>>,
+                ::sanctum::Source<::sanctum::Event<::prima::op::Projected<Others>>>,
                 ::prima::Refusal,
             >,
         >;

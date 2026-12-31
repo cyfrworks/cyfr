@@ -186,11 +186,13 @@ test("where its person is signed in follows each sign-in and sign-out while the 
   let seq = 0;
   const says = (listed: Json[]) => {
     sessions = listed;
-    home.say({ t: "ev", id: sub.id, seq: ++seq, data: { item: { refresh: seq === 1, data: { sessions: listed.map(({ session }) => session) } } } });
+    home.say({ t: "ev", id: sub.id, seq: ++seq, data: { item: { refresh: seq === 1, data: {} } } });
     return answer();
   };
-  // Those that stand there already are not read again.
-  assert.deepEqual((await says([mine, other])).filter(([op]) => op === "session.list"), []);
+  // Those that stand there already are not drawn again.
+  const before = rows();
+  await says([mine, other]);
+  assert.ok(rows().every((row, nth) => row === before[nth]));
   await says([later, mine, other]);
   assert.deepEqual(there(), [`${signedIn(OPENED + 60_000)} at http://127.0.0.1:4000`, `${signedIn(OPENED)} at https://home.example, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`]);
   // What came above it moved the row under the pointer.

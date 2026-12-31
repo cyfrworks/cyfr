@@ -1389,39 +1389,41 @@ async fn a_reader_hears_where_they_are_signed_in_as_it_changes() {
     let mut stream = SessionHandlers::changes(&*home.sanctum, grant, None)
         .await
         .unwrap();
+    // Whether it says so once more, or is over.
     let mut hears = async || {
         let heard = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             loop {
                 if let Projected::Item { data, .. } = stream.next().await?.data {
-                    return Some(data.sessions);
+                    return Some(serde_json::to_value(data).unwrap());
                 }
             }
         });
         heard.await.unwrap()
     };
-    assert_eq!(hears().await, Some(vec![id(&me)]));
+    let other_ones = Some(json!({}));
+    assert_eq!(hears().await, other_ones);
 
-    drop(home.signs_in(&bob_and_device()).await.unwrap());
-    home.clock.advance_ms(1);
     let other = home.alice().await;
-    assert_eq!(hears().await, Some(vec![id(&other), id(&me)]));
+    assert_eq!(hears().await, other_ones);
 
     // One that a device opens is one more, and all of it goes with the device.
     let device = device_of(&home.lets_device_in(&me, &alice()).await);
-    home.clock.advance_ms(1);
-    let unlocked = home.unlocks(&device, &alice()).await;
-    let all = vec![unlocked.session().id(), id(&other), id(&me)];
-    assert_eq!(hears().await, Some(all));
+    drop(home.unlocks(&device, &alice()).await);
+    assert_eq!(hears().await, other_ones);
     home.removes_device(&me, &alice()).await;
-    assert_eq!(hears().await, Some(vec![id(&other), id(&me)]));
+    assert_eq!(hears().await, other_ones);
 
     let ends = async |session: SessionId| {
         let args = raw(json!({ "session": session }));
         answer(call!(home, &me, SessionEnd, SessionHandlers::end, args))
     };
     ends(id(&other)).await;
-    assert_eq!(hears().await, Some(vec![id(&me)]));
-    // It ends with the session it is read in.
+    assert_eq!(hears().await, other_ones);
+    // Somebody else's is no change of theirs.
+    drop(home.signs_in(&bob_and_device()).await.unwrap());
+    let soon = std::time::Duration::from_millis(500);
+    assert!(tokio::time::timeout(soon, hears()).await.is_err());
+    // The end of the session it is read in ends it, and is not told as a change.
     ends(id(&me)).await;
     assert_eq!(hears().await, None);
 }

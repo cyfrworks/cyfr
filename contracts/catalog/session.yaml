@@ -127,12 +127,13 @@ operations:
       title: Unlock
 
 streams:
-  # Those `session.list` says, by their ids, as the stream opens and each time
-  # they are others: whoever hears it reads that list again.
+  # That the sessions of `session.list` are others, and never which: whoever
+  # hears it reads that list again. It says so once as it opens, and ends with
+  # the session it is read in, whose end it never tells.
   session.changes:
-    summary: Where you are signed in, each time that is another place.
+    summary: That where you are signed in is not as it was.
     subject: { type: object, additionalProperties: false, properties: {} }
-    item: { $ref: "#/$defs/GoingOn" }
+    item: { $ref: "#/$defs/Others" }
     lane: interactive
     kind: projection
     replay_window: { items: 0 }
@@ -142,12 +143,7 @@ streams:
     kernel_only: false
 
 $defs:
-  GoingOn:
-    type: object
-    additionalProperties: false
-    required: [sessions]
-    properties:
-      sessions: { type: array, maxItems: 64, items: { $ref: "#/$defs/SessionId" } }
+  Others: { type: object, additionalProperties: false, properties: {} }
   Challenge:
     type: object
     additionalProperties: false

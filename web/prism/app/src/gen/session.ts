@@ -9,7 +9,7 @@ export interface SessionListArgs {
 }
 export type SessionListAnswer = { listed: { devices: Array<Device>; more: boolean; sessions: Array<Session> } };
 
-/** Where you are signed in, each time that is another place. */
+/** That where you are signed in is not as it was. */
 export type SessionChangesSubject = Record<string, never>;
 
 export interface Device {
@@ -22,9 +22,7 @@ export interface Device {
 
 export type DeviceKey = string;
 
-export interface GoingOn {
-  sessions: Array<SessionId>;
-}
+export type Others = Record<string, never>;
 
 export interface Session {
   address: string;
@@ -44,7 +42,7 @@ export interface Operations {
 }
 
 export interface Streams {
-  "session.changes": { subject: SessionChangesSubject; item: { item: { refresh: boolean; data: GoingOn } } | { snapshot: { at: number; revision: number } } | { resync: Record<string, never> } };
+  "session.changes": { subject: SessionChangesSubject; item: { item: { refresh: boolean; data: Others } } | { snapshot: { at: number; revision: number } } | { resync: Record<string, never> } };
 }
 
 export const operations = {

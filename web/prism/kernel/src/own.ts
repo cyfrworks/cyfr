@@ -52,8 +52,8 @@ type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement }
 /** The most sign-ins the home tells of (`maxItems` of `session.list`): this window's, and the newest of the others. */
 const MOST_SIGN_INS = 64;
 
-/** Which sign-ins these are, whether the home lists them or names them by their ids alone. */
-const idsOf = (sessions: unknown): string => (Array.isArray(sessions) ? sessions.map((one) => (isObject(one) ? one.session : one)).sort().join() : "");
+/** Which sign-ins these are, by their ids. */
+const idsOf = (sessions: readonly Record<string, unknown>[] | undefined): string => (sessions ?? []).map(({ session }) => session).join();
 
 /** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. What of it was `unread` is said, and is never taken for nothing. */
 function part(title: string, rows: readonly Row[], none: string, unread: readonly (string | false)[], seen?: (words: string) => string): HTMLElement[] {
@@ -133,12 +133,11 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   let stand = idsOf(listed);
   /** Which reading of them is the last. */
   let reads = 0;
-  /** They are `others` than stand there: they are read again, and where that cannot be done they stay as they were. */
-  const follows = async (others: unknown) => {
+  /** They may be others than stand there: they are read again, and drawn again where they are. Where they cannot be read they stay as they were. */
+  const follows = async () => {
     const mine = ++reads;
-    if (idsOf(others) === stand) return;
     const now = listedIn(await calls.call("session.list", {}));
-    if (mine !== reads || !now) return;
+    if (mine !== reads || !now || idsOf(now) === stand) return;
     stand = idsOf(now);
     const isThere = signIns.contains(document.activeElement);
     signIns.replaceChildren(...places(now));
@@ -175,7 +174,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   ], undefined, called);
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
-  const stop = calls.follows("session.changes", (said) => void (isObject(said) && follows(said.sessions)));
+  const stop = calls.follows("session.changes", () => void follows());
   return filled.finally(() => {
     reads++;
     stop();

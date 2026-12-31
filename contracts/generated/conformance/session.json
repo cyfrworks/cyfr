@@ -422,24 +422,13 @@
       "items": {
         "least": {
           "item": {
-            "data": {
-              "sessions": []
-            },
+            "data": {},
             "refresh": false
           }
         },
         "most": {
           "item": {
-            "data": {
-              "sessions": {
-                "$repeat": [
-                  [
-                    "ses_01a09fee-045b-770b-b745-a62792bb8798"
-                  ],
-                  64
-                ]
-              }
-            },
+            "data": {},
             "refresh": true
           }
         }

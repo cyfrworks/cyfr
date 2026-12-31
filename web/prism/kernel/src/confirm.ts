@@ -184,14 +184,14 @@ export class Confirmations {
     return outcome;
   }
 
-  /** Reads the projection `stream` of its person's own until what this returns is called: `item` is told each thing it says. One that ends for the home beginning again, or for what was missed, is read again from its start. */
-  follows(stream: string, item: (item: unknown) => void): () => void {
+  /** Reads the projection `stream` of its person's own until what this returns is called: `heard` is called at each thing it says. One that ends for the home beginning again, or for what was missed, is read again from its start. */
+  follows(stream: string, heard: () => void): () => void {
     let held: number | undefined;
     const read = () => {
       held = this.#sync.sub(stream, {}, {
         ev: (_seq, said) => {
           this.#sync.credit(held as number, 1);
-          if (isObject(said) && isObject(said.item)) item(said.item.data);
+          if (isObject(said) && "item" in said) heard();
         },
         end: (reason) => {
           held = undefined;

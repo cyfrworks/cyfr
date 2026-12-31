@@ -13,7 +13,7 @@ use prima::{Class, PersonId, Reason, Refusal, Seq};
 
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
-use crate::ops::session::{Device, DeviceState as State, GoingOn, Session, SessionChangesSubject};
+use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
     SessionChanges, SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer,
     SessionLock, SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
@@ -176,17 +176,18 @@ impl SessionHandlers for Sanctum {
         &self,
         grant: Grant<SessionChanges>,
         after: Option<Seq>,
-    ) -> BoxFuture<'_, Result<Source<Event<Projected<GoingOn>>>, Refusal>> {
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Others>>>, Refusal>> {
         let (core, person) = (self.core.clone(), grant.person());
         let look = move |tx: &ReadTx<'_>, _: &EitherRead<'_, '_>, _: &SessionChangesSubject| {
-            let sessions = going_on(&core.rows(tx), person, tx.now().0)?.into_iter();
-            let sessions = sessions.take(MAX_LISTED).map(|row| row.id).collect();
+            // Which they are tells one picture from the next, and is said to nobody.
+            let sessions = going_on(&core.rows(tx), person, tx.now().0)?;
+            let ids: Vec<_> = sessions.iter().map(|row| row.id.to_string()).collect();
             Ok(Picture {
-                items: vec![("sessions".to_owned(), GoingOn { sessions })],
+                items: vec![(ids.join(" "), Others {})],
                 revision: 0,
             })
         };
-        let telling = Telling::Each(Box::new(|_, _| Ok(None)));
+        let telling = Telling::Whole(Box::new(|_| Ok(Others {})));
         Box::pin(async move {
             projects(&self.core.store, grant, [SESSIONS], after, telling, look).await
         })
