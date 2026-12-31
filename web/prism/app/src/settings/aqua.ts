@@ -15,7 +15,7 @@ import { byWords } from "../../../shared/src/lists.ts";
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 
 /** What the crew calls the person's Aqua itself, and what every one of them is told. */
-const SOUL = "aqua";
+export const SOUL = "aqua";
 const RULES = "rules";
 /** What stands in the place of what nobody chose. */
 const AS_IT_COMES = "As CYFR comes with it";

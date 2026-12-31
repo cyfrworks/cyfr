@@ -8,10 +8,10 @@
 pub(super) fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "There is no key here for its model. Add one from the model’s provider, then ask again."
+            "There is no key here for its model. Add one from the model’s provider, then ask again. A key somebody shares with you works once the model’s address is the one it is for."
         }
         "key_elsewhere" => {
-            "No key fits where this model is asked. You changed base_url: add a key for that address, or undo the change on the reagent’s page under Entries."
+            "No key fits where this model is asked, at the address you set as its base_url. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
         }
         "key_refused" => {
             "The model’s provider did not take the key. Replace it with one that works, then ask again."
@@ -63,7 +63,7 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "It is not known whether the program it thinks with was asked this: it may have done it already. Look at what it has changed before you ask again."
         }
         "nobody_allowed" => {
-            "It needed your leave, and you were not there to give it. Ask again, and answer the card that comes."
+            "It needed your leave and did not have it. Ask again, and answer the card that comes."
         }
         "run_stopped" => "The run that asked its model was stopped. Ask again if you like.",
         "no_room" => {

@@ -18,8 +18,8 @@ const THE_CREW: Told["way"] = ["Open Your Aqua", { page: "settings", section: "a
 const PROGRAMS: Told["way"] = ["Open your programs", { page: "automation" }];
 
 export const UNANSWERED: Record<Unanswered, Told> = {
-  key_missing: { says: "There is no key here for its model. Add one from the model’s provider, then ask again.", way: ["Add a credential", "credential"] },
-  key_elsewhere: { says: "No key fits where this model is asked. You changed base_url: add a key for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
+  key_missing: { says: "There is no key here for its model. Add one from the model’s provider, then ask again. A key somebody shares with you works once the model’s address is the one it is for.", way: ["Add a credential", "credential"] },
+  key_elsewhere: { says: "No key fits where this model is asked, at the address you set as its base_url. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider did not take the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: THE_CREW },
   not_taken: { says: "Its model did not take what it was asked. Ask in fewer words or without a file, or choose another model.", way: THE_CREW },
@@ -37,7 +37,7 @@ export const UNANSWERED: Record<Unanswered, Told> = {
   folder_full: { says: "The folder of the program it thinks with is full. Give it more room under Programs, then ask again.", way: PROGRAMS },
   program_failed: { says: "The program it thinks with could not go on. Ask again. If that does not help, see how it stands under Programs.", way: PROGRAMS },
   program_unsure: { says: "It is not known whether the program it thinks with was asked this: it may have done it already. Look at what it has changed before you ask again." },
-  nobody_allowed: { says: "It needed your leave, and you were not there to give it. Ask again, and answer the card that comes." },
+  nobody_allowed: { says: "It needed your leave and did not have it. Ask again, and answer the card that comes." },
   run_stopped: { says: "The run that asked its model was stopped. Ask again if you like." },
   no_room: { says: "The disk of this CYFR is nearly full. Delete files that are not needed, then ask again.", way: ["Open Files", { page: "files" }] },
   nothing_runs: { says: "This CYFR cannot run anything just now. Ask again in a few minutes. If that does not help, tell whoever looks after it." },

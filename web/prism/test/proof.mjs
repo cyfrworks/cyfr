@@ -237,7 +237,7 @@ async function slice() {
   assert.equal(await page.call(APP, () => document.querySelector(".asking").hidden), false);
   await page.call(APP, click, "button", "Stop");
   await page.waitFor(KERNEL, "the withdrawn card to close", () => !document.querySelector("dialog.system").open);
-  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "");
+  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "Your Aqua was stopped before it answered.");
   step("a turn waiting at a card is stopped from the thread, and its card is withdrawn");
 
   // A card that moves is not answered where it lands: its guard starts anew.
