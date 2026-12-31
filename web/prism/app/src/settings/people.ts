@@ -12,7 +12,7 @@
 import { el, sure } from "../dom.ts";
 import { words } from "../catalog.ts";
 import type { Member, Rule } from "../gen/door.ts";
-import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
+import { type Ground, type Page, bytes, part, pill, row, security, when } from "../parts.ts";
 import type { Me } from "../people.ts";
 import { type Drawn, type Viewer, viewed } from "./viewer.ts";
 import { called } from "../../../shared/src/names.ts";
@@ -82,7 +82,8 @@ export function people(ground: Ground, page: Page, viewer: Viewer): void {
 }
 
 /** All of it, for `me`, who administers this CYFR. Whatever was changed, by whichever row, `again` reads all of it once more, who reads it first. */
-function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: () => Promise<void>): Drawn {
+function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>): Drawn {
+  const { kernel, people: who } = ground;
   /** The row of each account on the page, and how whoever it is stands. */
   const rows = new Map<string, { row: HTMLElement; member: Member }>();
   /** Reads the page again, and says what came of it in the row it was done in: said above the list, it would push another row's button under the pointer. Where that row is there no more it is said under the list. It says a name that is an administrator's to read, and goes with the list. */
@@ -192,7 +193,7 @@ function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: ()
   return {
     parts: [
       part("Everyone", list.element, beneath),
-      part("Invitations", el("p", { class: "quiet" }, "Open Security in the CYFR bar to invite someone."), invitations.element),
+      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone.`), invitations.element),
       outside,
     ],
     again() {

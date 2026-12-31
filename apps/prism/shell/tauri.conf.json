@@ -26,8 +26,10 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "icon": ["icons/icon.png"],
+    "category": "Productivity",
+    "copyright": "Copyright 2026 CYFR Works Inc.",
     "macOS": { "minimumSystemVersion": "14.0" }
   }
 }
