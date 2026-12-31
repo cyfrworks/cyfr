@@ -2450,6 +2450,7 @@ fn a_thread_that_left_the_list_is_given_out_nothing_of() {
 
 #[test]
 fn a_providers_code_goes_to_the_session_that_asked() {
+    use crate::links::GrantState;
     const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     let link = format!("run.cyfr.app:/oauth?state=n.{DRAWN}&code=c0de");
     let answer = |url: &str| {
@@ -2495,10 +2496,23 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     let mut app = begun();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
     assert!(!app.homes.surface.is_open(), "they came back");
-    // A second return is of nothing that is open here, and is said to be.
-    assert!(returns(&mut app).is_empty());
+    // The button on its page was pressed twice.
+    assert!(returns(&mut app).is_empty() && !app.homes.surface.is_open());
+    // The home did not take it. Its person is told, and the button brings it
+    // again.
+    let state = GrantState::parse(&format!("n.{DRAWN}")).unwrap();
+    let now = app.now();
+    let acts = app.homes.handed_in(&origin("alice"), &state, false, now);
+    app.done(acts);
     assert_eq!(app.shown["page"], not_finished);
     app.closes();
+    assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    // The home took it, and the application reads its accounts again.
+    app.told();
+    let acts = app.homes.handed_in(&origin("alice"), &state, true, now);
+    app.done(acts);
+    let told = app.told();
+    assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
     assert!(!app.homes.surface.is_open());
     let mut app = begun();
     app.reconnects("alice", ACT, 2);

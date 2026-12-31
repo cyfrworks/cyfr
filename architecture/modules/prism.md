@@ -297,7 +297,7 @@ The browser host needs no such port: its kernel document renders the same card a
 
 ### 4.2 Native account sign-in
 
-`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app. *(The host state machine is built in `prism-host`, and `/account/device` in `web/account/`; OS browser/return-link delivery is Not built yet.)*
+`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app.
 
 ```text
  host                                  account pages (system browser)             account log
@@ -341,16 +341,21 @@ No pending key outlives its attempt except while its directory is unreachable, n
 
 ### 4.3 Return links
 
-A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links, and macOS's session is built; scheme registration and a link to a running app are Not built yet.)*
+A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input.
 
 - **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). A home may be anywhere, and a package can claim only addresses named as it is built: so an invitation, a setup link, and an address are pasted into *Add a CYFR* (§4.12), and a thread's link opens in the browser.
-- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application. A link comes to Rust as the program's one argument, which a second start hands to the running program, or on macOS as the framework's own event for it. The `deep-link` plugin is not used: it tells each link as an event of the framework's, to whatever may listen.
+- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application. A link comes to Rust as the program's one argument, which a second start hands to the running program, or on macOS as the framework's own event for it. The `deep-link` plugin is not used: it tells each link as an event of the framework's, to whatever may listen. A link that comes before the host is there is kept for it. One that is none of these changes nothing.
+- **In front.** The browser comes before the app, and the app before the browser, by the press of its person that asked for it, and by nothing else: a start that nobody pressed for leaves them where they are, and the desktop says that CYFR is ready.
+  - *Linux:* a desktop brings a window to the front for a token of the last press. The app gives the browser one as it opens a page, by the desktop's own way and not by `xdg-open`, which has none. A start of the app has one in its environment. `single-instance` hands on arguments alone, so that start goes on from there with the token as an argument beside the link (`--press=`), and the program that runs brings its window to the front with it. A desktop gives no token to a browser whose entry does not say `StartupNotify`.
+  - *Windows:* the start that was pressed for has the right to the front and hands it on. The app asks for the front and takes it by no trick.
+  - *macOS:* the system does both, with the page and with the link.
+- **One program.** On Windows and Linux a second start hands its argument to the first by the framework's `single-instance`, and ends before it opens the key's store or a home. macOS starts no second one. What comes this way is any program's of the same user, and is untrusted like every link. **Stated limit:** on Windows the second start gives up after 10 seconds, so a link is lost that comes while the first is held up for longer, as by making its first window on a slow computer. Its code is not used by then, and the button on its page brings it again.
 
 | Platform | Opened in | An existing process | A cold start | Cancellation |
 |---|---|---|---|---|
 | macOS; iOS *(Not built yet)* | `ASWebAuthenticationSession` with the scheme as its callback (`Platform::sessions`), in the person's own browser and with what they are signed in to there. The system asks them first, naming the page's host, whether CYFR may | The session's completion handler, in process; the scheme is not consulted system-wide, and no other program that claims it hears of the link | No link survives: the session ends with the process. The next start runs the pending-key check (§4.2). | The session reports it |
 | Android | A Custom Tab | `onNewIntent` of the single-task activity | The launch intent, matched against the kept attempt | The activity resumes with no link; the host offers Cancel |
-| Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires |
+| Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires. Where no browser takes the address the attempt is cancelled |
 
 On Windows the installer registers the scheme, for the person who installs the app and for nobody else; on Linux the package's desktop entry does. `apps/prism/package/links.json` names it to them, and a test holds that to the host's own.
 
@@ -474,7 +479,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 ### 4.8 Connecting a provider account
 
-A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider *(native return-link delivery and live shell provider handling in `apps/prism/shell` are Not built yet)*.
+A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider.
 
 ```text
  host ─ vault.authorize {…, returns} ─► Sanctum ─ begin ─► Teller keeps the PKCE verifier
@@ -493,8 +498,9 @@ A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider
 - **The native host takes `state` from `url`.** It parses the address, requires `https` and exactly one `state` query parameter, percent-decodes it, and requires the 45-character `n.` form. Anything else ends the attempt before a browser opens. It keeps `{home, epoch, entry, state, expires_at}` in memory. It accepts an `/oauth` link only when the link's `state` matches one of those in constant time, unexpired and unused, and posts `{state, code}` to that home's `POST /auth/oauth/callback` under its session and exact `Origin`.
 - **What the home checks.** The posting session is the session that asked, the grant is pending and unexpired, and the `state` is unused. Anything else is refused and the grant stays pending until it expires.
 - **Why interception gains nothing.** Another program that receives the link holds a `state` it cannot post, lacking the session, and a `code` it cannot redeem, lacking the verifier and the client's secret.
-- **Cold start.** A grant is bound to the session that asked, and a session ends with its process. A link that starts the app finds no pending grant: the host says the connection was not finished and offers to start again. The home's grant expires unredeemed.
-- **Cancellation.** Closing the browser tells nobody anything. The host's page offers Cancel, which forgets its pending entry; a later link for it is refused.
+- **Once.** A link that comes again after its code was handed on does nothing: the button on its page may be pressed twice. Where the home did not take the code, the link may bring it again. Once the home took the code the application's next `home` message says `signed`, and it reads its accounts again.
+- **Cold start.** A grant is bound to the session that asked, and a session ends with its process. A link that starts the app finds no pending grant: the host says that the account was not connected, and where to connect it again. The home's grant expires unredeemed.
+- **Cancellation.** Closing the browser tells nobody anything. The form that sent its person there stays open and says to go on in the browser, or that no browser opened; closed, it takes nothing back, and a link that comes in the grant's time still connects the account.
 
 The account pages take no part in a grant. Return delivery on each platform is §4.3's.
 
@@ -853,7 +859,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Spoofed card** | A look-alike is confined to the application's surface and settles nothing. Real cards appear only in the system surface, which the application cannot position, cover, or script, under the host's own line saying which home asks *(browser host active; the handheld surface is Not built yet)*. |
 | **Clickjacking and tap-jacking** | The application is inert while the surface is open, and a verdict needs a fresh activation after the guard (§4.6; implemented in the browser kernel and `prism-host`). Android overlay hiding and obscured-touch filtering are *(Not built yet — mobile builds are refused at compile time)*. The kernel document sends `frame-ancestors 'none'`. |
 | **Credential theft** | Browser: the cookie is `HttpOnly`, `SameSite=Strict`, host-only, and `/sync` verifies `Origin`. Native: `prism-host` enforces fail-closed lock-state checks and never serializes credentials toward a WebView, and `prism-net` gives a session's cookie back to the home that set it and to no other, over TLS or on this computer. |
-| **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery is *(Not built yet)*. |
+| **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8). |
 | **A device enrolled by trickery** | `/account/device` adds a key only once the person has said that the app shows the same name and code, and signs with their passkey alone. `prism-host` enforces verified-log adoption and account confirmation before connecting. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
 | **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The app for macOS is signed and notarised (§4.15). The native host's signature-verifying updater is *(Not built yet — `apps/prism/shell` links no updater)*. |
@@ -871,7 +877,7 @@ The main WebView reaches two application commands and the system WebView five. T
 | `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
 | `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed`, `system_call` | Denied likewise |
 
-No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(the updater and single-instance: Not built yet)* and granted to no WebView.
+No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(the updater: Not built yet)* and granted to no WebView.
 
 **3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
 

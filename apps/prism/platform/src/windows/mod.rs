@@ -13,6 +13,7 @@ use crate::Platform;
 use crate::sealed::Files;
 
 mod clipboard;
+mod front;
 mod lock;
 mod presence;
 mod publish;
@@ -20,6 +21,7 @@ mod seal;
 mod zone;
 
 pub use clipboard::copy;
+pub use front::front;
 pub use publish::{NO_LINKS, move_new};
 pub use zone::came_from_elsewhere;
 
