@@ -206,6 +206,13 @@ export class Drafts {
     }
   }
 
+  /** Lets go of every one of them, and has the host hold none: its person is let in here no more, and nothing they wrote stays on this computer. */
+  forget(): void {
+    for (const desk of this.#desks.values()) desk.ends();
+    this.#desks.clear();
+    this.#hold();
+  }
+
   /** Has the host hold the words of all of them, or as many as it holds: whichever was written longest ago gives way, on its way, given back or not. */
   #hold(): void {
     const all = [...this.#desks].flatMap(([thread, desk]) => desk.held().map(({ draft }) => ({ thread, draft }))).filter(({ draft }) => draft.text !== "");

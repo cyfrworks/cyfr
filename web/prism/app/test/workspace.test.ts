@@ -750,6 +750,32 @@ test("the composer restores the host draft, writes edits and clears a sent draft
   assert.deepEqual([composer.value, drafts().at(-1), asked("message.send")], ["", "", [{ thread: THREAD, body: "a longer draft" }]]);
 });
 
+test("on a computer that is let in no more nothing its person wrote or read is shown or kept, and let in again they are where they were", async () => {
+  const at = await opened(1200, { "message.send": refusal("slow_down", "Not now.") }, held([THREAD, "kept by the host"]));
+  const [main, strip, list] = [at.body.classed("page")[0] as Page, at.body.classed("strip")[0] as Page, at.body.classed("threads")[0] as Page];
+  const composer = () => at.body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  const drafts = () => at.posted.filter(({ t }) => t === "draft").map(({ draft }) => draft);
+  // One that did not go is in the box again, and is written on.
+  await at.press("Send");
+  await at.turns();
+  assert.equal(composer().value, "kept by the host");
+  composer().value = "kept by the host, and half a line";
+  composer().dispatch("input");
+  assert.equal(drafts().at(-1), held([THREAD, "kept by the host, and half a line"]));
+  at.home("signed_out");
+  await at.turns();
+  assert.deepEqual([main.children, drafts().at(-1), list.inert, (globalThis.document.body as unknown as Page).hasAttribute("data-out")], [[], "", true, true]);
+  assert.doesNotMatch(at.body.textContent.replace(strip.textContent, ""), /kept by the host|half a line|Today/);
+  // What a host hands over of before is not taken up there, and is let go of at the host too.
+  at.home("signed_out", { draft: held([THREAD, "of before"]) });
+  assert.deepEqual([main.children, drafts().at(-1)], [[], ""]);
+  // Let in again, they are on the page they were on, which is as new.
+  at.home("live", { epoch: 2 });
+  await at.turns();
+  assert.deepEqual([at.heading(), composer().value, list.inert, (globalThis.document.body as unknown as Page).hasAttribute("data-out")], ["Today", "", false, false]);
+  assert.doesNotMatch(at.body.textContent, /kept by the host|half a line|of before/);
+});
+
 test("an acknowledgement clears the sent draft after the composer was closed", async () => {
   const ack = later<unknown>();
   const openedHere = await opened(1200, { "message.send": ack.promise });

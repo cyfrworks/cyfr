@@ -117,6 +117,7 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
+      if (home.state === "signed_out") putOut();
       appearance.reach(live, restarted);
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
@@ -128,7 +129,9 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
-      if (signed || (live && (!wasLive || restarted))) rereads();
+      // Let in again, its person is where they were, on that page as it opens anew.
+      if (live && isOut && people.me) letIn(at ?? first);
+      else if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -410,6 +413,37 @@ export function workspace(transport: Transport): void {
   });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
+  /** This computer is let in no more, and nothing its person wrote or read is shown since. */
+  let isOut = false;
+  /**
+   * The home lets this computer in no more. Nothing its person wrote or read
+   * stays on it: what they were writing and what did not go are forgotten,
+   * here and at the host, the page they were on is taken away with whatever
+   * was typed in it, and nothing in the strip is shown or pressed.
+   */
+  function putOut(): void {
+    drafts.forget();
+    handed = undefined;
+    if (isOut) return;
+    isOut = true;
+    document.body.setAttribute("data-out", "");
+    for (const part of pressable) part.inert = true;
+    drawer(false);
+    shown?.end?.();
+    shown = threadShown = threadHere = undefined;
+    trouble.textContent = "";
+    main.replaceChildren();
+    people.tidy();
+  }
+
+  /** Its person is let in, and the strip is theirs to press: they are shown `place`. */
+  function letIn(place: Place): void {
+    isOut = false;
+    document.body.removeAttribute("data-out");
+    for (const part of pressable) part.inert = false;
+    go(place);
+  }
+
   let beginning = false;
   /** The page the workspace opens on: the one its person was on, where the host says one. */
   let first: Place = { page: "thread" };
@@ -431,8 +465,9 @@ export function workspace(transport: Transport): void {
     } finally {
       beginning = false;
     }
-    for (const part of pressable) part.inert = false;
-    go(first);
+    // Put out again while that was read, nothing is opened.
+    if (isOut && !live) return;
+    letIn(first);
     threads.follow();
     void people.refresh();
   }

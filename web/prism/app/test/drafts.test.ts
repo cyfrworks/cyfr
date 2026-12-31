@@ -187,3 +187,19 @@ test("what the host held in another shape is taken for no words", () => {
     assert.deepEqual(drafts.at("one").held(), [], held);
   }
 });
+
+test("forgotten, nothing that was written lies anywhere: not at the host, not on a desk that was open, and not on the one that is opened next", () => {
+  const { drafts, held } = host();
+  const [one, other] = [drafts.at("one"), drafts.at("other")];
+  one.write(words("a line"));
+  other.write(words("and"));
+  other.gives({ draft: words("one that did not go"), why: "Not now." });
+  other.write(words("and another"));
+  for (const kept of ["a line", "and another", "one that did not go"]) assert.ok(held().includes(kept), kept);
+  drafts.forget();
+  assert.deepEqual([held(), one.draft, other.draft, other.unsent, one.isOver], ["", words(""), words(""), [], true]);
+  // What is written on a desk that was open then goes nowhere.
+  one.write(words("late"));
+  assert.deepEqual([held(), one.draft], ["", words("")]);
+  assert.deepEqual([drafts.at("one").draft, drafts.at("one") === one], [words(""), false]);
+});
