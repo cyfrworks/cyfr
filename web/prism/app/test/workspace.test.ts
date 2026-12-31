@@ -113,20 +113,21 @@ test("whoever comes back from signing for a publication is on the page of the en
   assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
 });
 
-test("where the host has no bar of its own the strip has the ways to Security, to the homes and to the cards that wait, and where it has one the strip has none of them", async () => {
-  const ways = ({ body }: { body: Page }) => ["host-ways", "host-waits"].flatMap((name) => body.classed(name)).filter((made) => !made.hidden);
+test("where the host has no bar of its own the name of the CYFR brings up its person's others and the strip has the cards that wait, and where it has one the strip has neither", async () => {
+  const ways = ({ body }: { body: Page }) => ["home-way", "host-waits"].flatMap((name) => body.classed(name)).filter((made) => made.tagName === "button" && !made.hidden);
+  const head = ({ body }: { body: Page }) => body.classed("brand")[0]?.children.map((part) => (part as Page).textContent);
   const asked = ({ posted }: { posted: Json[] }) => posted.filter(({ t }) => t === "host").map(({ id: _id, ...more }) => more);
   const browser = await opened();
   browser.tells({ t: "sys_state", open: false, waiting: 2 });
-  assert.deepEqual(ways(browser), []);
+  assert.deepEqual([ways(browser), head(browser)], [[], ["HHome", "Live"]]);
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
-  assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs"]);
-  await app.press("Security");
-  await app.press("Your CYFRs");
-  assert.deepEqual(asked(app), [{ t: "host", act: "security" }, { t: "host", act: "homes" }]);
+  assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label"), ways(app)[0]?.getAttribute("aria-haspopup")], [["HHome", "Live"], "Home, your CYFRs", "menu"]);
+  await app.press("HHome");
+  assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
-  assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs", "1 card waiting"]);
+  assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome", "1 card waiting"]);
   app.tells({ t: "sys_state", open: false, waiting: 2 });
   // Its whole sentence is its name, whatever a low strip draws of it: a word that is not drawn names nothing.
   const names = () => ["textContent", "aria-label", "title"].map((name) => (name === "textContent" ? app.body.classed("host-waits")[0]?.textContent : app.body.classed("host-waits")[0]?.getAttribute(name)));
@@ -137,7 +138,7 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   await app.press("2 cards waiting");
   assert.deepEqual(asked(app).at(-1), { t: "host", act: "cards" });
   app.tells({ t: "sys_state", open: false, waiting: 0 });
-  assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs"]);
+  assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
   // The keyboard goes back to what was pressed, or to the page where that is gone.
   const waits = app.body.classed("host-waits")[0] as Page;
   for (const [left, at] of [[1, () => waits], [0, () => app.body.classed("page")[0]]] as const) {
@@ -153,17 +154,19 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   assert.equal(ways(app).length, 1);
 });
 
-test("the way to the list of homes is pressed whatever became of the session, before the first one too, and what is asked for that waits for it", async () => {
+test("the way to the homes is pressed whatever became of the session, before the first one too, and what is asked for that waits for it", async () => {
   const at = await opened(1200, {}, undefined, undefined, { bar: null, epoch: 0 }, "signed_out");
-  const [security, homes] = (at.body.classed("host-ways")[0] as Page).children as [Page, Page];
-  assert.deepEqual([security.inert, homes.inert], [true, false]);
+  const [homes, rail] = ["home-way", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page];
+  const inert = () => [(at.body.classed("brand")[0] as Page).inert, homes.inert, rail.inert].map((is) => is === true);
+  assert.deepEqual(inert(), [false, false, true]);
   const sent = () => at.posted.map(({ t, act, op, stream }) => act ?? op ?? stream ?? t);
-  await at.press("Your CYFRs");
+  homes.click();
+  await at.turns();
   assert.deepEqual(sent(), ["homes"]);
   // Let in from there, the page opens as ever, though its first requests have the lower numbers.
   at.home("live", { epoch: 1 });
   await at.turns();
-  assert.deepEqual([at.heading(), security.inert, sent()[1]], ["Today", false, "athanor.get"]);
+  assert.deepEqual([at.heading(), inert(), sent()[1]], ["Today", [false, false, false], "athanor.get"]);
   // A session that ends while the list is open leaves that unanswered: nobody is told that it may or may not have been done.
   const opens = async (refusal: Json) => {
     homes.click();
@@ -466,8 +469,7 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   assert.equal(heading(), undefined);
   assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
   // Nothing in the strip is pressed for nobody: no thread is begun, and none read.
-  assert.deepEqual(inert(), [false, true, true, true, true, false]);
-  assert.deepEqual((body.classed("host-ways")[0] as Page).children.map((way) => (way as Page).inert), [true, false]);
+  assert.deepEqual(inert(), [false, true, true, true, true]);
   assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
   home("lost");
   home("live");
@@ -667,7 +669,7 @@ test("a locked computer is said to be locked, nothing says that anybody is signe
   const states: [Home["state"], string][] = [
     ["locked", "This computer is locked. Unlock it to go on."],
     ["key_locked", "This computer’s keyring is locked. Unlock it to go on."],
-    ["signed_out", "This CYFR does not let this computer in. “Your CYFRs” says why."],
+    ["signed_out", "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why."],
   ];
   for (const [nth, [state, says]] of states.entries()) {
     const before = subs().length;

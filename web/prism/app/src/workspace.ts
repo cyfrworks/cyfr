@@ -11,7 +11,7 @@ import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
-import { type SymbolName, aquaFace, symbol } from "./icons.ts";
+import { type SymbolName, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
 import { posture } from "./layout.ts";
 import type { Ground } from "./parts.ts";
@@ -23,6 +23,7 @@ import { settings } from "./settings.ts";
 import { forgets, why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 import { KEYRING_LOCKED } from "../../shared/src/names.ts";
+import { tile } from "../../shared/src/tile.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
 const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
@@ -61,16 +62,18 @@ const HELD_UP: Partial<Record<Home["state"], string>> = {
   lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
   locked: "This computer is locked. Unlock it to go on.",
   key_locked: KEYRING_LOCKED,
-  signed_out: "This CYFR does not let this computer in. “Your CYFRs” says why.",
+  signed_out: "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why.",
 };
 
 export function workspace(transport: Transport): void {
   /** Empty, and there to be heard, for as long as nothing holds it up. */
   const heldUp = el("p", { class: "held-up", role: "status" });
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
-  const homeName = el("small", { class: "home-name" });
+  /** The CYFR that is open, by its tile and its name. */
+  const homeTile = el("span", { class: "home-tile", "aria-hidden": "true" });
+  const homeName = el("strong", { class: "home-name" }, "CYFR");
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
-  const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
+  const brand = el("header", { class: "brand" });
   let live = false;
   /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
   let hasBar = true;
@@ -99,6 +102,7 @@ export function workspace(transport: Transport): void {
     home(home, { bar, draft, page, entry, signed, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
+        heads();
         ways();
       }
       if (draft) drafts.restore(draft);
@@ -112,8 +116,12 @@ export function workspace(transport: Transport): void {
       origin = home.origin;
       const wasLive = live;
       live = home.state === "live";
+      const { letters, ground: colour } = tile(home.name, home.origin);
+      homeTile.textContent = letters;
+      homeTile.style.backgroundColor = colour;
       homeName.textContent = home.name;
       brand.setAttribute("title", home.name);
+      homes.setAttribute("aria-label", `${home.name}, your CYFRs`);
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
@@ -197,30 +205,27 @@ export function workspace(transport: Transport): void {
   listed.replaceChildren(symbol("list"), "All threads");
   threads.marks(listed);
   const pages = PAGES.map(([label, picture, place]) => {
-    const element = button(label, () => go(place.page === "thread" ? back() : place, true), { title: label });
+    // Beside the threads themselves nothing leads to them: in a hand, where they are out of sight, this does.
+    const element = button(label, () => go(place.page === "thread" ? back() : place, true), { title: label, class: place.page === "thread" ? "to-threads" : undefined });
     element.replaceChildren(symbol(picture), label);
     if (place.page === "thread") threads.marks(element);
     return { place, element };
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
-  // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and at the foot what is always there.
+  // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and the others at the name of this one.
   const opens = (way: HTMLElement, asked: Promise<unknown>) => {
     pressed = way;
     // A session that ends or begins meanwhile leaves it unanswered. What became of a page of its own is the host's to say.
     asked.catch((error) => void ((error instanceof Refused && error.refusal.class === "uncertain") || says(error)));
   };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
-  const hosts = ([["Security", "security"], ["Your CYFRs", "homes"]] as const).map(([label, act]) => {
-    const element: HTMLElement = button(label, () => opens(element, kernel.form(act)), { title: label });
-    element.replaceChildren(symbol(act), label);
-    return element;
-  });
-  const [security] = hosts as [HTMLElement, HTMLElement];
-  const own = el("nav", { class: "host-ways", "aria-label": "CYFR app", hidden: "" }, ...hosts);
+  // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know.
+  const homes: HTMLElement = button("", () => opens(homes, kernel.form("homes")), { class: "home-way", "aria-haspopup": "menu" });
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
-  const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail, own);
-  // What nobody presses before it is known who is there: all but the list of homes, which is no home's.
-  const pressable = [listed, threads.element, waits, rail, security];
+  const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail);
+  heads();
+  // What nobody presses before it is known who is there: all but the name, whose menu is no home's.
+  const pressable = [listed, threads.element, waits, rail];
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
@@ -267,9 +272,15 @@ export function workspace(transport: Transport): void {
     main.scrollTop = top;
   }
 
-  /** Shows the ways to what is the host's own, once it is known that it does not show them itself. */
+  /** Says at the head of the strip whose CYFR it is. Its name is the way to its person's others, where the host has no bar for that. */
+  function heads(): void {
+    const named = [homeTile, homeName];
+    if (!hasBar) homes.replaceChildren(...named, symbol("down"));
+    brand.replaceChildren(hasBar ? el("div", { class: "home-way" }, ...named) : homes, status);
+  }
+
+  /** Shows the cards that wait, once it is known that the host does not show them itself. */
   function ways(): void {
-    own.hidden = hasBar;
     waits.hidden = hasBar || cardsWait === 0;
     // Its number stands apart from its words, which a low strip leaves out.
     const [count, says] = [`${cardsWait}`, cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`];

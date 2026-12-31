@@ -688,7 +688,7 @@ export class Threads {
       const alike = since(threads.map((thread) => [thread.id, called(thread)]));
       return threads.map((thread) => open(called(thread), { page: "thread", thread: thread.id }, thread.member === undefined ? "threads" : { member: thread.member, retired: thread.retired === true }, undefined, false, alike.get(thread.id)));
     };
-    const daily = open("Today", { page: "thread" }, "today");
+    const daily = open("Today", { page: "thread" }, { member: SOUL, retired: false });
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
     const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);

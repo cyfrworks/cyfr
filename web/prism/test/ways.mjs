@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The application as it stands on a host with no bar of its own, as the CYFR
-// app is: the ways to Security, to the homes and to the cards that wait are in
-// its strip. The host here is the kernel over the stub home, which keeps to
+// app is: the name of the CYFR leads to its person's others, and the cards that
+// wait are in its strip. Each of its pages has its name there. The host here is the kernel over the stub home, which keeps to
 // itself that it has a bar. And what the thread says of an Aqua that has no
 // key, to whoever runs the CYFR and to a guest, and where the keyboard is once
 // a file was attached.
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says } from "./browser.mjs";
-import { APP, CARD, FORM, GUARD_MS, person, say, shut } from "./person.mjs";
+import { APP, CARD, GUARD_MS, person, say } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const CARD_TITLE = "Send your OpenAI key?";
@@ -44,21 +44,25 @@ const barless = () => {
 /** The ways in the order the keyboard comes to them, each by its words, with where it stands. */
 const ways = () =>
   [...document.querySelectorAll(".strip button")]
-    .filter((made) => made.checkVisibility() && made.matches(".host-waits, .host-ways button"))
+    .filter((made) => made.checkVisibility() && made.matches(".host-waits, .home-way"))
     .map((made) => {
       const { left, right, top, bottom } = made.getBoundingClientRect();
       const at = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-      return { says: made.textContent, seen: left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight && made.contains(at), cut: made.scrollWidth > made.clientWidth + 1, reached: made.tabIndex >= 0 };
+      return { says: made.getAttribute("aria-label"), seen: left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight && made.contains(at), cut: made.scrollWidth > made.clientWidth + 1, reached: made.tabIndex >= 0 };
     });
 /** Where each of the pages' own buttons stands. */
 const rail = () => [...document.querySelectorAll(".rail button")].map((made) => JSON.stringify(made.getBoundingClientRect())).join();
+/** The pages' own buttons that are seen, each by the word that is drawn on it. */
+const words = () => [...document.querySelectorAll(".rail button")].filter((made) => made.checkVisibility() && parseFloat(getComputedStyle(made).fontSize) >= 11 && made.scrollWidth <= made.clientWidth + 1).map((made) => made.textContent);
 /** What is wider than the screen that shows it. */
-const wide = () => [document.documentElement, ...document.querySelectorAll(".page, .strip, .threads, .rail, .host-ways")].filter((made) => made.checkVisibility() && made.scrollWidth > made.clientWidth + 1).map((made) => made.className || made.tagName);
+const wide = () => [document.documentElement, ...document.querySelectorAll(".page, .strip, .threads, .rail")].filter((made) => made.checkVisibility() && made.scrollWidth > made.clientWidth + 1).map((made) => made.className || made.tagName);
 
 const SIZES = [[1440, 900], [900, 860], [720, 640], [400, 640], [360, 640]];
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
+  /** What the name of the home is called to whoever hears it. */
+  const NAME = `${new URL(home.origin).host}, your CYFRs`;
   const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
   const { sign } = person(page, KERNEL);
@@ -81,20 +85,17 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
   await page.call(KERNEL, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Sign in").click());
   await sign();
-  await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null && document.querySelector(".host-ways")?.hidden === false);
+  await page.waitFor(APP, "today's thread", () => document.querySelector(".composer textarea") !== null && document.querySelector("button.home-way") !== null);
   for (const [width, height] of SIZES) {
     await page.resize(width, height);
     await sleep(80);
-    await stands(`${width} by ${height}`, ["Security", "Your CYFRs"]);
+    await stands(`${width} by ${height}`, [NAME]);
+    assert.deepEqual(await page.call(APP, words), [...(width < 720 ? ["Threads"] : []), "Entries", "Automation", "Files", "Settings"], `${width} by ${height}`);
     await shoot(`${width}x${height}`);
   }
-  step("Security and Your CYFRs are in sight at each width, whole, and reached by the keyboard");
+  step("the name of the CYFR and each of its pages, by its word, are in sight at each width, whole, and reached by the keyboard");
 
   await page.resize(1440, 900);
-  await page.call(APP, click, ".host-ways button", "Security");
-  await page.waitFor(KERNEL, "the host's page", says, FORM, "Security");
-  await page.call(KERNEL, shut, GUARD_MS);
-  step("Security opens the host's own page");
 
   // ── a file is attached, and its person types on ───────────
   const file = join(page.folder, "expenses december.txt");
@@ -178,7 +179,7 @@ await proof(async (keep) => {
   for (const [width, height] of SIZES) {
     await page.resize(width, height);
     await sleep(80);
-    await stands(`${width} by ${height}, with a card`, ["1 card waiting", "Security", "Your CYFRs"]);
+    await stands(`${width} by ${height}, with a card`, [NAME, "1 card waiting"]);
     await shoot(`${width}x${height}-card`);
   }
   await page.resize(1440, 900);

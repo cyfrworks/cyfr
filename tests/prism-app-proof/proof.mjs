@@ -106,10 +106,16 @@ async function answers(label) {
   await hand("prism", "scrolls");
   await presses("button", label);
 }
+/** Chooses `line` of the menu that comes up at the name of the home at `host`, which is the one that is shown. */
+async function chooses(host, line) {
+  await presses("button", `${host}, your CYFRs`);
+  await sees("Add a CYFR…");
+  await picture(`menu-of-${host}`);
+  await presses("menu item", line);
+}
 /** Has the app show the home at `host`, which is the one of the two that it does not. */
 async function goes(host) {
-  await presses("button", "Your CYFRs");
-  await presses("button", "Open");
+  await chooses(host === "home.test" ? "work.test" : "home.test", host);
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
@@ -247,7 +253,7 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);
-  await presses("button", "Your CYFRs");
+  await chooses("home.test", "Add a CYFR…");
   await types("entry", "A link to it, or its address", work.setup);
   await presses("button", "Add");
   await sees("Live · work.test");
@@ -334,6 +340,7 @@ try {
   process.exitCode = 1;
   console.error(why);
   await picture("failed").catch(() => {});
+  console.error(await shows().catch(String));
   for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
   console.error(await text(run("docker", ["exec", desk, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })));
 } finally {
