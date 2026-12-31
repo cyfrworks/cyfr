@@ -435,6 +435,26 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
   assert.deepEqual([copies, copied], [["Close", "Copy"], update]);
 });
 
+test("an app that is locked because the keyring is says so, and has the keyring asked again at a press", async () => {
+  const { shows, says, form, button, answered, labels } = surfaced();
+  const row = { home: alice.origin, name: "Alice", origin: alice.origin, state: "locked", waiting: 0, shown: true };
+  // Locked as the computer is, it names no keyring and offers nothing for it.
+  shows({ t: "page", page: { page: "homes", homes: [row] } }, null);
+  assert.match(form().textContent, /locked, as this computer is/);
+  assert.deepEqual(labels(), ["Close", "Add"]);
+  const token = shows({ t: "page", page: { page: "homes", homes: [row], locked: "keyring" } }, null);
+  assert.match(form().textContent, /Your computer’s keyring is locked, so this app is too\..*locked, as your keyring is/);
+  assert.deepEqual(labels(), ["Unlock", "Close", "Add"]);
+  button("Unlock").click();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token });
+  // One asking is on its way: no second is sent before the host has said what became of it.
+  button("Unlock").click();
+  assert.equal(answered.filter((answer) => answer.token === token).length, 1);
+  says({ t: "say", token, refusal: { ...refusal, message: "Your keyring did not open." } });
+  await settle();
+  assert.match(form().textContent, /Your keyring did not open\./);
+});
+
 test("a page there is nothing to show of is closed as it comes", () => {
   const { says, answered, form, card } = surfaced();
   says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "none" } });
