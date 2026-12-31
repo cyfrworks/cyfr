@@ -116,11 +116,14 @@ export class Choices {
   #reading = 0;
   /** Whether it is of people. One is chosen only from a list that is whole and has them; anything else that a page began with stays what it is. */
   readonly isOfPeople: boolean;
+  /** Whether the one there is, where there is no other, is chosen without its person choosing it. */
+  readonly takesOnly: boolean;
 
   /** `none` is said where there is nothing to choose. */
-  constructor(none: string, { ofPeople = false } = {}) {
+  constructor(none: string, { ofPeople = false, takesOnly = false } = {}) {
     this.none = none;
     this.isOfPeople = ofPeople;
+    this.takesOnly = takesOnly;
   }
 
   /** Has what `reads` comes to be what there is to choose from. It is another list than the one there was, and none is chosen of it yet. */
@@ -947,9 +950,22 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     value = select.value;
     chose();
   });
+  /** What stands there by no choice of its person's. */
+  let taken = first === "" ? "" : undefined;
+  /** Has the only one there is stand there, for as long as it is that and its person chose nothing. */
+  const takes = () => {
+    if (!choices.takesOnly || choices.state !== "whole" || value !== taken) return;
+    const [only, other] = choices.now;
+    value = taken = only && !other ? only[0] : "";
+  };
+  const begins = () => {
+    value = first;
+    taken = first === "" ? "" : undefined;
+  };
   choices.watch((isAnother) => {
     // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
-    if (isAnother) value = first;
+    if (isAnother) begins();
+    takes();
     show();
   });
   show();
@@ -959,8 +975,9 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     read: () => (wants() === undefined ? value || undefined : undefined),
     wants: () => (wants() === "gone" ? "Whoever you chose cannot be chosen any more. Choose again." : wants()),
     clear() {
-      value = first;
+      begins();
       find.value = "";
+      takes();
       show();
     },
     /** Nothing is chosen any more, not even what it began with. */
@@ -996,21 +1013,24 @@ export function object(typed: string, label: string): object {
 }
 
 /** A choice of several among `choices`: each is chosen as one is, stands under the list by what it is called, and can be taken off again. */
-export function pickers(label: string, choices: Choices): Omit<Control, "read" | "wants"> & { read(): string[]; wants(): string | undefined } {
+export function pickers(label: string, choices: Choices): Omit<Control, "read" | "wants"> & { read(): string[]; wants(): string | undefined; choose(of: string): void } {
   let chosen: string[] = [];
   const held = el("span", { class: "chosen" });
   const one = picker(label, choices, {
     chose() {
       const of = one.read();
       one.clear();
-      if (of !== undefined && !chosen.includes(of)) chosen.push(of);
-      show();
+      if (of !== undefined) choose(of);
     },
   });
+  const choose = (of: string) => {
+    if (!chosen.includes(of)) chosen.push(of);
+    show();
+  };
   const show = () => {
     held.hidden = chosen.length === 0;
     held.replaceChildren(...chosen.map((of) => {
-      const words = choices.now.find(([value]) => value === of)?.[1] ?? SAYS.gone;
+      const words = choices.now.find(([value]) => value === of)?.[1] ?? (choices.state === "whole" ? SAYS.gone : SAYS[choices.state]);
       return button(`${words} ×`, () => {
         chosen = chosen.filter((other) => other !== of);
         show();
@@ -1025,6 +1045,8 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
   show();
   return {
     element: el("span", { class: "picker" }, one.element, held),
+    /** Chooses `of` for its person, beside what they chose. */
+    choose,
     read: () => [...chosen],
     // Fewer than were chosen are never taken for them without a word.
     wants: () => {

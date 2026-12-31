@@ -251,6 +251,21 @@ test("a token that was made and whose answer was lost with the connection is on 
   assert.ok(on.body.textContent.includes("my script"));
 });
 
+test("what is put in Files from a thread is put there once, however often that page is read anew", async () => {
+  const large = { name: "large.jpg", media: "image/jpeg", size: 344_065, bytes: new ArrayBuffer(344_065) };
+  const on = await opened(1200, { "file.list": { files: { files: [] } }, "file.write": { written: { revision: 1 } }, pick: { picked: [large] } });
+  await on.press("Attach files");
+  await on.press("Put it in Files");
+  await on.turns();
+  const written = () => on.posted.filter(({ op }) => op === "file.write").length;
+  assert.deepEqual([on.heading(), written()], ["Files", 2], "in two pieces");
+  on.home("lost");
+  await on.turns();
+  on.home("live");
+  await on.turns();
+  assert.deepEqual([on.heading(), written()], ["Files", 2]);
+});
+
 test("a page that is read anew keeps its person where they had scrolled to, and where the keyboard is it is not made anew", async () => {
   const on = await opened(1200, {}, undefined, undefined, { page: "settings.credentials" });
   const main = on.body.classed("page")[0] as Page;

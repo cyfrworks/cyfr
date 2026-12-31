@@ -778,7 +778,7 @@ figure { margin: var(--space-2) 0 0; }
   68% { transform: translateY(-1.1px) scale(1.15); opacity: 1; }
   74%, 100% { transform: translateY(-1.5px) scale(1.7); opacity: 0; }
 }
-.talk > :is(.trouble, .feedback) { margin: var(--space-1) var(--space-3); }
+.talk > :is(.trouble, .feedback, .acts) { margin: var(--space-1) var(--space-3); }
 .composer {
   display: grid;
   gap: var(--space-2);

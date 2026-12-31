@@ -165,6 +165,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Where what is too large for a message goes instead. */
+  const larger = el("div", { class: "acts", hidden: "" });
+  let putting: readonly PickedFile[] | undefined;
+  function puts(files: readonly PickedFile[] | undefined): void {
+    if (files === putting) return;
+    putting = files;
+    larger.hidden = files === undefined;
+    const it = files?.length === 1 ? "it" : "them";
+    const thread = isShared(named) ? named : undefined;
+    larger.replaceChildren(...(files ? [button(`Put ${it} in Files${thread ? ` and offer ${it} here` : ""}`, () => ground.go({ page: "files", puts: { files, ...(thread !== undefined && { thread }) } }))] : []));
+  }
   /** Why nothing can be sent just now, though it can be written. */
   const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", "aria-label": "Message" });
@@ -381,6 +392,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Those that wait for one that was given back stand right below it.
     unsent.replaceChildren(...(holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others]));
     trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
+    puts(last?.tooLarge);
     send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
@@ -778,10 +790,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       }
       const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
       const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
-      const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
-      if (tooBig) return { files: [], why: `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.` };
-      if (desk.draft.files.length + withBytes.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
-      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
+      const [tooLarge, fits] = [withBytes.filter(({ size }) => size > FILE_BYTES), withBytes.filter(({ size }) => size <= FILE_BYTES)];
+      if (desk.draft.files.length + fits.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
+      const read = fits.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
+      const [first] = tooLarge;
+      if (first) return { files: read, why: `${tooLarge.length === 1 ? `${quoted(first.name)} is` : `${tooLarge.length} files are`} over ${bytes(FILE_BYTES)}, the most a message carries.`, tooLarge };
       return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
     });
   }
@@ -845,6 +858,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     el("div", { class: "message-log" }, said, blank, history, below),
     turn,
     trouble,
+    larger,
     el("div", { class: "composer" },
       unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
