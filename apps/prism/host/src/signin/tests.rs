@@ -134,8 +134,10 @@ fn the_request_names_the_offered_key_and_no_return_address() {
     };
     let names: Vec<&str> = request.as_object().unwrap().names().collect();
     let all = [
+        "account",
         "attempt",
         "code",
+        "expires_at",
         "holder_kind",
         "key",
         "kid",
@@ -155,6 +157,9 @@ fn the_request_names_the_offered_key_and_no_return_address() {
         ("Alice's laptop".into(), "chip".into())
     );
     assert_eq!(said("known"), known.to_string());
+    assert_eq!(said("account"), device.log.account().to_string());
+    let ends = request.get("expires_at").and_then(Value::as_integer);
+    assert_eq!(ends, Some(pending.attempt.expires_at));
     let Step::Waiting { name, code } = shown else {
         panic!("{shown:?}");
     };
