@@ -19,6 +19,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
@@ -561,8 +562,9 @@ func TestAHomeOnItsWayIsGivenBackToANodeThatSaysNothingByWhoMeansIt(t *testing.T
 // that it keeps nothing.
 func (s *side) busy(t *testing.T) (sets func(is bool)) {
 	t.Helper()
-	// Where whoever the home is run as reads it too.
-	flag, program := filepath.Join(s.root, "busy"), filepath.Join(s.root, "teller.sh")
+	// Where whoever the home is run as reads it too, and no backup puts back what is there.
+	at := hosttest.Root(t, "")
+	flag, program := filepath.Join(at, "busy"), filepath.Join(at, "teller.sh")
 	s.change = func(_ *homes.Config, h *homes.Host) {
 		if h.CyfrTeller == program {
 			return
