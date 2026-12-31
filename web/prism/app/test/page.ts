@@ -289,6 +289,7 @@ export function page(): Page {
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
+    requestAnimationFrame: (run: (at: number) => void) => void setImmediate(() => run(performance.now())),
     addEventListener: defaultView.addEventListener.bind(defaultView),
     removeEventListener: defaultView.removeEventListener.bind(defaultView),
     document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag), addEventListener: itself.addEventListener.bind(itself), removeEventListener: itself.removeEventListener.bind(itself), visibilityState: "visible", hasFocus: () => inFront },

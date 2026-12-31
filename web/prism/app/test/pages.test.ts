@@ -2068,6 +2068,7 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   kernel.stops("program.output", "revoked");
   terminal.button("Try again").click();
   says(...ran);
+  await settle();
   assert.equal(terminal.classed("log")[0]?.textContent, "$ make\ndone\n");
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   assert.equal(typed.disabled, true);
@@ -2092,9 +2093,71 @@ test("what a program said last stays where it ended while nothing was read of it
     kernel.says("program.output", { base64: said }, 1);
     again(terminal, kernel);
     kernel.says("program.output", { ended: { reason: ended } }, 1);
+    await settle();
     assert.equal(terminal.classed("log")[0]?.textContent, `$ make\nerror: no rule\n\n[It ended: ${ended}]\n`);
     view.end?.();
   }
+});
+
+test("a terminal draws what its program writes once a frame, however many pieces that comes in, and keeps the last of it", async (t) => {
+  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
+  const frames: (() => void)[] = [];
+  t.mock.method(globalThis, "requestAnimationFrame", (run: () => void) => frames.push(run));
+  const frame = () => frames.splice(0).forEach((run) => run());
+  // Each drawing puts the last line in sight.
+  let drawn = 0;
+  Object.defineProperty(log, "scrollHeight", { get: () => 5_000 });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (drawn++, (top = to)) });
+  let top = 0;
+  log.clientHeight = 300;
+  let whole = "";
+  const says = (text: string) => ((whole += text), kernel.says("program.output", { base64: btoa(text) }, 1));
+
+  for (let nth = 0; nth < 1_000; nth++) says(`${nth}\ny\ny\n`);
+  assert.equal(drawn, 0);
+  frame();
+  assert.deepEqual([drawn, log.textContent, log.scrollTop], [1, whole, 5_000]);
+
+  // What stands already is drawn no more: a piece that comes is put to the last of it.
+  const [first] = log.children as Page[];
+  const stood = first?.children[0];
+  says("z\n");
+  frame();
+  assert.deepEqual([drawn, log.textContent === whole, log.children[0] === first, first?.children[0] === stood], [2, true, true, true]);
+
+  // The last 200,000 letters are kept, to the letter, whatever the lines are.
+  for (const line of ["y\n", `${"0123456789".repeat(5)}\n`, "endless"]) {
+    for (let nth = 0; nth < 60; nth++) {
+      says(line.repeat(Math.ceil(9_000 / line.length)));
+      if (nth % 7 === 0) frame();
+    }
+    frame();
+    assert.equal(log.textContent, whole.slice(-200_000), line);
+  }
+
+  // Whoever scrolled up is left where they read, until they are at the end again.
+  for (const [at, then] of [[4_699, 4_699], [1_200, 1_200], [4_700, 5_000]] as const) {
+    top = at;
+    log.dispatch("scroll");
+    says("more\n");
+    frame();
+    assert.equal(log.scrollTop, then);
+  }
+  // A wheel or a key that goes up has its way before anything of it is seen.
+  for (const [type, up] of [["wheel", { deltaY: -100 }], ["keydown", { key: "PageUp" }]] as const) {
+    [top, drawn] = [4_700, 0];
+    log.dispatch("scroll");
+    log.dispatch(type, up);
+    says("more\n");
+    frame();
+    assert.equal(drawn, 0, type);
+  }
+  view.end?.();
 });
 
 const KEYS = "Provider keys, which the program never sees";
@@ -3122,6 +3185,7 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
   for (const [at, byte] of bytes.entries()) kernel.says("program.output", { base64: Buffer.from([byte]).toString("base64") }, at + 1);
   kernel.says("program.output", { missed: 5 }, 99);
   const output = made.classed("terminal")[0]?.tagged("pre")[0] as Page;
+  await settle();
   assert.match(output.textContent, /^red é!\nb\n\[/);
   assert.match(output.textContent, /\[5 bytes were written too fast to show\]/);
   const typed = made.classed("terminal")[0]?.tagged("input")[0] as Page;
