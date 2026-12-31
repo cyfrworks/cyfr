@@ -32,7 +32,7 @@ jobs:
   mac-compile:
     name: The app for macOS, compiled
     # Apple silicon, the only Mac CYFR is for.
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 45
     outputs:
       sha256: ${{ steps.app.outputs.sha256 }}
@@ -78,8 +78,11 @@ jobs:
   mac-sign:
     name: Its package, signed and notarised
     needs: mac-compile
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/na/')
-    runs-on: macos-latest
+    # What a branch holds is compiled and never signed: a signature is for what
+    # was reviewed.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    environment: signing
+    runs-on: macos-26
     # Apple's notary is asked twice, and mostly answers in minutes.
     timeout-minutes: 70
     steps:
@@ -121,7 +124,7 @@ jobs:
   mac-check:
     name: The package, as a person's Mac takes it
     needs: mac-sign
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

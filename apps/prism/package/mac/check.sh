@@ -8,7 +8,8 @@
 # Image and app are signed by TEAM's Developer ID, notarised and stapled, and
 # Gatekeeper accepts both. Every program in the app is for Apple silicon, is
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
-# macOS that tauri.conf.json names. The app has this tree's version, and opens.
+# macOS that tauri.conf.json names; and none names a path of the machine it was
+# compiled on. The app has this tree's version, and opens.
 #
 # It runs the app, so it belongs on a machine that holds no signing key.
 #
@@ -63,6 +64,7 @@ while IFS= read -r -d '' file; do
   name=${file#"$app/"}
   [ "$(lipo -archs "$file")" = arm64 ] || refuse "$name is not for Apple silicon alone"
   codesign --verify --strict -R "$signer" "$file" || refuse "$name is not signed by the team"
+  ! LC_ALL=C grep -qa /Users/ "$file" || refuse "$name names a path of the machine it was compiled on"
   needs=$(vtool -show-build "$file" | awk '$1 == "minos" { print $2 }')
   [ -n "$needs" ] && [ "$(printf '%s\n' "$needs" "$oldest" | sort -V | tail -n 1)" = "$oldest" ] ||
     refuse "$name needs macOS ${needs:-of no version it names}, and not $oldest"
@@ -78,13 +80,11 @@ version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
 [ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"
 
-program=$app/Contents/MacOS/$(told CFBundleExecutable)
-"$program" &
-running=$!
+program=installed/CYFR.app/Contents/MacOS/$(told CFBundleExecutable)
+open -n "$app" || refuse "the app does not open"
 for _ in {1..10}; do
   sleep 1
-  kill -0 "$running" 2>/dev/null || refuse "the app ended as it opened"
+  pgrep -qf "$program" || refuse "the app ended as it opened"
 done
-kill "$running"
-wait "$running" 2>/dev/null || true
+pkill -f "$program"
 echo "checked ${image##*/}: $version, $programs program(s)"
