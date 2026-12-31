@@ -456,6 +456,11 @@ func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, e
 func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	at := place(row.Folder)
 	part := Part{ID: row.ID, Host: row.Host, Home: at.home(), Teller: at.teller()}
+	if _, err := os.Lstat(at.bundle()); err == nil {
+		part.Bundle = at.bundle()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Part{}, err
+	}
 	if h.Locus != nil && !row.Theirs {
 		kept, err := h.Locus.Kept(ctx, row)
 		if err != nil {

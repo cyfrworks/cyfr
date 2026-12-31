@@ -573,7 +573,7 @@ fn a_move_is_refused_by_its_name_and_nothing_is_said_of_a_key() {
         b"{}",
         "bundle_unopened: ",
     );
-    refuses(&there, &export, &key, "import_pending: ");
+    refuses(&there, &export, &key, "never_served: ");
     std::fs::write(here.path().join("policy.json"), "[]").unwrap();
     refuses(&here, &export, &key, "custody_unreadable: ");
     std::fs::remove_file(here.path().join("policy.json")).unwrap();
@@ -584,5 +584,58 @@ fn a_move_is_refused_by_its_name_and_nothing_is_said_of_a_key() {
     assert!(said.contains("CYFR_BUNDLE="));
     for secret in [master, &private] {
         assert!(!said.contains(secret), "a key is said");
+    }
+}
+
+/// What is said of a folder goes by what is there of it. The stand-in that the
+/// hosting daemon's tests have in the place of this program is held to the same.
+#[test]
+fn each_folder_is_answered_for_as_the_vectors_have_it() {
+    let vectors = prima::testkit::own_vectors("teller_transfer");
+    let waits = vectors.section("import_key");
+    let case = &vectors.cases("cases")[0];
+    let (key, bundle) = (waits["key"].to_string(), case["bundle"].to_string());
+    for answer in vectors.cases("answers") {
+        for (asked, said) in answer["said"].as_object().unwrap() {
+            let folder = Scratch::new();
+            for name in answer["there"].as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                let file = match name {
+                    "import.json" => &waits["file"],
+                    _ => &case["files"][name],
+                };
+                std::fs::write(folder.path().join(name), file.as_str().unwrap()).unwrap();
+            }
+            let output = match asked.as_str() {
+                "custody" => runs(&folder, &format!("custody --home {HOME}"), b""),
+                "export" => runs(&folder, &format!("export {}", of("move-1")), key.as_bytes()),
+                "import_key" => runs(&folder, &format!("import-key {}", of("move-1")), b""),
+                "import_key_of_another" => {
+                    runs(&folder, &format!("import-key {}", of("move-2")), b"")
+                }
+                "import" => runs(
+                    &folder,
+                    &format!("import {}", of("move-1")),
+                    bundle.as_bytes(),
+                ),
+                "import_of_another" => runs(
+                    &folder,
+                    &format!("import {}", of("move-2")),
+                    bundle.as_bytes(),
+                ),
+                "serve" => teller(&folder, own_user() + 1).output().unwrap(),
+                other => panic!("nothing asks {other}"),
+            };
+            let (why, said) = (&answer["why"], said.as_str().unwrap());
+            if said == "done" {
+                let words = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(0), "{why}: {asked}: {words}");
+            } else {
+                let words = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(78), "{why}: {asked}: {words}");
+                let begins = format!("cyfr-teller: {said}: ");
+                assert!(words.starts_with(&begins), "{why}: {asked}: {words}");
+            }
+        }
     }
 }

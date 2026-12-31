@@ -25,6 +25,11 @@ export interface Refusal {
   stage: string;
 }
 
+/** The classes of trouble of a home's own, which may pass: those `contracts/vectors/rejection.json` names so, which the home's `Class::is_trouble` is held to as well. */
+const TROUBLE = ["unauthenticated", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "internal"];
+/** Whether `refusal` says nothing of what became of the call, which can be made again as it was: trouble that met it before its owner had it, as that the same call is still being answered. What its owner refused is refused (`GateRejection::says_nothing`). */
+export const saysNothing = ({ class: kind, stage }: Refusal): boolean => TROUBLE.includes(kind) && stage !== "handler";
+
 export class Refused extends Error {
   readonly refusal: Refusal;
 
@@ -88,6 +93,10 @@ export class Kernel {
   readonly #resumes = new Set<() => void>();
   readonly #bridge: HostBridge;
   readonly #told: Told;
+  /** Whether the host asks its person something, and how many cards wait. */
+  #asked_now = { open: false, waiting: 0 };
+  /** Who waits for a card to be over, each with the most that waited since. */
+  readonly #cards = new Set<{ most: number; over(): void }>();
 
   constructor(transport: Transport, told: Told = {}) {
     this.#told = told;
@@ -107,9 +116,12 @@ export class Kernel {
     });
   }
 
-  /** Calls an operation. Rejects with `Refused` when it was not done. */
-  call<Name extends Operation>(op: Name, args: Args<Name>): Promise<Answer<Name>> {
-    return this.#ask({ t: "op", op, args, idem: crypto.randomUUID() }) as Promise<Answer<Name>>;
+  /**
+   * Calls an operation. Rejects with `Refused` when it was not done. Whoever makes the same call again after an answer
+   * that was lost gives the `key` it was made under: the home then answers as it answered the first, and does it once.
+   */
+  call<Name extends Operation>(op: Name, args: Args<Name>, key: string = crypto.randomUUID()): Promise<Answer<Name>> {
+    return this.#ask({ t: "op", op, args, idem: key }) as Promise<Answer<Name>>;
   }
 
   /** Reads a stream, after `cursor` when one is given. Returns what ends the reading. */
@@ -181,6 +193,13 @@ export class Kernel {
     await this.#ask({ t: "host", act: "cards" });
   }
 
+  /** Whether the host asks its person something now, as the card that a form was just filled in for. Tells `over` once that is over: the host asks nothing any more, or fewer cards wait than did. */
+  asksNow(over: () => void): boolean {
+    const { open, waiting } = this.#asked_now;
+    if (open) this.#cards.add({ most: waiting, over });
+    return open;
+  }
+
   /** Asks the kernel for its form for what the credential `entry` holds instead. */
   replace(entry: string): Promise<Filled> {
     return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;
@@ -243,7 +262,15 @@ export class Kernel {
   }
 
   #heard(data: Parameters<Bridged["heard"]>[0]): void {
-    if (data.t === "sys_state") return this.#told.sysState?.(data.open, data.waiting);
+    if (data.t === "sys_state") {
+      const { open, waiting } = data;
+      this.#asked_now = { open, waiting };
+      for (const card of this.#cards) {
+        if (open && waiting >= card.most) card.most = waiting;
+        else if (this.#cards.delete(card)) card.over();
+      }
+      return this.#told.sysState?.(open, waiting);
+    }
     const { id } = data;
     switch (data.t) {
       case "ret": {

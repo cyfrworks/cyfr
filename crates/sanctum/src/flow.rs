@@ -11,6 +11,7 @@ use std::sync::Arc;
 use arca::{ScopedRead, SharedTx, StoreError};
 use prima::digest::Digest;
 use prima::flow::{Reader, Widening, wider};
+use prima::words::shortened;
 use prima::{
     Actor, AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId,
@@ -334,7 +335,7 @@ pub(crate) fn for_good(
     who: &str,
 ) -> Result<String, Refusal> {
     let there = place(rows, widening.thread, reader)?;
-    let there = deck::shortened(&deck::inert(&there), MAX_VALUE_CHARS);
+    let there = shortened(&deck::inert(&there), MAX_VALUE_CHARS);
     let (mut own, mut threads) = (Vec::new(), Vec::new());
     for scope in widening.sources.iter() {
         match scope {

@@ -107,6 +107,7 @@ function rings(store = new FakeStore()) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
     shown() {},
     later() {},
@@ -407,7 +408,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
   const thread = new Thread(app, (state) => void states.push(state));
-  await thread.send({ text: "What is the weather in Paris?", aside: false, files: [] });
+  await thread.send(thread.says({ text: "What is the weather in Paris?", aside: false, files: [] }));
   await until(() => thread.working);
   await answer("Send your OpenAI key?", "Allow once");
   await until(() => thread.state.turn?.state === "answered");
@@ -419,7 +420,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   assert.deepEqual(sys.at(-1), [false, 0]);
 
   // A turn that waits at a card is stopped, and its card is withdrawn.
-  await thread.send({ text: "And tomorrow?", aside: false, files: [] });
+  await thread.send(thread.says({ text: "And tomorrow?", aside: false, files: [] }));
   await until(() => thread.state.turn?.state === "waiting" && sys.at(-1)?.[0] === true);
   await thread.stop();
   await until(() => thread.state.turn?.state === "stopped" && sys.at(-1)?.[0] === false);

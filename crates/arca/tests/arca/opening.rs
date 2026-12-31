@@ -575,10 +575,16 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
     let mut opening = open(&folder, None, &clock).unwrap();
     let in_the_way = rusqlite::Connection::open(folder.join("home.db")).unwrap();
     in_the_way.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let after = |wait| tokio::time::sleep(std::time::Duration::from_millis(wait));
+    let store = opening.store.clone();
+    // The writer does one thing after the other, and a renewal before all
+    // else: a write that was asked for after it is answered after it.
+    let has_failed = async || {
+        tokio::task::yield_now().await;
+        assert_eq!(note(&store, 1).await, Err(StoreError::Unavailable));
+    };
     // For a while, and it is renewed in the end.
     let goes = async {
-        after(300).await;
+        has_failed().await;
         in_the_way.execute_batch("ROLLBACK").unwrap();
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), goes) }).await;
@@ -586,7 +592,7 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
     // For longer than the lease has.
     in_the_way.execute_batch("BEGIN IMMEDIATE").unwrap();
     let passes = async {
-        after(300).await;
+        has_failed().await;
         clock.pass_ms(HELD_MS);
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;

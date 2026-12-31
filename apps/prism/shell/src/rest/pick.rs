@@ -95,7 +95,6 @@ fn files(paths: &[PathBuf]) -> io::Result<Option<Vec<Picked>>> {
         let name = path.file_name().unwrap_or_default();
         picked.push(Picked {
             name: name.to_string_lossy().into_owned(),
-            media: String::new(),
             bytes,
         });
     }

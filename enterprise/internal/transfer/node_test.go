@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,8 @@ type side struct {
 	// waits has no transfer go on while hostd.db holds something for a restore, as is so of
 	// cyfr-hostd.
 	waits bool
+	// otherwise has something be another in hostd.db as it is put back from a backup, or is nil.
+	otherwise func(hostd *sql.DB) error
 }
 
 // group is the storage as a node has it.

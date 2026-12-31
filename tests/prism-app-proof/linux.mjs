@@ -239,10 +239,10 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     },
     /** The page that the app had the system's browser open. */
     signsIn: (where, credentials) => desk.tab(where, credentials),
-    /** The browser asks whether to open the app, and they say yes. They go to the app where that alone does not bring it in front. */
+    /** The browser came in front with its page. It asks whether to open the app, and they say yes. */
     async comesBack() {
-      await screen.atBrowser(() => desk.presses("button", "Open CYFR", "Google Chrome"));
-      await screen.activates();
+      await desk.presses("button", "Open CYFR", "Google Chrome");
+      await screen.comesBack?.();
     },
     /** What the app itself said, for whoever looks into a failure. */
     log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),

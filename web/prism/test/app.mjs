@@ -8,8 +8,7 @@
 //   node build.mjs && node test/app.mjs
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -120,9 +119,9 @@ const losing = () => {
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: at("../dist") }));
-  const saved = await mkdtemp(join(tmpdir(), "prism-saved-"));
-  keep({ close: () => rm(saved, { recursive: true, force: true }) });
   const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
+  const saved = join(page.folder, "saved");
+  await mkdir(saved);
   await page.devtools("Page.setDownloadBehavior", { behavior: "allow", downloadPath: saved });
   const { sign, answer } = person(page, KERNEL);
   const enter = async () => {

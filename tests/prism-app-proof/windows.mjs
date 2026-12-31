@@ -10,7 +10,7 @@
 // and what that shows is a person's to press.
 
 import { randomBytes } from "node:crypto";
-import { access, appendFile, readdir, writeFile } from "node:fs/promises";
+import { appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -79,7 +79,10 @@ const WINDOWS = {
       /** They remove it, since an older one does not go over it. What it keeps for them stays. */
       async removes() {
         await run(join(process.env.LOCALAPPDATA, "CYFR", "uninstall.exe"), ["/S"]);
-        await until("the app's removal", () => access(app).then(() => false, () => true));
+        // It goes on by a copy of itself, and Windows' own list says when it is through.
+        const listed = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CYFR";
+        const goesOn = async () => /\bUn_\w+\.exe/i.test(await text(run("tasklist", ["/nh"])));
+        await until("the app's removal", async () => (await run("reg", ["query", listed], { check: false })).code !== 0 && !(await goesOn()));
       },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),

@@ -56,6 +56,10 @@ pub struct Showing {
     pub seq: u64,
     /// None for a page that is of no home.
     pub home: Option<HomeFace>,
+    /// Its person may be typing for a prompt of the system's that is gone:
+    /// no key counts until they have rested.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rests: bool,
 }
 
 /// Why a presentation closed.
@@ -100,6 +104,9 @@ pub enum ToSystem {
         /// It is asked in the place of one its person signed.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         again: bool,
+        /// What its person filled in to a form goes with it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        filled: bool,
     },
     Page {
         showing: Showing,
@@ -116,6 +123,15 @@ pub enum ToSystem {
     },
     /// A sign was taken, and presence is being asked.
     Wait {
+        token: String,
+    },
+    /// Its person was there, and the card is signed. Its home is told.
+    Signed {
+        token: String,
+    },
+    /// Its person is about to close the window itself, with something typed in
+    /// it that they were not told of.
+    Leaves {
         token: String,
     },
     /// A response was not taken, and why.
@@ -152,6 +168,8 @@ impl fmt::Debug for ToSystem {
             Self::Ask { showing, ask, .. } => write!(f, "{showing:?} of {ask:?}"),
             Self::Arm { .. } => f.write_str("arm"),
             Self::Wait { .. } => f.write_str("wait"),
+            Self::Signed { .. } => f.write_str("signed"),
+            Self::Leaves { .. } => f.write_str("leaves"),
             Self::Say { field, refusal, .. } => {
                 write!(f, "say {} of {field:?}", refusal.refusal().reason.as_str())
             }
@@ -213,6 +231,12 @@ pub enum FromSystem {
         token: String,
         id: u64,
     },
+    /// Whether something is typed that goes with what is presented, of which
+    /// its person was not told. It is answered by nothing.
+    Typed {
+        token: String,
+        is: bool,
+    },
 }
 
 /// Which response it is, and neither its token nor what was typed.
@@ -230,9 +254,26 @@ impl FromSystem {
             Self::Submit { .. } => Command::SystemSubmit,
             Self::Answer { .. } => Command::SystemAnswer,
             Self::Closed { .. } => Command::SystemClosed,
-            Self::Call { .. } | Self::Copy { .. } | Self::Visit { .. } | Self::SignOut { .. } => {
-                Command::SystemCall
-            }
+            Self::Call { .. }
+            | Self::Copy { .. }
+            | Self::Visit { .. }
+            | Self::SignOut { .. }
+            | Self::Typed { .. } => Command::SystemCall,
+        }
+    }
+
+    /// Whether its person pressed for it. The rest is said by the document.
+    pub(crate) fn is_a_press(&self) -> bool {
+        match self {
+            Self::Verdict { .. }
+            | Self::Submit { .. }
+            | Self::Answer { .. }
+            | Self::Closed { .. } => true,
+            Self::Call { .. }
+            | Self::Copy { .. }
+            | Self::Visit { .. }
+            | Self::SignOut { .. }
+            | Self::Typed { .. } => false,
         }
     }
 
@@ -246,7 +287,8 @@ impl FromSystem {
             | Self::Call { token, .. }
             | Self::Copy { token, .. }
             | Self::Visit { token, .. }
-            | Self::SignOut { token, .. } => token,
+            | Self::SignOut { token, .. }
+            | Self::Typed { token, .. } => token,
         }
     }
 
@@ -272,6 +314,7 @@ impl FromSystem {
             "visit" | "sign_out" => &["t", "token", "id"],
             "call" => &["t", "token", "id", "op", "args"],
             "copy" => &["t", "token", "id", "text"],
+            "typed" => &["t", "token", "is"],
             _ => return Err(Unfit("t")),
         };
         fields.only(WHOLE, own, &[])?;
@@ -309,6 +352,10 @@ impl FromSystem {
             },
             "visit" => Self::Visit { token, id: id()? },
             "sign_out" => Self::SignOut { token, id: id()? },
+            "typed" => Self::Typed {
+                token,
+                is: fields.need("is", Value::as_bool)?,
+            },
             _ => Self::Closed { token },
         })
     }
@@ -341,9 +388,13 @@ mod tests {
         let showing = || Showing {
             token: token(),
             seq: 7,
+            rests: false,
             home: None,
         };
-        let page = Page::Homes { homes: Vec::new() };
+        let page = Page::Homes {
+            homes: Vec::new(),
+            account: None,
+        };
         let told = [
             ToSystem::Page {
                 showing: showing(),

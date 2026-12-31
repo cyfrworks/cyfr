@@ -159,6 +159,16 @@ const stderrCanary = "FAKE-STDERR-CANARY Antigravity writes this to its stderr"
 // bytes of three-byte characters: its change is past a detail's bound.
 var fakeBigText = strings.Repeat("€", 1000)
 
+// untilClosed reads nothing and ends once its input is closed. A signal ends a
+// wait too, and Go's runtime sends its own process some: it waits again.
+func untilClosed() {
+	for {
+		if _, err := unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000); err != unix.EINTR {
+			return
+		}
+	}
+}
+
 // fakeVersion names the stand-in's version as its program does, the
 // version FAKE_VERSION names or one each was seen at.
 func fakeVersion() int {
@@ -1017,7 +1027,7 @@ func fakeACP() int {
 					"agentInfo":   map[string]any{"name": "Antigravity ACP Server", "version": "1.5.26"},
 					"authMethods": []any{map[string]any{"id": "oauth-personal", "name": "Log in with Google"}}})
 				if os.Getenv("FAKE_DEAF") != "" {
-					_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
+					untilClosed()
 					return 0
 				}
 			case m.Method == "auth/status" && os.Getenv("FAKE_AUTH_STATUS") != "":

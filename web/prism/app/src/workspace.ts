@@ -20,7 +20,7 @@ import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
-import { why } from "./thread.ts";
+import { forgets, why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 
@@ -56,8 +56,9 @@ const STANDING: Record<Home["state"], string> = {
   signed_out: "Not let in",
 };
 
-/** Why nothing goes on, where it is for the person at this computer to end that. */
+/** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
+  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
   locked: "This computer is locked. Unlock it to go on.",
   key_locked: KEYRING_LOCKED,
   signed_out: "This CYFR does not let this computer in. “Your CYFRs” says why.",
@@ -117,7 +118,12 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
+      // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
+      if (restarted || home.state === "signed_out") forgets(kernel);
+      if (home.state === "signed_out") putOut();
       appearance.reach(live, restarted);
+      // What its person sent and is not said yet goes now, or waits and says so.
+      drafts.reach(live, restarted);
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
@@ -128,7 +134,9 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
-      if (signed || (live && (!wasLive || restarted))) rereads();
+      // Let in again, its person is where they were, on that page as it opens anew.
+      if (live && isOut && people.me) letIn(at ?? first);
+      else if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -156,7 +164,7 @@ export function workspace(transport: Transport): void {
     },
   });
   const appearance = new Appearance(kernel);
-  const drafts = new Drafts(kernel);
+  const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
@@ -230,7 +238,8 @@ export function workspace(transport: Transport): void {
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
     kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
-    [at, isUsed] = [place, false];
+    // What is put among the files is put there once: the page that is read anew puts nothing.
+    [at, isUsed] = [place.page === "files" ? { page: "files", ...(place.path !== undefined && { path: place.path }) } : place, false];
     if (place.page === "thread") last = place.thread;
     shown = view(place);
     main.replaceChildren(shown.element);
@@ -287,7 +296,7 @@ export function workspace(transport: Transport): void {
       case "automation":
         return place.run ? run(ground, place.run) : automation(ground);
       case "files":
-        return files(ground, place.path);
+        return files(ground, place.path, place.puts);
       case "settings":
         return settings(ground, place.section);
     }
@@ -410,6 +419,37 @@ export function workspace(transport: Transport): void {
   });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
+  /** This computer is let in no more, and nothing its person wrote or read is shown since. */
+  let isOut = false;
+  /**
+   * The home lets this computer in no more. Nothing its person wrote or read
+   * stays on it: what they were writing and what did not go are forgotten,
+   * here and at the host, the page they were on is taken away with whatever
+   * was typed in it, and nothing in the strip is shown or pressed.
+   */
+  function putOut(): void {
+    drafts.forget();
+    handed = undefined;
+    if (isOut) return;
+    isOut = true;
+    document.body.setAttribute("data-out", "");
+    for (const part of pressable) part.inert = true;
+    drawer(false);
+    shown?.end?.();
+    shown = threadShown = threadHere = undefined;
+    trouble.textContent = "";
+    main.replaceChildren();
+    people.tidy();
+  }
+
+  /** Its person is let in, and the strip is theirs to press: they are shown `place`. */
+  function letIn(place: Place): void {
+    isOut = false;
+    document.body.removeAttribute("data-out");
+    for (const part of pressable) part.inert = false;
+    go(place);
+  }
+
   let beginning = false;
   /** The page the workspace opens on: the one its person was on, where the host says one. */
   let first: Place = { page: "thread" };
@@ -431,8 +471,9 @@ export function workspace(transport: Transport): void {
     } finally {
       beginning = false;
     }
-    for (const part of pressable) part.inert = false;
-    go(first);
+    // Put out again while that was read, nothing is opened.
+    if (isOut && !live) return;
+    letIn(first);
     threads.follow();
     void people.refresh();
   }

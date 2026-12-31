@@ -34,6 +34,13 @@ export class FakeKernel {
   /** What a link, a copy and a form come to. */
   comes: Json = { state: "done" };
   picked: PickedFile[] = [];
+  /** Whether the host asks its person something, and who hears that it is over. */
+  asking = false;
+  readonly over: (() => void)[] = [];
+  asksNow(over: () => void): boolean {
+    if (this.asking) this.over.push(over);
+    return this.asking;
+  }
   readonly picks: { accept: string[]; many: boolean }[] = [];
   /** What calls the last pick off. */
   picking: AbortSignal | undefined;
@@ -56,8 +63,12 @@ export class FakeKernel {
     return this as unknown as Kernel;
   }
 
-  async call(op: string, args: Json): Promise<unknown> {
+  /** The key each call was made under, where its caller gave one. */
+  readonly keys: (string | undefined)[] = [];
+
+  async call(op: string, args: Json, key?: string): Promise<unknown> {
     this.calls.push([op, args]);
+    this.keys.push(key);
     const why = checkedCall(op, args);
     if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];
