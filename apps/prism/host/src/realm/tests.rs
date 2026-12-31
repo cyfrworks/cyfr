@@ -8,9 +8,10 @@ use prima::{Reason, Refusal};
 use serde_json::{Value as Json, json};
 
 use super::*;
-use crate::keys::Presence as _;
+use crate::keys::{Holder as _, HolderError, Presence as _};
+use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{ATTEMPT_MS, Directory};
+use crate::signin::{ATTEMPT_MS, Attempt, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakeLog, FakePresence,
@@ -1231,6 +1232,32 @@ fn an_asset_goes_by_http_under_the_stream_that_covers_it() {
     let told = app.told();
     let ret = told.iter().find(|it| it["msg"]["id"] == 6).unwrap();
     assert_eq!(ret["msg"]["refusal"]["reason"], "not_granted");
+}
+
+/// The device is open, and its keyring is not: a home says so by a word of its
+/// own, and its person can be asked once more.
+#[test]
+fn a_keyring_that_is_locked_is_no_locked_device() {
+    let mut app = App::live();
+    app.holder.lock(true);
+    app.watch.enter(DeviceState::KeyLocked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::KeyLocked, now);
+    app.done(acts);
+    app.says("alice", &json!({"t": "revoke", "reason": "expired"}));
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "key_locked");
+    let attempt = Attempt {
+        id: AttemptId::draw(&FakeDraw::default()),
+        expires_at: 1,
+    };
+    assert_eq!(
+        app.holder.create_pending(&attempt),
+        Err(HolderError::Locked)
+    );
+    app.homes.keys().asks_to_open();
+    assert!(app.holder.create_pending(&attempt).is_ok());
 }
 
 #[test]

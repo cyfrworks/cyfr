@@ -29,10 +29,14 @@ unsafe_code = "forbid"
 # `name.workspace = true`. What the home workspace also has is of its
 # version there.
 [workspace.dependencies]
+aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
+cbc = { version = "0.2.1", default-features = false, features = ["block-padding", "zeroize"] }
+crypto-bigint = { version = "0.7.12", default-features = false }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
 getrandom = { version = "0.4.4", default-features = false }
 # Of the version Tauri has it in: what a window there says of being covered.
 gtk = { version = "0.19.0", default-features = false }
+hkdf = { version = "0.13.0", default-features = false }
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prima = { path = "../../crates/prima" }
@@ -43,12 +47,14 @@ prism-platform = { path = "platform" }
 # TLS, which is by whatever library the process provides (`prism_net::provide`):
 # the updater's own feature for that brings a second one.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustix = { version = "1.1.7", default-features = false, features = ["process", "std"] }
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 semver = { version = "1.0.28", default-features = false, features = ["std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_yaml_ng = "0.10.0"
+sha2 = { version = "0.11.3", default-features = false }
 # Exact: what carries a channel's payloads is this very version's
 # (`prism_host::commands::TRANSPORT`).
 tauri = { version = "=2.13.1", default-features = false, features = ["common-controls-v6", "wry"] }

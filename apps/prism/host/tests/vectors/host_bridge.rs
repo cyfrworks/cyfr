@@ -504,6 +504,7 @@ fn a_home_is_told_by_its_state() {
         State::Live,
         State::Lost,
         State::Locked,
+        State::KeyLocked,
         State::Mismatch,
         State::SignedOut,
     ] {
