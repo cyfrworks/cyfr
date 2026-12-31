@@ -24,6 +24,7 @@ use crate::admin::dumps;
 use crate::description::Description;
 use crate::listen::Listeners;
 use crate::scope::Scope;
+use crate::serve::STALLED;
 use crate::wiring::{self, Home, Prepared};
 use witness::Keeper;
 
@@ -102,6 +103,13 @@ impl From<OpenError> for Stop {
             OpenError::Held => {
                 return Self::Unavailable("another process holds this home".to_owned());
             }
+            OpenError::Late => {
+                return Self::Unavailable(format!(
+                    "opening this home took longer than {} s, for which it is held: the machine \
+                     slept, or this process or its disk was too slow",
+                    STALLED.as_secs()
+                ));
+            }
             OpenError::Failed(why) => return Self::Faulted(why.to_string()),
             OpenError::Elsewhere => return LeaseLost::Claimed.into(),
             OpenError::ClaimTooLarge => {
@@ -178,9 +186,30 @@ impl From<OpenError> for Stop {
 impl From<LeaseLost> for Stop {
     fn from(why: LeaseLost) -> Self {
         match why {
-            LeaseLost::RanOut => {
-                Self::Faulted("the home is another's, or its lease ran out".to_owned())
+            LeaseLost::Taken => {
+                Self::Faulted("the home's file is another opening's by now".to_owned())
             }
+            LeaseLost::StoodStill { held } => Self::Faulted(format!(
+                "this process did nothing for {} s, and a home is given up after {}: it was \
+                 paused, the machine slept, or too much else ran on it",
+                held.as_secs(),
+                STALLED.as_secs()
+            )),
+            LeaseLost::Unrenewed { held, why } => Self::Faulted(format!(
+                "the home's file was not written for {} s, and a home is given up after {}: {}",
+                held.as_secs(),
+                STALLED.as_secs(),
+                why.map_or_else(
+                    || "the disk, or a change before this one, came to no end".to_owned(),
+                    |why| why.to_string()
+                )
+            )),
+            LeaseLost::GaveUp => Self::Faulted(
+                "a change to the home's file panicked, and once more soon after".to_owned(),
+            ),
+            LeaseLost::Unreleased { why } => Self::Faulted(format!(
+                "this home was closed, and its file could not be told so: {why}"
+            )),
             LeaseLost::Claimed => {
                 Self::ClaimLost("this home is another node's, or may be open there".to_owned())
             }

@@ -8,7 +8,7 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
-import { isWithSession, stopped } from "../stopped.ts";
+import { stopped } from "../stopped.ts";
 import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Material, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -413,7 +413,7 @@ export class CanvasStore {
           if (reading !== this.#reading) return;
           this.#stop = undefined;
           if (reason === "gap" || reason === "activation_changed") return this.open();
-          this.#over(isWithSession(reason) ? undefined : stopped(reason, "this canvas", message));
+          this.#over(stopped(reason, "this canvas", message));
         },
       },
       String(after),
@@ -477,8 +477,8 @@ export class CanvasStore {
     this.#say(quiet());
   }
 
-  /** The reading is over: nothing that was on its way changes anything, and nothing is read until it is opened again. One that went with its session has nothing to say of it: it is opened once the home is back. */
-  #over(says: string | undefined): void {
+  /** The reading is over: nothing that was on its way changes anything, and nothing is read until it is opened again. */
+  #over(says: string): void {
     this.#halt();
     this.standing = "over";
     this.trouble = says;

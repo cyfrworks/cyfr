@@ -479,8 +479,8 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
-.notes > :is(.asking, .trouble, .held-up:not(:empty)) { border-radius: 0; }
-.asking, .trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
+.notes > :is(.asking, .trouble) { border-radius: 0; }
+.asking, .trouble, .feedback, .list-error:has(button:not([hidden])), .turn:not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
@@ -494,8 +494,6 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
   border-radius: 50%;
   background: var(--wait-mark);
 }
-/* Empty it takes no room, and is there all the same: what comes into it is read out. */
-.held-up:not(:empty) { background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; }
 .waiting-count { font-weight: var(--weight-semibold); }
 .trouble, .list-error:has(button:not([hidden])) { background: var(--status-bad-soft); color: var(--status-bad); }
 .feedback { background: var(--status-good-soft); color: var(--status-good); font-size: 13px; }
@@ -1227,6 +1225,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-world-slot :is(.cv-toggle, .cv-button) > .cv-content { min-height: 44px; }
 .cv-world-panel .acts button[aria-pressed="true"]::before { content: "✓ "; }
 .cv-world-failed { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-4); padding: var(--space-6); background: var(--surface-canvas); text-align: center; }
+/* Over a last picture it stands at the foot of it, and the picture is seen. */
+.cv-world-failed[data-over] { inset: auto 0 var(--space-5); width: fit-content; max-width: calc(100% - 2 * var(--space-5)); margin-inline: auto; padding: var(--space-4) var(--space-5); border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-overlay); box-shadow: var(--overlay-shadow); }
 .cv-world-failed > p { max-width: 26rem; }
 .cv-world-failed > .acts { justify-content: center; }
 

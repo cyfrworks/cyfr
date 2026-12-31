@@ -167,11 +167,17 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
     await writeFile(start, Buffer.concat([made, Buffer.alloc(-made.length & 3), archive(files)]));
     const isArm = process.arch === "arm64";
     const says = await begins("machine", isArm ? "qemu-system-aarch64" : "qemu-system-x86_64",
-      ...(isArm ? ["-machine", "virt", "-cpu", "cortex-a72"] : ["-machine", "q35", "-cpu", "max"]), "-accel", "kvm", "-accel", "tcg,thread=multi", "-smp", 3, "-m", 3072,
+      ...(isArm ? ["-machine", "virt", "-cpu", "cortex-a72"] : ["-machine", "q35", "-cpu", "max"]), "-accel", "kvm", "-accel", "tcg,thread=multi,tb-size=1024", "-smp", 3, "-m", 3072,
       "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-kernel", join(folder, "kernel"), "-initrd", start,
       "-append", `console=${isArm ? "ttyAMA0" : "ttyS0"} quiet panic=-1`,
       "-netdev", ["user,id=out", ...begun.flatMap(({ ways }) => ways)].join(","), "-device", "virtio-net-pci,netdev=out");
     for (const home of begun) {
+      /** What each end of the teller's was with. */
+      const ends = async () => [...(await says()).matchAll(new RegExp(`^${home.nth} teller: ended with (\\d+)`, "gm"))].map(([, code]) => Number(code));
+      home.rested = async () => {
+        if ((await ends()).some((code) => code !== 0)) throw new Error(`the teller ended with ${(await ends()).join(", ")}, and was to end with 0 alone`);
+      };
+      home.report = async (role) => `${role} of ${home.host}: ended with ${(await ends()).join(", ") || "nothing yet"}`;
       home.setup = (await says.until(new RegExp(`${home.nth} setup: (https://${home.host.replace(".", "\\.")}/setup#[0-9a-f]{64})`), BEGIN_MS))[1];
       await says.until(new RegExp(`${home.nth} cyfrd: .*"t":"ready"`), BEGIN_MS);
     }

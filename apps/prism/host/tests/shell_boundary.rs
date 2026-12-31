@@ -689,7 +689,7 @@ fn the_shell_carries_out_what_the_host_decides() {
             platform("src/windows/refuse.rs"),
             &[
                 "SetAreDefaultScriptDialogsEnabled(false)",
-                "wait_for_async_operation",
+                "wait_with_pump(told?)??",
             ],
         ),
         (windows.clone(), &[".proxy_url("]),

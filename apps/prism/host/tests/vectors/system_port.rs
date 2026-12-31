@@ -19,7 +19,7 @@ use prism_host::system::card::Card;
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
     Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
-    SignInAct, SignInPage, Submit,
+    SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
@@ -116,6 +116,26 @@ fn page_of(json: &Json) -> Page {
                 shown: it["shown"].as_bool().unwrap(),
             }),
         },
+        "update" => {
+            let names = |name: &str| each(&json[name], string);
+            let newer = string(&json["newer"]);
+            Page::Update(match text(&json["step"]) {
+                "asks" => UpdatePage::Asks {
+                    this: string(&json["this"]),
+                    newer,
+                    older: names("older"),
+                    unknown: names("unknown"),
+                    why: json["why"].as_str().map(str::to_owned),
+                },
+                "fetching" => UpdatePage::Fetching { newer },
+                "installing" => UpdatePage::Installing { newer },
+                "fetched" => UpdatePage::Fetched {
+                    newer,
+                    command: string(&json["command"]),
+                },
+                other => panic!("{other}"),
+            })
+        }
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
                 account: json.get("account").map(account),
@@ -147,10 +167,6 @@ fn page_of(json: &Json) -> Page {
             "late" => Notice::Late {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
-            },
-            "undone" => Notice::Undone {
-                title: string(&json["title"]),
-                refusal: spelled(&json["refusal"]),
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
@@ -194,6 +210,7 @@ fn answer_of(json: &Json) -> Result<Raw, GateRejection> {
 /// Every member of what `submit` was read of.
 fn submit_json(submit: &Submit) -> Json {
     match submit {
+        Submit::Update => json!({"page": "update"}),
         Submit::Homes(act) => json!({"page": "homes", "act": match act {
             HomesAct::Show { home } => json!({"show": {"home": home.as_str()}}),
             HomesAct::Add { address } => json!({"add": {"address": address}}),
@@ -202,6 +219,7 @@ fn submit_json(submit: &Submit) -> Json {
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
+            HomesAct::Unlock => json!({"unlock": {}}),
         }}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
@@ -259,7 +277,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 5, "every page there is");
+    assert_eq!(pages.len(), 6, "every page there is");
 }
 
 #[test]

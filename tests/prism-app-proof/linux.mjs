@@ -135,20 +135,33 @@ async function desktop({ home, work, image, packages, pictures }) {
   // Every window that comes to be on the screen, whoever's it is and however short.
   await ada("--unit=screen-watch", "sh", "-c", "exec xev -root -event substructure >/tmp/screen");
 
+  /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
+  const activates = () => until("the app's window", async () => {
+    const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
+    return went.code === 0;
+  });
   const desk = {
     /** Installs a package as the system does, over the one that is there. */
     installs: (file) => root(`dpkg --install ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
     sees: (what, of = "prism") => hand("sees", of, what),
     presses: (role, called, of = "prism") => hand("presses", of, role, called),
     types: (role, called, words) => hand("types", "prism", role, called, words),
-    scrolls: () => hand("scrolls", "prism"),
+    /** Answers the card that stands with `label`, once its end has been read. */
+    async answers(label) {
+      await hand("scrolls", "prism");
+      await desk.presses("button", label);
+    },
     shows: () => hand("shows", "prism"),
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
-    opens: () => ada("--unit=prism", "/usr/bin/prism"),
+    /** They open it, and are at its window then, unless the screen is locked: an app that nobody pressed for takes the keyboard from no other. */
+    async opens() {
+      await ada("--unit=prism", "/usr/bin/prism");
+      if (!(await isLocked())) await activates();
+    },
     async closes() {
       // They go to its window, which has not the keyboard where it opened under the locker.
-      await ada("--pipe", "--wait", "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync");
+      await activates();
       await desk.keys("alt+F4");
       await until("the app's end", async () => (await app()) === "");
     },
@@ -239,10 +252,10 @@ async function desktop({ home, work, image, packages, pictures }) {
     },
     /** The page that the app had the system's browser open. */
     signsIn: (where, credentials) => desk.tab(where, credentials),
-    /** The browser asks whether to open the app, and they say yes. Nothing here tells the app that it was pressed for, so it takes no keyboard: they go to its window. */
+    /** The browser asks whether to open the app, and they say yes. Chrome hands on no press where the desktop is X11's, so the app is not in front: they go there, as by a desktop's list of windows. */
     async comesBack() {
       await desk.presses("button", "Open CYFR", "Google Chrome");
-      await desk.presses("heading", "Is this you?");
+      await activates();
     },
     /** What the app itself said, for whoever looks into a failure. */
     log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),

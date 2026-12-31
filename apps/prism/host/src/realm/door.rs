@@ -83,6 +83,7 @@ impl Homes {
         let out = then(&mut enrolled.channel, &device);
         let mut acts = Vec::new();
         self.passed(home, out, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -140,11 +141,6 @@ impl Homes {
     /// `state`.
     fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
         self.session_over(home, now, acts);
-        // Whoever is signed in there next may be another.
-        if let Some(at) = self.at(home).filter(|_| state == State::SignedOut) {
-            self.homes[at].held.clear();
-            self.homes[at].owed.clear();
-        }
         acts.extend(self.with(home, now, |sync| sync.stop(state)));
     }
 
@@ -202,7 +198,12 @@ impl Homes {
             Line::Device => self.at_the_door(home, now, |channel, device| {
                 channel.text(text, device, now.steady)
             }),
-            Line::Sync => self.with(home, now, |sync| sync.text(text, now.steady)),
+            Line::Sync => {
+                let mut acts = self.with(home, now, |sync| sync.text(text, now.steady));
+                // It may have said which release it is.
+                acts.extend(self.newer_again(now));
+                acts
+            }
         }
     }
 

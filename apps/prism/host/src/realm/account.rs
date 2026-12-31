@@ -10,13 +10,16 @@
 
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
+use prima::{Class, GateRejection};
 
 use super::{Act, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
+use crate::keys::HolderError;
 use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
+use crate::refusals::refused;
 use crate::signin::{self, Account, Directory, Failure, Step};
 use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
@@ -51,6 +54,17 @@ fn page_of(step: Step, account: Option<&Account>, others: bool) -> SignInPage {
             others,
         },
     }
+}
+
+/// Why an account is not forgotten: a key of it is here still.
+fn not_forgotten(why: HolderError) -> GateRejection {
+    let message = if why == HolderError::Locked {
+        "This computer’s keyring is locked, so nothing was forgotten. Unlock it and try again."
+    } else {
+        "This app’s key could not be deleted here, so nothing was forgotten. In your browser, \
+         remove this computer from your account’s devices, then try again."
+    };
+    refused(Class::Unavailable, "key_not_deleted", message)
 }
 
 /// The trial of the device's key after a start.
@@ -221,6 +235,15 @@ impl Homes {
                 .sign_in
                 .start_another(&self.device, &*self.draw, now.wall),
             SignInAct::Forget => {
+                if let Err(why) = self.sign_in.drops_keys() {
+                    if let Some(page) = self.sign_in_page {
+                        let why = not_forgotten(why);
+                        let shown = self.surface.finish(page, why, now.steady);
+                        self.surfaced(shown, now, acts);
+                    }
+                    let done = self.sign_in.check_anyway();
+                    return self.signed(done, now, acts);
+                }
                 let done = self.sign_in.removed();
                 return acts.extend(self.signed_out(done, now));
             }
@@ -311,16 +334,17 @@ impl Homes {
     }
 
     /// An account's log came, or it did not. One that lists this device no
-    /// more signs its person out.
+    /// more signs its person out, and is forgotten here.
     pub fn account_read(
         &mut self,
         account: &Identifier,
         directory: &Directory,
         now: Now,
     ) -> Vec<Act> {
-        let was_in = self.is_signed_in();
+        let (was_in, had_one) = (self.is_signed_in(), self.sign_in.account().is_some());
         let done = self.sign_in.read(account, directory, now.wall);
-        if was_in && !self.is_signed_in() {
+        let is_forgotten = had_one && self.sign_in.account().is_none();
+        if is_forgotten || (was_in && !self.is_signed_in()) {
             return self.signed_out(done, now);
         }
         let mut acts = Vec::new();

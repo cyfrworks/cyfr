@@ -55,16 +55,7 @@ const STANDING: Record<Home["state"], string> = {
   signed_out: "Signed out",
 };
 
-/** Why nothing goes on, where it is for the person at this computer to end that. */
-const HELD_UP: Partial<Record<Home["state"], string>> = {
-  locked: "This computer is locked. Unlock it to go on.",
-  key_locked: "This computer’s keyring is locked. Unlock it to go on.",
-  signed_out: "You are signed out. Sign in again to go on.",
-};
-
 export function workspace(transport: Transport): void {
-  /** Empty, and there to be heard, for as long as nothing holds it up. */
-  const heldUp = el("p", { class: "held-up", role: "status" });
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
   const homeName = el("small", { class: "home-name" });
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
@@ -72,6 +63,8 @@ export function workspace(transport: Transport): void {
   let live = false;
   /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
   let hasBar = true;
+  /** The home's address, once the host has said it. */
+  let origin = "";
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
   /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
@@ -105,6 +98,7 @@ export function workspace(transport: Transport): void {
         shown?.handed?.();
       }
       session = home.epoch;
+      origin = home.origin;
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -112,7 +106,6 @@ export function workspace(transport: Transport): void {
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
-      heldUp.textContent = HELD_UP[home.state] ?? "";
       appearance.reach(live, restarted);
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
@@ -121,6 +114,7 @@ export function workspace(transport: Transport): void {
       // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
       if (!live && wasLive) threads.lost();
       if (live && !wasLive && people.me) threads.back();
+      if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
@@ -177,6 +171,7 @@ export function workspace(transport: Transport): void {
     get bar() {
       return hasBar;
     },
+    elsewhere: () => (hasBar || !origin ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
@@ -206,8 +201,7 @@ export function workspace(transport: Transport): void {
   });
   const own = el("nav", { class: "host-ways", "aria-label": "CYFR app", hidden: "" }, ...hosts);
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
-  const pressable = [listed, threads.element, waits, rail, own];
-  const strip = el("div", { class: "strip" }, brand, ...pressable);
+  const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail, own);
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
@@ -419,15 +413,15 @@ export function workspace(transport: Transport): void {
     } finally {
       beginning = false;
     }
-    for (const part of pressable) part.inert = false;
+    strip.inert = false;
     go(first);
     threads.follow();
     void people.refresh();
   }
 
   turns();
-  for (const part of pressable) part.inert = true;
-  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main);
+  strip.inert = true;
+  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
   void begin();
 }
 

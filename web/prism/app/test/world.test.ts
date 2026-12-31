@@ -16,7 +16,7 @@ import { undrawn } from "../src/canvas/controls.ts";
 import { LIGHTS, type Landmark, STANDING, type Spoken, type Standing, type Survey, laid, people, plain, surveyed } from "../src/canvas/landmarks.ts";
 import { CanvasStore } from "../src/canvas/store.ts";
 import type { Here, Kinds, NodeView, Pointing } from "../src/canvas/types.ts";
-import { LOSSES, type Look, RESTORE_MS } from "../src/canvas/viewport3d.ts";
+import { LOSSES, type Look, RESTORE_MS, TOO_SLOW } from "../src/canvas/viewport3d.ts";
 import type { World, WorldId } from "../src/canvas/world.ts";
 import { citadel } from "../src/canvas/citadel3d.ts";
 import { voxel } from "../src/canvas/voxel3d.ts";
@@ -209,7 +209,7 @@ class FakeWorld implements World {
   }
 }
 
-async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | WorldId; shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; load?: CanvasOptions["loadWorld"]; messages?: Spoken[]; bitmap?: CanvasOptions["bitmap"] } = {}) {
+async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | WorldId; shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; load?: CanvasOptions["loadWorld"]; messages?: Spoken[]; bitmap?: CanvasOptions["bitmap"]; elsewhere?: () => void } = {}) {
   page();
   const home = new FakeHome({ "canvas.read": paged(4, nodes), "canvas.tell": { told: {} }, "canvas.act": { acted: { revision: 5, told: true } }, ...more.answers });
   const appearance = new Appearance(new FakeKernel().as);
@@ -226,6 +226,7 @@ async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | World
     shared: more.shared ?? true,
     name: (person) => (person === "per_ana" ? "Ana" : person),
     asks: { open() {}, copy() {} },
+    elsewhere: () => more.elsewhere,
     posture: () => more.posture ?? "desk",
     ...(more.bitmap ? { bitmap: more.bitmap } : {}),
     appearance,
@@ -247,9 +248,12 @@ async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | World
   await settle();
   made.resize();
   let ms = 0;
-  /** Draws until nothing is left to ease: `count` frames of the screen. */
-  const frame = (count = 1) => {
-    for (let nth = 0; nth < count; nth++) frames.splice(0).forEach((run) => run((ms += 40)));
+  /** Draws until nothing is left to ease: `count` frames of the screen, `each` ms after the one before. */
+  const frame = (count = 1, each = 33) => {
+    for (let nth = 0; nth < count; nth++) {
+      ms += each;
+      frames.splice(0).forEach((run) => run(ms));
+    }
   };
   frame(2);
   const ground = part("cv-world-ground");
@@ -569,7 +573,7 @@ test("the keyboard goes from landmark to landmark, opens one, closes it, and lea
 test("a hand turns, moves and nears the world, and Fit gives back the whole of it", async () => {
   const { ground, worlds, frame, root } = await walked(NODES, { lens: "voxel" });
   const world = worlds[0] as FakeWorld;
-  const look = () => (frame(40), world.looks.at(-1) as Look);
+  const look = () => (frame(50), world.looks.at(-1) as Look);
   const first = look();
   const drag = (more: object, dx: number, dy: number) => {
     ground.dispatch("pointerdown", { pointerId: 1, clientX: 100, clientY: 100, button: 0, ...more });
@@ -600,6 +604,36 @@ test("a hand turns, moves and nears the world, and Fit gives back the whole of i
   assert.equal((root.classed("cv-world-panel")[0] as Page).hidden, true, "none of it was a press");
   root.button("Fit").click();
   assert.deepEqual(look(), world.around());
+});
+
+test("a world this computer draws too slowly stands still as a picture, with why, and the ways on from it", async () => {
+  (globalThis as { devicePixelRatio?: number }).devicePixelRatio = 2;
+  let browsed = 0;
+  const { worlds, frame, part, root, appearance } = await walked(NODES, { lens: "citadel", elsewhere: () => browsed++ });
+  const world = worlds[0] as FakeWorld;
+  const dense = (of = world) => of.did.filter(([what]) => what === "resize").at(-1)?.[3];
+  const failed = part("cv-world-failed");
+  const seen = () => failed.tagged("button").filter((made) => !made.hidden).map(({ textContent }) => textContent);
+  // It moves by itself thirty times a second at the most, which is nothing against it.
+  frame(130, 17);
+  assert.equal(dense(), 2);
+  frame(25, 50);
+  assert.deepEqual([dense(), failed.hidden, world.disposed], [1, true, 0], "fewer pixels first");
+  frame(60, 50);
+  assert.deepEqual([dense(), failed.hidden, world.disposed], [1, true, 0], "twenty a second is a world to walk");
+  frame(20, 120);
+  assert.deepEqual([failed.hidden, failed.tagged("p")[0]?.textContent, world.disposed], [false, `${TOO_SLOW} Everything here is on the board in Studio too.`, 1]);
+  assert.deepEqual(seen(), ["Try 3D again", "Open in your browser", "Back to Studio"]);
+  const picture = part("cv-world-ground").tagged("canvas");
+  assert.deepEqual([picture.length, picture[0] === world.canvas, failed.getAttribute("data-over")], [1, false, ""], "what was on the screen stands there");
+  root.button("Open in your browser").click();
+  assert.equal(browsed, 1);
+  root.button("Try 3D again").click();
+  await settle();
+  frame(70, 17);
+  assert.deepEqual([failed.hidden, worlds.length, dense(worlds[1] as FakeWorld), part("cv-world-ground").tagged("canvas").length], [true, 2, 2, 1]);
+  appearance.setLens("studio");
+  delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
 });
 
 test("what is under the pointer is lifted and named", async () => {

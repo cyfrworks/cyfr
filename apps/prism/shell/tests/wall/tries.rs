@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::process::{Child, Command, exit};
+use std::process::{Child, Command, exit, id};
 use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use prism::windows;
+use prism::{menu, windows};
 use prism_host::commands::{MAIN, SYSTEM};
 use tauri::{AppHandle, Manager as _, Resource, RunEvent};
 
@@ -28,7 +28,7 @@ const TRIES: &[Try] = &[
     ),
     #[cfg(target_os = "macos")]
     (
-        "what a page has open goes as CYFR asks",
+        "a page has no window over the one CYFR asks in",
         no_window_of_a_page_over_cyfr,
     ),
     #[cfg(windows)]
@@ -49,6 +49,7 @@ pub fn main() {
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
         run(*tries);
     }
+    make_hand();
     let this = std::env::current_exe().expect("this program");
     let mut failed = 0;
     for (name, _) in TRIES {
@@ -83,6 +84,7 @@ fn ends(mut child: Child, most: Duration) -> Option<i32> {
 /// Has the windows' own thread run, and `tries` beside it.
 fn run(tries: fn(&AppHandle)) -> ! {
     let app = tauri::Builder::default()
+        .manage(menu::Waiting::default())
         .build(tauri::generate_context!(test = true))
         .expect("the program can be started");
     let its = app.handle().clone();
@@ -105,14 +107,14 @@ fn no_window_to_pick_files(app: &AppHandle) {
     says(
         app,
         MAIN,
-        "addEventListener('click', () => {
+        "addEventListener('pointerup', () => {
             const field = document.createElement('input');
             field.type = 'file';
             document.body.append(field);
             field.click();
-        })",
+        }, true)",
     );
-    let before = on_screen();
+    let before = on_screen(id());
     press(app);
     until("the press is the page's", || {
         heard(app).contains("pointerdown")
@@ -168,15 +170,19 @@ fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
     says(
         app,
         MAIN,
-        "const day = document.createElement('input');
+        "const day = (globalThis.day = document.createElement('input'));
          day.type = 'date';
-         Object.assign(day.style, { position: 'fixed', inset: 0, width: '100%', height: '100%' });
+         Object.assign(day.style, { position: 'fixed', inset: 0, zIndex: 9999, width: '100%', height: '100%' });
          document.body.append(day);",
     );
-    let before = on_screen();
+    let before = on_screen(id());
     press(app);
     until("a window to choose a day in", || !since(&before).is_empty());
     open(app, SYSTEM);
+    sleep(NEVER);
+    assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
+    // WebKit takes what the program runs in a page for its person's press.
+    says(app, MAIN, "day.focus(); day.click()");
     sleep(NEVER);
     assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
 }
@@ -184,7 +190,7 @@ fn no_window_of_a_page_over_cyfr(app: &AppHandle) {
 #[cfg(windows)]
 fn no_window_without_a_page(app: &AppHandle) {
     open(app, MAIN);
-    hand(&["end", &std::process::id().to_string()]);
+    hand(&["end", &id().to_string()]);
     until("its window is gone", || {
         app.get_webview_window(MAIN).is_none()
     });
@@ -194,16 +200,14 @@ fn no_window_without_a_page(app: &AppHandle) {
 fn closed_at_once() -> bool {
     let its = Command::new(env!("CARGO_BIN_EXE_prism")).spawn();
     let its = its.expect("the program starts");
-    let id = its.id().to_string();
+    let id = its.id();
     until("its window", || {
-        on_screen()
-            .iter()
-            .any(|window| window.split(' ').nth(1) == Some(&id) && window.ends_with(" CYFR"))
+        on_screen(id).iter().any(|window| window.ends_with(" CYFR"))
     });
-    hand(&["close", &id]);
+    hand(&["close", &id.to_string()]);
     let ended = ends(its, COMES);
     if ended != Some(0) {
-        eprintln!("it ended with {ended:?}; on the screen: {:#?}", on_screen());
+        eprintln!("it ended with {ended:?}");
     }
     ended == Some(0)
 }
@@ -228,11 +232,15 @@ fn there<T: Send + 'static>(
 }
 
 /// Opens the window of `label` as the shell does, with a page that notes what
-/// it hears.
+/// it hears. The application is before its person, as they start it: else what
+/// is on the screen already may lie over it and take the press.
 fn open(app: &AppHandle, label: &'static str) {
     there(app, move |app| {
-        windows::make(app, label, u64::from(std::process::id()), Made).expect("it is made");
+        windows::make(app, label, u64::from(id()), Made).expect("it is made");
         windows::arrange(app);
+        if let Some(main) = app.get_webview_window(label).filter(|_| label == MAIN) {
+            main.set_focus().expect("it comes to the front");
+        }
     });
     until("its page", || {
         asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
@@ -241,7 +249,7 @@ fn open(app: &AppHandle, label: &'static str) {
         app,
         label,
         "globalThis.heard = [];
-         for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => heard.push(kind))",
+         for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => heard.push(kind), true)",
     );
 }
 
@@ -304,36 +312,50 @@ fn press(app: &AppHandle) {
     hand(&["press", &x.to_string(), &y.to_string()]);
 }
 
-/// Every window on the screen, whoever's: its number, its process, and what it
-/// is called.
-fn on_screen() -> BTreeSet<String> {
-    hand(&["windows"]).lines().map(str::to_owned).collect()
+/// The windows on the screen that are the program's of process `of`, or its
+/// engine's: a number each, and what it is called.
+fn on_screen(of: u32) -> BTreeSet<String> {
+    let seen = hand(&["windows", &of.to_string()]);
+    seen.lines().map(str::to_owned).collect()
 }
 
-/// What is on the screen that was not `before`.
+/// What this program has on the screen that was not there `before`.
 fn since(before: &BTreeSet<String>) -> Vec<String> {
     let number = |window: &str| window.split(' ').next().map(str::to_owned);
     let known: BTreeSet<_> = before.iter().map(|it| number(it)).collect();
-    on_screen()
+    on_screen(id())
         .into_iter()
         .filter(|window| !known.contains(&number(window)))
         .collect()
 }
 
-/// Does it as a person's hand would, and says what their eye sees.
-fn hand(does: &[&str]) -> String {
+/// The hand and the eye, compiled once for all of the tries.
+const HAND: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/hand.exe");
+
+fn make_hand() {
     const HERE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wall");
     let mut command = if cfg!(windows) {
         let mut command = Command::new("powershell");
-        command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
-        command.arg(format!("{HERE}/hand.ps1"));
+        command.args(["-NoProfile", "-Command"]).arg(format!(
+            "$ErrorActionPreference = 'Stop'; Add-Type -Path '{HERE}/hand.cs' \
+             -OutputType ConsoleApplication -OutputAssembly '{HAND}' \
+             -ReferencedAssemblies System.Management"
+        ));
         command
     } else {
         let mut command = Command::new("xcrun");
-        command.args(["swift", &format!("{HERE}/hand.swift")]);
+        command.args(["swiftc", &format!("{HERE}/hand.swift"), "-o", HAND]);
         command
     };
-    let done = command.args(does).output().expect("there is one");
+    let done = command.output().expect("there is a compiler");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}");
+}
+
+/// Does it as a person's hand would, and says what their eye sees.
+fn hand(does: &[&str]) -> String {
+    let done = Command::new(HAND).args(does).output();
+    let done = done.expect("it was made");
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{does:?}: {said}");
     String::from_utf8_lossy(&done.stdout).into_owned()

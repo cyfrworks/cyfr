@@ -34,8 +34,9 @@ use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
 use crate::links::Early;
-use crate::rest::{copy, grants, open, pick, save};
+use crate::rest::{copy, dialog, grants, open, pick, save};
 use crate::store::Store;
+use crate::update::Updates;
 use crate::{computer, menu, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -44,6 +45,13 @@ pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The directory the app's account is of, whose pages a sign-in opens.
 const DIRECTORY: &str = "https://cyfr.run";
+
+/// What the person is told as what the host asks can be shown no more: beside
+/// the application, and where there is no window at all.
+const GIVEN_UP: &str = "CYFR’s own window stopped again and again on this computer. \
+     Nothing was answered for you.\n\nTry again, or open your CYFR in a browser.";
+const NO_WINDOW: &str = "CYFR cannot keep a window open on this computer, and closes.\n\n\
+     Start it again, or open your CYFR in a browser.";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -93,6 +101,7 @@ pub struct Shell {
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
     store: Store,
+    updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -158,6 +167,7 @@ impl Shell {
             session: Mutex::default(),
             network,
             store,
+            updates: Updates::default(),
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -264,14 +274,18 @@ impl Shell {
         });
     }
 
-    /// The person quits, or there is no window to be had.
+    /// The person quits, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
         #[cfg(target_os = "linux")]
-        if code == 0 {
-            self.app.state::<crate::sandbox::Sandbox>().is_well();
-        }
+        self.app.state::<crate::sandbox::Sandbox>().is_well();
         self.app.exit(code);
+    }
+
+    /// Ends the program and starts the one that is in its place now.
+    pub(crate) fn restart(&self) {
+        self.quit.store(true, Ordering::Release);
+        self.app.request_restart();
     }
 
     pub(crate) fn is_quit(&self) -> bool {
@@ -298,12 +312,8 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
-            Act::Quit { failed } => {
-                if failed {
-                    eprintln!("CYFR can show no window on this system.");
-                }
-                self.quit(i32::from(failed));
-            }
+            Act::Quit { failed: true } => dialog::says(&self.app, NO_WINDOW, |shell| shell.quit(1)),
+            Act::Quit { failed: false } => self.quit(0),
             Act::ToMain {
                 generation,
                 payload,
@@ -339,6 +349,9 @@ impl Shell {
                     prompt.abort();
                 }
             }
+            Act::Update(version) => self.updates.take(self, version),
+            Act::StopUpdate => self.updates.stop(),
+            Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => {
                 let is_kept = self.store.keep(*kept);
@@ -357,9 +370,14 @@ impl Shell {
             } => pick::pick(self, asker, &accept, many),
             Act::Save { asker, name } => save::ask(self, asker, name),
             Act::Write { asker, bytes } => save::write(self, asker, bytes),
-            // What waits for it waits on, and is tried again once the program
-            // is woken.
-            Act::Unmade { .. } => {}
+            // Where the application is given up, the list of homes says so. The
+            // list and all else the host asks have no page to say it on, and
+            // where there is no other window the program ends with a word.
+            Act::Unmade { webview } => {
+                if webview == SYSTEM && self.app.get_webview_window(MAIN).is_some() {
+                    dialog::says(&self.app, GIVEN_UP, |_| ());
+                }
+            }
         }
     }
 
@@ -421,6 +439,14 @@ impl Shell {
     /// could not be made as it has to be and goes.
     pub(crate) fn has(&self, label: &str) -> bool {
         held(&self.made).contains_key(label)
+    }
+
+    /// The person closed the window of `label`, which goes now.
+    pub(crate) fn dismissed(&self, label: &str) {
+        let made = held(&self.made).get(label).copied();
+        if let Some(generation) = made {
+            self.with(|homes, now| homes.system_dismissed(generation, now));
+        }
     }
 
     /// The platform took the window of `label` away, and its label is free once

@@ -159,6 +159,11 @@ impl Computer {
             .unwrap()
     }
 
+    /// Whether the app has a file that says which key is the device's.
+    pub fn has_a_record(&self) -> bool {
+        self.folder.join("device.pub").exists()
+    }
+
     /// eve, who may do nothing here, sends `member` to every connection this
     /// program has to the system's bus, as if they were the login manager.
     pub fn eve_says(&self, member: &str) {
@@ -209,6 +214,15 @@ impl Computer {
     /// The keyring is locked, as it is before its password is typed.
     pub fn locks_the_keyring(&self) {
         sh("secret-tool lock --collection=login");
+    }
+
+    /// The app `asks` until the keyring's window is up: one that was just put
+    /// off may not be over for it yet, and it has one at a time.
+    pub fn is_asked(&self, asks: impl Fn()) {
+        until("the keyring's window", || {
+            asks();
+            Window::KEYRING.is_up()
+        });
     }
 
     /// The person presses `keys` in `window` once it is there. One that has

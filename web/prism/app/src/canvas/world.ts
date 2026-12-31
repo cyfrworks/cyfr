@@ -15,12 +15,12 @@ import { when } from "../parts.ts";
 import type { LensId } from "../themes.ts";
 import type { Palette } from "./colours.ts";
 import { type Landmark, type Plan, type Spoken, type Standing, type Survey, laid, people, standsAt, surveyed } from "./landmarks.ts";
-import { pixelRatio } from "./preflight.ts";
+import { Pace } from "./pace.ts";
 import type { Clock, Presence } from "./presence.ts";
 import type { CanvasStore } from "./store.ts";
 import type { NodeId, Point } from "./types.ts";
 import { propsOf } from "./types.ts";
-import { type Look, LOSSES, LOSS_WINDOW_MS, RESTORE_MS, dollied, panned, turned } from "./viewport3d.ts";
+import { type Look, LOSSES, LOSS_WINDOW_MS, RESTORE_MS, TOO_SLOW, dollied, panned, turned } from "./viewport3d.ts";
 
 export type WorldId = Exclude<LensId, "studio">;
 
@@ -71,6 +71,8 @@ export interface WorldOptions {
   showMessage(message: string): void;
   /** Goes back to the board, and looks at a scene there where one is named. */
   leave(scene?: NodeId): void;
+  /** Opens this home in its person's browser, where that is not where they are. */
+  elsewhere?: (() => (() => void) | undefined) | undefined;
   clock: Clock;
   nextFrame(run: (ms: number) => void): void;
   load?: WorldLoad;
@@ -82,8 +84,6 @@ const STILL = 5;
 const AMBIENT_MS = 32;
 /** How quickly a look goes where it is going: most of the way in this long. */
 const EASE_MS = 170;
-/** A frame that takes longer than this is drawn with fewer pixels. */
-const SLOW_MS = 48;
 
 const near = (one: Look, other: Look): boolean => Math.abs(one.distance - other.distance) + Math.abs(one.azimuth - other.azimuth) * 10 + Math.abs(one.polar - other.polar) * 10 + Math.hypot(one.target.x - other.target.x, one.target.y - other.target.y, one.target.z - other.target.z) < 0.02;
 const between = (from: Look, to: Look, part: number): Look => {
@@ -103,6 +103,7 @@ export class WorldView {
   readonly #said = el("p", { class: "unseen", role: "status" });
   readonly #note = el("p", { class: "cv-world-note", role: "status" });
   readonly #why = el("p", {});
+  readonly #browses = button("Open in your browser", () => this.#to.elsewhere?.()?.(), { hidden: "" });
   readonly #failed: HTMLElement;
   readonly #ground = el("div", { class: "cv-world-ground", tabindex: "0", role: "application", "aria-label": "This thread as a place. Tab or the arrow keys go from item to item, Enter opens one, Escape closes it." });
   readonly #panel = el("section", { class: "cv-world-panel", role: "dialog", tabindex: "-1", hidden: "" });
@@ -139,7 +140,7 @@ export class WorldView {
   #size = { width: 0, height: 0, ratio: 0 };
   #asked = false;
   #last = 0;
-  #slow = false;
+  readonly #pace = new Pace();
   /** Something of the look itself changed since it was last drawn. */
   #dirty = false;
   /** What stands in the world was built anew since all of it was last looked at. */
@@ -156,9 +157,10 @@ export class WorldView {
   constructor(to: WorldOptions) {
     this.#to = to;
     this.#failed = el("div", { class: "cv-world-failed", role: "alert", hidden: "" }, this.#why, el("div", { class: "acts" }, button("Try 3D again", () => {
+      this.#pace.anew();
       this.#again();
       focuses(this.#ground, { preventScroll: true });
-    }), button("Back to Studio", () => to.leave(), { class: "primary" })));
+    }), this.#browses, button("Back to Studio", () => to.leave(), { class: "primary" })));
     this.element = el("div", { class: "cv-world", hidden: "" }, this.#ground, this.#label, this.#note, this.#said, this.#panel, this.#failed);
     this.#hands();
   }
@@ -178,6 +180,7 @@ export class WorldView {
     if (world === this.#shown) return;
     const wasShown = this.#shown !== undefined;
     this.#shown = world;
+    this.#pace.anew();
     this.element.hidden = world === undefined;
     this.#losses = [];
     if (world === undefined) {
@@ -306,8 +309,19 @@ export class WorldView {
     this.#waits = this.#to.clock.after(RESTORE_MS, () => this.#fails("3D stopped, and did not start again."));
   }
 
-  #fails(why: string): void {
+  /** It moves no more: what is on the screen stays there as a picture, under what is said of it. */
+  #tooSlow(drawn: HTMLCanvasElement): void {
+    const picture = el("canvas", { class: "cv-world-canvas", "aria-hidden": "true", width: String(drawn.width), height: String(drawn.height) });
+    (picture as Partial<HTMLCanvasElement>).getContext?.("2d")?.drawImage(drawn, 0, 0);
+    this.#fails(TOO_SLOW, picture);
+  }
+
+  /** There is no world to be in, and why. A last `picture` of it stands behind that, where there is one. */
+  #fails(why: string, picture?: HTMLCanvasElement): void {
     this.#drop();
+    if (picture) this.#ground.append(picture);
+    this.#failed.toggleAttribute("data-over", picture !== undefined);
+    this.#browses.hidden = !picture || !this.#to.elsewhere?.();
     this.#note.textContent = "";
     this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
     // Whoever asked for the world, or was in it, goes on from what is said of it. Nobody is taken away from what they are writing elsewhere.
@@ -376,19 +390,19 @@ export class WorldView {
 
   #draw(ms: number): void {
     const world = this.#world;
-    if (!world || !this.#shown || this.#lostNow) return;
+    if (!world || !this.#shown || this.#lostNow) return this.#pace.pauses();
     const { width, height } = this.#ground.getBoundingClientRect();
     // Out of sight, nothing is drawn: the next change of size asks again.
-    if (width < 1 || height < 1) return;
+    if (width < 1 || height < 1) return this.#pace.pauses();
+    const isSlow = this.#pace.frame(ms);
     const still = isStill();
     const elapsed = this.#last === 0 ? 16 : ms - this.#last;
     const isAmbient = !this.#goal && !this.#over && !this.#old && !this.#moved && this.#size.width === width && this.#size.height === height && !this.#dirty;
-    if (isAmbient && elapsed < AMBIENT_MS) return this.#ask();
-    if (!isAmbient && this.#last !== 0 && elapsed < 1000) this.#slow ||= elapsed > SLOW_MS && this.#to.posture() === "hand";
+    if (isAmbient && (still || elapsed < AMBIENT_MS)) return this.#goesOn(ms, still);
     this.#last = ms;
     this.#dirty = false;
 
-    const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1) * (this.#slow ? 0.7 : 1);
+    const { ratio } = this.#pace;
     const isResized = this.#size.width !== width || this.#size.height !== height || this.#size.ratio !== ratio;
     if (isResized) {
       world.resize(width, height, ratio);
@@ -414,8 +428,16 @@ export class WorldView {
     world.mark(this.#hovered, this.#open ?? this.#chosen);
     world.frame(this.#look, Math.min(elapsed, 100) / 1000, still);
     this.#names(world);
-    if (this.#goal || !still) this.#ask();
+    if (isSlow && this.#canvas) return this.#tooSlow(this.#canvas);
+    this.#goesOn(ms, still);
   }
+
+  /** The next frame follows at once while something moves by itself, is on its way, or was just turned. */
+  #goesOn(ms: number, still: boolean): void {
+    if (this.#goal || !still || this.#pace.isTurned(ms)) this.#ask();
+    else this.#pace.pauses();
+  }
+
   /** The name over what is under the pointer, or else over what is chosen. */
   #names(world: World): void {
     const id = this.#hovered ?? (this.#open === undefined ? this.#chosen : undefined);
@@ -445,6 +467,7 @@ export class WorldView {
     this.#whole = false;
     this.#goal = undefined;
     this.#look = held(change(from));
+    this.#pace.turns();
     this.#dirty = true;
     this.#ask();
   }

@@ -77,13 +77,15 @@ pub fn proof(computer: &Computer) {
     assert_eq!(started.signs_by(&newest), Err(HolderError::Locked));
 
     step("whoever put it off is asked again when the host says so");
-    started.platform.holder.asks_to_open();
+    computer.is_asked(|| started.platform.holder.asks_to_open());
     computer.answers(Window::KEYRING, "Escape");
     assert_eq!(started.platform.watch.state(), DeviceState::KeyLocked);
 
     step("and again when a key is to be made, which waits for nobody");
-    let made = started.platform.holder.create_pending(&attempt());
-    assert_eq!(made, Err(HolderError::Locked));
+    computer.is_asked(|| {
+        let made = started.platform.holder.create_pending(&attempt());
+        assert_eq!(made, Err(HolderError::Locked));
+    });
     computer.answers(Window::KEYRING, PASSWORD);
     app.is(DeviceState::Unlocked);
     assert_eq!(started.signs_by(&newest), Ok(true));
@@ -100,7 +102,8 @@ pub fn proof(computer: &Computer) {
     step("no seed passes over the bus as it is, and nobody reads the program's memory");
     let signs = heard(|| assert_eq!(app.signs_by(&newest), Ok(true)));
     let named = prism_host::prima::b64::encode_url(&newest.0);
-    let lookup = format!("secret-tool lookup application run.cyfr.app key {named}");
+    // One name in 64 begins with a dash, and is no option.
+    let lookup = format!("secret-tool lookup -- application run.cyfr.app key {named}");
     let seed = Command::new("sh")
         .args(["-c", &lookup])
         .output()
@@ -129,21 +132,42 @@ pub fn proof(computer: &Computer) {
     app.is(DeviceState::Unlocked);
     assert_eq!(app.signs_by(&newest), Ok(true));
 
+    step("one that a locked keyring does not let go is the device's still");
+    computer.locks_the_keyring();
+    app.is(DeviceState::KeyLocked);
+    assert_eq!(holder.destroy_device(), Err(HolderError::Locked));
+    assert_eq!(holder.key(), Some(newest));
+    holder.asks_to_open();
+    computer.answers(Window::KEYRING, PASSWORD);
+    app.is(DeviceState::Unlocked);
+    assert_eq!(app.signs_by(&newest), Ok(true));
+
     step("once destroyed it is gone, and signs nothing");
     holder.destroy_device().unwrap();
     assert_eq!(holder.key(), None);
-    assert_eq!(computer.kept(), 0);
+    assert!(computer.kept() == 0 && !computer.has_a_record());
     assert_eq!(app.signs_by(&newest), Err(HolderError::Absent));
+
+    step("and so is one that its person took from the keyring themselves");
+    holder.create_pending(&attempt()).unwrap();
+    holder.adopt().unwrap();
+    sh("secret-tool clear application run.cyfr.app");
+    assert_eq!(holder.destroy_device(), Err(HolderError::Absent));
+    assert!(!computer.has_a_record());
 
     step("where there is no keyring yet, its window makes the first");
     // The next one is started as soon as this one is gone.
     sh("rm ~/.local/share/keyrings/*; systemctl --user stop keyring");
-    until("another keeps none", || {
-        holder.create_pending(&attempt()) == Err(HolderError::Locked)
-    });
-    computer.answers(Window::KEYRING, FIRST);
+    let makes = || holder.create_pending(&attempt());
+    until("another keeps none", || makes() == Err(HolderError::Locked));
+    computer.answers(Window::KEYRING, "Escape");
+    // GNOME's keyring makes nothing of one window in some three hundred, and
+    // tells the app that its person put it off. They have it ask again.
     until("a key is made", || {
-        holder.create_pending(&attempt()).is_ok()
+        if Window::KEYRING.is_up() {
+            computer.answers(Window::KEYRING, FIRST);
+        }
+        makes().is_ok()
     });
     holder.adopt().unwrap();
     assert!(holder.key().is_some());

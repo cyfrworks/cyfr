@@ -121,38 +121,6 @@ test("a stream that fell behind is read again from what the home still holds, an
   assert.deepEqual([items.at(-1), posted.length], ["revoked", 5]);
 });
 
-test("a stream that ends with its session is read again in the next one, and what was read stays until then", () => {
-  const { kernel, posted, hear } = ported();
-  const items: string[] = [];
-  const follows = (more?: { resumes: false }) => kernel.follow("thread.events", { thread: THREAD }, { item() {}, reread: () => items.push("reread"), end: (reason) => items.push(reason) }, more);
-  const subs = () => posted.filter(({ t }) => t === "sub").map(({ id }) => id);
-  const home = (state: string, epoch: number) => hear({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: "act_1", state } });
-  const ends = (id: number, epoch: number) => hear({ epoch, msg: { t: "end", id, reason: "session" } });
-  const stop = follows();
-  ends(1, 1);
-  home("locked", 1);
-  assert.deepEqual([items, subs()], [[], [1]]);
-  // One that is asked for meanwhile waits as well: there is no session to read it in.
-  follows();
-  hear({ epoch: 1, msg: { t: "ret", id: 2, refusal: { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" } } });
-  assert.deepEqual([items, subs()], [[], [1, 2]]);
-  home("live", 2);
-  assert.deepEqual([items, subs()], [["reread", "reread"], [1, 2, 3, 4]]);
-  // Once, and not again as the home says more of itself.
-  home("live", 2);
-  assert.equal(subs().length, 4);
-  // Whoever stopped reading by then does not begin again.
-  ends(3, 2);
-  stop();
-  home("live", 3);
-  assert.equal(subs().length, 4);
-  // One that begins again by itself is told.
-  follows({ resumes: false });
-  ends(5, 3);
-  home("live", 4);
-  assert.deepEqual([items.at(-1), subs().length], ["session", 5]);
-});
-
 test("the catalog has words for every operation the application may name", () => {
   let count = 0;
   for (const [name, family] of Object.entries(families)) {

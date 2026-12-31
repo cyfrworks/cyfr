@@ -37,7 +37,7 @@ const RENEW_EVERY: Duration = Duration::from_secs(5);
 /// as its lease is believed cannot be taken to hold its file.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 const LATE: Duration = Duration::from_secs(2);
-const STALLED: Duration = Duration::from_secs(14);
+pub(crate) const STALLED: Duration = Duration::from_secs(14);
 
 /// How long the home has done nothing before it says that it rests.
 const QUIET_FOR: Duration = Duration::from_secs(2);

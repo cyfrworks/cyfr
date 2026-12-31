@@ -11,18 +11,27 @@ import (
 	"testing"
 )
 
-// The account's own data is where the app looks for it: XDG_DATA_HOME, where
-// that is a whole path, and else the folder every desktop takes without it.
-func TestTheAccountsDataIsWhereTheAppLooks(t *testing.T) {
+// The account's own data and cache are where the app looks for them: the folder
+// a variable names, where that is a whole path, and else the one every desktop
+// takes without it.
+func TestTheAccountsFoldersAreWhereTheAppLooks(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	own, usual := t.TempDir(), filepath.Join(home, ".local", "share")
-	for told, want := range map[string]string{"": usual, "not/whole": usual, own: own} {
-		t.Setenv("XDG_DATA_HOME", told)
-		if got, err := localData(); err != nil || got != want {
-			t.Errorf("with XDG_DATA_HOME=%q the folder is %q (%v), want %q", told, got, err, want)
+	for variable, c := range map[string]struct {
+		usual  string
+		folder func() (string, error)
+	}{
+		"XDG_DATA_HOME":  {filepath.Join(home, ".local", "share"), localData},
+		"XDG_CACHE_HOME": {filepath.Join(home, ".cache"), localCache},
+	} {
+		own := t.TempDir()
+		for told, want := range map[string]string{"": c.usual, "not/whole": c.usual, own: own} {
+			t.Setenv(variable, told)
+			if got, err := c.folder(); err != nil || got != want {
+				t.Errorf("with %s=%q the folder is %q (%v), want %q", variable, told, got, err, want)
+			}
 		}
 	}
 }

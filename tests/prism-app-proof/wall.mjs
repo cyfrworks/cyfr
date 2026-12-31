@@ -51,7 +51,7 @@ export async function wall(desk, home, host, said, other) {
     await desk.keys("x");
     // The first press on the host's window brings it the focus back, and answers nothing.
     await desk.presses("heading", asks);
-    await desk.presses("button", answer);
+    await desk.answers(answer);
     await until("what it heard of its person", async () => (await comes()).some((line) => line.includes("of its person's hand")));
     for (const line of await comes()) holds(!line.includes("of its person's hand") || line.endsWith("came here: nothing"), line);
   }

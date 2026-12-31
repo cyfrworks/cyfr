@@ -3,7 +3,7 @@
 
 import AppKit
 
-// A person's hand and eye on a Mac, for wall.rs: what is on the screen, and a
+// A person's hand and eye on a Mac, for tries.rs: what is on the screen, and a
 // press, a key and a window's own button as the system's input. Whoever runs
 // it has to be let control the computer (System Settings, Accessibility).
 
@@ -18,13 +18,12 @@ func posts(_ event: CGEvent?) {
 guard AXIsProcessTrusted() else { fatalError("it is not let control this computer") }
 switch said.first {
 case "windows":
-  // All of them in front to back, but what the system itself draws there: the
-  // pointer and the menu bar.
+  // Those of a program, by its process.
   let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
   for window in all as? [[String: Any]] ?? [] {
     let its = { (key: CFString) in window[key as String].map { "\($0)" } ?? "" }
-    guard its(kCGWindowOwnerName) != "Window Server" else { continue }
-    print(its(kCGWindowNumber), its(kCGWindowOwnerPID), its(kCGWindowOwnerName), its(kCGWindowName))
+    guard its(kCGWindowOwnerPID) == "\(Int(numbers[0]))" else { continue }
+    print(its(kCGWindowNumber), its(kCGWindowName))
   }
 case "press":
   let at = CGPoint(x: numbers[0], y: numbers[1])
@@ -45,5 +44,5 @@ case "close":
     AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
     if let button { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
   }
-default: fatalError("windows, press X Y, key or close PID")
+default: fatalError("windows PID, press X Y, key or close PID")
 }

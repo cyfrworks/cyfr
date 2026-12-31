@@ -57,6 +57,8 @@ export interface CanvasOptions {
   showMessage?(message: string): void;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with what they point at. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
+  /** Answers what opens this home in its person's browser, where that is not where they are. */
+  elsewhere?(): (() => void) | undefined;
   /**
    * What is picked out changed. `by` says whose doing it is: the person's
    * own hand, which picks out what goes with their next words, or the
@@ -274,6 +276,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     palette,
     posture: options.posture,
     picked: (_scene, node, pick, revision) => choose(node, pick, undefined, false, revision),
+    elsewhere: options.elsewhere,
     clock,
     ...(options.extensions ? { extensions: options.extensions } : {}),
     ...(options.load ? { load: options.load } : {}),
@@ -349,6 +352,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     askAqua: (node) => drawing.askAqua(pointing(store.revision, [node])),
     showMessage: (message) => options.showMessage?.(message),
     leave: leaves,
+    elsewhere: options.elsewhere,
     clock,
     nextFrame,
     ...(options.loadWorld ? { load: options.loadWorld } : {}),
@@ -935,14 +939,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const of = propsOf(drawn, "inspector")?.of ?? (propsOf(drawn, "slider") ?? propsOf(drawn, "toggle"))?.moves?.node;
       if (of !== undefined && change.nodes.has(of)) old.add(node);
     }
-    const isReading = store.standing === "reading";
-    status.textContent = store.away ? (isReading ? "Out of reach." : "Out of reach. What you see is as it was.") : isReading ? "Reading…" : "";
+    status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
     trouble.textContent = store.trouble ?? "";
     undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.
     const ended = store.standing === "over" || store.standing === "fault";
-    // Out of reach it cannot be read, and what went with its session is read again by itself.
-    again.hidden = store.away || store.trouble === undefined;
+    again.hidden = !ended;
     element.classList.toggle("cv-readonly", ended || store.away);
     if (store.standing === "live" && !fitted && size.width > 0 && !world.isShown) fit();
     viewports.changed(change);
