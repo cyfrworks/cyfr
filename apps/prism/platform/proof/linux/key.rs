@@ -82,7 +82,8 @@ pub fn proof(computer: &Computer) {
     assert_eq!(app.signs_by(&newest), Err(HolderError::Absent));
 
     step("where there is no keyring yet, its window makes the first");
-    sh("systemctl --user stop keyring; rm -r ~/.local/share/keyrings");
+    // The next one is started as soon as this one is gone.
+    sh("rm ~/.local/share/keyrings/*; systemctl --user stop keyring");
     until("another keeps none", || {
         holder.create_pending(&attempt()) == Err(HolderError::Locked)
     });
