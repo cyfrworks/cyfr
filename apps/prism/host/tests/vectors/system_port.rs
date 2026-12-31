@@ -301,7 +301,8 @@ fn a_page_takes_its_own_submission_and_no_other() {
         let (why, page) = (&group["why"], page_of(&group["page"]));
         assert_eq!(serde_json::to_value(&page).unwrap(), group["page"], "{why}");
         pages.insert(text(&group["page"]["page"]));
-        for case in cases(&group["taken"]) {
+        // One that shows how far something is takes nothing.
+        for case in group["taken"].as_array().unwrap() {
             let submit = Submit::read(&page, &value(&submitted(case)));
             let taken = submit.map(|submit| submit_json(&submit));
             assert_eq!(taken, Ok(by_key(submitted(case))), "{why}: {case}");
@@ -312,7 +313,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 7, "every page there is");
+    assert_eq!(pages.len(), 8, "every page there is");
 }
 
 #[test]
