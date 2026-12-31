@@ -115,8 +115,8 @@ world reagent {
         /// and edits with the same start apply in the order given.
         edit: async func(path: string, edits: list<line-edit>) -> result<edited, failure>;
 
-        /// The paths directly under a directory; the storage's root when
-        /// no path is given.
+        /// The paths directly under a directory; `data/` when no path is
+        /// given.
         %list: async func(path: option<string>) -> result<list<string>, failure>;
 
         /// Delete a file; whether there was one.
@@ -124,8 +124,8 @@ world reagent {
 
         exists: async func(path: string) -> result<bool, failure>;
 
-        /// The paths under `base-path` (the whole storage when none is
-        /// given) that match a glob, `**/*` when none is given.
+        /// The paths under `base-path` (`data/` when none is given) that
+        /// match a glob, `**/*` when none is given.
         search: async func(pattern: option<string>, base-path: option<string>) -> result<list<string>, failure>;
 
         record context-line {
@@ -148,10 +148,11 @@ world reagent {
             truncated: bool,
         }
 
-        /// The lines under `path` that contain `pattern`, its case
-        /// ignored, in files whose own names match `include` when given, at most `max-results` (50 when
-        /// none is given), each with `context-lines` around it (2 when none
-        /// is given). Binary files are skipped.
+        /// The lines under `path` (`data/` when none is given) that contain
+        /// `pattern`, its case ignored, in files whose own names match
+        /// `include` when given, at most `max-results` (50 when none is
+        /// given), each with `context-lines` around it (2 when none is
+        /// given). Binary files are skipped.
         grep: async func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;
 
         record tree-view {
@@ -162,7 +163,7 @@ world reagent {
         }
 
         /// A directory drawn as a tree, `depth` levels deep (3 when none is
-        /// given); the whole storage when no path is given.
+        /// given); `data/` when no path is given.
         tree: async func(path: option<string>, depth: option<u32>) -> result<tree-view, failure>;
     }
 }
