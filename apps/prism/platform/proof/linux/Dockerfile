@@ -37,8 +37,13 @@ COPY start.sh seated.sh /
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/start.sh"]
 
+# Whoever starts it says that systemd is root (run.sh), which starts the bus,
+# polkit and the login manager. What is held to them runs as ada.
+USER ada
+
 # The desktop, with what the app itself is run with.
 FROM desktop AS app
+USER root
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     bubblewrap \
@@ -47,6 +52,7 @@ RUN apt-get update \
     xdg-dbus-proxy \
   && rm -rf /var/lib/apt/lists/*
 COPY sandbox.sh /sandbox.sh
+USER ada
 
 # What is built where no stage is named: the desktop alone.
 FROM desktop

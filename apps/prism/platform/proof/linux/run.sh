@@ -48,7 +48,7 @@ image="$(docker build --quiet --target "$stage" "$here")"
 
 mkdir "$work/no-terminals"
 echo 'freeze mem' >"$work/sleeps"
-docker run --detach --name "$name" --memory 4g --pids-limit 1500 --shm-size 512m \
+docker run --detach --name "$name" --user root --memory 4g --pids-limit 1500 --shm-size 512m \
   --cap-add SYS_ADMIN --cap-add NET_ADMIN \
   --security-opt apparmor=unconfined --security-opt seccomp=unconfined --security-opt systempaths=unconfined \
   --cgroupns private --tmpfs /run --tmpfs /tmp --env container=docker \
