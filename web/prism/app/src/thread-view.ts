@@ -663,14 +663,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       hide.replaceWith(show);
       element.replaceChildren(label);
     });
-    // A picture is shown as one, and all else as the text it is: nothing in a file is run, followed or drawn as a page.
+    // A picture is shown as one, and all else, what is only called a picture too, as the text it is: nothing in a file is run, followed or drawn as a page.
     const picture = picturedAs(media_type, name);
-    const drawn = (whole: Uint8Array<ArrayBuffer>) => {
-      if (picture) return pictures.show(whole, picture, name);
+    const asText = (whole: Uint8Array<ArrayBuffer>) => {
       const text = textOf(whole);
       return text === undefined ? el("p", {}, "It is no text and no picture this page shows. Save it to open it elsewhere.") : el("pre", {}, text);
     };
-    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(drawn(whole), label);
+    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole), label);
     label.append(show);
     element.append(label);
     // Whoever sent a picture from here sees it at once. What its person asked to be shown before that was known is shown, or on its way.

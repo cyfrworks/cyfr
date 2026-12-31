@@ -113,8 +113,11 @@ async function goes(host) {
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
-/** Whether the picture that its person sends is on the screen. */
-const isPictured = async () => /^image: cat\.png$/m.test(await shows());
+/** Sees the picture that its person sends, 320 by 200, drawn in the width of a message: one that is not drawn has a name too, and not its shape. */
+async function seesPicture() {
+  const [wide, high] = (await text(hand("prism", "measures", "image", "cat.png"))).split(" ").map(Number);
+  assert.ok(wide > 160 && Math.abs(wide / high - 1.6) < 0.05, `the picture is drawn ${wide} by ${high}`);
+}
 /** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
 async function opens() {
   const pressed = await text(run("docker", ["exec", desk, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
@@ -285,14 +288,14 @@ async function slice() {
   // as it is typed, and nothing but its name says what it is.
   await run("docker", ["exec", "--user", "ada", desk, "convert", "-size", "320x200", "gradient:red-blue", "/home/ada/cat.png"]);
   await presses("button", "Attach files");
-  await sees("Open");
+  await sees("Open File");
   await ada("--pipe", "--wait", "xdotool", "key", "ctrl+l");
   await ada("--pipe", "--wait", "xdotool", "type", "--delay", "20", "/home/ada/cat.png");
   await picture("a-picture-is-picked");
   await ada("--pipe", "--wait", "xdotool", "key", "Return");
   await sees("Take cat.png off");
   await presses("button", "Send");
-  await until("the picture that is sent", isPictured);
+  await seesPicture();
   await picture("the-picture-that-is-sent");
   said("a picture is picked in the desktop's own window, sent, and shown at once");
 
@@ -308,7 +311,7 @@ async function slice() {
   await goes("home.test");
   await sees("cat.png,");
   await presses("button", "Show");
-  await until("the picture", isPictured);
+  await seesPicture();
   await picture("the-picture-read-again");
   said("the picture that was sent is shown as one in the thread, read from the home");
 

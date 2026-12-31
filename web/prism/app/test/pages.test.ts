@@ -17,7 +17,8 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { Drafts } from "../src/drafts.ts";
 import { entries, entry } from "../src/entries.ts";
-import { files } from "../src/files.ts";
+import { files, preview } from "../src/files.ts";
+import { Pictures } from "../src/blobs.ts";
 import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
@@ -5223,7 +5224,10 @@ test("a file that was sent without a type is shown as the picture its ending say
   const files: [name: string, type: string, shows: string | undefined][] = [
     ["cat.png", untyped, "image/png"],
     ["CAT.JPG", untyped, "image/jpeg"],
+    ...["jpeg", "jpe", "jfif", "pjpeg", "pjp"].map((ending): (typeof files)[number] => [`cat.${ending}`, untyped, "image/jpeg"]),
     ["cat.svg", untyped, undefined],
+    // An ending that every object in JavaScript has something of is none of a picture's.
+    ["cat.constructor", untyped, undefined],
     ["cat", untyped, undefined],
     // A type that says something counts, whatever the ending.
     ["cat.png", "text/plain", undefined],
@@ -5244,7 +5248,33 @@ test("a file that was sent without a type is shown as the picture its ending say
     assert.equal(threadTrouble(made), "", name);
     assert.deepEqual([figure.tagged("img").length, figure.tagged("pre").map(({ textContent }) => textContent), drawn.at(-1)?.type], type ? [1, [], type] : [0, ["cat"], drawn.at(-1)?.type], name);
   }
-  assert.deepEqual(drawn.map(({ type }) => type), ["image/png", "image/jpeg", "image/webp"]);
+  assert.deepEqual(drawn.map(({ type }) => type), ["image/png", ...Array.from({ length: 6 }, () => "image/jpeg"), "image/webp"]);
+});
+
+test("what is called a picture and is none says what it is instead, in a thread and among the files", async (t) => {
+  t.mock.method(URL, "createObjectURL", () => "blob:null/1");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const [text, none] = [btoa("a note"), "//4="];
+  for (const [base64, tag, says] of [[text, "pre", /^a note$/], [none, "p", /^It is no text and no picture this page shows\./]] as const) {
+    const size = atob(base64).length;
+    const { ground: on, kernel } = await ground({
+      "message.attachment": { piece: { name: "notes.png", media_type: "image/png", size, base64 } },
+      "file.read": { file: { path: "notes.png", revision: 1, size, content: { base64 } } },
+    });
+    const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+    const made = await shown(view);
+    kernel.says(SHARED, { message: { id: fixtureId("msg", 1), body: "", at: 1, author: { person: OTHER_PERSON }, attachments: [{ name: "notes.png", media_type: "image/png", size }] } }, 1);
+    made.button("Show").click();
+    await shown(view);
+    const figure = made.tagged("figure")[0] as Page;
+    figure.tagged("img")[0]?.dispatch("error");
+    assert.deepEqual([figure.tagged("img"), figure.tagged("button").map(({ textContent }) => textContent)], [[], ["Save", "Hide"]]);
+    assert.match(figure.tagged(tag)[0]?.textContent ?? "", says);
+    const file = el("div", {}, ...preview(Uint8Array.from(atob(base64), (unit) => unit.charCodeAt(0)), "a/notes.png", new Pictures(), on.asks)) as unknown as Page;
+    file.tagged("img")[0]?.dispatch("error");
+    assert.deepEqual([file.tagged("img").length, file.tagged(tag).length], [0, 1]);
+    assert.match(file.textContent, says);
+  }
 });
 
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {

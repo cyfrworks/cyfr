@@ -241,10 +241,13 @@ async function write(kernel: Kernel, file: Placed): Promise<boolean> {
   return true;
 }
 
-/** What `whole`, the bytes of the file at `path`, looks like: its picture, its Markdown or its text. */
+/** What `whole`, the bytes of the file at `path`, looks like: its picture, its Markdown or its text. What is called a picture and is none is what else it is. */
 export function preview(whole: Uint8Array<ArrayBuffer>, path: string, pictures: Pictures, asks: Asks): HTMLElement[] {
   const type = pictureType(path);
-  if (type) return [pictures.show(whole, type, nameOf(path))];
+  return type ? [pictures.show(whole, type, nameOf(path), () => asText(whole, path, asks))] : asText(whole, path, asks);
+}
+
+function asText(whole: Uint8Array<ArrayBuffer>, path: string, asks: Asks): HTMLElement[] {
   const text = textOf(whole);
   if (text === undefined) return [el("p", {}, "It is no text and no picture this page shows.")];
   if (!/\.(?:md|markdown)$/i.test(path)) return [el("pre", {}, text)];
