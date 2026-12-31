@@ -6931,7 +6931,7 @@ test("removing an entry names what is paused with it", async () => {
     return { said: removes.classed("quiet").map((line) => line.textContent), kernel };
   };
   const { said, kernel } = await removal("r:local.http");
-  assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and every approval you gave for it\. What starts it by itself is paused/);
+  assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and everything you allowed it\. What starts it by itself is paused/);
   assert.equal(said[1], "What starts it now: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
   assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
 
@@ -6966,7 +6966,7 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     // It says what is lost before it is done, and either way out of that does nothing.
     const off = form(made, "Switch this off");
     const said = off.classed("quiet")[0]?.textContent ?? "";
-    assert.match(said, /approval to activate it is forgotten for good/);
+    assert.match(said, /What you always allowed it is forgotten for good, and so is every OK to choose a version of it/);
     assert.match(said, /no release changes it by itself/);
     off.setAttribute("open", "");
     off.button("Cancel").click();
@@ -7273,7 +7273,7 @@ test("an entry that was begun and not built is listed as that, and its page says
   const made = await shown(entry(on, named));
   assert.equal(made.tagged("h2")[0]?.textContent, "Not built yet");
   assert.ok(form(made, "Build this") && !form(made, "Make your own"));
-  assert.match(made.textContent, /Removes its source, its builds and every approval you gave for it\./);
+  assert.match(made.textContent, /Removes its source, its builds and everything you allowed it\./);
 });
 
 test("an entry of one's own that has no source is given one, and none that came from elsewhere is", async () => {
