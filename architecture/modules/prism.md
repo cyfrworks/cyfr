@@ -752,9 +752,11 @@ The renderer holds on every engine in §2:
 
 ### 4.15 Packaging, update, storage, and local homes
 
-*(Native packaging, signing, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet; `tauri.conf.json` sets `bundle.active` to `false` and no release ships the native client.)*
+*(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
-| Platform *(Not built yet)* | Package and signing | Update |
+**How a package is made.** `apps/prism/package/tauri.sh` runs Tauri's command, pinned by `web/prism/package-lock.json`, and gives the app the version of the tree's release. For macOS `package/mac/package.sh` packs what was compiled before: app and image are each signed with the Developer ID, notarised, and stapled, under the hardened runtime and with no entitlement. `package/mac/check.sh` then holds the image to that, as Gatekeeper does, and opens the app. macOS 14 on Apple silicon is the oldest it is for. `desktop.yml`, started by hand, does all three and publishes nothing.
+
+| Platform *(updates, and every package but macOS's: Not built yet)* | Package and signing | Update |
 |---|---|---|
 | macOS | Developer ID-signed, notarized `.dmg` | The host's updater, verifying the release signature against a key in the binary |
 | Windows | Authenticode-signed `.msi` | The host's updater, the same check |
