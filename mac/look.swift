@@ -8,10 +8,33 @@ func walk(_ it: AXUIElement, _ depth: Int, _ left: inout Int) {
   left -= 1
   let role = value(it, "AXRole") as? String ?? "?"
   let words = ["AXTitle", "AXDescription", "AXValue"].compactMap { value(it, $0) as? String }.filter { !$0.isEmpty }
+  if role == "AXMenuBar" { return }
   if !words.isEmpty { print(String(repeating: " ", count: depth) + role + ": " + words.joined(separator: " / ").prefix(120)) }
   for child in value(it, "AXChildren") as? [AXUIElement] ?? [] { walk(child, depth + 1, &left) }
 }
+func post(_ kind: CGEventType, _ at: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap) }
+func find(_ it: AXUIElement, _ name: String, _ depth: Int = 0) -> AXUIElement? {
+  if depth > 40 { return nil }
+  let role = value(it, "AXRole") as? String ?? ""
+  if role == "AXButton", ["AXTitle", "AXDescription"].contains(where: { value(it, $0) as? String == name }) { return it }
+  if role == "AXMenuBar" { return nil }
+  for child in value(it, "AXChildren") as? [AXUIElement] ?? [] { if let found = find(child, name, depth + 1) { return found } }
+  return nil
+}
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "press" {
+  var seen = Set<pid_t>()
+  for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? [] {
+    guard let pid = w["kCGWindowOwnerPID"] as? pid_t, seen.insert(pid).inserted, let button = find(AXUIElementCreateApplication(pid), CommandLine.arguments[2]) else { continue }
+    var at = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(value(button, "AXPosition") as! AXValue, .cgPoint, &at); AXValueGetValue(value(button, "AXSize") as! AXValue, .cgSize, &size)
+    let middle = CGPoint(x: at.x + size.width / 2, y: at.y + size.height / 2)
+    post(.mouseMoved, middle); usleep(100_000); post(.leftMouseDown, middle); usleep(50_000); post(.leftMouseUp, middle); usleep(100_000)
+    print("pressed", CommandLine.arguments[2], "of", w["kCGWindowOwnerName"] ?? "", middle); exit(0)
+  }
+  print("no such button"); exit(1)
+}
 print("trusted:", AXIsProcessTrusted(), "screen:", CGPreflightScreenCaptureAccess(), "post:", CGPreflightPostEventAccess())
+for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? [] { print("window:", w["kCGWindowOwnerName"] ?? "", "|", w["kCGWindowName"] ?? "", "layer", w["kCGWindowLayer"] ?? "") }
 for app in NSWorkspace.shared.runningApplications where CommandLine.arguments.dropFirst().contains(where: { app.localizedName?.contains($0) == true }) {
   print("== \(app.localizedName ?? "") \(app.processIdentifier)")
   let element = AXUIElementCreateApplication(app.processIdentifier)
@@ -19,6 +42,5 @@ for app in NSWorkspace.shared.runningApplications where CommandLine.arguments.dr
   var left = 200
   walk(element, 0, &left)
 }
-for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? [] { print("window:", w["kCGWindowOwnerName"] ?? "", "|", w["kCGWindowName"] ?? "", "layer", w["kCGWindowLayer"] ?? "") }
 let s = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
 print("session: locked", s["CGSSessionScreenIsLocked"] ?? "no", "console", s[kCGSessionOnConsoleKey as String] ?? "?")

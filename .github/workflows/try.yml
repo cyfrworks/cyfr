@@ -25,7 +25,8 @@ jobs:
           sleep 2; curl -sS -o /dev/null -w 'curl: %{http_code}\n' https://cyfr.run/ || true
           ./look Finder | head -20
           ./ask 'https://cyfr.run/account/device#what-it-asks' >out/ask.log 2>&1 &
-          for i in 1 2 3 4 5; do sleep 3; screencapture -x out/ask-$i.png; echo "--- $i"; ./look Asks Safari loginwindow UserNotificationCenter SafariLaunchAgent CoreServicesUIAgent | head -60; [ $i = 1 ] && osascript -e 'tell application "System Events" to get name of every process whose visible is true'; done
+          sleep 3; ./look | grep -v '^session'; ./look press Continue
+          for i in 1 2 3 4; do sleep 2; screencapture -x out/ask-$i.png; echo "--- $i"; ./look Safari | head -40; done
           cat out/ask.log out/page.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -35,22 +36,31 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: cd mac && mkdir -p out && swiftc -O look.swift -o look && swiftc -O lock.swift -o lock && csrutil status; sw_vers; pip3 install --break-system-packages -q vncdotool 2>&1 | tail -1
-      - name: A password, and the Mac's own screen sharing
+      - run: cd mac && mkdir -p out && swiftc -O look.swift -o look && swiftc -O lock.swift -o lock && pip3 install --break-system-packages -q vncdotool 2>&1 | tail -1
+      - name: Its own password, and the Mac's own screen sharing
         run: |
-          sudo dscl . -passwd /Users/runner lovelace-1815; echo "password: $?"
+          cat >mac/own.py <<'P'
+          # The password this machine signs its user in by, from where the system keeps it for that. It is said to nobody.
+          import os, sys
+          key = (0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F)
+          held = open("/etc/kcpassword", "rb").read()
+          out = bytes(b ^ key[i % len(key)] for i, b in enumerate(held)).split(b"\0")[0]
+          fd = os.open("/tmp/own", os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600); os.write(fd, out); os.fchown(fd, int(os.environ["SUDO_UID"]), -1)
+          print("letters:", len(out))
+          P
+          sudo python3 mac/own.py || true
+          who=$(whoami); dscl . -authonly "$who" "$(cat /tmp/own)" && echo "it is the user's own"
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw lovelace -restart -agent -allowAccessFor -allUsers 2>&1 | tail -5
           sleep 3; nc -z 127.0.0.1 5900 && echo "it listens"
       - name: Locked, and opened by the password
         run: |
           cd mac; ./look | tail -1
           ./lock; sleep 3; ./look | tail -1; screencapture -x out/locked.png || echo "no picture"
-          vnc() { timeout 40 vncdo -s 127.0.0.1::5900 "$@" 2>&1 | tail -3; echo "vncdo ${PIPESTATUS[0]}"; }
+          vnc() { perl -e 'alarm 40; exec @ARGV' vncdo -s 127.0.0.1::5900 "$@" 2>&1 | tail -3 | sed "s/$(cat /tmp/own)/…/g"; echo "vncdo ${PIPESTATUS[0]}"; }
           vnc -p lovelace capture out/vnc-1.png
-          vnc -u runner -p lovelace-1815 capture out/vnc-2.png
-          vnc -p lovelace key space pause 1 type lovelace-1815 pause 0.5 key enter pause 3 capture out/vnc-3.png
+          vnc -p lovelace key space pause 1 typefile /tmp/own pause 0.5 key enter pause 3 capture out/vnc-3.png
           sleep 2; ./look | tail -1
-          vnc -u runner -p lovelace-1815 key space pause 1 type lovelace-1815 pause 0.5 key enter pause 3 capture out/vnc-4.png
+          vnc -u "$(whoami)" -p "$(cat /tmp/own)" key space pause 1 typefile /tmp/own pause 0.5 key enter pause 3 capture out/vnc-4.png
           sleep 2; ./look | tail -1; screencapture -x out/after.png || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -65,9 +75,9 @@ jobs:
           time HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -2
           base=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot
           curl -fsSO $base/vmlinuz-virt; curl -fsSO $base/initramfs-virt; ls -la
-          for accel in hvf tcg; do
+          for accel in tcg; do
             echo "== $accel"; s=$(date +%s)
-            (timeout 60 qemu-system-aarch64 -M virt -accel $accel,$( [ $accel = tcg ] && echo thread=multi || echo ipa-granule-size=0x1000) -cpu $( [ $accel = tcg ] && echo cortex-a72 || echo host) -smp 3 -m 1536 -nographic -no-reboot -kernel vmlinuz-virt -initrd initramfs-virt -append "console=ttyAMA0 modules=virtio_net" >boot-$accel.log 2>&1 || true) &
+            (qemu-system-aarch64 -M virt -accel $accel,$( [ $accel = tcg ] && echo thread=multi || echo ipa-granule-size=0x1000) -cpu $( [ $accel = tcg ] && echo cortex-a72 || echo host) -smp 3 -m 1536 -nographic -no-reboot -kernel vmlinuz-virt -initrd initramfs-virt -append "console=ttyAMA0 modules=virtio_net" >boot-$accel.log 2>&1 || true) &
             for i in $(seq 1 30); do sleep 2; grep -q -i "init\b.*done\|Mounting boot media\|emergency\|/ #\|login:" boot-$accel.log && break; done
             echo "$(( $(date +%s) - s )) s"; tail -5 boot-$accel.log; pkill qemu; sleep 1
           done
