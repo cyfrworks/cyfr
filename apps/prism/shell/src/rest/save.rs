@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use prism_host::bridge::Reply;
+use prism_host::prima::GateRejection;
 use prism_host::realm::Asker;
 use tauri::Manager as _;
 use tauri_plugin_dialog::FilePath;
@@ -34,20 +35,21 @@ impl Said {
 
 /// Has the person say where a file of this name goes. Before it takes the
 /// place of another, the system's window asks them.
-pub(crate) fn ask(shell: &Shell, asker: Asker, name: &str) {
+pub(crate) fn ask(shell: &Shell, asker: Asker, name: String) {
     dialog::choose(
         shell,
         asker,
-        |files, then| files.set_file_name(name).save_file(then),
+        move |files, then| files.set_file_name(name).save_file(then),
         move |shell, chosen: Option<FilePath>| {
             let Some(chosen) = chosen else {
                 shell.with(|homes, _| homes.replied(asker, Ok(Reply::Cancelled)));
                 return;
             };
-            if let Ok(path) = chosen.into_path() {
-                let place = Place::now(path);
-                shell.app().state::<Said>().keep(asker, place);
-            }
+            let Ok(path) = chosen.into_path() else {
+                shell.with(|homes, _| homes.replied(asker, Err(unsaved())));
+                return;
+            };
+            shell.app().state::<Said>().keep(asker, Place::now(path));
             shell.with(|homes, now| homes.placed(asker, now));
         },
     );
@@ -58,13 +60,15 @@ pub(crate) fn write(shell: &Shell, asker: Asker, bytes: Vec<u8>) {
     let place = shell.app().state::<Said>().take(asker);
     shell.answer(asker, move || {
         let saved = place.is_some_and(|place| place.write(&bytes).is_ok());
-        saved.then_some(Reply::Saved).ok_or_else(|| {
-            undone(
-                "not_saved",
-                "This computer could not save the file there. Nothing was saved.",
-            )
-        })
+        saved.then_some(Reply::Saved).ok_or_else(unsaved)
     });
+}
+
+fn unsaved() -> GateRejection {
+    undone(
+        "not_saved",
+        "This computer could not save the file there. Nothing was saved.",
+    )
 }
 
 struct Place {
@@ -95,13 +99,10 @@ impl Place {
         let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let part = Part::write(folder, bytes)?;
         if self.replaces {
-            return part.becomes(&path);
+            fs::rename(&part.0, &path)
+        } else {
+            prism_platform::publish(&part.0, &path)
         }
-        // The name is taken first, which nothing does over another's file.
-        File::create_new(&path)?;
-        part.becomes(&path).inspect_err(|_| {
-            let _ = fs::remove_file(&path);
-        })
     }
 }
 
@@ -136,10 +137,6 @@ impl Part {
             }
         }
         Err(io::ErrorKind::AlreadyExists.into())
-    }
-
-    fn becomes(self, path: &Path) -> io::Result<()> {
-        fs::rename(&self.0, path)
     }
 }
 

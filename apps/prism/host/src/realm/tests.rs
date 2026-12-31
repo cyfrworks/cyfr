@@ -1198,6 +1198,14 @@ fn a_file_that_is_not_saved_is_read_no_further() {
     app.answers("alice", "file.read", &piece("two", None));
     assert_eq!(app.did(), Vec::<String>::new());
 
+    // The session ends, and what was read of it goes.
+    let mut app = App::live();
+    let asker = saves(&mut app, 1);
+    app.answers("alice", "file.read", &piece("one\n", Some(4)));
+    assert!(app.homes.saving(asker).is_some());
+    app.says("alice", &json!({"t": "revoke", "reason": "ended"}));
+    assert!(app.homes.saving(asker).is_none());
+
     // The home refuses it, in its own words.
     let mut app = App::live();
     saves(&mut app, 1);

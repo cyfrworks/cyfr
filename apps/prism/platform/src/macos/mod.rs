@@ -9,9 +9,11 @@ use std::path::Path;
 use crate::Platform;
 
 mod clipboard;
+mod publish;
 mod quarantine;
 
 pub use clipboard::copy;
+pub use publish::move_new;
 pub use quarantine::came_from_elsewhere;
 
 pub fn open(_folder: &Path) -> Platform {

@@ -731,6 +731,7 @@ impl Homes {
             realm.bridge.shut(Fault::EpochOver);
             realm.calls.clear();
             realm.covers.clear();
+            realm.saving = None;
             let over = realm.bridge.over();
             realm.says(over, acts);
         }

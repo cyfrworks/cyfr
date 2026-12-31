@@ -8,6 +8,10 @@ use std::path::Path;
 
 use crate::Platform;
 
+mod publish;
+
+pub use publish::move_new;
+
 pub fn open(_folder: &Path) -> Platform {
     crate::absent::open()
 }
