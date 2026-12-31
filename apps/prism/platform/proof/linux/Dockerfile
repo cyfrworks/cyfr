@@ -50,6 +50,7 @@ RUN apt-get update \
     libwebkit2gtk-4.1-0 \
     openbox \
     xdg-dbus-proxy \
+    xterm \
   && rm -rf /var/lib/apt/lists/*
 COPY sandbox.sh /sandbox.sh
 USER ada

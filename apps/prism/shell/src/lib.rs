@@ -44,6 +44,9 @@ pub fn run() {
         // The witness is started as this program is, and goes no further.
         sandbox::begin();
         press::begin();
+        if !press::is_given() {
+            windows::starts_unasked();
+        }
     }
     let context = tauri::generate_context!();
     let installs = update::installs(&context);

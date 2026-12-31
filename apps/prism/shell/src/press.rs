@@ -50,6 +50,11 @@ pub(crate) fn begin() {
     eprintln!("the program could not start itself again: {why}");
 }
 
+/// Whether this start has a press among its arguments.
+pub(crate) fn is_given() -> bool {
+    env::args_os().skip(1).any(|it| of(&it).is_some())
+}
+
 /// `arguments` without the press that is the last of them, where one is.
 pub(crate) fn apart(mut arguments: Vec<OsString>) -> (Vec<OsString>, Option<String>) {
     let press = arguments.last().and_then(|last| of(last));
