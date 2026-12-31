@@ -118,7 +118,8 @@ function rings(store = new FakeStore()) {
       for (const buffer of bytes) transferred.push(buffer.byteLength);
     },
     draft() {},
-    page() {},    cards() {},
+    page() {},
+    cards() {},
     unread() {},
   });
   bridge.raise(1);
