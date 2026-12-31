@@ -39,6 +39,11 @@ enum Keyboard {
 /// only where it is not `Elsewhere`.
 static KEYBOARD: Mutex<Keyboard> = Mutex::new(Keyboard::Ours);
 
+/// Whether the keyboard was handed on to the window that asks since it came
+/// to CYFR, or since that window was made. A desktop that gives it straight
+/// back to the application is not answered by handing it on again.
+static WAS_HANDED_ON: AtomicBool = AtomicBool::new(false);
+
 /// Whether the application's window was put away as its page ended by
 /// itself: the one made in its place does not come up by itself either.
 static WAS_PUT_AWAY: AtomicBool = AtomicBool::new(false);
@@ -65,7 +70,21 @@ fn keyboard(app: &AppHandle) -> Keyboard {
 fn focused(app: &AppHandle, label: &'static str, has: bool) {
     let mut keyboard = held(&KEYBOARD);
     if has {
-        *keyboard = Keyboard::In(label);
+        let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
+        drop(keyboard);
+        // It came to the application while CYFR asks, by a press on that
+        // window or as another program's went: it is CYFR's already, and
+        // goes on to the window that asks.
+        if label == MAIN
+            && let Some(asking) = app.get_webview_window(SYSTEM)
+        {
+            let is_from_it = matches!(came, Keyboard::In(SYSTEM) | Keyboard::Left(SYSTEM));
+            let is_given_back = is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
+            if !is_given_back {
+                WAS_HANDED_ON.store(true, Ordering::Release);
+                let _ = asking.set_focus();
+            }
+        }
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
         // Asked from another thread, it is looked at after whatever the
@@ -83,6 +102,7 @@ fn stays(app: &AppHandle, label: &'static str) {
     let mut keyboard = held(&KEYBOARD);
     if *keyboard == Keyboard::Left(label) && app.get_webview_window(label).is_some() {
         *keyboard = Keyboard::Elsewhere;
+        WAS_HANDED_ON.store(false, Ordering::Release);
     }
 }
 
@@ -158,6 +178,7 @@ pub(crate) fn make<R: Resource>(
     let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
     window = window.focused(!calls);
     if label == SYSTEM {
+        WAS_HANDED_ON.store(false, Ordering::Release);
         // No higher than its screen has room for, with the bar a desktop
         // draws over it: what it shows scrolls then, with its answers in
         // sight.
