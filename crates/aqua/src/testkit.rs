@@ -195,7 +195,7 @@ pub fn daily_message<'x>(
     grant: &arca::AthanorGrant<'x>,
 ) -> Result<MessageId, Refusal> {
     let rows = tx.athanor(grant);
-    let thread = crate::threads::Threads::daily(&rows)?;
+    let thread = crate::threads::Threads::daily(&rows, rows.now())?;
     let mut said = crate::messages::latest(&rows, ThreadRef::Own(thread), 1_000)?;
     let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
     Ok(first.id)

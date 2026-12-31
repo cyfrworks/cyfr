@@ -236,9 +236,8 @@ impl Fences {
 
 /// What a thread is called where a note in it is asked about.
 pub enum Called {
-    /// A day's, whichever day that is: a note is said in the thread of the day
-    /// it comes.
-    Today,
+    /// The day it is of: nothing is said in it after that.
+    Daily(String),
     /// What its person titled it.
     Titled(String),
 }

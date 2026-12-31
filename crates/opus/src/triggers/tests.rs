@@ -2166,7 +2166,7 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
     };
     let said = Note {
         note: "Good morning".to_owned(),
-        thread: ThreadId::mint(1, [1; 10]),
+        thread: Some(ThreadId::mint(1, [1; 10])),
     };
     let at_that_time = format!("{schedule}/{now}");
     // With what it was written from, though a person set it otherwise since.

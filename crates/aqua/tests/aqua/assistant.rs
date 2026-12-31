@@ -988,12 +988,14 @@ async fn a_thread_is_called_what_its_person_knows_it_by() {
         });
         read.await.unwrap()
     };
-    // A day's is today's, whichever day it is.
-    let daily = called(home.say("k1", "Hi").await).await;
-    assert!(matches!(daily, Some(Called::Today)));
+    let Some(Called::Daily(daily)) = called(home.say("k1", "Hi").await).await else {
+        panic!("it is a day's")
+    };
+    let day = daily.strip_prefix("Daily, ").expect("it says its day");
+    assert_eq!(day.split('-').map(str::len).collect::<Vec<_>>(), [4, 2, 2]);
     let titled = async |thread| match called(thread).await {
         Some(Called::Titled(title)) => Some(title),
-        Some(Called::Today) | None => None,
+        Some(Called::Daily(_)) | None => None,
     };
     let mornings = titled(workspace(&home).await).await;
     assert_eq!(mornings.as_deref(), Some("Mornings"));
@@ -1004,12 +1006,16 @@ async fn a_thread_is_called_what_its_person_knows_it_by() {
 
 /// A schedule of `me`'s that says `note` in `thread` when it fires.
 pub(super) async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -> StandingId {
+    schedules(home, json!({ "thread": thread, "note": note })).await
+}
+
+/// One that says `says`.
+pub(super) async fn schedules(home: &Home, says: Value) -> StandingId {
     use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
-    let says = json!({ "thread": thread, "note": note });
     let set = json!({
-        "title": "Say it", "when": { "at": 4_102_444_800_000_u64 }, "starts": { "thread": says },
+        "title": "Say it", "when": { "at": 4_102_444_800_000_u64 }, "starts": { "thread": &says },
     });
-    let key = format!("sch-{thread}");
+    let key = format!("sch-{says}");
     let call = admitted::<ScheduleSet>(home, me(), &key, &set).await;
     let ScheduleSetAnswer::Set { schedule, .. } = home.opus.set(call).await.unwrap() else {
         panic!("it is set")

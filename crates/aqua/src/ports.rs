@@ -10,6 +10,7 @@ use opus::ports::Called;
 use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
+use crate::cards::dated;
 use crate::messages;
 use crate::tables::{
     Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
@@ -48,7 +49,7 @@ impl opus::ports::RunReaders for Readers {
         Ok(step.is_some())
     }
 
-    /// A Daily one as today's, any other by its title, and one with somebody of the crew by
+    /// A Daily one by its day, any other by its title, and one with somebody of the crew by
     /// them as well.
     fn called(
         &self,
@@ -58,8 +59,8 @@ impl opus::ports::RunReaders for Readers {
         let Some(row) = crate::threads::find(rows, thread)? else {
             return Ok(None);
         };
-        if row.day.is_some() {
-            return Ok(Some(Called::Today));
+        if let Some(day) = row.day {
+            return Ok(Some(Called::Daily(format!("Daily, {}", dated(day)))));
         }
         let title = match row.title.trim() {
             "" => "No title",

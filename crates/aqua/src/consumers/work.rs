@@ -81,6 +81,7 @@ impl Consumer for Work {
                 key: &key,
                 read: &read,
                 zone: None,
+                fired: None,
                 asked: Some(ordered.record),
             };
             let came = if built {

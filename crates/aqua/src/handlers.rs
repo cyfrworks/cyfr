@@ -119,7 +119,7 @@ fn receive(
     let (id, first) = match beside {
         None => (Messages::post(tx, &rows, call, message)?, true),
         Some(_) => {
-            let thread = ThreadRef::Own(Threads::daily(&rows)?);
+            let thread = ThreadRef::Own(Threads::daily(&rows, rows.now())?);
             messages::say(tx, (&rows, thread), call, beside, &message)?
         }
     };
@@ -760,6 +760,7 @@ impl CardHandlers for Aqua {
                             key: &key,
                             read: &done.read,
                             zone: None,
+                            fired: None,
                             asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;

@@ -1173,6 +1173,8 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
   assert.deepEqual(kernel.asked("webhook.create").map(({ starts, digest }) => ({ starts, digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest: fixtureDigest(1) }]);
 });
 
+/** What stands for the thread of whichever day a note comes. */
+const TODAYS = "Today, whichever day that is";
 test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
   const thread = (n: number) => `thr_01a09fee-045b-770b-b745-a62792bb000${n}`;
   const entry = (n: number) => `ent_01a09fee-045b-770b-b745-a62792bb000${n}`;
@@ -1192,8 +1194,7 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "“github”", "“gitlab”"]);
   for (const title of ["New webhook", "New schedule"]) {
     const [none, today, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string, string];
-    // The days' threads are one place: what goes on is said in that of the day it comes.
-    assert.deepEqual([none, today, ...rest], ["None", "Today", "Garden", "Sums, with ada"]);
+    assert.deepEqual([none, today, ...rest], ["None", TODAYS, "Garden", "Sums, with ada"]);
     // Two of one title are told apart.
     assert.ok(one.startsWith("Workshop, begun ") && other.startsWith("Workshop") && one !== other, `${one} / ${other}`);
   }
@@ -1206,12 +1207,12 @@ test("a note's thread and a webhook's secret are chosen by what they are called,
   }
   const note = (n: number) => ({ thread: { thread: thread(n), note: "Look" } });
   assert.deepEqual(sent[0], [entry(4), note(1)]);
-  // The newest day's is what is sent for Today, and one that was set on a day before is Today by its own.
-  assert.equal(choice(WHERE, "Today"), thread(6));
-  for (const [stood, today] of [[thread(5), thread(5)], [thread(4), thread(6)], [undefined, thread(6)]]) {
-    const choices = await ownChoices(on, stood);
-    assert.deepEqual([choices[0], choices.filter(([, words]) => words === "Today").length], [[today, "Today"], 1]);
-  }
+  // Today is a place of its own, and no thread is named for it. One of a day is there only where it was set for that before, by its day.
+  await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", "“github”"), [WHERE]: choice(WHERE, TODAYS), "Which says": "Look" });
+  assert.deepEqual((kernel.asked("webhook.create").at(-1) as Json).starts, { thread: { note: "Look" } });
+  const labels = async (stood?: string) => (await ownChoices(on, stood)).map(([value, words]) => (value === stood ? words : value));
+  assert.deepEqual(await labels(thread(5)), ["today", "Jan 2, 1970", thread(4), thread(3), thread(1), thread(2)]);
+  assert.deepEqual(await labels(), ["today", thread(4), thread(3), thread(1), thread(2)]);
   assert.deepEqual(new Set(sent.slice(1).map((one) => JSON.stringify(one))), new Set([3, 4].map((n) => JSON.stringify([entry(1), note(n)]))));
 });
 
@@ -1249,7 +1250,6 @@ test("what there is none of to choose says how to come by one", async () => {
   const made = await shown(automation(on));
   const said = (label: string) => form(made, "New webhook").tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("option")[0]?.textContent;
   assert.match(said("Signed with") ?? "", /Add one under Settings, Credentials/);
-  assert.match(said("Or a note in this thread of yours") ?? "", /Write to your Aqua under Today first/);
 });
 
 const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";

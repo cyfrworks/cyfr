@@ -7,7 +7,7 @@
 use aqua_core::{MESSAGE_POSTED, MessagePosted, NewMessage};
 use arca::{
     AthanorTx, BlobRef, Charge, HolderId, OutboxRecord, RecordKind, ScopedRead, ScopedTx,
-    StagedBlob, Value, WriteTx,
+    StagedBlob, Value, WallTime, WriteTx,
 };
 use prima::{
     Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
@@ -125,9 +125,11 @@ pub(crate) enum By<'a> {
         /// What it says was written from: the card that was pressed, or
         /// the turn that ordered the build.
         read: &'a ScopeSet,
-        /// How far the clock is from UTC that it was fired by, in minutes, if
-        /// it was by one.
+        /// How far the clock is from UTC that a schedule goes by, in minutes,
+        /// where one said this.
         zone: Option<i64>,
+        /// When what says it did, where it is heard of only later.
+        fired: Option<WallTime>,
         /// The place among the home's records of what asked for this, where
         /// that was before it is said.
         asked: Option<Seq>,
@@ -177,11 +179,18 @@ pub(crate) fn add(
         By::Caller(call, ..) => call.args().pointing.as_ref().map(json).transpose()?,
         By::Aqua { .. } | By::Home { .. } => None,
     };
-    // Whose clock it is concerns their own Aqua, and nobody they sit with.
+    // A person's clock is known of the page they are at, and of nothing that
+    // speaks for them. It concerns their own Aqua, and nobody they sit with.
     let zone = match (by, thread) {
-        (By::Caller(call, ..), ThreadRef::Own(_)) => call.args().zone,
+        (By::Caller(call, _, None), ThreadRef::Own(_)) => call.args().zone,
         (By::Home { zone, .. }, _) => *zone,
-        (By::Caller(..), ThreadRef::Shared(_)) | (By::Aqua { .. }, _) => None,
+        (By::Caller(..), _) | (By::Aqua { .. }, _) => None,
+    };
+    let said_at = match by {
+        By::Home {
+            fired: Some(fired), ..
+        } => *fired,
+        By::Caller(..) | By::Aqua { .. } | By::Home { .. } => at,
     };
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
@@ -222,7 +231,7 @@ pub(crate) fn add(
         ("pointing", maybe(pointing.as_deref())),
         ("zone", zone.map_or(Value::Null, Value::Integer)),
         ("idem", maybe(key)),
-        ("at", integer(at.0)),
+        ("at", integer(said_at.0)),
         ("record", integer(record.0)),
     ];
     rows.run(ADD_MESSAGE, row)?;
@@ -332,7 +341,7 @@ impl Messages {
         message: NewMessage,
     ) -> Result<MessageId, Refusal> {
         let thread = match op.args().thread {
-            None => Threads::daily(rows)?,
+            None => Threads::daily(rows, rows.now())?,
             Some(ThreadRef::Own(thread)) => Threads::get(rows, thread)?.id,
             Some(ThreadRef::Shared(_)) => return Err(NO_THREAD),
         };

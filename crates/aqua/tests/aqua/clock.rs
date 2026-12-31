@@ -6,10 +6,12 @@
 
 use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
 use opus::testkit::Scripted;
+use prima::{EntryId, ThreadId};
+use sanctum::authority::StandingKind;
 use sanctum::testing::{self, person};
 use serde_json::{Value, json};
 
-use super::assistant::{admitted, fires, schedule, workspace};
+use super::assistant::{admitted, fires, fires_unheard, hears, schedule, schedules, workspace};
 use super::program::thinking;
 use super::turns::{Home, ended, home, home_with, me, says};
 
@@ -17,8 +19,8 @@ use super::turns::{Home, ended, home, home_with, me, says};
 /// three and a half behind it, and in UTC where nobody's is known.
 const AHEAD: &str =
     "Sent on Sunday, 13 September 2026, 21:14 at UTC+08:00, by your person's clock.";
-const BEHIND: &str =
-    "Sent on Sunday, 13 September 2026, 09:44 at UTC-03:30, by your person's clock.";
+const BEHIND: &str = "Sent on Sunday, 13 September 2026, 09:44 at UTC-03:30, by the clock that \
+                      this schedule goes by. Your person's own clock is not known here.";
 const UNKNOWN: &str = "Sent on Sunday, 13 September 2026, 13:14 at UTC+00:00. Your person's own \
                        clock is not known here.";
 
@@ -106,13 +108,31 @@ async fn what_a_schedule_says_is_told_by_the_clock_it_goes_by() {
     }
 }
 
-/// What was set to be said in the thread of a day is said in that of the day it
-/// comes, which is made where nobody said anything in it yet. Any other thread
-/// is the one it was set for.
+/// What a chat or a script says of a clock counts for nothing: it is not its
+/// person's, and Aqua is told that theirs is not known.
 #[tokio::test]
-async fn a_note_for_today_is_said_in_the_thread_of_the_day_it_comes() {
+async fn what_speaks_for_a_person_tells_nothing_of_their_clock() {
+    let home = home(Scripted::default().then(ended(&says("Hello."))));
+    testing::resident(&home.sanctum, me()).await;
+    let made = testing::Made {
+        number: 1,
+        kind: StandingKind::Channel,
+        by_token: true,
+        suspended: None,
+        revoked: false,
+    };
+    let script = testing::stands(&home.sanctum, me(), EntryId::mint(1, [1; 10]), made).await;
+    let asks = json!({ "body": "Hi", "zone": 480 });
+    let script = testing::channel(script, me());
+    home.send(&script, "k1", asks).await.unwrap();
+    home.carry().await;
+    assert_eq!(texts(&told(&home)[0]), ["Hi", UNKNOWN]);
+}
+
+/// A home whose clock is a day before the one a test begins on, on which its
+/// person's session is not over yet.
+async fn a_day_before() -> (Home, arca::testkit::Clock) {
     let clock = arca::testkit::clock();
-    // A session is over an hour after a test's clock starts: that is the next day.
     clock.set_back_ms(DAY_MS);
     let parts = testing::Parts {
         clock: clock.clone(),
@@ -123,10 +143,24 @@ async fn a_note_for_today_is_said_in_the_thread_of_the_day_it_comes() {
     });
     let home = home_with(answers, parts, None);
     testing::resident(&home.sanctum, me()).await;
+    (home, clock)
+}
+
+/// What is said in `thread`.
+async fn said(home: &Home, thread: ThreadId) -> Vec<String> {
+    let read = home.read(me(), thread).await.into_iter();
+    read.map(|(_, said)| said).collect()
+}
+
+/// What was set for Today is said in the thread of the day it comes, which is
+/// made where nobody said anything in it yet. What names a thread is said there.
+#[tokio::test]
+async fn a_note_for_today_is_said_in_the_thread_of_the_day_it_comes() {
+    let (home, clock) = a_day_before().await;
     let first = home.say("k1", "Remind me every morning").await;
     home.carry().await;
     let work = workspace(&home).await;
-    let mornings = schedule(&home, first, "Water the plants").await;
+    let mornings = schedules(&home, json!({ "note": "Water the plants" })).await;
     let works = schedule(&home, work, "Look at the build").await;
 
     clock.advance_ms(DAY_MS);
@@ -136,12 +170,27 @@ async fn a_note_for_today_is_said_in_the_thread_of_the_day_it_comes() {
     }
     let next = home.say("k2", "Done").await;
     assert_ne!(next, first);
-    let said = async |thread| {
-        let read = home.read(me(), thread).await.into_iter();
-        read.map(|(_, said)| said).collect::<Vec<_>>()
-    };
     let note = "home: Water the plants".to_owned();
-    assert!(!said(first).await.contains(&note));
-    assert_eq!(said(next).await[0], note);
-    assert_eq!(said(work).await[0], "home: Look at the build");
+    assert!(!said(&home, first).await.contains(&note));
+    assert_eq!(said(&home, next).await[0], note);
+    assert_eq!(said(&home, work).await[0], "home: Look at the build");
+}
+
+/// What fired just before midnight and is heard of after it is of the day it
+/// fired, and is told by the time it did.
+#[tokio::test]
+async fn a_note_that_is_heard_of_after_midnight_is_of_the_day_it_fired() {
+    let (home, clock) = a_day_before().await;
+    let first = home.say("k1", "Hi").await;
+    home.carry().await;
+    let nights = schedules(&home, json!({ "note": "Good night" })).await;
+    clock.advance_ms(DAY_MS - clock.now().0 % DAY_MS - 10_000);
+    fires_unheard(&home, nights, 1).await;
+    clock.advance_ms(20_000);
+    hears(&home, "aqua.wake").await;
+    home.carry().await;
+    assert_eq!(said(&home, first).await[2..][..1], ["home: Good night"]);
+    let fired = "Sent on Saturday, 12 September 2026, 23:59 at UTC+00:00. Your person's own \
+                 clock is not known here.";
+    assert_eq!(texts(told(&home).last().unwrap()), ["Good night", fired]);
 }

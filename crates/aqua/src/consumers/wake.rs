@@ -56,18 +56,17 @@ impl Consumer for Wake {
             Err(why) => return Err(why),
         };
         // It may have been paused, and its thread thrown away, since.
-        let thread = match &note {
-            Some((note, _)) => threads::find(&rows, note.thread)?,
-            None => None,
-        };
-        let (Some((note, drew_on)), Some(thread)) = (note, thread) else {
+        let Some((note, drew_on)) = note else {
             return Ok(Reaction::Done);
         };
-        // A day's thread is of its day alone, and what goes on is said in that
-        // of the day it comes.
-        let thread = match thread.day {
-            Some(_) => Threads::daily(&rows)?,
-            None => thread.id,
+        // Under Today is in the thread of the day it fired, however late that is
+        // heard here.
+        let thread = match note.thread {
+            None => Threads::daily(&rows, record.at())?,
+            Some(thread) => match threads::find(&rows, thread)? {
+                Some(thread) => thread.id,
+                None => return Ok(Reaction::Done),
+            },
         };
         let key = format!(
             "home:{surface}:{}:{}",
@@ -83,6 +82,7 @@ impl Consumer for Wake {
             key: &key,
             read: &drew_on,
             zone,
+            fired: Some(record.at()),
             asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
@@ -115,6 +115,7 @@ fn used<'x>(
         key: &key,
         read: &told.source_scopes,
         zone: None,
+        fired: Some(record.at()),
         asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;

@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::core::fire::{self, Due};
 use crate::files::has_read;
-use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, Starts, When};
+use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, StartedToday, Starts, When};
 use crate::ops::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleInspect, ScheduleInspectAnswer, ScheduleList,
     ScheduleListAnswer, SchedulePause, SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer,
@@ -77,6 +77,11 @@ const NOT_FOUND: Refusal = Refusal::new(
     "There is no such schedule here.",
 );
 
+const OF_A_DAY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("thread_of_a_day"),
+    "That thread is of one day alone. Name no thread, and each note is said under Today.",
+);
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_changed"),
@@ -254,7 +259,7 @@ fn setting(
         }
         Starts::Thread(note) => {
             let place = triggers::place(opus, rows, note.thread);
-            let of = [note.thread.to_string(), place].map(|it| format!("a note in {it}"));
+            let of = [triggers::noted_in(note.thread), place].map(|it| format!("a note in {it}"));
             let [starts, called] = of;
             (starts, called, None)
         }
@@ -513,7 +518,9 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
 fn started(starts: &Starts) -> Started {
     match starts {
         Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
-        Starts::Thread(note) => Started::Thread(note.thread),
+        Starts::Thread(note) => note
+            .thread
+            .map_or(Started::Today(StartedToday {}), Started::Thread),
     }
 }
 
@@ -594,6 +601,12 @@ impl Schedules<'_> {
                 .as_ref()
                 .map(|(it, stands)| Ok::<_, arca::StoreError>((it, state(&rows, it, *stands)?)));
             let own = tx.read_athanor(&grant);
+            let is_as_it_was = before
+                .as_ref()
+                .is_some_and(|(it, _)| it.starts == args.starts);
+            if !is_as_it_was && triggers::is_of_a_day(&opus, &own, &args.starts)? {
+                return Err(OF_A_DAY);
+            }
             let about = setting((&opus, &own), args, was.transpose()?)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });

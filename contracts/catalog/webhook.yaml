@@ -201,10 +201,10 @@ $defs:
   Note:
     type: object
     additionalProperties: false
-    required: [thread, note]
+    required: [note]
     properties:
-      # A day's stands for today's, whichever day that is: each note is said in
-      # the thread of the day it comes.
+      # Without one, under Today: each time in the Daily thread of the day it
+      # comes.
       thread: { $ref: "#/$defs/ThreadId" }
       note: { type: string, minLength: 1, maxLength: 512 }
   Webhook:
@@ -232,6 +232,11 @@ $defs:
         additionalProperties: false
         required: [thread]
         properties: { thread: { $ref: "#/$defs/ThreadId" } }
+      # A note under Today.
+      - type: object
+        additionalProperties: false
+        required: [today]
+        properties: { today: { type: object, additionalProperties: false, properties: {} } }
   Last:
     type: object
     additionalProperties: false

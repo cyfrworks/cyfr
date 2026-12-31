@@ -291,7 +291,12 @@ pub mod webhook {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Note {
         pub note: String,
-        pub thread: ::prima::ThreadId,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub thread: Option<::prima::ThreadId>,
     }
     ::prima::object_only!(Note);
     impl ::std::fmt::Debug for Note {
@@ -302,7 +307,9 @@ pub mod webhook {
     impl ::prima::op::Bounded for Note {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("note", &self.note, 1, 512)?;
-            ::prima::op::check_written("thread", &self.thread, 40, 40)?;
+            if let Some(value) = &self.thread {
+                ::prima::op::check_written("thread", value, 40, 40)?;
+            }
             Ok(())
         }
     }
@@ -357,11 +364,27 @@ pub mod webhook {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct StartedToday {}
+    ::prima::object_only!(StartedToday);
+    impl ::std::fmt::Debug for StartedToday {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("StartedToday")
+        }
+    }
+    impl ::prima::op::Bounded for StartedToday {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub enum Started {
         #[serde(rename = "reagent")]
         Reagent(::prima::EntryRef),
         #[serde(rename = "thread")]
         Thread(::prima::ThreadId),
+        #[serde(rename = "today")]
+        Today(StartedToday),
     }
     ::prima::object_only!(Started);
     impl ::std::fmt::Debug for Started {
@@ -377,6 +400,9 @@ pub mod webhook {
                 }
                 Self::Thread(held) => {
                     ::prima::op::check_written("thread", held, 40, 40)?;
+                }
+                Self::Today(held) => {
+                    ::prima::op::check_within("today", held)?;
                 }
             }
             Ok(())

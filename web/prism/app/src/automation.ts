@@ -15,7 +15,7 @@ import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
 import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
-import { ownChoices } from "./threads.ts";
+import { TODAY, ownChoices } from "./threads.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
 const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nullable": true} takes anything. {"type": "object", "fields": {"n": {"type": "integer"}}} takes {"n": 1} and no other field. There are string, number, integer, boolean, time, enum, list, object and json.';
@@ -42,10 +42,10 @@ export function automation(ground: Ground): View {
   let schedules: Listing | undefined;
   const ran = runs(ground, page, () => void schedules?.again());
 
-  const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
+  const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */
   const places = (stood?: string) => {
-    const choices = new Choices("You have no thread of your own yet. Write to your Aqua under Today first.");
+    const choices = new Choices("There is no thread to choose.");
     return { choices, read: choices.offer(() => ownChoices(ground, stood)) };
   };
   const threads = places().choices;
@@ -58,11 +58,13 @@ export function automation(ground: Ground): View {
     { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: are },
     { name: "note", label: "Which says", optional: true, kind: "long" },
   ];
+  /** A note as the form has it: one that names no thread is for Today. */
+  const noted = ({ thread = TODAY, note }: { thread?: string | undefined; note: string }) => ({ thread, note });
   /** What it is to start, which is one of the two and all of it. */
   const started = ({ reagent, thread, note }: Record<string, any>): Starts => {
     if (reagent && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
     if (reagent) return { reagent };
-    if (thread && note) return { thread: { thread, note } };
+    if (thread && note) return { thread: thread === TODAY ? { note } : { thread, note } };
     if (thread || note) throw new Missing(thread ? "What the note says is missing." : "Which thread the note goes to is missing.");
     throw new Missing("What it starts is missing: a reagent and its function, or a thread and what the note says.");
   };
@@ -90,7 +92,7 @@ export function automation(ground: Ground): View {
         const { shows, says } = changing.chooses();
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
-        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(undefined, {}, places(is.starts.thread.thread).choices), { ...is.starts.thread }))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
+        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(undefined, {}, places(is.starts.thread.thread).choices), noted(is.starts.thread)))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -194,7 +196,7 @@ export function automation(ground: Ground): View {
     return page.form(
       "webhook.create",
       sent
-        ? [...filledIn(signed, { title: sent.title, signed_with: sent.signed_with, ...sent.sent }), ...("reagent" in sent.starts ? starting(sent.starts.reagent, receives) : filledIn(starting(undefined, receives, are), { ...sent.starts.thread }))]
+        ? [...filledIn(signed, { title: sent.title, signed_with: sent.signed_with, ...sent.sent }), ...("reagent" in sent.starts ? starting(sent.starts.reagent, receives) : filledIn(starting(undefined, receives, are), noted(sent.starts.thread)))]
         : [...signed, ...starting(undefined, receives)],
       async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
         const starts = started(rest);
@@ -232,7 +234,7 @@ export function automation(ground: Ground): View {
     // What was typed while that was read stays as it is.
     if (webhook.hasAttribute("open")) return "New webhook is open, and what you filled in there is still there. Send or close it, and then open this again.";
     const secret = all.find((one) => one.entry === sent.signed_with)?.name;
-    const thread = "thread" in starts ? own?.choices.now.find(([id]) => id === starts.thread.thread)?.[1] : undefined;
+    const thread = "thread" in starts ? own?.choices.now.find(([id]) => id === noted(starts.thread).thread)?.[1] : undefined;
     const isAsSent = secret !== undefined && ("thread" in starts ? thread !== undefined : looked !== undefined && looked.digest === sent.digest);
     webhook = isAsSent ? receiving(sent, own?.choices) : receiving();
     receiver.replaceChildren(webhook);

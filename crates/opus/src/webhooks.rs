@@ -26,7 +26,7 @@ use crate::card::said;
 use crate::core::fire;
 use crate::locus::random;
 use crate::ops::schedule::{Note, Reagent, Starts};
-use crate::ops::webhook::{self, Sent, Started, WebhookState};
+use crate::ops::webhook::{self, Sent, Started, StartedToday, WebhookState};
 use crate::ops::{
     WebhookCreate, WebhookCreateAnswer, WebhookCreateArgs, WebhookDelete, WebhookDeleteAnswer,
     WebhookList, WebhookListAnswer,
@@ -330,7 +330,9 @@ struct Delivery {
 fn started(starts: &Starts) -> Started {
     match starts {
         Starts::Reagent(reagent) => Started::Reagent(reagent.entry.clone()),
-        Starts::Thread(note) => Started::Thread(note.thread),
+        Starts::Thread(note) => note
+            .thread
+            .map_or(Started::Today(StartedToday {}), Started::Thread),
     }
 }
 

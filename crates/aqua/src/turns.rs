@@ -2011,13 +2011,17 @@ fn told(
     })
 }
 
-/// When `message` was sent, as a brain is told it: by the clock of whoever sent
-/// it, or in UTC and that this is no clock of theirs.
+/// When `message` was sent, as a brain is told it, and whose clock that is by:
+/// its person's, the one a schedule goes by, or none that is known, in UTC.
 fn sent(message: &MessageRow) -> String {
+    const UNKNOWN: &str = "Your person's own clock is not known here.";
     let at = opus::by_clock(message.at.0, message.zone.unwrap_or(0));
-    match message.zone {
-        Some(_) => format!("Sent on {at}, by your person's clock."),
-        None => format!("Sent on {at}. Your person's own clock is not known here."),
+    match (message.zone, message.author) {
+        (Some(_), Author::Person) => format!("Sent on {at}, by your person's clock."),
+        (Some(_), Author::Home | Author::Aqua) => {
+            format!("Sent on {at}, by the clock that this schedule goes by. {UNKNOWN}")
+        }
+        (None, _) => format!("Sent on {at}. {UNKNOWN}"),
     }
 }
 
