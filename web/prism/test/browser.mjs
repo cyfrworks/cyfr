@@ -184,14 +184,20 @@ async function driven(address, finds, ends) {
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
 
-  async function attached(sessionId) {
-    contexts.set(sessionId, new Map());
-    await Promise.all([
-      send("Runtime.enable", {}, sessionId),
-      send("Log.enable", {}, sessionId),
-      send("Network.enable", {}, sessionId),
-      send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
-    ]).catch(() => {});
+  /** What each page was asked as it was attached to, by its session. It is asked once: it tells of a context it has once, and never again. */
+  const heard = new Map();
+  function attached(sessionId) {
+    if (!heard.has(sessionId)) {
+      contexts.set(sessionId, new Map());
+      const asks = [
+        send("Runtime.enable", {}, sessionId),
+        send("Log.enable", {}, sessionId),
+        send("Network.enable", {}, sessionId),
+        send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
+      ];
+      heard.set(sessionId, Promise.all(asks).catch(() => {}));
+    }
+    return heard.get(sessionId);
   }
 
   socket.onmessage = ({ data }) => {
@@ -206,6 +212,7 @@ async function driven(address, finds, ends) {
     if (method === "Target.attachedToTarget") void attached(params.sessionId);
     else if (method === "Target.detachedFromTarget") {
       contexts.delete(params.sessionId);
+      heard.delete(params.sessionId);
       drops(params.sessionId);
       // A page that is gone answers nothing it was asked.
       for (const [id, { reject, sessionId }] of asked) if (sessionId === params.sessionId) asked.delete(id), reject(new Error("the page is gone"));
