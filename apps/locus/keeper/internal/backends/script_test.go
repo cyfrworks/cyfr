@@ -579,6 +579,21 @@ func (s *scriptSpawn) push(t *testing.T, events ...keeperclient.Event) {
 	}
 }
 
+// heard waits until each session has taken what its process wrote as it
+// started, where the case has them write: a session's goroutine reads that
+// after its open was answered.
+func (k *scriptKeeper) heard(t *testing.T) {
+	if k.stderr == 0 {
+		return
+	}
+	k.mu.Lock()
+	spawns := slices.Clone(k.order)
+	k.mu.Unlock()
+	for _, sp := range spawns {
+		sp.push(t)
+	}
+}
+
 func (s *scriptSpawn) Taken() {
 	s.mu.Lock()
 	p := s.panics
