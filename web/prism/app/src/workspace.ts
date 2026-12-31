@@ -251,7 +251,9 @@ export function workspace(transport: Transport): void {
   function ways(): void {
     own.hidden = hasBar;
     waits.hidden = hasBar || cardsWait === 0;
-    waits.replaceChildren(symbol("waiting"), `${cardsWait}`, el("span", {}, cardsWait === 1 ? " card waiting" : " cards waiting"));
+    // Its number stands apart from its words, which a low strip leaves out.
+    const [count, says] = [`${cardsWait}`, cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`];
+    waits.replaceChildren(symbol("waiting"), count, el("span", {}, says.slice(count.length)));
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */
