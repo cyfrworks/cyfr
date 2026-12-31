@@ -99,10 +99,10 @@ pub fn fires_from(
 ) -> Result<(), Refusal> {
     let live = sanctum.standings().hold(tx, schedule)?;
     let rows = tx.athanor(live.grant());
-    match schedules::find(&rows, schedule)?.map(|it| it.starts) {
-        Some(Starts::Thread(note)) => {
+    match schedules::find(&rows, schedule)?.map(|it| (it.when, it.starts)) {
+        Some((when, Starts::Thread(note))) => {
             let by = (schedule, live.revision());
-            schedules::says(&rows, by, due_at, (&note, drew_on))
+            schedules::says(&rows, by, (due_at, &when), (&note, drew_on))
         }
         _ => panic!("{schedule} says nothing"),
     }
@@ -319,7 +319,7 @@ impl crate::ports::RunReaders for NobodyWaits {
         &self,
         _rows: &arca::AthanorRead<'_, '_>,
         _thread: ThreadId,
-    ) -> Result<Option<String>, Refusal> {
+    ) -> Result<Option<crate::ports::Called>, Refusal> {
         Ok(None)
     }
 }

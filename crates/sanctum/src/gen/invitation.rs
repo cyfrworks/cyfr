@@ -127,7 +127,7 @@ pub mod invitation {
             summary: "Take back an invitation nobody has used.",
             args_schema: None,
             title: "Take back this invitation",
-            sentence: None,
+            sentence: Some("Its link lets nobody in any more."),
         };
         type Args = InvitationRevokeArgs;
         type Answer = InvitationRevokeAnswer;

@@ -116,6 +116,8 @@ export async function run(doc, env) {
     attempt(doc, open, "ask-error", async () => {
       session = await namedByPasskey(env, place.directory)
       draw()
+      // The list stands without the name, where the registry does not answer.
+      shownName(place, session.identifier).then((name) => say(doc, "whose", name), () => {})
     })
   )
 }

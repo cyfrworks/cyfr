@@ -128,7 +128,7 @@ class SpinnerSettlement(unittest.TestCase):
     """The spinner cases replayed on a stubbed plane and stack: one answered failure closes the spinning attempt, and
     a second failure recorded for it fails the settlement, where the first was once taken and the second unread."""
 
-    FAIL = {"args": {"outcome": {"abandoned": True, "error": "Execution timeout after 2000ms"}},
+    FAIL = {"args": {"outcome": {"abandoned": False, "error": "Execution timeout after 2000ms"}},
             "at": 2.0, "t": 2.0, "answered": "ok", "answered_t": 2.1}
 
     def plane(self, records):

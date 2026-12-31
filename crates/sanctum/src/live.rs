@@ -717,6 +717,9 @@ impl Judge for Live {
         if !basis.reduces {
             people::unpaused(rows, found.person, found.via)?;
         }
+        if basis.of_the_home && !administrator(rows, found.person)? {
+            return Err(ENDED);
+        }
         if now.athanor == found.athanor && now.standing == found.standing {
             Ok(now.standing)
         } else {

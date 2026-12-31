@@ -18,12 +18,12 @@ import { type Choice, type Names, type Sits, apart, called as calledHere, lendab
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
-/** The chat apps a bot may be in, and what else some need to pair with one: the credential's name in `channel.pair`, its person's word for it, and its kind. */
-export const CHATS: Record<string, [name: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
-  telegram: ["Telegram"],
-  slack: ["Slack", ["opened_with", "Connects with", "chat"]],
-  discord: ["Discord"],
-  whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
+/** The chat apps a bot may be in, what has to be stored to pair with one, and what else than a bot's token `channel.pair` takes of it: its name there, its person's word for it, and its kind. */
+export const CHATS: Record<string, [name: string, stored: string, beside?: [arg: string, label: string, kind: Credential["kind"]]]> = {
+  telegram: ["Telegram", "a Chat bot token for api.telegram.org"],
+  slack: ["Slack", "two Chat bot tokens for slack.com: your bot's own, and the app-level one it connects with", ["opened_with", "Connects with", "chat"]],
+  discord: ["Discord", "a Chat bot token for discord.com and *.discord.gg, with the methods GET and POST"],
+  whatsapp: ["WhatsApp", "a Chat bot token for graph.facebook.com, and your app's secret as a Signing secret", ["signed_with", "Signed with", "signing"]],
 };
 
 /** What a credential may be, and the methods it is sent with unless its person says others: none for what CYFR sends nowhere. An account is none that is typed: its person signs in at its provider. */
@@ -70,13 +70,16 @@ const OWN = "external";
 const NOTHING = "You have nothing to share yet. What can be shared is an API key that code may not see: store one under Credentials first.";
 const NARROW = "Whoever uses one could reach everything at its address. Name a path below / for it under Credentials first, such as /v1.";
 const CHOOSE = "Choose one";
-const NO_BOT = "Add your bot's token as a credential first.";
+/** What has to be stored to pair with a bot in the chat app `platform`, and where that is done. */
+const stored = (platform: string): string => `${CHATS[platform]?.[0]} takes ${CHATS[platform]?.[1]}. Store what is missing first: in Settings, under Credentials.`;
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
 /** What is said while the home is out of reach. */
 export const RECONNECTS = "Reconnecting…";
 
+/** What became of a tool server that was signed for: it is asked what it offers after that, and may not answer. */
+const SERVED = "It is kept. Settings, under Tool servers, says whether it answers.";
 /** What an answer says became of what was signed for, by the answer's own name. */
 const BECAME: Record<string, string> = {
   created: "It is there now.",
@@ -177,12 +180,14 @@ interface Shareable {
   thread: readonly Choice[];
 }
 
-/** What an invitation made at an address of this computer's own is told. */
-const LOCAL = "This address opens on this computer alone. Make the invitation at an address the other person can reach.";
+/** What is said of an invitation at an address of this computer's own, before its link is made and with it. */
+const LOCAL = "This address opens on this computer alone, and so does the link. Whoever runs this CYFR chooses with “cyfr access” how others reach it. Make the invitation at the address it has then.";
 /** Whom an invitation's link lets in, said wherever one is made or shown. */
 const ONE = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
 /** Whether `host` is an address that only this computer answers at: `localhost` and every name under it, and the loopback addresses. */
 const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
+/** That, wherever an invitation is made or shown at such an address. */
+const warned = (): HTMLElement[] => (isOwn(new URL(location.origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
 /** What the forms have of the page they are in. */
 export interface Host {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
@@ -191,6 +196,8 @@ export interface Host {
   shown(): void;
   /** Writes text to the clipboard, within the press that asked for it. */
   copy(text: string): Promise<void>;
+  /** Something was done here for its person that nothing was signed for: the application may show what was there before. */
+  changed(): void;
 }
 
 export class Forms {
@@ -205,6 +212,8 @@ export class Forms {
   /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
   readonly whose = el("div", { class: "whose", id: "form-whose", role: "status" });
   readonly guard: Guard;
+  /** Says that something was done here that nothing was signed for. */
+  readonly changed: () => void;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true } | undefined;
   /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
@@ -213,7 +222,7 @@ export class Forms {
   readonly #host: Host;
 
   constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
-    [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
+    [this.#confirmations, this.asked, this.guard, this.#host, this.changed] = [confirmations, asked, guard, host, () => host.changed()];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
     this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.#keeps() ? this.dialog.showModal() : this.end())));
@@ -505,7 +514,7 @@ export class Forms {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read what you call it.")] : [el("p", {}, "You sit in no shared thread.")]));
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read the same of it then.")] : [el("p", {}, "You sit in no shared thread.")]));
       else who.replaceChildren();
     };
     const shows = (now: Shareable) => {
@@ -518,7 +527,7 @@ export class Forms {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
-      "They can use it and read what you call it, and never see what it holds. You can end the share at any time.",
+      "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;
@@ -554,12 +563,11 @@ export class Forms {
     const chosen = () => {
       // What was said of the one chosen before is not of this one.
       this.status.textContent = "";
-      const [, [arg, label, kind] = []] = CHATS[platform.value] ?? [];
+      const [, , [arg, label, kind] = []] = CHATS[platform.value] ?? [];
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
       if (platform.value === OWN) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
-      else if (!bot.value) needs.replaceChildren(el("p", {}, NO_BOT));
-      else needs.replaceChildren(field("Bot", bot), ...(label && held ? [field(label, held)] : []));
+      else needs.replaceChildren(...(bot.value ? [field("Bot", bot), ...(label && held ? [field(label, held)] : [])] : []), el("p", {}, stored(platform.value)));
     };
     platform.addEventListener("change", chosen);
     chosen();
@@ -569,7 +577,7 @@ export class Forms {
       [field("Chat app", platform), needs],
       async () => {
         if (platform.value === OWN) return this.#confirmations.call("channel.create", { label: name.value.trim() });
-        if (!bot.value) return { refusal: refused("setup_required", "bot_required", NO_BOT) };
+        if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
         return this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
       },
       called,
@@ -633,7 +641,7 @@ export class Forms {
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
     };
     const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
-    const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
+    const [title, what] = said[asked?.op ?? ""] ?? [signed, asked?.op === "toolserver.create" ? SERVED : BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
     const { channel, verify_token: word, token } = given;
     const posts = word
@@ -648,28 +656,36 @@ export class Forms {
             el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${location.origin.replace("http", "ws")}/sync`)),
           ]
         : [];
-    if (title && what) void this.ask(title, String(what), posts);
+    if (title && what) void this.ask(title, String(what), posts, undefined, undefined, token ? this.#copies(String(token)) : undefined);
+  }
+
+  /** The key that copies `text`, which its page shows this once, as what there is to do after that. What was copied is said of the page it was pressed on: another that is open by then is told nothing of it. */
+  #copies(text: string): [label: string, go: () => void] {
+    return ["Copy", () => {
+      const form = this.#open?.form;
+      const says = (said: string) => void (form !== undefined && this.#open?.form === form && (this.status.textContent = said));
+      void this.#host.copy(text).then(() => says("Copied."), () => says("This browser did not let that be copied. Select it and copy it."));
+    }];
   }
 
   /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
   #invited(code: string, until: unknown): void {
     const link = `${location.origin}/invite#${code}`;
     const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
-    // What was copied is said of the link it was pressed for: another page that is open by then is told nothing of it.
-    const copies = () => {
-      const form = this.#open?.form;
-      const says = (said: string) => void (form !== undefined && this.#open?.form === form && (this.status.textContent = said));
-      void this.#host.copy(link).then(() => says("Copied."), () => says("This browser did not let that be copied. Select the link and copy it."));
-    };
-    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...(isOwn(new URL(location.origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : [])], undefined, undefined, ["Copy", copies]);
+    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...warned()], undefined, undefined, this.#copies(link));
   }
 
   /** Asks who an invitation is for, and says its link once. */
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
-    const send = async () => (invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() }));
-    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label)], send);
+    const send = async () => {
+      invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() });
+      // It is there though its form was closed before the home had said so.
+      if (!("refusal" in invited)) this.changed();
+      return invited;
+    };
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned()], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 

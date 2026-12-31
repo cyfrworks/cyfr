@@ -1743,6 +1743,7 @@ impl Turns<'_, '_, '_> {
             digest,
             kind: LineKind::Aloud { widening },
             facts,
+            until: None,
         };
         let call = held.call.clone();
         let refused = |why| TurnEvent::ToolResult {
@@ -2002,11 +2003,27 @@ fn told(
                     Some(_) => Board::Elsewhere,
                 },
             }),
+            sent: Some(sent(message)),
         },
         Author::Home => Message::Note {
             body: message.body.clone(),
+            sent: Some(sent(message)),
         },
     })
+}
+
+/// When `message` was sent, as a brain is told it, and whose clock that is by:
+/// its person's, the one a schedule goes by, or none that is known, in UTC.
+fn sent(message: &MessageRow) -> String {
+    const UNKNOWN: &str = "Your person's own clock is not known here.";
+    let at = opus::by_clock(message.at.0, message.zone.unwrap_or(0));
+    match (message.zone, message.author) {
+        (Some(_), Author::Person) => format!("Sent on {at}, by your person's clock."),
+        (Some(_), Author::Home | Author::Aqua) => {
+            format!("Sent on {at}, by the clock that this schedule goes by. {UNKNOWN}")
+        }
+        (None, _) => format!("Sent on {at}. {UNKNOWN}"),
+    }
 }
 
 /// An attachment-only message has a description for a brain that reads text.
@@ -2036,6 +2053,7 @@ fn asked(rows: &impl ScopedRead, question: MessageRow) -> Result<TurnEvent, Refu
             schedule: question
                 .via
                 .map_or_else(String::new, |(id, _)| id.to_string()),
+            sent: Some(sent(&question)),
             body: question.body,
         }),
         _ => {

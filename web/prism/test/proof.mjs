@@ -125,7 +125,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…92bb8701)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
-  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
+  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram takes a Chat bot token for api.telegram.org. Store what is missing first: in Settings, under Credentials.");
   assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("an API key is no bot: with no chat credential stored, there is nothing to pair");
@@ -237,7 +237,7 @@ async function slice() {
   assert.equal(await page.call(APP, () => document.querySelector(".asking").hidden), false);
   await page.call(APP, click, "button", "Stop");
   await page.waitFor(KERNEL, "the withdrawn card to close", () => !document.querySelector("dialog.system").open);
-  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "");
+  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "" && document.querySelector(".said > li:last-child").textContent === "Your Aqua was stopped before it answered.");
   step("a turn waiting at a card is stopped from the thread, and its card is withdrawn");
 
   // A card that moves is not answered where it lands: its guard starts anew.
@@ -259,14 +259,28 @@ async function slice() {
   step("a card that moved under the pointer takes no approving click until it has stood still again");
 
   // ── a press, and the window's focus ────────────────────────
-  const pressed = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
-  await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
-  const spot = await page.call(KERNEL, () => {
-    const { x, y, width, height } = [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once").getBoundingClientRect();
-    return { x: x + width / 2, y: y + height / 2 };
-  });
+  let pressed;
+  let spot;
+  /** Raises the card, and finds its approving answer. */
+  const raises = async () => {
+    pressed = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+    await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
+    spot = await page.call(KERNEL, () => {
+      const { x, y, width, height } = [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once").getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
+  };
+  await raises();
   const mouse = (type) => page.devtools("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
   const enter = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...more });
+  // The kernel's page says when it last heard that its window has the focus back, or is seen again, and when a pointer last went down in it.
+  await page.call(KERNEL, () => {
+    globalThis.heard = {};
+    const back = () => void (heard.back = performance.now());
+    addEventListener("focus", (event) => void (event.target === globalThis && back()), true);
+    addEventListener("visibilitychange", () => void (document.visibilityState === "visible" && back()), true);
+    addEventListener("pointerdown", () => void (heard.down = performance.now()), true);
+  });
   /** Another window takes the focus, as one that opens over this one does, and gives it back. */
   const away = async () => {
     const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank" });
@@ -279,21 +293,42 @@ async function slice() {
     await sleep(100);
     assert.equal(await page.call(KERNEL, says, CARD, "Send a request?"), true, why);
   };
-  await sleep(GUARD_MS + 50);
-  let close = await away();
-  await mouse("mousePressed");
-  await mouse("mouseReleased");
-  await stands("a press as the window gets the focus back is not taken");
-  await close();
+  /**
+   * Another window has the focus and gives it back, the pointer goes down on
+   * the approving answer as it does, and `lifts` lets it go. The card stands
+   * then: that is asked wherever the page heard of the press within the
+   * guard's time of hearing that the focus is back, or before it heard that
+   * at all. A press that a busy machine made later than that is one made in
+   * good time, which the card may take: it says nothing here, and is made
+   * again, on a card raised anew where it was taken.
+   */
+  const returns = async (lifts, why) => {
+    for (let round = 1; ; round++) {
+      await sleep(GUARD_MS + 50);
+      await page.call(KERNEL, () => void (heard.back = heard.down = undefined));
+      const close = await away();
+      await mouse("mousePressed");
+      await lifts();
+      await sleep(100);
+      const { back, down } = await page.call(KERNEL, () => ({ ...heard }));
+      const stood = await page.call(KERNEL, says, CARD, "Send a request?");
+      await close();
+      assert.notEqual(down, undefined, "the press reached the kernel's page");
+      if (back === undefined || down - back < GUARD_MS - 100) return assert.equal(stood, true, why);
+      assert.ok(round < 6, `the press came later than the guard's time six times: ${Math.round(down - back)} ms after the focus the last time`);
+      if (stood) continue;
+      assert.equal(await within(pressed, "the card's answer at the home"), "allow_once");
+      await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+      await raises();
+    }
+  };
+  await returns(() => mouse("mouseReleased"), "a press as the window gets the focus back is not taken");
   step("a card whose window lost the focus and has it back takes no approving press until it has stood again");
 
-  await sleep(GUARD_MS + 50);
-  close = await away();
-  await mouse("mousePressed");
-  await sleep(GUARD_MS + 50);
-  await mouse("mouseReleased");
-  await stands("a button that went down before the card was armed gives nothing as it comes up");
-  await close();
+  await returns(async () => {
+    await sleep(GUARD_MS + 50);
+    await mouse("mouseReleased");
+  }, "a button that went down before the card was armed gives nothing as it comes up");
   // The press left the focus on the approving answer. A key that was down before presses nothing there, and neither does one that repeats.
   await enter("keyDown", { text: "\r", autoRepeat: true });
   await enter("keyDown", { text: "\r", autoRepeat: true });
@@ -341,6 +376,98 @@ async function slice() {
   assert.equal(await within(long, "the card's answer at the home"), "allow_once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
   step("a card that is longer than its window opens at its beginning: its title is in view, no approving answer is, and nothing is scrolled to the answer that has the focus");
+
+  // ── a card whose time counts down ──────────────────────────
+  const timed = home.raise({ kind: "line", title: "Send it in time?", verdicts: ["deny", "allow_once", "allow_always"], deadline: Date.now() + 600_000 });
+  await page.waitFor(KERNEL, "the card with its time", says, CARD, "Send it in time?");
+  /** The page's clock goes on to where so many seconds are left: what the card says of its time then, how many lines that has, and where its answers stand. */
+  const counts = async (seconds) => {
+    await page.call(KERNEL, (seconds) => {
+      globalThis.since ??= Date.now;
+      const ahead = 600_000 - seconds * 1_000;
+      Date.now = () => since() + ahead;
+    }, seconds);
+    await sleep(120);
+    return page.call(KERNEL, () => {
+      const time = document.querySelector("dialog.system .time");
+      const written = document.createRange();
+      written.selectNodeContents(time.firstElementChild);
+      return {
+        says: time.textContent.replace(/\d+/g, "0"),
+        lines: new Set([...written.getClientRects()].map(({ top }) => Math.round(top))).size,
+        held: document.body.getAttribute("data-held"),
+        at: [...document.querySelectorAll("dialog.system .answers button")].map((made) => [made.textContent, ...["x", "y", "width", "height"].map((side) => made.getBoundingClientRect()[side])]),
+      };
+    });
+  };
+  const lines = new Set();
+  for (const width of [320, 360, 375, 390, 430]) {
+    await page.resize(width, 740);
+    await sleep(GUARD_MS + 100);
+    const first = await counts(300);
+    assert.match(first.says, /^This can be answered until /);
+    lines.add(first.lines);
+    for (const seconds of [118, 98, 9, -5]) {
+      const now = await counts(seconds);
+      lines.add(now.lines);
+      assert.deepEqual([now.at, now.held], [first.at, ""], `the answers stay where they are and as they are with ${seconds} seconds left, ${width} pixels wide`);
+    }
+    assert.equal((await counts(-5)).says, "Its time is over. Waiting for this CYFR to say what came of it.");
+  }
+  // It was tried where that matters: the time is written on one line at one moment and on more at another.
+  assert.ok(lines.has(1) && lines.has(2), [...lines].join());
+  // Whatever else moves the answers has them wait anew, before a press can come: the press that was on its way for one of them is none on another.
+  await page.resize(390, 740);
+  await sleep(GUARD_MS + 100);
+  const isMoved = await page.call(KERNEL, async () => {
+    const [status, answer] = [document.querySelector("dialog.system .status"), [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once")];
+    const before = answer.getBoundingClientRect().y;
+    status.textContent = "Not now. ".repeat(20);
+    await null;
+    answer.click();
+    return answer.getBoundingClientRect().y !== before;
+  });
+  assert.equal(isMoved, true, "the answers moved");
+  await sleep(100);
+  assert.equal(await page.call(KERNEL, says, CARD, "Send it in time?"), true, "a press as they moved is not taken");
+  // Set aside, it is counted in the bar, and so is another: nothing beside the count and nothing of the page beneath moves as that counts down.
+  const other = home.raise({ kind: "line", title: "And this one?", verdicts: ["deny", "allow_once"], deadline: Date.now() + 900_000 });
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await page.waitFor(KERNEL, "the other card", says, CARD, "And this one?");
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await page.waitFor(KERNEL, "both counted", () => document.querySelector("header .aside").textContent.startsWith("2 waiting") && !document.querySelector("dialog.system").open);
+  const barred = async (seconds) => {
+    await page.call(KERNEL, (seconds) => {
+      const ahead = 600_000 - seconds * 1_000;
+      Date.now = () => since() + ahead;
+    }, seconds);
+    await sleep(120);
+    return page.call(KERNEL, () => {
+      const at = (made) => ["x", "y", "width", "height"].map((side) => made.getBoundingClientRect()[side]);
+      return { says: document.querySelector("header .aside").textContent, at: [document.querySelector("header"), document.querySelector("main"), ...document.querySelectorAll("header button:not([hidden])")].map(at), fits: document.documentElement.scrollWidth <= innerWidth };
+    });
+  };
+  for (const width of [320, 390, 480, 520, 560, 600, 700]) {
+    await page.resize(width, 740);
+    const first = await barred(300);
+    assert.match(first.says, /^2 waiting, one until /);
+    assert.equal(first.fits, true, `${width}`);
+    for (const seconds of [119, 98, 9, -5]) assert.deepEqual((await barred(seconds)).at, first.at, `the bar and the page stay where they are with ${seconds} seconds left, ${width} pixels wide`);
+    assert.equal((await barred(-5)).says, "2 waiting, the time of one is over");
+  }
+  await page.call(KERNEL, () => void (Date.now = since));
+  await page.resize(1280, 900);
+  await page.call(KERNEL, () => document.querySelector("header .aside").click());
+  for (const [asked, title] of [[timed, "Send it in time?"], [other, "And this one?"]]) {
+    await page.waitFor(KERNEL, "the card again", says, CARD, title);
+    await sleep(GUARD_MS + 100);
+    await page.call(KERNEL, click, "dialog.system button", "Allow once");
+    assert.equal(await within(asked, "the card's answer at the home"), "allow_once");
+  }
+  await page.waitFor(KERNEL, "the cards answered", () => !document.querySelector("dialog.system").open);
+  step("a card's answers stand still as its time counts down and is over, on every telephone, and so do the bar and the page beneath the count; whatever else moves an answer has all wait anew");
 
   // ── a card set aside ───────────────────────────────────────
   const aside = home.raise({ kind: "line", title: "Send it later?", verdicts: ["deny", "allow_once", "allow_always"] });

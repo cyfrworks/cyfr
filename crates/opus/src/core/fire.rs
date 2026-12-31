@@ -97,8 +97,7 @@ impl Cron {
     /// some out, a day that either names is one.
     fn on(&self, day: i64) -> bool {
         let (_, month, date) = civil(day);
-        // The first day of 1970 was a Thursday.
-        let weekday = (day + 4).rem_euclid(7);
+        let weekday = weekday(day);
         let (dated, named) = (has(self.days, date), has(self.weekdays, weekday));
         let either = self.days != all(1, 31) && self.weekdays != all(0, 6);
         has(self.months, month)
@@ -175,6 +174,91 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let day = of_year - (153 * from_march + 2) / 5 + 1;
     let month = (from_march + 2) % 12 + 1;
     (year + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// The day of the week that is `days` after the first of 1970, a Thursday:
+/// Sunday is 0.
+const fn weekday(days: i64) -> i64 {
+    (days + 4).rem_euclid(7)
+}
+
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The word of `of` at `place`, counted from 0.
+fn word(of: &[&'static str], place: i64) -> &'static str {
+    let place = usize::try_from(place).ok();
+    place.and_then(|at| of.get(at).copied()).unwrap_or_default()
+}
+
+/// How far a clock is from UTC, as a person reads it.
+pub(crate) fn zone_said(zone: i64) -> String {
+    let ahead = if zone < 0 { '-' } else { '+' };
+    let zone = zone.unsigned_abs();
+    format!("UTC{ahead}{:02}:{:02}", zone / 60, zone % 60)
+}
+
+/// `at`, to the minute, as a person reads it by a clock `zone` minutes from
+/// UTC: `Thursday, 31 December 2026, 11:34 at UTC+08:00`.
+pub fn by_clock(at: u64, zone: i64) -> String {
+    let at = i64::try_from(at).unwrap_or(i64::MAX);
+    let local = at.saturating_add(zone.saturating_mul(MINUTE_MS));
+    let (days, minutes) = (
+        local.div_euclid(DAY_MS),
+        local.rem_euclid(DAY_MS) / MINUTE_MS,
+    );
+    let (year, month, day) = civil(days);
+    let weekday = word(&WEEKDAYS, weekday(days));
+    let month = word(&MONTHS, month - 1);
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    let zone = zone_said(zone);
+    format!("{weekday}, {day} {month} {year}, {hour:02}:{minute:02} at {zone}")
+}
+
+/// How often `expression` is due, in words, where it says no more than an hour
+/// and a minute of every day, of Monday to Friday or of one day of the week, or
+/// a minute of every hour. None for any other.
+pub(crate) fn often(expression: &str) -> Option<String> {
+    let fields: Vec<&str> = expression.split_whitespace().collect();
+    let [minute, hour, "*", "*", weekday] = fields.as_slice() else {
+        return None;
+    };
+    let minute = number(minute).filter(|it| *it < 60)?;
+    if (*hour, *weekday) == ("*", "*") {
+        return Some(format!("Every hour at minute {minute}"));
+    }
+    let hour = number(hour).filter(|it| *it < 24)?;
+    let days = match *weekday {
+        "*" => "Every day".to_owned(),
+        "1-5" => "Monday to Friday".to_owned(),
+        // Sunday is 0, and 7 is another name for it.
+        day => {
+            let day = number(day).filter(|it| *it <= 7)?;
+            format!("Every {}", word(&WEEKDAYS, i64::from(day % 7)))
+        }
+    };
+    Some(format!("{days} at {hour:02}:{minute:02}"))
 }
 
 /// `at` as an ISO 8601 time in UTC, to the millisecond.
@@ -403,6 +487,47 @@ mod tests {
         }
         assert!(expected.len() > 100);
         assert_eq!(met, expected);
+    }
+
+    #[test]
+    fn a_line_that_few_words_say_is_said_in_them() {
+        for (line, says) in [
+            ("0 8 * * *", Some("Every day at 08:00")),
+            ("5 17 * * 1-5", Some("Monday to Friday at 17:05")),
+            ("0 9 * * 3", Some("Every Wednesday at 09:00")),
+            ("0 9 * * 0", Some("Every Sunday at 09:00")),
+            ("0 9 * * 7", Some("Every Sunday at 09:00")),
+            ("30 * * * *", Some("Every hour at minute 30")),
+            ("30 * * * 1", None),
+            ("*/5 * * * *", None),
+            ("0 8 1 * *", None),
+            ("0 8 * 2 *", None),
+            ("0 8,20 * * *", None),
+            ("0 24 * * *", None),
+            ("60 8 * * *", None),
+            ("0 8 * * 8", None),
+        ] {
+            assert_eq!(often(line).as_deref(), says, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_time_is_said_by_the_clock_it_is_read_by() {
+        let late = at("2026-12-31 20:34:59");
+        for (zone, says) in [
+            (0, "Thursday, 31 December 2026, 20:34 at UTC+00:00"),
+            (480, "Friday, 1 January 2027, 04:34 at UTC+08:00"),
+            (-210, "Thursday, 31 December 2026, 17:04 at UTC-03:30"),
+        ] {
+            assert_eq!(by_clock(late, zone), says);
+        }
+        let leap = at("2028-02-29 00:05:00");
+        let says = "Tuesday, 29 February 2028, 00:05 at UTC+00:00";
+        assert_eq!(by_clock(leap, 0), says);
+        assert_eq!(
+            by_clock(0, -60),
+            "Wednesday, 31 December 1969, 23:00 at UTC-01:00"
+        );
     }
 
     #[test]

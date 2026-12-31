@@ -281,8 +281,9 @@ async function opened(profile, isOver, ends) {
     /** Types `text` as its person would, a letter at a time, to whatever has the keyboard. */
     async type(text) {
       for (const letter of text) {
-        // A new line is Enter.
-        const key = letter === "\n" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } : { key: letter, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0) };
+        // A new line is Enter. A letter and a digit have their own code as their key's: that of any other sign is another key's, as a point's is Delete's.
+        const code = /[a-z0-9]/i.test(letter) ? letter.toUpperCase().charCodeAt(0) : 0;
+        const key = letter === "\n" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 } : { key: letter, windowsVirtualKeyCode: code };
         await send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: letter === "\n" ? "\r" : letter }, page);
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...key }, page);
         await sleep(40);

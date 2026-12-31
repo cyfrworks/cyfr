@@ -137,7 +137,7 @@ async fn a_changed_address_that_no_credential_is_for_is_named() {
             .await;
         let (_, fields) = refused.refused();
         assert!(fields.contains("setup_required"), "{fields}");
-        said.push(fields.contains("It goes to example.com because you changed at:"));
+        said.push(fields.contains("It goes to example.com because you changed at."));
     }
     assert_eq!(said, [false, true]);
     assert_eq!(moved, [None, Some("at".to_owned())]);

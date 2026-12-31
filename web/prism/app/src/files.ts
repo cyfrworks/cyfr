@@ -7,11 +7,11 @@
 import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { words } from "./catalog.ts";
-import { type View, button, el, sure } from "./dom.ts";
-import type { FileOffersAnswer } from "./gen/file.ts";
+import { type View, button, el, focuses, sure } from "./dom.ts";
+import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { Choices, type Ground, Page, Rows, bytes, part, picker, pill, row, when } from "./parts.ts";
+import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pill, row, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
@@ -19,6 +19,8 @@ import { byWords } from "../../shared/src/lists.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
+/** How many files that are in one place are each said by name. */
+const NAMED = 3;
 /** The most of a file one call writes: its base64 is a third longer, and a call holds no more. */
 const PIECE = 180_000;
 
@@ -45,7 +47,7 @@ function folder(ground: Ground, at: string): View {
           const counted = await kernel.call("file.list", { folder: inner, whole: true }).catch((error: unknown) => ({ trouble: why(error, "What is in this folder could not be counted.") }));
           if ("trouble" in counted) return counted;
           const { whole } = counted.files;
-          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest };
+          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest, comes: words("file.delete").sentence };
           return {
             instead() {
               page.feedback(`${called} is gone already.`);
@@ -73,10 +75,9 @@ function folder(ground: Ground, at: string): View {
     "This folder is empty.",
     (listed) => ("folder" in listed ? [`${listed.folder}/`, `${listed.folder}/`] : [listed.file.name, listed.file.name]),
   );
-  /** What is called `name` here. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
-  const stood = (name: string, anew: () => Promise<boolean>, says: (size: number) => string) => {
-    const path = `${at}${name}`;
-    return there({
+  /** What is at `path`. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
+  const stood = (path: string, anew: () => Promise<boolean>, says: (size: number) => string) =>
+    there({
       piece: async (from) => (await kernel.call("file.read", { path, ...(from > 0 ? { from } : {}) })).piece,
       says,
       send: "Replace it",
@@ -85,24 +86,30 @@ function folder(ground: Ground, at: string): View {
         // The kernel saves whatever is there then. No revision comes back, so what is at this one before and after was this one throughout.
         const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isAnother);
         const save = async () => {
-          const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill());
+          const isThere = stays();
+          const isIt = await page.does(async () => {
+            let waits = false;
+            if (!(await isStill().finally(() => void (waits = isThere())))) return false;
+            // The kernel's bar takes the keyboard as it asks. That is so of whoever waits for it, and of nobody who types something else by now.
+            if (!waits) return void page.say(`You went on to something else, so nothing was saved. Press “${DOWNLOAD}” again.`);
+            return (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill();
+          });
           // A prompt that is there no more is asked about no more, whatever became of its file.
-          if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
+          if (isIt === false && (await anew())) page.say(`${nameOf(path)} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
         };
         return {
-          shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
+          shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button(DOWNLOAD, save)],
           send: "Replace it unseen",
         };
       },
     });
-  };
   const left = new AbortController();
   const waiting = el("div", { class: "rows" });
   /** Keeps `file` in a row of its own, which says why it did not get here and asks what is to become of it. */
   const waits = (file: Placed, says: string, act: string, ...shown: Node[]) => {
     const over = (): void => {
       asked.remove();
-      put.focus();
+      focuses(put);
     };
     const asked: HTMLElement = el("div", {}, row(file.name, says, button(act, () => (over(), place(file))), button("Leave it out", over)), ...shown);
     waiting.append(asked);
@@ -119,7 +126,7 @@ function folder(ground: Ground, at: string): View {
       await asks(file).catch((error) => fails(file, error));
       return true;
     };
-    const now = await stood(file.name, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
+    const now = await stood(file.path, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
     file.seen = now?.revision ?? 0;
     asked = now?.now ? waits(file, now.now.says, now.now.send ?? "Replace it", ...now.now.shown) : waits(file, "The one that was here is gone, and this one was not put here.", "Put it here");
   };
@@ -158,20 +165,35 @@ function folder(ground: Ground, at: string): View {
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${path}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
-            of: ({ path }) => `${at}${path ?? ""}`,
+          page.form("file.write", [{ name: "path", value: at, names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
+            of: ({ path }) => path ?? "",
             over: {
               there: async ({ path }, anew) =>
-                (await stood(path, anew, (size) => `There is a ${path} here already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
+                (await stood(path, anew, (size) => `There is a ${path} already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
             },
           }),
           page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
-      offers(ground, page, at),
+      offers(ground, page, at, list),
     ),
   );
   return { element: page.element, anew: () => page.anew(), end: () => left.abort() };
+}
+
+/** What saves the file that another would replace. */
+const DOWNLOAD = "Download the one that is here";
+
+/** Begins as something is pressed, and says once what came of it is there whether its person waits for that: they pressed no key, nothing else, and went nowhere on the page since. */
+function stays(): () => boolean {
+  let is = true;
+  const goes = (event: Event) => void (is &&= (event as KeyboardEvent).repeat === true);
+  const ways = ["keydown", "pointerdown", "focusin"];
+  for (const way of ways) addEventListener(way, goes, true);
+  return () => {
+    for (const way of ways) removeEventListener(way, goes, true);
+    return is;
+  };
 }
 
 /** Takes a refusal that a file is gone, was changed as it was read, or ends before where it was to be read on from, for its being another than was asked for. */
@@ -272,9 +294,9 @@ function file(ground: Ground, path: string): View {
 
 type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"];
 
-/** Copies offered in a shared thread: to someone, and to this person. */
-function offers(ground: Ground, page: Page, at: string): HTMLElement {
-  const { kernel, people } = ground;
+/** Copies offered in a shared thread: to someone, and to this person, who has them put in the folder `at`, whose list is `here`. */
+function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElement {
+  const { kernel, people, go } = ground;
   const threads = new Choices("You share no threads.");
   const whom = new Choices("Nobody else sits in this thread.", { ofPeople: true });
   const thread = picker("Shared thread", threads, {
@@ -282,12 +304,17 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       // What is still being read is of the thread that was chosen before.
       reading++;
       offer.hidden = thread.read() === undefined;
+      reads();
       if (offer.hidden) return shown.replaceChildren();
       const chosen = thread.read() as string;
       void whom.offer(() => seated(ground, chosen));
       return read();
     },
   });
+  /** The thread that is chosen, whole: a narrow list shows the beginning alone, which another may have too. */
+  const whole = el("p", { class: "quiet" });
+  const reads = () => void (whole.textContent = threads.now.find(([of]) => of === thread.read())?.[1] ?? "");
+  threads.watch(reads);
   void threads.offer(() => sharedChoices(ground));
   // Somebody may be called something else by now, or somebody else what they are, and a home that was away is back.
   people.says(thread.element, () => {
@@ -296,6 +323,21 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
   });
   const shown = el("div", { class: "rows" });
   let reading = 0;
+  /** Shows what was taken where it is, and says of each file where that is. What is not in its place yet the home puts there by itself. */
+  const taken = async ({ accepted: { files } }: FileAcceptAnswer) => {
+    await Promise.all([read(), here.again()]);
+    const at = new Map<string | undefined, string[]>();
+    for (const { name, path } of files) {
+      const folder = path === undefined ? undefined : parentOf(path);
+      at.set(folder, [...(at.get(folder) ?? []), name]);
+    }
+    const are = (names: string[]) => (names.length === 1 ? `${names[0]} is` : names.length <= NAMED ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are` : `${names.length} files are`);
+    const says = [...at].flatMap(([folder, names]) => [
+      el("br"),
+      ...(folder === undefined ? [`${are(names)} still on the way: look in Files again in a moment.`] : [`${are(names)} in `, button(folder, () => go({ page: "files", path: folder }), { class: "link" })]),
+    ]);
+    page.arrived("Taken.", el("span", {}, ...says));
+  };
   const read = async () => {
     const mine = ++reading;
     const found: Offers = [];
@@ -316,7 +358,7 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       const open = state === "offered";
       const mine = from === people.me?.person;
       const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
-      return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, read), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
+      return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, taken), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
     }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
     rows.set(found);
   };
@@ -325,5 +367,5 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
     page.feedback("Offered.");
   }, "Offer files to someone");
   offer.hidden = true;
-  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, shown, offer);
+  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, whole, shown, offer);
 }

@@ -169,3 +169,16 @@ test("seen from far off, the name of an item is legible on what it is filled wit
     Reflect.deleteProperty(globalThis, "matchMedia");
   }
 });
+
+test("a sea chart's crosses are whole pixels in the ruling's own colour, wherever a person looks and from however far", () => {
+  const store = new CanvasStore(new FakeHome({}), THREAD);
+  const palette = new Palette(false);
+  palette.grid = "chart";
+  for (const [x, y, zoom] of [[0, 0, 1], [13.37, -7.2, 0.61], [500.5, 300.25, 1.37]] as const) {
+    const camera = Object.assign(new Camera(), { x, y, zoom });
+    const filled: number[][] = [];
+    const ink = new Proxy({} as Record<string, unknown>, { get: (_, name) => (name === "fillRect" ? (...rect: number[]) => void filled.push(rect) : () => {}), set: () => true });
+    paint(ink as unknown as CanvasRenderingContext2D, { camera, size: { width: 900, height: 700 }, ratio: 1, store, palette, selected: [], marquee: undefined, others: [], name: String, picture: () => undefined });
+    assert.ok(filled.length > 8 && filled.every((rect) => rect.every(Number.isInteger)), `${[x, y, zoom]}`);
+  }
+});

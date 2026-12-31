@@ -24,6 +24,6 @@ pub(crate) use share::{lending, says_whom};
 #[cfg(feature = "testkit")]
 pub(crate) use vault::plainly;
 pub(crate) use vault::{
-    BINDING, called, kind_named, may_be_entered, narrows, paths_said, read, replacing, shown_too,
-    stays_first,
+    BINDING, SERVES, called, kind_named, may_be_entered, narrows, paths_said, read, replacing,
+    shown_too, stays_first,
 };

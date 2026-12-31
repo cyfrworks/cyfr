@@ -8,7 +8,7 @@ use arca::Lane;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
-use crate::door::{administrator, administrator_again, erase};
+use crate::door::erase;
 use crate::names::Name;
 use crate::ops::athanor::AthanorGetAthanorState;
 use crate::ops::{AthanorErase, AthanorEraseAnswer, AthanorGet, AthanorGetAnswer, AthanorHandlers};
@@ -52,7 +52,7 @@ impl AthanorHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<AthanorEraseAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Control, move |tx| {
-            administrator(&core, tx, &call)?;
+            drop(call.enter(tx)?);
             let account = erase(&core, tx, &call.args().account)?;
             // The signature is used up in the commit that begins it.
             drop(call.consume_confirmation(tx)?);
@@ -66,7 +66,7 @@ impl AthanorHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<AthanorEraseAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
-            administrator_again(&core, tx, &call)?;
+            call.stands(tx)?;
             let rows = core.rows(tx);
             // It is being erased, or it is gone: either way it was begun.
             let person = rows.person_of(&call.args().account)?;

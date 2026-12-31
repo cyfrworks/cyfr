@@ -30,6 +30,7 @@ use super::rows::Server;
 use crate::core::tools::{self, Declared};
 use crate::ops::ToolserverCall;
 use crate::runs::{Ending, settle};
+use crate::tables::OpusTables;
 use crate::{Opus, RunEnd};
 
 const RUN_GONE: Refusal = Refusal::new(
@@ -145,13 +146,15 @@ impl Using {
         execution: Execution,
     ) -> Result<Leave, Refusal> {
         let rows = &tx.athanor(owner);
-        let (fence, manifest, run) = match execution {
-            // A turn is its person's Aqua.
-            Execution::Turn { fence, .. } => (fence, asking::aqua(rows.scope()), None),
+        let (fence, manifest, run, until) = match execution {
+            // A turn is its person's Aqua, and waits for them.
+            Execution::Turn { fence, .. } => (fence, asking::aqua(rows.scope()), None, None),
             Execution::Run { run, attempt } => {
+                let live = crate::rows::live(&tx.home::<OpusTables>(), run)?;
                 let run = crate::rows::run(rows, run)?.ok_or(RUN_GONE)?;
                 let runnable = run.runnable(&opus.compendium.entries(), rows)?;
-                (attempt, runnable.manifest, Some(run))
+                let until = live.and_then(|live| live.deadline);
+                (attempt, runnable.manifest, Some(run), until)
             }
         };
         let (args, by, cards) = (self.op.args(), self.op.actor(), opus.sanctum.cards());
@@ -177,6 +180,7 @@ impl Using {
             },
             // Beside its server and its tool, which are Sanctum's to show.
             facts: Fact::whole("With", &json::write(arguments)),
+            until,
         };
         match cards.check(tx, line)? {
             Checked::Allowed(_) => Ok(Leave::Given(number)),

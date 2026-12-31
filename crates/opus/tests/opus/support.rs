@@ -17,19 +17,19 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::Poll;
 
 use arca::testkit::opening_in;
-use arca::{FileStanding, Lane, LeaseKeeper, Quota};
+use arca::{AthanorRead, FileStanding, Lane, LeaseKeeper, Quota};
 use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
 use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
-use opus::ports::LocusDial;
+use opus::ports::{Called, LocusDial};
 pub use opus::testkit::locus::runtime::Runtime;
 pub use opus::testkit::locus::worker::*;
 use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq};
+use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, ThreadId};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
     Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Outside, Parts, alice,
@@ -87,6 +87,23 @@ pub struct RunFences(pub sanctum::testing::Fences);
 /// The thread that every turn a test begins is in.
 pub fn thread_of_turns() -> prima::ThreadId {
     prima::ThreadId::mint(1, [6; 10])
+}
+
+/// What each thread of anyone's is called, where a card names one.
+struct Threads;
+
+impl opus::ports::RunReaders for Threads {
+    fn waits(&self, _rows: &AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn called(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _thread: ThreadId,
+    ) -> Result<Option<Called>, Refusal> {
+        Ok(Some(Called::Titled("The \"garden\"".to_owned())))
+    }
 }
 
 impl sanctum::ExecutionFences for RunFences {
@@ -377,6 +394,7 @@ impl Home {
             entries: Arc::new(compendium::ports::Facts),
             definitions: Arc::new(opus::ports::DefinitionTable {
                 egress: egress.clone(),
+                readers: Arc::new(Threads),
             }),
             fences: Arc::new(RunFences(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
@@ -627,7 +645,18 @@ impl Home {
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
         // A component that does nothing, and its WIT says so.
         let nothing = b"\0asm\x0d\0\x01\0";
-        let shipped = [shipped(name, number, declares, nothing)];
+        self.holds_bytes(name, number, declares, nothing).await;
+    }
+
+    /// The same of these bytes, a component that exports nothing.
+    pub async fn holds_bytes(
+        &self,
+        name: &str,
+        number: &str,
+        declares: serde_json::Value,
+        bytes: &[u8],
+    ) {
+        let shipped = [shipped(name, number, declares, bytes)];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
     }

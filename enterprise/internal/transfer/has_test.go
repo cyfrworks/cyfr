@@ -513,8 +513,8 @@ func TestAHomeOnItsWayIsNotGivenBackToANodeThatHasNothing(t *testing.T) {
 // the home here, and what was sent opens by the key that is here: it comes all the same.
 //
 // This node is put back to when it had made its key, once the home was open here. By its claim the home is
-// this node's, by the opening after the one that was sent, and it comes by that once more. Where it was
-// open here again since, what was sent is not what the claim is of, and the home waits, with that told.
+// this node's, whose own page says that it came by what was sent, and it comes by that once more: after
+// any later restore too, and however often the home was open here since.
 func TestAHomeComesFromANodeThatIsDoneWithItBeforeItSaidSo(t *testing.T) {
 	t.Parallel()
 	for name, later := range map[string]bool{"it was open once": false, "it was open again since": true} {
@@ -556,26 +556,33 @@ func comesUnsaid(t *testing.T, later bool) {
 		b.again()
 		b.is(host)
 	}
-	made()
-	if later {
-		b.says(id, "What was sent is of opening", "is not what the claim is of", "A later backup")
-		if is := b.state(home); is != store.Moving {
-			t.Errorf("it is %s", is)
+	for range 2 {
+		made()
+		b.comes(id, store.TransferDone)
+		if is := b.is(host); is.Home != home || is.Teller.Keyring != was.Teller.Keyring {
+			t.Errorf("it is another home: %+v", is.Teller)
 		}
-		return
-	}
-	b.comes(id, store.TransferDone)
-	if is := b.is(host); is.Home != home || is.Teller.Keyring != was.Teller.Keyring {
-		t.Errorf("it is another home: %+v", is.Teller)
 	}
 }
 
 // What an earlier transfer sent is there still, since the object storage did not delete it, and opens by the
 // key that this node was put back to. The home was open where it was once more, whose teller keeps another
 // secret since, and is offered here by a second transfer. The sender says that the first does not come, and
-// the claim that the home does: it is not taken by what was sent first.
+// the claim that the home does: it is not taken by what was sent first. Where the second had come before
+// this node was put back, the home is this node's, and nothing here opens it: it is barred, and may be
+// removed.
 func TestAHomeDoesNotComeByWhatAnEarlierTransferSent(t *testing.T) {
 	t.Parallel()
+	for name, came := range map[string]bool{"the second is on its way": false, "the second had come": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			earlier(t, came)
+		})
+	}
+}
+
+func earlier(t *testing.T, came bool) {
+	t.Helper()
 	bucket, a, b, home := two(t)
 	a.is(host)
 	holds(bucket, func(method, key string, text []byte) bool {
@@ -602,12 +609,28 @@ func TestAHomeDoesNotComeByWhatAnEarlierTransferSent(t *testing.T) {
 		t.Fatal("it is not as this test needs it")
 	}
 	holds(bucket, func(method, key string, text []byte) bool {
-		return stays(method, key) || puts(handedOff)(method, key, text)
+		return stays(method, key) || !came && puts(handedOff)(method, key, text)
 	})
 	second := begins(t, a, b, home, false)
+	if came {
+		b.comes(second, store.TransferDone)
+		b.is(host)
+		back()
+		eventually(t, "it is barred", func() bool { return b.state(home) == store.Barred }, b)
+		if is := b.keyring(home); is != "" || !b.transfer(first).State.Finished() {
+			t.Errorf("it has what opens the home by %q, by %+v", is, b.transfer(first))
+		}
+		if _, err := b.Unbar(t.Context(), home); !errors.Is(err, homes.ErrKeyless) {
+			t.Errorf("it is told %v", err)
+		}
+		if err := b.Node.Remove(t.Context(), home); err != nil {
+			t.Error(err)
+		}
+		return
+	}
 	a.comes(second, store.TransferHandedOff)
 	back()
-	b.says(first, "What was sent is of opening", "is not what the claim is of")
+	b.says(first, "What was sent is of opening", "is of an earlier transfer")
 	if is := b.keyring(home); is != "" {
 		t.Errorf("it has what opens the home by %q, and the last is %q", is, last.Teller.Keyring)
 	}

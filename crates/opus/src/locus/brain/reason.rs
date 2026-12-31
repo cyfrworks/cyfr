@@ -79,7 +79,7 @@ fn ended(mut lead: String, text: &str, room: usize) -> String {
 
 /// `text` without a terminal's control sequences and without a control
 /// character but a newline and a tab.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(next) = rest.chars().next() {

@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 
-import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs.mjs";
+import { HOST, MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs.mjs";
 import { endsInTime } from "../lib/home.mjs";
 import { Cell } from "../release-boot/fixture.mjs";
 
@@ -41,7 +41,7 @@ async function forgets({ session }) {
 }
 /** What a run is told once the credential its card named is not its person's to use any more, and what one is told whose person has none that fits. */
 const NONE = "No credential here fits this request.";
-const NEEDS = `${NONE} It needs one that is sent as authorization: Bearer {}. Add one under Credentials in Settings, or replace yours there.`;
+const NEEDS = `${NONE} It needs one for GET at ${HOST}, sent as authorization: Bearer {}. Add one under Credentials in Settings, or replace yours there.`;
 /** What a run is told of a use past a cap, which is nobody's no. The reagent passes on what was said and not of what kind it is. */
 const USED_UP = "This was used as often as its owner allows in a day.";
 /** One use more of `runner`'s, and again, is refused for the cap, asks nobody, sends nothing and counts nothing. */
@@ -84,7 +84,7 @@ try {
   const { share } = (await admin.confirmed("share.create", { subject: key, audience: everyone, caps })).shared;
   const mine = { share, subject: key, audience: everyone, caps, state: "live", used_today: 0 };
   assert.deepEqual(await shares(admin), { yours: [mine], offered: [], more: false });
-  const offered = [{ share, subject: key, name: "Shared key", owner: adminId }];
+  const offered = [{ share, name: "Shared key", kind: "api_key", hosts: MODELS.hosts, owner: adminId }];
   for (const { session } of [ana, bea]) {
     assert.deepEqual(await shares(session), { yours: [], offered, more: false });
     assert.deepEqual((await session.call("vault.list", {})).entries.entries, []);

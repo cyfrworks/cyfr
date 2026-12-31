@@ -2048,17 +2048,41 @@ async fn what_a_turn_pulls_says_what_the_turn_had_read() {
     assert!(read.contains(&shared));
 }
 
+/// The card for a file that goes says which, and that the source is to be read,
+/// which is what stays.
+#[tokio::test]
+async fn whoever_is_asked_to_remove_a_file_of_a_source_is_told_what_is_left_to_read() {
+    let home = Turned::new().await;
+    let entry = "r:local.mine";
+    let writes = json!({ "entry": entry, "at": 0, "path": "a.txt", "content": { "text": "a" } });
+    home.does("source.write", writes).await;
+    let removes = json!({ "entry": entry, "at": NOW, "path": "a.txt", "remove": true });
+    let card = home.asked("source.write", &removes).await;
+    let (_, said, facts) = home.shown(card).await;
+    assert!(
+        facts.contains(&("Removes?".to_owned(), "a.txt".to_owned())),
+        "{facts:?}"
+    );
+    let said = said.unwrap();
+    assert!(said.contains("Read the source under Entries"), "{said}");
+}
+
 /// What was allowed for good that would have an entry run again is over once
 /// its person switched it off, and so is a yes nobody used. The rest of what
 /// was allowed of it stands.
 #[tokio::test]
 async fn nothing_that_was_allowed_before_switches_an_entry_on_again() {
+    const NOTHING_RUNS: &str =
+        "Nothing runs by this. Read the source under Entries before you let it be used.";
     let off = json!({ "entry": "r:local.kept" });
     let next = activates("r:local.kept:1.1.0");
     for verdict in ["allow_always", "allow_once"] {
         let home = Turned::new().await;
         let writes = |at: u64| json!({ "entry": "r:local.kept", "at": at, "path": "a", "content": { "text": "a" } });
         let of_source = home.asked("source.write", &writes(0)).await;
+        // Whoever is asked is told that code they have not read runs nowhere yet.
+        let (_, said, _) = home.shown(of_source).await;
+        assert_eq!(said.as_deref(), Some(NOTHING_RUNS));
         home.says(of_source, "allow_always").await.unwrap();
         let of_other = home
             .asked("entry.activate", &activates("r:local.other:1.1.0"))

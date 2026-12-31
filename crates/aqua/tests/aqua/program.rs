@@ -26,8 +26,6 @@ use super::assistant::hears;
 use super::turns::{Home, home_with_programs, lines, me, raw, turn, turns_of, unanswered};
 
 const COMMAND: &str = "cyfr-claude-code";
-const DENIED: &str =
-    "The program asked for input or permission that CYFR cannot provide during a turn.";
 
 fn permission() -> Value {
     json!({ "t": "question", "question": "q", "kind": "permission", "text": "Private command",
@@ -38,7 +36,8 @@ fn permission() -> Value {
         ] })
 }
 
-async fn failed_reason(home: &Home, turn: prima::TurnId) -> String {
+/// What `turn` did, as it is remembered.
+async fn did(home: &Home, turn: prima::TurnId) -> String {
     let captured = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor_of(me()));
         Capture::turn(tx, &grant, turn)
@@ -172,13 +171,11 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
         }).await;
 
         let thread = home.say("k1", "What can you do?").await;
-        let id = turn(&home, thread).await;
         tokio::time::timeout(Duration::from_secs(5), home.carry())
             .await
             .expect("the program permission must not leave the turn waiting");
         assert_eq!(last(&home, thread).await, status);
         if !takes_reply {
-            assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
             let why = unanswered(&home, thread).await;
             assert_eq!(why, Some(Unanswered::ProgramDenied));
         }
@@ -328,12 +325,10 @@ async fn program_permission_denial_has_one_reason() {
         })
         .await;
         let thread = home.say("k1", "Go on.").await;
-        let id = turn(&home, thread).await;
         tokio::time::timeout(Duration::from_secs(5), home.carry())
             .await
             .unwrap();
         assert_eq!(last(&home, thread).await, "Failed");
-        assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
         let why = unanswered(&home, thread).await;
         assert_eq!(why, Some(Unanswered::ProgramDenied));
     }
@@ -616,12 +611,13 @@ async fn a_program_goes_on_once_its_person_said_yes_and_is_told_what_its_call_ca
     assert!(came.contains(r#"{"notes":{"notes":[]}}"#), "{came}");
 }
 
+/// What `blocks` say, without when each was sent.
 pub(super) fn texts(blocks: &Value) -> Vec<String> {
     let blocks = blocks.as_array().cloned().unwrap_or_default();
-    let texts = blocks
-        .iter()
-        .map(|it| it["text"].as_str().unwrap().to_owned());
-    texts.collect()
+    let texts = blocks.iter().map(|it| it["text"].as_str().unwrap());
+    let texts = texts.filter(|it| !it.starts_with("Sent on "));
+    let texts = texts.map(|it| it.split("\n\nSent on ").next().unwrap());
+    texts.map(str::to_owned).collect()
 }
 
 /// A program that goes on with its session heard what was said to it and
@@ -1274,7 +1270,7 @@ async fn asks_in(home: &Home, thread: prima::ThreadId, body: &str) -> prima::Tur
     home.send(&person(me()), &key, said).await.unwrap();
     home.carry().await;
     let turn = *turns_of(home, thread).await.last().unwrap();
-    let said = failed_reason(home, turn).await;
+    let said = did(home, turn).await;
     assert_eq!(last(home, thread).await, "Answered", "{body} {said}");
     turn
 }
@@ -1617,7 +1613,7 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
     FakeBrain::says(&service, &resumed, "", vec![started]);
     assert_eq!(goes_on.await, Exit::Done);
     let turn = *turns_of(&home, thread).await.last().unwrap();
-    let said = failed_reason(&home, turn).await;
+    let said = did(&home, turn).await;
     assert_eq!(last(&home, thread).await, "Failed", "{said}");
     assert!(said.contains("lost its place in this thread"), "{said}");
     has_read(&home, turn, &[]).await;

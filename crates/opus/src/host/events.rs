@@ -18,6 +18,7 @@ use prima::Refusal;
 use prima::json::{self, Value, object};
 use prima::locus::host_api::{Callback, End, read_push_deltas, read_record_denial};
 use prima::task::BoxFuture;
+use prima::words::is_unseen;
 use prima::{Class, Generation, Reason, RunId};
 use sanctum::{Items, Raw, Reader, Source};
 use tokio::sync::OwnedMutexGuard;
@@ -25,6 +26,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::{ENDED, LOST, Live, Of, answered, denied, unread};
 use crate::core::budget::Kind;
 use crate::core::unsaid::{Place, asked, places, without};
+use crate::locus::brain::reason::plain;
 use crate::locus::host::{Answer, Call};
 use crate::places::Use;
 use crate::runs::RUN_EVENTS;
@@ -251,10 +253,19 @@ impl Opus {
             End::Completed { output } => End::Completed {
                 output: masked(output).await?,
             },
-            End::Failed { error, abandoned } => End::Failed {
-                error: text(error).await?,
-                abandoned,
-            },
+            // As it came, and once more without what nobody sees: a credential
+            // that holds such a thing is found in the first alone, and one that
+            // such a thing was put into in the second alone.
+            End::Failed { error, abandoned } => {
+                let masked = text(error).await?;
+                let seen = legible(&masked);
+                let error = if seen == masked {
+                    seen
+                } else {
+                    text(seen).await?
+                };
+                End::Failed { error, abandoned }
+            }
             End::Refused { .. } => end,
         };
         Some((said, end))
@@ -346,6 +357,13 @@ impl Opus {
         }
         Ok(out)
     }
+}
+
+/// `text` without what nobody sees in it, a terminal's sequences among it. Its
+/// lines and tabs stay.
+pub(super) fn legible(text: &str) -> String {
+    let is_seen = |c: &char| matches!(c, '\n' | '\t') || !is_unseen(*c);
+    plain(text).chars().filter(is_seen).collect()
 }
 
 /// Tells whoever reads the run's events each of `said`. False where its tree

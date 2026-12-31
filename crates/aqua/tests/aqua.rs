@@ -16,6 +16,8 @@ mod assistant;
 mod canvas;
 #[path = "aqua/cards.rs"]
 mod cards;
+#[path = "aqua/clock.rs"]
+mod clock;
 #[path = "aqua/conformance.rs"]
 mod conformance;
 #[path = "aqua/lists.rs"]

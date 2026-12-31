@@ -1908,7 +1908,9 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
             label: "Address".to_owned(),
             value: "example.com".to_owned(),
             untrusted: false,
+            private: false,
         }],
+        until: None,
     }
 }
 
@@ -2192,6 +2194,28 @@ async fn a_credential_bound_to_less_than_a_manifest_asks_for_fits_what_it_covers
             refused(home.checks(line(number, method, path)).await),
             "no_credential_fits"
         );
+    }
+    // What would fit is said by the kind of request too, and nothing of what
+    // there is: the code that asked reads it.
+    let get = |number| line(number, Method::Get, "/v1/chat");
+    let mut elsewhere = get(6);
+    let LineKind::Credential { destination, .. } = &mut elsewhere.kind else {
+        unreachable!("it is one of a credential")
+    };
+    destination.port = 8443;
+    for (line, at) in [
+        (get(5), "api.example.com"),
+        (elsewhere, "api.example.com:8443"),
+    ] {
+        let Checked::Refused(why) = home.checks(line).await else {
+            panic!("a key that only writes was used to read")
+        };
+        let said = format!(
+            "No credential here fits this request. It needs one for GET at {at}, sent as \
+             authorization: Bearer {{}}. Add one under Credentials in Settings, or replace yours \
+             there."
+        );
+        assert_eq!(why.message, said);
     }
 }
 

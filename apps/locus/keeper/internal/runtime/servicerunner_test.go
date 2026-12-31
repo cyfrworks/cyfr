@@ -101,7 +101,8 @@ func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain
 
 // A guest stopped at its timeout taints its real runner, which is ended
 // with no process left: the runner stops the guest at its budget and fails
-// its attempt abandoned, its completion unclean, and the pool ends it; the
+// its attempt, whose guest asked for nothing that could be in doubt, its
+// completion unclean, and the pool ends it; the
 // service's watch, its grace past the test, plays no part, and the
 // completion is reported once, naming the attempt CYFR already closed.
 func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testing.T) {
@@ -119,7 +120,7 @@ func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testi
 	r.waitUntil("the attempt's fail", func() bool { return len(r.host.Requests("fail")) == 1 })
 	equal(t, "the runners that attached", attachRunners(r), []any{stopped.ID()})
 	outcome, _ := r.host.Requests("fail")[0].Args["outcome"].(map[string]any)
-	if outcome["abandoned"] != true {
+	if outcome["abandoned"] != false {
 		t.Fatalf("the attempt failed with %v", outcome)
 	}
 	r.waitUntil("the runner's process gone", func() bool { return syscall.Kill(pid, 0) != nil })

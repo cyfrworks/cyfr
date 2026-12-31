@@ -483,6 +483,7 @@ impl Programs<'_> {
         Ok(Some(Defining {
             first,
             given: given.collect(),
+            kept: None,
         }))
     }
 

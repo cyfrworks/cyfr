@@ -207,7 +207,7 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("not_set_up"),
-    "This CYFR is not set up yet. Open its setup link.",
+    "This CYFR is not set up yet. Whoever installed it does that first, and can let you in then.",
 );
 /// Every reason a setup token opens nothing, said alike: it is not the
 /// home's one, it was spent, the home has none, or it is spelled as none.
@@ -1348,8 +1348,6 @@ impl Arrival {
         let row = rows.person(person)?.filter(|row| !row.administrator);
         if let Some(mut row) = row {
             row.administrator = true;
-            // What they were admitted to before stands on the row as it was.
-            row.rev += 1;
             rows.set_person(&row)?;
         }
         rows.put_door(&DoorRow {

@@ -63,15 +63,19 @@ pub(crate) struct Version {
     /// of the version as what it does.
     pub(crate) wit_digest: Option<Digest>,
     pub(crate) functions: Option<Value>,
+    /// How many reagents are built into it.
+    pub(crate) libraries: u64,
     /// A scroll's files, as its row has them.
     pub(crate) scroll: Option<Vec<ScrollFile>>,
 }
 
 impl Version {
     pub(crate) fn of(manifest: Manifest, content: Content) -> Result<Self, Refusal> {
+        let mut libraries = 0;
         let (artifact, wit, functions, scroll) = match (manifest.entry.kind, content) {
             (EntryKind::Reagent, Content::Reagent { component, wit }) => {
                 let functions = component::read(&component, &wit)?;
+                libraries = component::libraries(&component)?;
                 (component, Some(wit), Some(functions), None)
             }
             (EntryKind::Tincture, Content::Tincture(files)) => {
@@ -98,6 +102,7 @@ impl Version {
             wit_digest: wit.as_ref().map(wit_digest),
             wit,
             functions,
+            libraries,
             scroll,
         })
     }
@@ -191,6 +196,17 @@ impl Provenance {
             Self::Built { .. } => Origin::Built,
             Self::Pulled { .. } => Origin::Pulled,
             Self::Forked { .. } => Origin::Forked,
+        }
+    }
+
+    /// Of a version that came from a registry: the digest of its image
+    /// manifest, and whether it was let in by a signature.
+    pub(crate) const fn pulled(&self) -> Option<(Digest, bool)> {
+        match self {
+            Self::Pulled {
+                digest, signature, ..
+            } => Some((*digest, signature.is_some())),
+            Self::Seed {} | Self::Built { .. } | Self::Forked { .. } => None,
         }
     }
 }

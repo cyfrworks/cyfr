@@ -497,7 +497,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let left = home.read(athanor(14), |compendium, rows| {
         let entries = compendium.entries();
         let gone = |named: &str| entries.inspect(rows, &entry(named)).is_err();
-        Ok([HTTP, OPENAI, "r:local.files:1.0.3"].map(gone))
+        Ok([HTTP, OPENAI, "r:local.files:1.0.4"].map(gone))
     });
     assert_eq!(left.await, Ok([true; 3]));
     // And the same fill, committed, is whole.

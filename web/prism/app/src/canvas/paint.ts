@@ -32,7 +32,7 @@ export interface Painted {
 }
 
 const GRID = 32;
-const FONT = "system-ui, sans-serif";
+export const FONT = "system-ui, sans-serif";
 
 /** Where a hold is on the board: the middle of the side it names, or of the node; inside a scene, the middle of the scene. */
 export function holdPoint(store: CanvasStore, hold: Hold | undefined): Point | undefined {
@@ -222,14 +222,15 @@ function grid(ink: Ink, painted: Painted): void {
     for (let y = top; y <= bottom; y++) line({ ...at(0, y), x: 0 }, { ...at(0, y), x: size.width });
     ink.stroke();
     ink.globalAlpha = 1;
-    // A cross where they meet, and a fourth of the way between.
+    // A cross where they meet, and a fourth of the way between, on the very pixels of the lines.
     for (let x = left; x <= right; x++) for (let y = top; y <= bottom; y++) {
-      const mark = at(x, y);
+      const meet = at(x, y);
+      const mark = { x: Math.round(meet.x), y: Math.round(meet.y) };
       ink.fillRect(mark.x - 3, mark.y, 7, 1);
       ink.fillRect(mark.x, mark.y - 3, 1, 7);
       for (let part = 1; part < 4; part++) {
-        ink.fillRect(mark.x + (part * step * camera.zoom) / 4, mark.y - 1, 1, 3);
-        ink.fillRect(mark.x - 1, mark.y + (part * step * camera.zoom) / 4, 3, 1);
+        ink.fillRect(Math.round(meet.x + (part * step * camera.zoom) / 4), mark.y - 1, 1, 3);
+        ink.fillRect(mark.x - 1, Math.round(meet.y + (part * step * camera.zoom) / 4), 3, 1);
       }
     }
     return;
