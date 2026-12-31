@@ -766,10 +766,13 @@ func (r *restorer) stopAndPutBack() error {
 		}
 		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with 'docker compose logs "+access.CyfrService+"', fix the cause and run 'cyfr up'", message, r.declaredWords())
 	}
-	down := awaitLocus(r.ctx, r.engine, r.out)
+	down, interrupted := awaitLocus(r.ctx, r.engine, r.out)
 	fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s.\n", m.Version, m.taken(), r.declaredWords())
 	r.sayNext()
 	r.sayUnselected()
+	if interrupted {
+		return errors.New("cyfr restore was interrupted once CYFR ran again; the restore is done. Run `cyfr access status` to see what runs")
+	}
 	if down != nil {
 		return withoutLocus{down}
 	}

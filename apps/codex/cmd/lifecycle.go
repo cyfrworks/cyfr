@@ -1136,8 +1136,8 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 // fails, of an image no service builds, ends it before the start. At a
 // terminal a first start with no browser address last asks whether the person
 // wants another way in (askWayIn). A CYFR whose Locus does not come up
-// (awaitLocus) is said to run and nothing in it, with its addresses and its
-// setup link, and ends as withoutLocus.
+// (awaitLocus) is said to run, and what can run in it, with its addresses and
+// its setup link, and ends as withoutLocus.
 func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	opened, err := openEngine(".")
 	if err != nil {
@@ -1216,11 +1216,16 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	// CYFR is open before its Locus is, and stays open where that refuses to
 	// start, so what is said of the start waits for it.
 	var down *access.LocusDown
+	interrupted := false
 	if local := (startedLocally{}); startErr == nil || errors.As(startErr, &local) {
-		down = awaitLocus(ctx, e, out)
+		down, interrupted = awaitLocus(ctx, e, out)
 	}
 	select {
 	case <-interrupts:
+		interrupted = true
+	default:
+	}
+	if interrupted {
 		release()
 		if firstStart {
 			// What a person needs next on a CYFR no one is set up on is
@@ -1228,7 +1233,6 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 			return errors.New("cyfr up was interrupted once CYFR had begun to start, so the start ran to its end: CYFR runs, and no one is set up on it yet. Run `cyfr setup-link` to make its setup link")
 		}
 		return errors.New("cyfr up was interrupted; the start ran to its end and the lock is released. Run `cyfr access status` to see what runs")
-	default:
 	}
 	if startErr != nil {
 		if down != nil {
@@ -1242,7 +1246,7 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	// Why Locus is down is the command's failure, its last words.
 	var failed error
 	if down != nil {
-		fmt.Fprintln(out, "CYFR is running, but nothing can run in it yet, because its Locus is not up.")
+		fmt.Fprintln(out, down.Leaves()+".")
 		failed = withoutLocus{down}
 	} else {
 		fmt.Fprintln(out, "CYFR is running.")
