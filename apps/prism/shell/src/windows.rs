@@ -11,6 +11,8 @@ use tauri::webview::PlatformWebview;
 use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+#[cfg(target_os = "linux")]
+use crate::popups;
 use crate::{Shell, refuse};
 
 const TITLE: &str = "CYFR";
@@ -123,7 +125,7 @@ pub fn make<R: Resource>(
         SYSTEM => covering(app, &window),
         _ => Ok(()),
     });
-    // WebView2 alone can refuse, and is seen once it has not.
+    // It is seen once its engine was told.
     #[cfg(windows)]
     let is_told = is_told.and_then(|()| window.show());
     if is_told.is_err() {
@@ -230,7 +232,18 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
             Some(false.to_value())
         });
     }
+    let app = app.clone();
+    popups::hears(&window, move || alone(&app));
     Ok(())
+}
+
+/// Has the application's window have nothing open beside itself.
+#[cfg(target_os = "linux")]
+fn alone(app: &AppHandle) {
+    let main = app.get_webview_window(MAIN);
+    if let Some(main) = main.and_then(|it| it.gtk_window().ok()) {
+        popups::close(&main);
+    }
 }
 
 /// Says in the title of the application's window whether something is
@@ -274,7 +287,8 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
 /// window is modal to the program: GTK ends the program where a window is
 /// disabled while its page has one open to choose a day in. On macOS the
 /// framework disables a window by a sheet, which lies over the system window
-/// too and takes its presses, so every window but the system's is held.
+/// too and takes its presses, so every window but the system's is held. What
+/// the application has open beside its window, a list or a menu, goes on each.
 pub fn arrange(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     #[cfg(target_os = "macos")]
@@ -282,6 +296,7 @@ pub fn arrange(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
+        alone(app);
         asking.set_modal(true);
     }
     let Some(main) = app.get_webview_window(MAIN) else {
