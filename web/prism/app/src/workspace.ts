@@ -10,6 +10,7 @@ import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
+import { forgetsSource } from "./source.ts";
 import { files } from "./files.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
@@ -119,8 +120,8 @@ export function workspace(transport: Transport): void {
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
       // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
-      if (restarted || home.state === "signed_out") forgets(kernel);
       if (home.state === "signed_out") putOut();
+      if (restarted || home.state === "signed_out") forgets(kernel);
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);
@@ -436,6 +437,8 @@ export function workspace(transport: Transport): void {
     for (const part of pressable) part.inert = true;
     drawer(false);
     shown?.end?.();
+    // A page that is left keeps what was typed of a source: not here.
+    forgetsSource(kernel);
     shown = threadShown = threadHere = undefined;
     trouble.textContent = "";
     main.replaceChildren();
