@@ -2065,7 +2065,7 @@ func (l *guestLink) read() {
 	if l.m.link == l {
 		l.m.link = nil
 	}
-	g := l.m.vm
+	g, turn := l.m.vm, l.m.turn
 	l.s.mu.Unlock()
 	// A connection that ends with its VMM is the VM's end, said by the
 	// VMM's group's counters: the end is waited for briefly.
@@ -2083,7 +2083,7 @@ func (l *guestLink) read() {
 	// Before its sessions are told: a start that follows on that is the next
 	// VM's (machineFor). A VMM that ended for the VM's sleep, or that another
 	// has followed, is not the VM's end.
-	if ended && how != vm.EndSaved && l.m.vm == g {
+	if ended && how != vm.EndSaved && l.m.turn == turn {
 		l.m.ending = true
 	}
 	// What the keeper kills may take longer to clear than that.
