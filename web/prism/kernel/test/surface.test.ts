@@ -217,6 +217,9 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match(why, /does not list this computer/);
   assert.deepEqual(anew, of("failed").get("start"));
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
+  // Each reason a computer has for it is said, with what to do about it.
+  assert.match((await step({ step: "failed", why: "key_locked" }, "Close"))[0], /keyring is locked\. Unlock it, then try again\./);
+  assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
 test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {
