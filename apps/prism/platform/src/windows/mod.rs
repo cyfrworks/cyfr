@@ -5,9 +5,15 @@
 //! session's lock, and Windows Hello.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::Platform;
 
+mod lock;
+
 pub fn open(_folder: &Path) -> Platform {
-    crate::absent::open()
+    Platform {
+        watch: Arc::new(lock::Watch::default()),
+        ..crate::absent::open()
+    }
 }

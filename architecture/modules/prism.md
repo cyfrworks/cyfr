@@ -478,11 +478,11 @@ A native client holds one Ed25519 device key for its account, as `device.json` a
 | Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
 | Linux | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest | `software` | Where there is no keyring the app says so and offers the browser |
 
-**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` *(Not built yet)* therefore watches the device's state itself, and `prism-host` holds the key to it:
+**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` therefore watches the device's state itself *(on Windows; on the others Not built yet)*, and `prism-host` holds the key to it:
 
 | Platform | What the host watches |
 |---|---|
-| Windows | Session-change notifications for lock, unlock, and sign-out, and power broadcasts for suspend and resume |
+| Windows | What the session answers at each call: that it is unlocked, and shown at a screen or to a remote one. Its change notices say when to ask. The machine sleeps from the notice before a suspend until the one after it |
 | macOS | The screen-lock and unlock notifications, sleep and wake, and the session resigning |
 | Linux | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
 | iOS | Protected data becoming unavailable and available |
