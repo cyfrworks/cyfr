@@ -278,6 +278,9 @@ async function accountWithPasskey(net, name = "alice", aaguid = undefined) {
   return {env, passkey, code, identifier: creation.attempt.identifier}
 }
 
+/** What is said where the browser gives no passkey to pick, or its person picks none. */
+const NONE_PICKED = "No passkey was used. Try again. If yours was removed, use another one, or your recovery code."
+
 describe("/account/sign", () => {
   const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
 
@@ -886,9 +889,7 @@ describe("/account/devices adds a passkey", () => {
   }
   const ceremonies = (browser) => browser.calls.map((call) => Object.keys(call)[0])
   const KEPT = "Press Add a passkey again to add the one you made."
-  /** What is said where the browser gives no passkey to pick, or its person picks none. */
-const NONE_PICKED = "No passkey was used. Try again. If yours was removed, use another one, or your recovery code."
-const NOT_ADDED =
+  const NOT_ADDED =
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device."
 
   test("the passkey in use signs the add_key of a new passkey shown as the account's name, which nobody types, and the list shows it by its maker", async () => {
