@@ -702,27 +702,36 @@ async fn where_the_mask_cannot_be_had_nothing_is_kept() {
 
 #[tokio::test]
 async fn why_a_holder_failed_is_masked_as_what_it_returns_is() {
-    for away in [false, true] {
+    let (one, other) = SECRET.split_at(4);
+    // Neither is found by a teller that is asked before it is plain text.
+    let split = [
+        format!("no {one}\u{7}{other}"),
+        format!("no {one}\u{1b}[0m{other}"),
+    ];
+    for (away, error) in [
+        (false, format!("no {SECRET}")),
+        (false, split[0].clone()),
+        (false, split[1].clone()),
+        (true, format!("no {SECRET}")),
+    ] {
         let mut shown = Shown::new().await;
         shown.teller.goes_away(away);
-        let failed = json!({ "outcome": {
-            "abandoned": false, "attempt": shown.runner.attempt.attempt, "error": format!("no {SECRET}"),
-            "execution_id": shown.runner.attempt.execution_id, "fence": 1, "status": "failed",
-            "uncertain": [],
-        }});
-        let told = shown
-            .runner
-            .call(Callback::Fail, &failed.to_string())
-            .await
-            .ok();
-        let expected = if away {
-            "It did not finish."
+        let failed = fails(&shown.runner, &error);
+        let told = shown.runner.call(Callback::Fail, &failed).await.ok();
+        let (answered, kept) = if away {
+            ("It did not finish.", "It did not finish.")
         } else {
-            "no [REDACTED]"
+            (
+                "no [REDACTED]",
+                r#"It did not finish. The reagent's own words: "no [REDACTED]""#,
+            )
         };
-        assert_eq!(told.as_text(), Some(expected));
+        assert_eq!(told.as_text(), Some(answered));
         let state = shown.home.run(shown.run).await.unwrap().state;
-        assert!(matches!(state, RunState::Ended(RunEnd::Failed(_))));
+        let RunState::Ended(RunEnd::Failed(why)) = state else {
+            panic!("{error:?}: {state:?}")
+        };
+        assert_eq!(why.message, kept, "{error:?}");
     }
 }
 

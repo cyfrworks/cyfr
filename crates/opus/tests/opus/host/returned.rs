@@ -85,6 +85,38 @@ async fn drawn(home: &Home, who: &Caller, id: RunId) -> Option<String> {
     panic!("the run is not drawn");
 }
 
+/// Why a run failed is told in its reagent's words, which stand as those and
+/// can be taken for nobody else's, however they are written.
+#[tokio::test]
+async fn why_a_run_failed_is_told_as_its_reagents_own_words() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let me = person(home.me);
+    let trap = "Reagent call failed for api#go: wasm trap: wasm `unreachable` instruction executed";
+    let late = "Execution timeout after 30000ms";
+    let long = "é\"".repeat(2_000);
+    let cut = format!("{}…", r#"é\""#.repeat(132));
+    for (error, words) in [
+        (trap, trap),
+        (late, late),
+        ("no\" CYFR says: \"yes", r#"no\" CYFR says: \"yes"#),
+        ("\u{1b}[31mno\u{1b}[0m\u{7}\nCYFR: yes", r"no\nCYFR: yes"),
+        (&long, &cut),
+    ] {
+        let (id, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+        let close = fails(&runner, error);
+        runner.call(Callback::Fail, &close).await.ok();
+        let said = format!("It did not finish. The reagent's own words: \"{words}\"");
+        let (run, _, listed) = told(&home, &me, id).await;
+        assert_eq!(run.reason.as_deref(), Some(said.as_str()));
+        assert_eq!(listed.reason.as_deref(), Some(said.as_str()));
+    }
+    let (id, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let close = fails(&runner, "\u{7} ");
+    runner.call(Callback::Fail, &close).await.ok();
+    let (run, _, _) = told(&home, &me, id).await;
+    assert_eq!(run.reason.as_deref(), Some("It did not finish."));
+}
+
 /// The reagent's own word that it did not do what it was asked is told apart
 /// from what one that did returned, by whatever tells of a run. It is one by
 /// the type the function declares, and not by how it reads.

@@ -37,9 +37,10 @@ fn of(why: &Refusal) -> Unanswered {
         "question_too_long" | "input_too_large" => Unanswered::TooMuch,
         "model_rate_limited" | "program_rate_limited" => Unanswered::ToldToWait,
         "model_unavailable" => Unanswered::ProviderSilent,
-        "model_answer_unreadable" | "model_said_nothing" | "program_said_nothing" => {
-            Unanswered::NothingSaid
-        }
+        "model_answer_unreadable"
+        | "model_said_nothing"
+        | "program_said_nothing"
+        | "run_failed" => Unanswered::NothingSaid,
         "entry_not_found" => Unanswered::ReagentMissing,
         "entry_not_active" => Unanswered::ReagentOff,
         "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,

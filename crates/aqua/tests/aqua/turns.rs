@@ -1831,6 +1831,11 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
             Err(refused(Class::InvalidArgument, "model_key_elsewhere")),
             Unanswered::KeyElsewhere,
         ),
+        // Its reagent ran, and broke or ran out of time.
+        (
+            failed(Class::Unavailable, "run_failed"),
+            Unanswered::NothingSaid,
+        ),
         (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
         (failed(Class::Internal, "test"), Unanswered::Fault),
         (

@@ -992,6 +992,16 @@ fn completed(runner: &Runner, status: u16) -> String {
     )
 }
 
+/// The reagent of `runner` failed with `error`.
+fn fails(runner: &Runner, error: &str) -> String {
+    let outcome = json!({
+        "abandoned": false, "attempt": runner.attempt.attempt, "error": error,
+        "execution_id": runner.attempt.execution_id, "fence": 1, "status": "failed",
+        "uncertain": [],
+    });
+    json!({ "outcome": outcome }).to_string()
+}
+
 #[tokio::test]
 async fn a_run_is_its_own_opening_s_and_no_other_opening_reaches_it() {
     let lines = || vec![LineAnswer::Ask(card()), LineAnswer::Allow];

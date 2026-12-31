@@ -215,7 +215,14 @@ async fn a_run_does_what_was_said_of_its_reagent_and_ends_so() {
                 assert!(view.get("reason").is_none(), "{read}");
             }
             "abandoned" => assert_eq!(ended, RunEnd::Uncertain),
-            other => assert!(matches!(ended, RunEnd::Failed(_)), "{other}: {ended:?}"),
+            other => {
+                let RunEnd::Failed(why) = ended else {
+                    panic!("{other}: {ended:?}")
+                };
+                let error = text(&case["outcome"]["error"]);
+                let said = format!("It did not finish. The reagent's own words: \"{error}\"");
+                assert_eq!(why.message, said, "{other}");
+            }
         }
     }
     assert_eq!(ends, ["completed", "failed", "refused", "abandoned"]);

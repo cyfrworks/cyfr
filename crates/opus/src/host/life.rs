@@ -20,6 +20,7 @@ use prima::{Class, Reason, Refusal, b64};
 use super::events::write;
 use super::{ENDED, Gone, LOST, Live, Of, Step, unread};
 use crate::core::run::Closed;
+use crate::locus::brain::reason::{held, plain};
 use crate::locus::calls::read_report_events;
 use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, now_ms, read_attempt_id};
@@ -46,6 +47,26 @@ const GUEST_FAILED: Refusal = Refusal::new(
     Reason::new("run_failed"),
     "It did not finish.",
 );
+
+/// The most bytes that are kept of what a reagent failed with. Quoted, and
+/// with the home's own sentence before it, that is within what `run.get`
+/// says of why a run failed.
+const MAX_WORDS_BYTES: usize = 400;
+
+/// Why a run failed whose reagent did. `words` are none of the home's: they
+/// follow its own sentence as the reagent's, quoted as JSON, so that nothing
+/// in them ends the quotation.
+fn guest_failed(words: &str) -> Refusal {
+    let words = held(words, MAX_WORDS_BYTES);
+    if words.is_empty() {
+        return GUEST_FAILED;
+    }
+    let quoted = json::write(&words.as_str().into());
+    Refusal {
+        message: format!("{} The reagent's own words: {quoted}", GUEST_FAILED.message).into(),
+        ..GUEST_FAILED
+    }
+}
 
 /// What a close is answered: what its runner posted, or why that was not
 /// taken.
@@ -212,11 +233,20 @@ impl Opus {
     /// Ends the run as its attempt closed. The same close posted again,
     /// when its answer was lost on the way, is answered as it was.
     ///
-    /// Of an attempt that was shown a credential, what it returned and what
-    /// it said last pass the teller's mask first, outside any transaction:
-    /// where the mask cannot be had, nothing of either is kept, and the run
-    /// ends saying so.
+    /// Of an attempt that was shown a credential, what it returned or failed
+    /// with and what it said last pass the teller's mask first, outside any
+    /// transaction: where the mask cannot be had, nothing of them is kept, and
+    /// the run ends saying so.
     async fn close(&self, of: Of, posted: Digest, end: End, uncertain: Vec<Uncertain>) -> Answer {
+        // Before it is masked: a credential with a control character in it is
+        // none that the teller finds, and is one again without it.
+        let end = match end {
+            End::Failed { error, abandoned } => End::Failed {
+                error: plain(&error),
+                abandoned,
+            },
+            end => end,
+        };
         let (at, first) = (of.clone(), end.clone());
         let holder = self.step(move |tx| {
             if let Some(answer) = at.closed_as(&tx.home(), posted, &first)? {
@@ -266,7 +296,12 @@ impl Opus {
                 End::Failed {
                     abandoned: true, ..
                 } => (RunEnd::Uncertain, CloseAnswer::Posted),
-                End::Failed { .. } => (RunEnd::Failed(GUEST_FAILED), CloseAnswer::Posted),
+                End::Failed { .. } if unmasked => {
+                    (RunEnd::Failed(GUEST_FAILED), CloseAnswer::Posted)
+                }
+                End::Failed { error, .. } => {
+                    (RunEnd::Failed(guest_failed(error)), CloseAnswer::Posted)
+                }
                 End::Refused { reason } => (RunEnd::Failed((*reason).into()), CloseAnswer::Posted),
             };
             let answer = match answer {
