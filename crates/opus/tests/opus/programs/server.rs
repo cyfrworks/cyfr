@@ -251,7 +251,7 @@ impl Home {
 
     /// How the server `mine` stands, as its person's page lists it: nothing is
     /// asked of it.
-    async fn mine(&self) -> Value {
+    async fn as_listed(&self) -> Value {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverList>(
             &self.who,
@@ -1144,7 +1144,7 @@ async fn a_program_that_is_given_up_between_two_asks_does_not_go_on_starting() {
     let _speaks = home.speaks();
     told.greets_with(Greets::Never);
     home.asks_by_itself().await;
-    let mine = home.mine().await;
+    let mine = home.as_listed().await;
     assert_eq!(
         (&mine["state"], &mine["reason"]),
         (&json!("failing"), &json!("starting"))
@@ -1157,7 +1157,7 @@ async fn a_program_that_is_given_up_between_two_asks_does_not_go_on_starting() {
     }
     assert_eq!(told.greeted(), 1);
     assert_eq!(home.stands().await.0, "ended");
-    assert_eq!(home.mine().await["reason"], "program");
+    assert_eq!(home.as_listed().await["reason"], "program");
 }
 
 /// Only a program that is used as one is a server, and one that is gone is
