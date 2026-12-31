@@ -22,6 +22,8 @@ const BEHIND: &str =
 const UNKNOWN: &str = "Sent on Sunday, 13 September 2026, 13:14 at UTC+00:00. Your person's own \
                        clock is not known here.";
 
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+
 /// What the brain that was asked last was told, message by message.
 fn told(home: &Home) -> Vec<Value> {
     let asked = home.asked_for(prima::model::CHAT).pop().unwrap();
@@ -110,6 +112,8 @@ async fn what_a_schedule_says_is_told_by_the_clock_it_goes_by() {
 #[tokio::test]
 async fn a_note_for_today_is_said_in_the_thread_of_the_day_it_comes() {
     let clock = arca::testkit::clock();
+    // A session is over an hour after a test's clock starts: that is the next day.
+    clock.set_back_ms(DAY_MS);
     let parts = testing::Parts {
         clock: clock.clone(),
         ..testing::Parts::default()
@@ -125,7 +129,7 @@ async fn a_note_for_today_is_said_in_the_thread_of_the_day_it_comes() {
     let mornings = schedule(&home, first, "Water the plants").await;
     let works = schedule(&home, work, "Look at the build").await;
 
-    clock.advance_ms(24 * 60 * 60 * 1_000);
+    clock.advance_ms(DAY_MS);
     for schedule in [mornings, works] {
         fires(&home, schedule, 1).await;
         home.carry().await;
