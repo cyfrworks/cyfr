@@ -19,9 +19,13 @@
 </section>
 <section id="ask" hidden>
 <h1>Sign in to the CYFR app?</h1>
-<p>Check that the app shows this name and code. If it does not, cancel.</p>
-<p class="account"><strong><bdi id="device-name"></bdi></strong></p>
-<p class="code" id="device-code"></p>
+<p>Check that the app shows the same name and code. If it does not, cancel.</p>
+<dl class="facts">
+<dt>The device calls itself</dt>
+<dd>“<bdi id="device-name"></bdi>”</dd>
+<dt>Its code</dt>
+<dd><code id="device-code"></code></dd>
+</dl>
 <div class="actions">
 <button type="button" class="primary" id="match">They match</button>
 <button type="button" id="cancel">Cancel</button>
@@ -35,6 +39,15 @@
 <section id="added" hidden>
 <h1>Your device is on your account</h1>
 <p>Go back to the CYFR app to finish.</p>
+</section>
+<section id="left" hidden>
+<h1>You are not signed in</h1>
+<p id="left-text"></p>
+<div class="actions"><a class="button primary" id="devices" href="devices" data-in-place>See your devices</a></div>
+</section>
+<section id="over" hidden>
+<h1>This sign-in ran out of time</h1>
+<p>Start it again in the CYFR app.</p>
 </section>
 <section id="cancelled" hidden>
 <h1>You are not signed in</h1>

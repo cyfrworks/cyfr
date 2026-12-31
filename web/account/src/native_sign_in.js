@@ -6,16 +6,15 @@
 // /account/device with, and the two links that bring its person back. The app
 // is `prism-host` (apps/prism/host/src/signin.rs).
 
-import {binary, check, fields, invalid, isDigest, isObject, utf8} from "./encoding.js"
+import {binary, check, fields, invalid, isDigest, isIdentifier, isMs, isObject, utf8} from "./encoding.js"
 import {keyOf} from "./identity.js"
-import {isText} from "./sign_in.js"
 
 const VERSION = 1
 const ATTEMPT_BYTES = 32
 const KEY_BYTES = 32
 const MAX_NAME_BYTES = 64
 const HOLDERS = ["chip", "software"]
-const FIELDS = ["v", "attempt", "key", "kid", "code", "name", "holder_kind"]
+const FIELDS = ["v", "attempt", "key", "kid", "code", "name", "holder_kind", "expires_at"]
 
 /** A key's short code, by which people compare it: the first 16 hex digits of its kid. */
 export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16)
@@ -24,23 +23,34 @@ export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length +
 export const grouped = (code) => code.match(/.{4}/g).join(" ")
 
 /**
- * Read a request from its JSON map: `{attempt, name, device, known}`, with
- * `device` the offered key as a log lists it and `known` the kid of the key
- * the app already holds, if it names one. The kid and the code are worked out
- * from the key, and a request that says others is refused.
+ * Whether a device may call itself `name`: whoever is shown it sees what it
+ * says. It is of no control character and none of Unicode's bidirectional
+ * controls, as Prima has it (`is_name`, crates/prima/src/device/wire.rs).
+ */
+const isName = (name) => typeof name === "string" && name !== "" && utf8(name).length <= MAX_NAME_BYTES && !/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(name)
+
+/**
+ * Read a request from its JSON map: `{attempt, name, device, expiresAt,
+ * account, known}`, with `device` the offered key as a log lists it,
+ * `expiresAt` when the app takes no answer any more, and, of an app that has
+ * them, `account` its account and `known` the kid of the key it already holds.
+ * The kid and the code are worked out from the key, and a request that says
+ * others is refused.
  */
 export async function readRequest(map) {
   if (!isObject(map)) invalid("request")
-  fields(map, FIELDS, ["known"])
+  fields(map, FIELDS, ["account", "known"])
   check(map, "v", (v) => v === VERSION)
   binary(map, "attempt", ATTEMPT_BYTES)
   const device = await keyOf({pub: binary(map, "key", KEY_BYTES)})
   check(map, "kid", (kid) => kid === device.kid)
   check(map, "code", (code) => code === shortCode(device.kid))
-  check(map, "name", (name) => isText(name) && utf8(name).length <= MAX_NAME_BYTES)
+  check(map, "name", isName)
   check(map, "holder_kind", (kind) => HOLDERS.includes(kind))
+  check(map, "expires_at", isMs)
+  if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier)
   if (Object.hasOwn(map, "known")) check(map, "known", isDigest)
-  return {attempt: map.attempt, name: map.name, device, known: map.known}
+  return {attempt: map.attempt, name: map.name, device, expiresAt: map.expires_at, account: map.account, known: map.known}
 }
 
 /** The link back to the app once `account` lists its key `kid`. It proves nothing: the app reads the account's log. */

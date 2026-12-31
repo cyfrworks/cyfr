@@ -23,6 +23,8 @@ describe("native_sign_in.json", () => {
         attempt: request.attempt,
         name: request.name,
         device: {kid: request.kid, alg: "ed25519", kind: "device", pub: request.key},
+        expiresAt: request.expires_at,
+        account: request.account,
         known: request.known
       })
       assert.deepEqual({name: read.name, code: grouped(shortCode(read.device.kid))}, shown, why)
@@ -44,18 +46,20 @@ describe("native_sign_in.json", () => {
       key: [other.key, `${good.key}=`, ""],
       kid: [other.kid, good.kid.toUpperCase(), good.kid.slice(7)],
       code: [other.code, grouped(good.code), good.code.slice(1), good.code.toUpperCase()],
-      name: ["", "two\nlines", "\u0000", "x".repeat(65), "é".repeat(33), 7],
+      name: [7, ...vectors.no_names.map(({name}) => name)],
+      expires_at: ["1790000600000", -1, 1.5, null],
+      account: ["", "alice", null],
       holder_kind: ["", "passkey", null],
       known: ["", good.code, null]
     }
     for (const [field, values] of Object.entries(wrong)) {
       for (const value of values) await assert.rejects(readRequest({...good, [field]: value}), {name: "Error", reason: "invalid_field"}, `${field}: ${JSON.stringify(value)}`)
-      if (field === "known") continue
+      if (["account", "known"].includes(field)) continue
       const {[field]: _left, ...rest} = good
       await assert.rejects(readRequest(rest), {reason: "missing_field", detail: {field}})
     }
     await assert.rejects(readRequest({...good, return: "https://evil.example"}), {reason: "unknown_field"}, "a request names no return")
     for (const none of [null, [], "text"]) await assert.rejects(readRequest(none), {reason: "invalid_field"})
-    assert.equal((await readRequest({...good, name: "x".repeat(64)})).name.length, 64)
+    for (const {why, sent} of vectors.names) assert.equal((await readRequest({...good, name: sent})).name, sent, why)
   })
 })

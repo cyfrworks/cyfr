@@ -35,7 +35,7 @@ import {Unreachable} from "../network.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
-import {goToDevice, readDevice} from "./device.js"
+import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, stillWaits, tell} from "../view.js"
@@ -137,7 +137,13 @@ export async function run(doc, env) {
   const params = new URLSearchParams(env.location.hash.slice(1))
   const device = params.get("device")
   try {
-    if (device !== null) await readDevice(device)
+    if (device !== null) {
+      const app = await readDevice(device)
+      if (isOver(app, env.now())) {
+        showWayToApp(doc, app)
+        refuse("sign_in_over")
+      }
+    }
     if (params.has("request")) {
       request = readSigned(params.get("request"), env.now())
       change = await named(request)
