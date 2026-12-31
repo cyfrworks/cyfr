@@ -151,6 +151,12 @@ fn no_network(app: &AppHandle) {
 
 fn nothing_while_cyfr_asks(app: &AppHandle) {
     open(app, MAIN);
+    // Its person is at the application as it asks.
+    press(app);
+    until("the press is the page's", || {
+        heard(app).contains("pointerdown")
+    });
+    says(app, MAIN, "heard.length = 0");
     open(app, SYSTEM);
     press(app);
     hand(&["key"]);
