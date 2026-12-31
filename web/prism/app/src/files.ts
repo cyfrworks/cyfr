@@ -31,8 +31,6 @@ export function files(ground: Ground, at = ROOT): View {
 
 function folder(ground: Ground, at: string): View {
   const { kernel, go } = ground;
-  /** What a file is called in this folder, where its person wrote the folder before it too. */
-  const inHere = (typed: string) => (typed.startsWith(at) ? typed.slice(at.length) : typed);
   const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
   const list = page.list(
     async (after) => {
@@ -75,10 +73,9 @@ function folder(ground: Ground, at: string): View {
     "This folder is empty.",
     (listed) => ("folder" in listed ? [`${listed.folder}/`, `${listed.folder}/`] : [listed.file.name, listed.file.name]),
   );
-  /** What is called `name` here. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
-  const stood = (name: string, anew: () => Promise<boolean>, says: (size: number) => string) => {
-    const path = `${at}${name}`;
-    return there({
+  /** What is at `path`. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
+  const stood = (path: string, anew: () => Promise<boolean>, says: (size: number) => string) =>
+    there({
       piece: async (from) => (await kernel.call("file.read", { path, ...(from > 0 ? { from } : {}) })).piece,
       says,
       send: "Replace it",
@@ -89,7 +86,7 @@ function folder(ground: Ground, at: string): View {
         const save = async () => {
           const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill());
           // A prompt that is there no more is asked about no more, whatever became of its file.
-          if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
+          if (isIt === false && (await anew())) page.say(`${nameOf(path)} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
         };
         return {
           shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
@@ -97,7 +94,6 @@ function folder(ground: Ground, at: string): View {
         };
       },
     });
-  };
   const left = new AbortController();
   const waiting = el("div", { class: "rows" });
   /** Keeps `file` in a row of its own, which says why it did not get here and asks what is to become of it. */
@@ -121,7 +117,7 @@ function folder(ground: Ground, at: string): View {
       await asks(file).catch((error) => fails(file, error));
       return true;
     };
-    const now = await stood(file.name, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
+    const now = await stood(file.path, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
     file.seen = now?.revision ?? 0;
     asked = now?.now ? waits(file, now.now.says, now.now.send ?? "Replace it", ...now.now.shown) : waits(file, "The one that was here is gone, and this one was not put here.", "Put it here");
   };
@@ -160,11 +156,11 @@ function folder(ground: Ground, at: string): View {
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: `Called, in ${at}`, like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${inHere(path)}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
-            of: ({ path }) => `${at}${inHere(path ?? "")}`,
+          page.form("file.write", [{ name: "path", value: at, names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
+            of: ({ path }) => path ?? "",
             over: {
               there: async ({ path }, anew) =>
-                (await stood(inHere(path), anew, (size) => `There is a ${inHere(path)} here already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
+                (await stood(path, anew, (size) => `There is a ${path} already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
             },
           }),
           page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),

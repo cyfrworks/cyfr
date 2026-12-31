@@ -419,7 +419,7 @@ test("the sessions say how a browser is signed out, how its passkey is taken fro
   assert.match(readFileSync(new URL("../../../account/src/devices.html", import.meta.url), "utf8"), /<h1>Your devices<\/h1>/);
   const { ground: on } = await ground();
   const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Active sessions") as Page;
-  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. It can sign in again with its passkey until you remove that at cyfr.run, under Your devices. Left alone, it stays signed in for 14 days.");
+  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. It can sign in again with its passkey: remove that at cyfr.run, under Your devices, and all that signed in with it is signed out. Left alone, a browser stays signed in for 14 days.");
 });
 
 test("what is remembered is read a page at a time, found by what it is about, and forgotten when asked twice", async () => {
@@ -2990,14 +2990,14 @@ test("a new text file never takes the place of one that is there unless its pers
   const { ground: on } = await ground(holding(held as never));
   const made = await shown(files(on));
   const open = form(made, "New text file");
-  await fill(made, "New text file", { "Called, in data/": "notes.md", Content: "typed" });
+  await fill(made, "New text file", { File: "data/notes.md", Content: "typed" });
   assert.deepEqual([held["data/notes.md"].text, open.tagged("textarea")[0]?.value], ["old", "typed"]);
-  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a notes\.md here already, 3 bytes\./);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a data\/notes\.md already, 3 bytes\./);
   assert.equal(open.tagged("pre")[0]?.textContent, "old");
 
   // The yes was asked for that file: another name takes the question back, and is asked of anew.
   const name = open.tagged("input")[0] as Page;
-  name.value = "mine.md";
+  name.value = "data/mine.md";
   name.dispatch("input");
   assert.equal(open.classed("trouble")[0]?.textContent, "");
   held["data/mine.md"] = { revision: 2, text: "also old" };
@@ -3009,17 +3009,20 @@ test("a new text file never takes the place of one that is there unless its pers
   assert.deepEqual([held["data/mine.md"], held["data/notes.md"].text], [{ revision: 3, text: "typed" }, "old"]);
 });
 
-test("a new text file goes where its form says, whether or not that folder is written before its name", async () => {
-  for (const [at, typed, path] of [["data/", "data/x.txt", "data/x.txt"], ["data/", "a/x.txt", "data/a/x.txt"], ["data/a/", "x.txt", "data/a/x.txt"], ["data/a/", "data/a/x.txt", "data/a/x.txt"]] as const) {
+test("a new text file goes to the very path that stands in its form, which begins as the folder that is open", async () => {
+  for (const [at, path] of [["data/", "data/x.txt"], ["data/", "data/data/x.txt"], ["data/a/", "data/a/x.txt"], ["data/a/", "data/a/data/a/x.txt"], ["data/a/", "data/b/x.txt"]] as const) {
     const held: Json = { [path]: { revision: 4, text: "old" } };
-    const { ground: on } = await ground(holding(held as never));
+    const { ground: on, kernel } = await ground(holding(held as never));
     const made = await shown(files(on, at));
-    await fill(made, "New text file", { [`Called, in ${at}`]: typed, Content: "typed" });
     const open = form(made, "New text file");
-    assert.ok(open.classed("trouble")[0]?.textContent.startsWith(`There is a ${path.slice(at.length)} here already, 3 bytes.`), typed);
+    assert.equal(open.tagged("input")[0]?.value, at);
+    await fill(made, "New text file", { File: path, Content: "typed" });
+    // What is asked about is what is written over.
+    assert.ok(open.classed("trouble")[0]?.textContent.startsWith(`There is a ${path} already, 3 bytes.`), path);
+    assert.ok(kernel.asked("file.read").every((asked) => asked.path === path), path);
     open.button("Replace it").click();
     await shown({ element: made as never });
-    assert.deepEqual(held, { [path]: { revision: 5, text: "typed" } }, typed);
+    assert.deepEqual(held, { [path]: { revision: 5, text: "typed" } }, path);
   }
 });
 
@@ -3031,7 +3034,7 @@ test("what would be replaced is shown whole, or says that it is not and is there
   const made = await shown(files(on));
   const open = form(made, "New text file");
   const tries = async (name: string) => {
-    await fill(made, "New text file", { "Called, in data/": name, Content: "mine" });
+    await fill(made, "New text file", { File: `data/${name}`, Content: "mine" });
     for (let turn = 0; turn < 60; turn++) await settle();
   };
   await tries("long.txt");
@@ -3135,7 +3138,7 @@ test("what is downloaded before a file is replaced is the one that was described
   kernel.picked = [picked("a.bin", "mine")];
   made.button("Put files here").click();
   await shown(view);
-  await fill(made, "New text file", { "Called, in data/": "a.bin", Content: "typed" });
+  await fill(made, "New text file", { File: "data/a.bin", Content: "typed" });
   await shown(view);
   const open = form(made, "New text file");
   const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
@@ -3343,7 +3346,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
   kernel.picked = [picked("a.bin", "mine")];
   made.button("Put files here").click();
   await rest();
-  await fill(made, "New text file", { "Called, in data/": "a.bin", Content: "typed" });
+  await fill(made, "New text file", { File: "data/a.bin", Content: "typed" });
   await rest();
   const open = form(made, "New text file");
   const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
@@ -3362,7 +3365,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
 
   // Another name was typed while the one before was still being downloaded, and that changed: what is asked is of the new name alone.
   const path = open.tagged("input")[0] as Page;
-  path.value = "b.bin";
+  path.value = "data/b.bin";
   path.dispatch("input");
   await fill(made, "New text file", {});
   await rest();
@@ -3371,7 +3374,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
   kernel.download = async (of) => (await new Promise<void>((resolve) => (come = resolve)), download(of));
   open.button(offered).click();
   await rest();
-  path.value = "c.txt";
+  path.value = "data/c.txt";
   path.dispatch("input");
   held["data/b.bin"].revision = 7;
   come();
@@ -3393,7 +3396,7 @@ test("a file that goes or changes as it is downloaded takes its prompt with it, 
     kernel.picked = [picked("a.bin", "mine")];
     made.button("Put files here").click();
     await rest();
-    await fill(made, "New text file", { "Called, in data/": "a.bin", Content: "typed" });
+    await fill(made, "New text file", { File: "data/a.bin", Content: "typed" });
     await rest();
     const open = form(made, "New text file");
     const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
@@ -4761,8 +4764,8 @@ test("one who is added to the crew is given what CYFR comes with, unless somethi
 test("a model's reagent is chosen among those that ask one, and what is chosen already or cannot be looked at is among them", async () => {
   const [OFF, OFF_ELSE, LATE] = ["r:local.archive", "r:local.zip", "r:local.late"];
   const many = Array.from({ length: 60 }, (_, at) => `r:local.many-${at}`);
-  const has: Record<string, string[]> = { "r:local.files": ["api#read"], "r:local.http": ["api#fetch"], "r:local.openai": ["api#more", CHAT], [`${OFF}:2.0.0`]: [CHAT], [`${OFF_ELSE}:2.0.0`]: ["api#zip"], ...Object.fromEntries(many.map((entry) => [entry, ["api#go"]])) };
-  const listed = ["r:local.files", "r:local.http", "r:local.openai", LATE, ...many].map((entry) => ({ entry, active: "1.0.0", description: "", origin: "seed" }));
+  const has: Record<string, string[]> = { "r:local.files": ["api#read"], "r:local.says": [CHAT.replace("#chat", "#describe"), CHAT.replace("#chat", "#models")], "r:local.http": ["api#fetch"], "r:local.openai": ["api#more", CHAT], [`${OFF}:2.0.0`]: [CHAT], [`${OFF_ELSE}:2.0.0`]: ["api#zip"], ...Object.fromEntries(many.map((entry) => [entry, ["api#go"]])) };
+  const listed = ["r:local.files", "r:local.says", "r:local.http", "r:local.openai", LATE, ...many].map((entry) => ({ entry, active: "1.0.0", description: "", origin: "seed" }));
   let [now, most] = [0, 0];
   const ada = whole("ada", 3, { text: "You count.", brain: thinksBy("r:local.http") });
   const { ground: on } = await ground({
@@ -4794,7 +4797,7 @@ test("a model's reagent is chosen among those that ask one, and what is chosen a
 test("whoever thinks with a model is told where its address is changed", async () => {
   const { ground: on } = await ground();
   const field = form(await shown(settings(on, "aqua")), "Add one to your crew").tagged("fieldset").find((one) => one.classed("target").length > 0) as Page;
-  assert.equal(field.tagged("small")[0]?.textContent, 'To ask a service at another address, open that reagent under Entries, press Change its defaults, and set base_url, like {"base_url": "https://models.example.com"}.');
+  assert.equal(field.tagged("small")[0]?.textContent, 'To ask another service that answers as OpenAI does, open r:local.openai under Entries, press Change its defaults, and write {"base_url": "https://models.example.com"}, with https and no port. It adds /v1/responses and /v1/models to that. Then add a key for that host under Credentials. All that uses r:local.openai asks there from then on.');
 });
 
 test("a model's reagent and its version are chosen of what there is, alike for one who is added and one who is changed", async () => {

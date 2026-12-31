@@ -34,8 +34,8 @@ const told = ({ name, text, tools, brain, retired }: Whole): [label: string, val
   return name === RULES ? [said] : [said, [labels.tools ?? "", tools?.join(", ") ?? AS_IT_COMES], [labels.brain ?? "", brain ? thinksWhole(brain) : AS_IT_COMES], [labels.retired ?? "", retired ? "Yes" : "No"]];
 };
 
-/** How a model is asked at an address of its person's own. */
-const ELSEWHERE = 'To ask a service at another address, open that reagent under Entries, press Change its defaults, and set base_url, like {"base_url": "https://models.example.com"}.';
+/** How a service of its person's own is asked, by the one reagent that asks as it does. */
+const ELSEWHERE = 'To ask another service that answers as OpenAI does, open r:local.openai under Entries, press Change its defaults, and write {"base_url": "https://models.example.com"}, with https and no port. It adds /v1/responses and /v1/models to that. Then add a key for that host under Credentials. All that uses r:local.openai asks there from then on.';
 
 /** What comes of a change, as it is said before it is made. */
 const COMES = {
