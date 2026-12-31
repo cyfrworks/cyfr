@@ -397,8 +397,8 @@ export function entry(ground: Ground, named: string, file?: string): View {
         page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${done.published.signed ? ", with its signature beside it." : ". You sent no signature this time."}`);
       } catch (error) {
         if (isKeyless(error)) return wantsKey();
-        // It is signed for on the kernel's card, which says what comes of it once that is done.
-        page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));
+        // The kernel's card for it is over by then, and was not signed.
+        page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "This was not signed, so nothing was published." : unpublished(error));
       }
     };
     return sure("Publish this", run, { look, reads: "Reading what would be public…" });

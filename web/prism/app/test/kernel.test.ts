@@ -82,6 +82,27 @@ test("the application is told that a card is open and asks for a host form", asy
   assert.deepEqual(await form, { state: "signing" });
 });
 
+test("whoever waits for a card hears that it is over once fewer wait, or nothing is asked any more, and hears it once", async () => {
+  const { kernel, hear } = ported();
+  const over: string[] = [];
+  const waits = (who: string) => kernel.asksNow(() => void over.push(who));
+  const state = (open: boolean, waiting: number) => hear({ t: "sys_state", open, waiting });
+  assert.equal(waits("nobody"), false);
+  // The form stands there still as it says that a card is asked for it, and one was set aside before.
+  state(true, 1);
+  assert.equal(waits("first"), true);
+  state(true, 2);
+  state(true, 2);
+  assert.deepEqual(over, []);
+  // It is signed: what it was for is at work, and that is said.
+  state(true, 1);
+  assert.deepEqual(over, ["first"]);
+  waits("second");
+  state(false, 1);
+  state(false, 0);
+  assert.deepEqual(over, ["first", "second"]);
+});
+
 test("what the browser is asked for goes to the kernel as it is, and what its person said comes back", async () => {
   const { kernel, posted, heard } = ported();
   const asked = [kernel.openLink("https://a.example/"), kernel.openLink("https://b.example/"), kernel.copy("text"), kernel.download({ kind: "file", path: "data/a" }), kernel.form("share_form"), kernel.form("pair_form"), kernel.replace("ent_1")];

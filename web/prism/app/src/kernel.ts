@@ -85,6 +85,10 @@ export class Kernel {
   readonly #streams = new Map<number, { on: Listener<unknown>; unspent: number }>();
   readonly #bridge: HostBridge;
   readonly #told: Told;
+  /** Whether the host asks its person something, and how many cards wait. */
+  #asked_now = { open: false, waiting: 0 };
+  /** Who waits for a card to be over, each with the most that waited since. */
+  readonly #cards = new Set<{ most: number; over(): void }>();
 
   constructor(transport: Transport, told: Told = {}) {
     this.#told = told;
@@ -164,6 +168,13 @@ export class Kernel {
     await this.#ask({ t: "host", act: "cards" });
   }
 
+  /** Whether the host asks its person something now, as the card that a form was just filled in for. Tells `over` once that is over: the host asks nothing any more, or fewer cards wait than did. */
+  asksNow(over: () => void): boolean {
+    const { open, waiting } = this.#asked_now;
+    if (open) this.#cards.add({ most: waiting, over });
+    return open;
+  }
+
   /** Asks the kernel for its form for what the credential `entry` holds instead. */
   replace(entry: string): Promise<Filled> {
     return this.#ask({ t: "host", act: "secret_form", arg: entry }) as Promise<Filled>;
@@ -226,7 +237,15 @@ export class Kernel {
   }
 
   #heard(data: Parameters<Bridged["heard"]>[0]): void {
-    if (data.t === "sys_state") return this.#told.sysState?.(data.open, data.waiting);
+    if (data.t === "sys_state") {
+      const { open, waiting } = data;
+      this.#asked_now = { open, waiting };
+      for (const card of this.#cards) {
+        if (open && waiting >= card.most) card.most = waiting;
+        else if (this.#cards.delete(card)) card.over();
+      }
+      return this.#told.sysState?.(open, waiting);
+    }
     const { id } = data;
     switch (data.t) {
       case "ret": {
