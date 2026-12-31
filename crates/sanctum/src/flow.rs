@@ -301,6 +301,45 @@ pub(crate) fn audience(kind: &LineKind) -> Option<(SharedThreadId, u64)> {
     }
 }
 
+/// What somebody has for themselves, which nobody else could have read.
+const OWN: &str = "own threads, files and memory";
+
+/// Whether `athanor` is `person`'s.
+fn is_of(rows: &Rows<'_, '_>, athanor: AthanorId, person: PersonId) -> Result<bool, Refusal> {
+    Ok(rows.athanor(athanor)?.is_some_and(|it| it.person == person))
+}
+
+/// What `thread` is called to `reader`.
+fn place(rows: &Rows<'_, '_>, thread: SharedThreadId, reader: PersonId) -> Result<String, Refusal> {
+    Ok(match rows.thread(thread)? {
+        Some(_) => called::thread(rows, thread, reader)?,
+        None => "A thread that is gone".to_owned(),
+    })
+}
+
+/// What `reader` allows for good on the card of `widening`, whole: it is read
+/// again in a list of what they allowed, with no card around it. `who` says it.
+pub(crate) fn for_good(
+    rows: &Rows<'_, '_>,
+    widening: &Widening,
+    reader: PersonId,
+    who: &str,
+) -> Result<String, Refusal> {
+    let there = place(rows, widening.thread, reader)?;
+    let mut from = Vec::new();
+    for scope in widening.sources.iter() {
+        from.push(match scope {
+            ScopeId::Shared(thread) => place(rows, *thread, reader)?,
+            ScopeId::Athanor(athanor) if is_of(rows, *athanor, reader)? => format!("your {OWN}"),
+            ScopeId::Athanor(_) => format!("somebody else's {OWN}"),
+        });
+    }
+    Ok(format!(
+        "Whatever {who} says in {there}, drawn from {}, for as long as the same people read there",
+        from.join(" and from ")
+    ))
+}
+
 /// `line` with what the home itself knows of what it would say aloud, before
 /// whatever its asker shows of the words: where, everybody who reads there, and
 /// what was drawn on that some of them could not have read, all by the names a
@@ -311,10 +350,7 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
     };
     let reader = line.by.person().ok_or(NOT_A_LINE)?;
     let place = |label: &str, thread: SharedThreadId| {
-        let called = match rows.thread(thread)? {
-            Some(_) => called::thread(rows, thread, reader)?,
-            None => "A thread that is gone".to_owned(),
-        };
+        let called = place(rows, thread, reader)?;
         Ok::<_, Refusal>(Fact {
             untrusted: called::has_title(&called),
             ..Fact::said(label, called)
@@ -327,9 +363,12 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
         facts.push(match scope {
             ScopeId::Shared(thread) => place("Draws on", *thread)?,
             ScopeId::Athanor(athanor) => {
-                let athanor = rows.athanor(*athanor)?;
-                let gone = || "An athanor that is gone".to_owned();
-                Fact::said("Draws on", athanor.map_or_else(gone, |it| it.name))
+                let whose = if is_of(rows, *athanor, reader)? {
+                    "Your"
+                } else {
+                    "Somebody else's"
+                };
+                Fact::said("Draws on", format!("{whose} {OWN}"))
             }
         });
     }

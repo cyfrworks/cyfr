@@ -182,6 +182,14 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         let others: Vec<_> = others.iter().map(|id| ends(*id)).collect();
         format!("Group with {}: “Studio”", others.join(", "))
     };
+    // It says all of that by itself: it is read without its card in the list of
+    // what she allowed.
+    let for_good = format!(
+        "Whatever your Aqua says in {}, drawn from your own threads, files and memory and from \
+         {}, for as long as the same people read there",
+        with(&others),
+        with(&[bea]),
+    );
     let facts: Vec<_> = shown
         .facts
         .iter()
@@ -193,14 +201,10 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
             ("Asked by", "Your Aqua", false),
             ("In", &*with(&others), true),
             ("Read by", &*readers, false),
-            ("Draws on", "Athanor", false),
+            ("Draws on", "Your own threads, files and memory", false),
             ("Draws on", &*with(&[bea]), true),
             ("Words", WORDS, true),
-            (
-                "Always allows",
-                "What draws on the same, said to the same readers",
-                false
-            ),
+            ("Always allows", &*for_good, false),
         ]
     );
     // Nothing is said while it waits, nor once it is denied.
@@ -389,6 +393,12 @@ async fn whoever_was_seated_since_is_on_the_next_card() {
     assert_eq!(before, "You, @ann, @bea, @cyd, @dot");
     assert_eq!(after, "You, @ann, @bea, @cyd, @dot, @mallory");
     answer(home.says(&caller, second, "allow_always").await);
+    let stands = home.stands(&caller).await;
+    let about = stands[0]["about"].as_str().unwrap();
+    assert!(
+        about.starts_with("Whatever your Aqua says in Group with ") && about.contains("drawn from"),
+        "{about}"
+    );
     assert_eq!(clears(sanctum, place, &said).await, Ok(None));
 }
 

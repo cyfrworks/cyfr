@@ -1835,11 +1835,13 @@ fn named(
         // What this home asks no card about yet is refused, and the call
         // with it.
         LineKind::Aloud { widening } => {
+            let who = match line.entry {
+                None => "your Aqua",
+                Some(_) => "this reagent",
+            };
             let line = flow::asked(rows, found.athanor, widening)?;
-            one(
-                line,
-                "What draws on the same, said to the same readers".to_owned(),
-            )
+            let about = flow::for_good(rows, widening, found.person, who)?;
+            one(line, about)
         }
         LineKind::Http { host } => {
             if !is_shown(host, MAX_VALUE_CHARS) {
