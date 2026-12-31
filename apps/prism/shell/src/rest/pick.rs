@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use prism_host::bridge::{MAX_PICKED_BYTES, Picked, Reply, is_within_a_pick};
+use prism_host::bridge::{MAX_PICKED_BYTES, MAX_PICKED_TOGETHER, Picked, Reply, is_within_a_pick};
 use prism_host::prima::GateRejection;
 use prism_host::realm::Asker;
 use prism_host::refusals::Fault;
@@ -48,7 +48,12 @@ pub(crate) fn pick(shell: &Shell, asker: Asker, accept: &[String], many: bool) {
 /// knows a file by nothing else, so where a kind is named in another way it
 /// shows them all.
 fn endings(accept: &[String]) -> Option<Vec<String>> {
-    let ending = |it: &String| it.strip_prefix('.').map(str::to_owned);
+    let is_plain =
+        |part: &str| !part.is_empty() && part.bytes().all(|it| it.is_ascii_alphanumeric());
+    let ending = |it: &String| {
+        let ending = it.strip_prefix('.')?;
+        ending.split('.').all(is_plain).then(|| ending.to_owned())
+    };
     let endings: Option<Vec<String>> = accept.iter().map(ending).collect();
     endings.filter(|it| !it.is_empty())
 }
@@ -74,11 +79,19 @@ fn files(paths: &[PathBuf]) -> io::Result<Option<Vec<Picked>>> {
     if !is_within_a_pick(&sizes?) {
         return Ok(None);
     }
-    let most = MAX_PICKED_BYTES as u64 + 1;
     let mut picked = Vec::with_capacity(paths.len());
+    let mut left = MAX_PICKED_TOGETHER;
     for path in paths {
+        // One byte more than there may be says that there is more.
+        let most = left.min(MAX_PICKED_BYTES);
         let mut bytes = Vec::new();
-        File::open(path)?.take(most).read_to_end(&mut bytes)?;
+        File::open(path)?
+            .take(most as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > most {
+            return Ok(None);
+        }
+        left -= bytes.len();
         let name = path.file_name().unwrap_or_default();
         picked.push(Picked {
             name: name.to_string_lossy().into_owned(),
@@ -86,8 +99,7 @@ fn files(paths: &[PathBuf]) -> io::Result<Option<Vec<Picked>>> {
             bytes,
         });
     }
-    let sizes: Vec<usize> = picked.iter().map(|file| file.bytes.len()).collect();
-    Ok(is_within_a_pick(&sizes).then_some(picked))
+    Ok(Some(picked))
 }
 
 /// How large the file at `path` is. What is no plain file may never end, and
@@ -162,6 +174,16 @@ mod tests {
         assert_eq!(read(&[&one; MAX_PICKED + 1]), None);
     }
 
+    /// Some files of the system's say that they are empty, and are not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_file_holds_counts_and_not_what_it_says() {
+        let path = PathBuf::from("/proc/self/status");
+        assert_eq!(size(&path).unwrap(), 0);
+        let picked = files(&[path]).unwrap().unwrap();
+        assert!(!picked[0].bytes.is_empty());
+    }
+
     #[test]
     fn what_cannot_be_read_is_said_without_its_place() {
         let folder = Folder::new("unread");
@@ -181,6 +203,8 @@ mod tests {
         let both = Some(vec!["png".to_owned(), "tar.gz".to_owned()]);
         assert_eq!(of(&[".png", ".tar.gz"]), both);
         assert_eq!(of(&[]), None);
-        assert_eq!(of(&[".png", "image/*"]), None);
+        for other in ["image/*", ".", ".a;b", ".a\0b", ".*", "..", ".a.", ".a/b"] {
+            assert_eq!(of(&[".png", other]), None, "{other:?}");
+        }
     }
 }
