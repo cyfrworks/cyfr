@@ -406,10 +406,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
    */
   async function addNote(): Promise<void> {
     const text = words.value.trim();
-    if (text === "") return words.focus();
+    if (text === "") return focuses(words);
     unadded.textContent = "";
     // Some browsers give a button that is pressed no focus: whoever pressed it is at it all the same.
-    add.focus();
+    focuses(add);
     add.disabled = true;
     sent.begin();
     const rect = freePlace(standing(), camera, NOTE_SIDE, NOTE_GAP);
@@ -555,7 +555,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const close = button("Close", closeCard);
     opened.replaceChildren(openCard.element, close);
     opened.hidden = false;
-    close.focus();
+    focuses(close);
   }
 
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */

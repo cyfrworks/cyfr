@@ -56,7 +56,8 @@ function gets(): void {
  * Moves the focus to `element` where the page has it. Under a card of the kernel's, or behind another window, it has not, and to take it there is to take
  * the keyboard from what its person is at: `element` gets it once the page has it again, unless something else on the page got it first.
  */
-export function focuses(element: HTMLElement, options?: FocusOptions): void {
+export function focuses(element: HTMLElement | null | undefined, options?: FocusOptions): void {
+  if (!element) return;
   if (document.hasFocus()) return element.focus(options);
   next = { element, from: document.activeElement };
   addEventListener("focus", gets, { once: true });
@@ -142,7 +143,7 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
       return run(seen);
     }
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
-    made.focus({ preventScroll: true });
+    focuses(made, { preventScroll: true });
     const mine: NonNullable<typeof first> = begins();
     const says = (...parts: Child[]) => {
       mine.note.replaceChildren(...parts.filter((part) => part !== undefined && part !== false));
@@ -214,13 +215,19 @@ export function uncovered(hears: () => void): () => void {
   return () => void waiting.delete(hears);
 }
 
+/** Closes a fold whose panel floats, for whoever is still in it: the focus goes back to what opens it. */
+export function shut(folded: HTMLDetailsElement): void {
+  if (!folded.open) return;
+  folded.open = false;
+  focuses(folded.children[0] as HTMLElement);
+}
+
 /** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
 export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
   folded.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !folded.open) return;
     event.stopPropagation();
-    folded.open = false;
-    (folded.children[0] as HTMLElement).focus();
+    shut(folded);
   });
   folded.addEventListener("focusout", ({ relatedTarget }) => {
     if (relatedTarget && !folded.contains(relatedTarget as Node)) folded.open = false;

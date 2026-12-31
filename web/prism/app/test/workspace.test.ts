@@ -834,7 +834,7 @@ test("a thread that was opened before the list has it is called as any other onc
   for (const [kind, was, says] of [
     ["pair", { ...row, kind: "pair" }, [NAMELESS, `With ${NAMELESS}`, ""]],
     ["pair", { ...row, kind: "pair", title: "Plans" }, ["Plans", `With ${NAMELESS}`, "Plans"]],
-    ["group", { ...row, kind: "group", title: "@bob" }, ["@bob", "Group", "@bob"]],
+    ["group", { ...row, kind: "group", title: "@bob" }, ["@bob", `Group with ${NAMELESS}`, "@bob"]],
     ["own", own, ["Plans", undefined, "Plans"]],
   ] as const) {
     for (const typed of ["", "Mine"]) {
@@ -1438,6 +1438,61 @@ test("whoever sits in a thread no more, wherever they left it, has nothing they 
   await at.press("Show those in use");
   await open("Garden");
   assert.deepEqual([stands(), words().disabled], [["", false], false]);
+});
+
+test("one of the crew to begin a thread with is chosen of those there are, without Aqua itself and whoever is retired", async () => {
+  const member = (name: string, retired = false) => ({ name, retired, revision: 1, shipped: false, text: "You count.", tools: { some: [] }, brain: { model: { model: "m", reagent: "r:local.openai" } } });
+  const made = work(7, { kind: "crew", member: "scout", title: "Finds" });
+  let crew: (args: Json) => unknown = ({ after }) => ({ crew: after ? { members: [member("scout")] } : { members: [member("aqua"), member("ada", true)], next: "ada" } });
+  const { body, press, turns, heading, asked } = await opened(1200, { "crew.list": (args: Json) => crew(args), "thread.create": { created: { thread: made.id } } });
+  const folded = (body.classed("threads")[0] as Page).classed("new-thread")[0] as Page & { open: boolean };
+  const [kind, whom] = [folded.tagged("select")[0], folded.tagged("select").find((made) => made.getAttribute("aria-label") === "Which of your crew")] as [Page, Page];
+  const opens = async () => {
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+    return whom.tagged("option").map(({ textContent }) => textContent);
+  };
+  kind.value = "crew";
+  kind.dispatch("change");
+  assert.deepEqual(await opens(), ["Choose one", "scout"]);
+  await press("New thread", folded);
+  assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  whom.value = "scout";
+  whom.dispatch("change");
+  await press("New thread", folded);
+  assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Give it a title first."]);
+  (folded.tagged("input")[0] as Page).value = "Finds";
+  await press("New thread", folded);
+  assert.deepEqual(asked("thread.create"), [{ title: "Finds", member: "scout" }]);
+  assert.notEqual(heading(), "Today");
+  // Where nobody is left, the way to where one is added stands there.
+  const adds = folded.button("Add one to your crew");
+  assert.equal(adds.hidden, true);
+  crew = () => ({ crew: { members: [member("aqua"), member("ada", true)] } });
+  assert.deepEqual([await opens(), adds.hidden], [["Nobody else is in your crew yet."], false]);
+  adds.click();
+  assert.equal(heading(), "Your Aqua");
+});
+
+test("Threads leads back to the thread that was open last, for as long as its person sits there, and else to today's", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const [list, rail] = ["threads", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page];
+  const back = async () => (await at.press("Files", rail), await at.press("Threads", rail), at.heading());
+  assert.equal(await back(), "Today");
+  await at.press("Move the blog", list);
+  assert.equal(await back(), "Move the blog");
+  await at.press("Today", list);
+  assert.equal(await back(), "Today");
+  await composer(at).open("Garden");
+  assert.equal(await back(), "Garden");
+  await at.press("Files", rail);
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await at.press("Show those put away", list);
+  await at.press("Show those in use", list);
+  await at.press("Threads", rail);
+  assert.equal(at.heading(), "Today");
 });
 
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {

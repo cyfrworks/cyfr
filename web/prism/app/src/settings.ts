@@ -4,7 +4,7 @@
 // The settings: the way from one area to another, and the area that is
 // shown. Each area is a file of its own.
 
-import { type View, button, el } from "./dom.ts";
+import { type View, button, el, focuses } from "./dom.ts";
 import { type Ground, Page } from "./parts.ts";
 import type { Section } from "./places.ts";
 import { servers } from "./servers.ts";
@@ -93,7 +93,7 @@ export function settings(ground: Ground, section: Section): View {
     if (event.key !== "Escape" || navigation.getAttribute("data-expanded") === null) return;
     event.preventDefault();
     expand(false);
-    toggle.focus();
+    focuses(toggle);
   });
   const end = SHOWS[section](ground, page, viewer);
   return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), anew: () => page.anew(), ...(end ? { end } : {}) };
