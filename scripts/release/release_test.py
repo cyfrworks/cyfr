@@ -212,6 +212,7 @@ class App(unittest.TestCase):
         of that system and of the version alone."""
         names = json.loads((ROOT / "contracts/vectors/app_packages.json").read_text())
         self.assertEqual([it["system"] for it in names["systems"]], self.SYSTEMS)
+        self.assertRegex(names["version"], r"^\d+\.\d+\.\d+-")
         for it in names["systems"]:
             for name in (*it["installed"], *it["updates"].values()):
                 self.assertRegex(name, "^" + re.escape(f"CYFR-{names['version']}-{it['system']}") + r"(\.[a-z]+)+$")

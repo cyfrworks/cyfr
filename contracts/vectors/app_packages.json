@@ -1,5 +1,5 @@
 {
-  "comment": "What a release calls the packages of the desktop app, and what latest.json calls each that an app updates by. scripts/release/app.py names them so and signs each update under that name, and apps/prism/host (src/update.rs) takes only what is signed as the one for its own system. Each name is CYFR-VERSION-SYSTEM and an ending. refused are names that are no package of this version, which neither makes or takes.",
+  "comment": "What a release calls the packages of the desktop app, and what latest.json calls each that an app updates by. scripts/release/app.py names them so and signs each update under that name, and apps/prism/host (src/update.rs) takes only what is signed as the one for its own system. Each name is CYFR-VERSION-SYSTEM and an ending, of a version that contracts/vectors/release_manifest.json accepts. refused are names that are no package of this version, which neither makes or takes.",
   "version": "1.2.3-alpha.4",
   "downloads": "https://github.com/cyfrworks/cyfr/releases/download",
   "systems": [
