@@ -148,6 +148,16 @@ pub(crate) fn marks(app: &AppHandle, unread: bool) {
     }
 }
 
+/// Brings the app before its person: what the host asks, where it asks, and
+/// the application otherwise.
+pub(crate) fn front(app: &AppHandle) {
+    let mut windows = [SYSTEM, MAIN].into_iter();
+    if let Some(window) = windows.find_map(|label| app.get_webview_window(label)) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 /// While the host asks, the application takes no pointer and no key: its
 /// window is disabled for just as long as there is a system window, whichever
 /// of the two was made first.

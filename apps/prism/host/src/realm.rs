@@ -121,6 +121,7 @@ pub enum Act {
         page: Address,
     },
     /// Posts a provider's code to its home, under its session.
+    /// `Homes::handed_in` is told whether the home took it.
     Redeem(Redeem),
     /// No window is left and none is to come: the person closed the last one,
     /// or none can be made, which `failed` says. The program ends.

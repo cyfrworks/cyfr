@@ -14,7 +14,7 @@ use prima::identity::grammar::Home;
 use super::{Act, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
-use crate::links::{Page as Address, Return};
+use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::signin::{self, Account, Directory, Failure, Step};
@@ -239,6 +239,7 @@ impl Homes {
                         }
                         acts.push(Act::Redeem(it));
                     }
+                    Some(Returned::Again) => {}
                     Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
                         acts.extend(self.says(Notice::NotFinished, now));
                     }
@@ -253,8 +254,29 @@ impl Homes {
         acts
     }
 
-    /// The window that the system had open for a page of the host's own was
-    /// closed by its person: a sign-in that waits for it is cancelled.
+    /// `home` took the code of the grant with `state`, or it did not. The
+    /// application reads again what it shows of its person's accounts, or they
+    /// are told, and the link may bring the code again.
+    pub fn handed_in(
+        &mut self,
+        home: &Home,
+        state: &GrantState,
+        is_taken: bool,
+        now: Now,
+    ) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if is_taken {
+            self.tell_signed(home, &mut acts);
+        } else {
+            self.grants.untaken(state);
+            acts.extend(self.says(Notice::NotFinished, now));
+        }
+        acts
+    }
+
+    /// The account pages could not be opened, or their person closed the
+    /// window that the system had open for them: a sign-in that waits is
+    /// cancelled.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {
