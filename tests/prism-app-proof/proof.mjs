@@ -179,6 +179,9 @@ async function slice() {
   await pressed(signs, DEVICE, "match");
   await hand("Google Chrome", "presses", "button", "Open CYFR");
   await sees("Is this you?");
+  // Chrome hands on no press where the desktop is X11's, so the app is not in
+  // front: its person goes there, as by a desktop's list of windows.
+  await ada("--pipe", "--wait", "xdotool", "search", "--onlyvisible", "--name", "^CYFR$", "windowactivate", "--sync");
   assert.match(await shows(), new RegExp(`@${NAME} \\(…[0-9a-f]{8}\\)`));
   await picture("is-this-you");
   said("the browser hands its link to the app, which shows whose account it is and asks");
