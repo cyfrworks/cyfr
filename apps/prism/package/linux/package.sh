@@ -28,7 +28,9 @@ summary='A workspace for working with AI'
 description='CYFR is a workspace for working with AI, on a machine of your own.
 This app opens the CYFRs you belong to.'
 # What the program does not ask for by being linked with it: what the engine
-# makes its sandbox with, and what tells the system which links the app opens.
+# makes its sandbox with, what tells the system which links the app opens, and
+# polkit, by which the login manager lets the app put off a sleep until its key
+# is shut. Debian has another name for that one than Fedora.
 beside=(bubblewrap desktop-file-utils xdg-dbus-proxy)
 
 umask 022
@@ -51,7 +53,7 @@ Summary: $summary
 License: Apache-2.0
 URL: https://cyfr.run
 Vendor: CYFR Works Inc.
-$(printf 'Requires: %s\n' "${beside[@]}")
+$(printf 'Requires: %s\n' "${beside[@]}" polkit)
 
 %description
 $description
@@ -80,7 +82,7 @@ Section: net
 Priority: optional
 Homepage: https://cyfr.run
 Installed-Size: $(du --apparent-size -sk --exclude DEBIAN "$tree" | cut -f 1)
-Depends: ${links#shlibs:Depends=}$(printf ', %s' "${beside[@]}")
+Depends: ${links#shlibs:Depends=}$(printf ', %s' "${beside[@]}" polkitd)
 Description: $summary
 $(sed 's/^/ /' <<<"$description")
 CONTROL
