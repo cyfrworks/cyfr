@@ -44,6 +44,7 @@ updates:
       - /.github/actions/cargo-cache
       - /.github/actions/image-build
       - /.github/actions/locus-bins
+      - /.github/actions/prism-web
     schedule:
       interval: weekly
     groups:
