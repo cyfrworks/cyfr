@@ -24,6 +24,11 @@
 //! says that it is gone, and the next is asked for only then. One that cannot
 //! be made is tried again a few times, and then not until something changes.
 //!
+//! **Only a person closes something.** Where the surface ends by itself,
+//! nothing was answered, put off or closed: what it presented is presented
+//! anew on the next one. Its person closes it from within, or by closing the
+//! window (`dismissed`).
+//!
 //! **A card can be set aside.** It waits as before, and its home hears
 //! nothing of it: it is presented no more until its person takes up again
 //! what they set aside, or a call made in this app comes to wait for it.
@@ -145,7 +150,8 @@ pub enum Act {
         number: u64,
         yes: bool,
     },
-    /// A page or a question closed unanswered.
+    /// A page or a question closed unanswered: by its person, by whoever asked
+    /// for it, or as the surface was given up.
     Closed {
         number: u64,
     },
@@ -844,8 +850,51 @@ impl Surface {
         }
     }
 
-    /// The surface of `instance` is gone, by the system's doing or because
-    /// it was to be. Only now is another made.
+    /// Its person closes the window of `instance` itself, whatever its document
+    /// says or still can say, and `gone` is told next. A page or a question
+    /// has closed by that. A card is set aside where it can be, and else is
+    /// asked again in a window of its own. The guard has no part in it: it
+    /// keeps a press from what came beneath it on the page, and that very
+    /// press on the window's frame may take the focus from the page.
+    pub fn dismissed(&mut self, instance: u64) -> Vec<Act> {
+        match self.document {
+            Document::Up { number, listens } if number == instance => {
+                if listens {
+                    self.document = Document::Going { number };
+                }
+            }
+            Document::None
+            | Document::Up { .. }
+            | Document::Going { .. }
+            | Document::Later { .. }
+            | Document::Unmade => return Vec::new(),
+        }
+        let Some(shown) = self.shown.take() else {
+            // It showed nothing yet. A page that was to come closes all the
+            // same, and a card waits, which nobody has seen.
+            let is_page = |at: &usize| self.waiting[*at].number().is_some();
+            let page = self.next().filter(is_page);
+            let closed = page.and_then(|at| self.waiting.remove(at)?.number());
+            let closed = closed.map(|number| Act::Closed { number });
+            return closed.into_iter().collect();
+        };
+        let mut acts = vec![Act::Open(false)];
+        let settles = matches!(shown.stage, Stage::Settling(_));
+        if let Some(number) = shown.item.number() {
+            acts.push(Act::Closed { number });
+        } else if settles || self.own.has(&shown.item) {
+            acts.extend(self.put_back(shown));
+        } else {
+            acts.extend(prompt_of(&shown.stage));
+            self.set_aside(shown.item);
+        }
+        acts
+    }
+
+    /// The surface of `instance` is gone, because it was to be or by itself:
+    /// its page's process ended, or the system took it. Only now is another
+    /// made, and what the one that ended by itself presented is presented
+    /// there anew.
     pub fn gone(&mut self, instance: u64, now: Steady) -> Vec<Act> {
         match self.document {
             Document::Going { number } if number == instance => {
@@ -952,19 +1001,37 @@ impl Surface {
         }
     }
 
-    /// Nothing its document was given a token for can be answered any more.
-    /// A card waits still, first of all; a page or a question has closed.
+    /// Its document is nobody any more: nothing it was given a token for can
+    /// be answered, and nothing was by that. What it presented waits again.
     fn unanswerable(&mut self) -> Vec<Act> {
-        let mut acts = Vec::new();
-        if let Some(shown) = self.shown.take() {
-            acts.extend(prompt_of(&shown.stage));
-            acts.push(Act::Open(false));
-            match shown.item.number() {
-                Some(number) => acts.push(Act::Closed { number }),
-                None => self.waiting.push_front(shown.item),
-            }
-        }
+        let Some(shown) = self.shown.take() else {
+            return Vec::new();
+        };
+        let mut acts = self.put_back(shown);
+        acts.push(Act::Open(false));
         acts
+    }
+
+    /// What was presented waits again, first of all, and nothing is signed for
+    /// it. A card whose answer is on its way is asked again only where its
+    /// home does not take that.
+    fn put_back(&mut self, shown: Shown) -> Vec<Act> {
+        let settles = matches!(shown.stage, Stage::Settling(_));
+        if let (true, Some(place), Some(card)) = (settles, &shown.item.place, shown.item.card()) {
+            self.answered.put(&place.home, card.id);
+        }
+        self.waiting.push_front(shown.item);
+        prompt_of(&shown.stage).into_iter().collect()
+    }
+
+    /// Its person sets the card `item` aside. It waits behind what was set
+    /// aside before it.
+    fn set_aside(&mut self, item: Item) {
+        if let (Some(place), Some(card)) = (&item.place, item.card()) {
+            self.aside.put(&place.home, card.id);
+        }
+        let behind = self.waiting.iter().rposition(|item| self.aside.has(item));
+        self.waiting.insert(behind.map_or(0, |at| at + 1), item);
     }
 
     /// That something is at work is said only while nothing else is there to
@@ -1082,12 +1149,9 @@ impl Surface {
         let Some(shown) = self.shown.take_if(is_its) else {
             return Vec::new();
         };
-        let mut acts: Vec<Act> = prompt_of(&shown.stage).into_iter().collect();
-        if let (Stage::Settling(_), Some(card)) = (&shown.stage, shown.item.card()) {
-            self.answered.put(home, card.id);
-        }
-        self.waiting.push_front(shown.item);
-        acts.extend(self.closed(&shown.token, Why::Withdrawn, now));
+        let token = shown.token.clone();
+        let mut acts = self.put_back(shown);
+        acts.extend(self.closed(&token, Why::Withdrawn, now));
         acts
     }
 
@@ -1302,13 +1366,7 @@ impl Surface {
                 let Some(shown) = self.shown.take() else {
                     return Vec::new();
                 };
-                if let (Some(place), Some(card)) = (&shown.item.place, shown.item.card()) {
-                    self.aside.put(&place.home, card.id);
-                }
-                // It waits behind what was set aside before it.
-                let behind = self.waiting.iter().rposition(|item| self.aside.has(item));
-                self.waiting
-                    .insert(behind.map_or(0, |at| at + 1), shown.item);
+                self.set_aside(shown.item);
                 self.closed(&shown.token, Why::Answered, now)
             }
             FromSystem::Closed { .. } => {

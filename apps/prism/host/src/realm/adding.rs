@@ -215,6 +215,16 @@ impl Homes {
         self.surfaced(shown, now, acts);
     }
 
+    /// The page that asked is presented anew by another document, and says of
+    /// the last try what it said.
+    pub(super) fn says_of_adding(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let adding = self.adding.as_ref();
+        if let Some((page, told)) = adding.and_then(|it| Some((it.page, it.told.clone()?))) {
+            let said = self.surface.finish(page, told, now.steady);
+            self.surfaced(said, now, acts);
+        }
+    }
+
     /// The page of this number is gone. A home that was gone to for it, and
     /// has said nothing of this device yet, goes too.
     pub(super) fn adds_no_more(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
