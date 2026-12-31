@@ -176,7 +176,7 @@ export function workspace(transport: Transport): void {
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
   // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and at the foot what is always there.
-  const waits = button("", () => void kernel.cards().catch(says), { class: "cards-wait", hidden: "" });
+  const waits = button("", () => void kernel.cards().catch(says), { class: "waits", hidden: "" });
   const hosts = ([["Security", "security"], ["Your CYFRs", "homes"]] as const).map(([label, act]) => {
     const element = button(label, () => void kernel.form(act).catch(says), { title: label });
     element.replaceChildren(symbol(act), label);
@@ -234,7 +234,7 @@ export function workspace(transport: Transport): void {
   function ways(): void {
     own.hidden = hasBar;
     waits.hidden = hasBar || cardsWait === 0;
-    waits.replaceChildren(symbol("cards"), `${cardsWait} ${cardsWait === 1 ? "card" : "cards"} waiting`);
+    waits.replaceChildren(symbol("waiting"), cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`);
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */

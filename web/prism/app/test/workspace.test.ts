@@ -114,7 +114,7 @@ test("whoever comes back from signing for a publication is on the page of the en
 });
 
 test("where the host has no bar of its own the strip has the ways to Security, to the homes and to the cards that wait, and where it has one the strip has none of them", async () => {
-  const ways = ({ body }: { body: Page }) => ["host-ways", "cards-wait"].flatMap((name) => body.classed(name)).filter((made) => !made.hidden);
+  const ways = ({ body }: { body: Page }) => ["host-ways", "waits"].flatMap((name) => body.classed(name)).filter((made) => !made.hidden);
   const asked = ({ posted }: { posted: Json[] }) => posted.filter(({ t }) => t === "host").map(({ id: _id, ...more }) => more);
   const browser = await opened();
   browser.tells({ t: "sys_state", open: false, waiting: 2 });

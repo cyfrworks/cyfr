@@ -42,7 +42,7 @@ const barless = () => {
 /** The ways in the order the keyboard comes to them, each by its words, with where it stands. */
 const ways = () =>
   [...document.querySelectorAll(".strip button")]
-    .filter((made) => made.checkVisibility() && made.matches(".cards-wait, .host-ways button"))
+    .filter((made) => made.checkVisibility() && made.matches(".waits, .host-ways button"))
     .map((made) => {
       const { left, right, top, bottom } = made.getBoundingClientRect();
       const at = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
@@ -99,7 +99,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "the card", says, CARD, CARD_TITLE);
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Later");
-  await page.waitFor(APP, "the card that waits", () => document.querySelector(".cards-wait")?.checkVisibility());
+  await page.waitFor(APP, "the card that waits", () => document.querySelector(".waits")?.checkVisibility());
   assert.equal(await page.call(APP, rail), before, "no page's button moves as a card comes to wait");
   for (const [width, height] of SIZES) {
     await page.resize(width, height);
@@ -108,11 +108,11 @@ await proof(async (keep) => {
     await shoot(`${width}x${height}-card`);
   }
   await page.resize(1440, 900);
-  await page.call(APP, click, ".cards-wait", "1 card waiting");
+  await page.call(APP, click, ".waits", "1 card waiting");
   await page.waitFor(KERNEL, "the card, asked again", says, CARD, CARD_TITLE);
   await sleep(GUARD_MS + 100);
   await page.call(KERNEL, click, "dialog.system button", "Deny");
-  await page.waitFor(APP, "no card waiting", () => !document.querySelector(".cards-wait").checkVisibility());
+  await page.waitFor(APP, "no card waiting", () => !document.querySelector(".waits").checkVisibility());
   step("a card that was set aside is counted in the strip, moves none of the pages' buttons, and is asked again from there");
 
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
