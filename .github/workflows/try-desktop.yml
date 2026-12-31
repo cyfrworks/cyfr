@@ -1,0 +1,11 @@
+name: Try the desktop app's proof
+on:
+  push:
+    branches: [try/na-desktop]
+permissions:
+  contents: read
+jobs:
+  suites:
+    uses: ./.github/workflows/suites.yml
+    with:
+      suites: desktop
