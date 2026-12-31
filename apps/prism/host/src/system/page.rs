@@ -65,6 +65,9 @@ pub enum Notice {
     /// The card that was asked is over, by its home's word: what it was
     /// called, and why.
     Card { title: String, why: Why },
+    /// An answer came to a card that was over by then: what the card was
+    /// called, and what its home said became of it, in the home's own words.
+    Late { title: String, says: String },
     /// What came back from a provider's page is of no connection that is
     /// open here.
     NotFinished,

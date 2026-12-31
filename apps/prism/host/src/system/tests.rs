@@ -663,11 +663,22 @@ fn a_revision_is_another_question() {
         desk.card("alice", card_of(1, json!({"revision": 2})))
             .is_empty()
     );
-    let conflict = refused(Class::Conflict, "card_changed", "It changed.");
+    // The home says that it changed: what it became is asked, and nothing
+    // is said of an answer that was nobody's.
+    let changed = || Err(refused(Class::Stale, "card_changed", "It changed."));
+    assert_eq!(desk.settled(1, changed()), ["shown"]);
+    assert_eq!(desk.shown["card"]["revision"], 2);
+    // Until what it became has come, the card stands as it was.
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(desk.settled(1, changed()), ["shown"]);
+    assert_eq!(desk.shown["card"]["revision"], 0);
     assert_eq!(
-        desk.settled(1, Err(conflict)),
-        ["closed settled_elsewhere", "shown"]
+        desk.card("alice", card_of(1, json!({"revision": 1}))),
+        ["shown"]
     );
+    assert_eq!(desk.shown["card"]["revision"], 1);
 }
 
 #[test]
@@ -952,9 +963,22 @@ fn a_card_that_ends_before_its_persons_eyes_is_said_to_have() {
     let mut desk = Desk::showing(line(1));
     desk.arm();
     desk.verdict("deny");
-    let late = Err(refused(Class::Conflict, "settled", "It was answered."));
-    assert_eq!(desk.settled(1, late), ["closed settled_elsewhere", "shown"]);
-    assert_eq!(desk.shown["page"]["why"], "settled_elsewhere");
+    // An answer that came to a card that was over is told what the home
+    // said became of it, in the home's words: nobody is said to have
+    // answered where the card ran out or was taken back.
+    for says in ["This card has expired.", "This card was withdrawn."] {
+        let mut desk = Desk::showing(line(1));
+        desk.arm();
+        desk.verdict("deny");
+        let late = Err(refused(Class::Conflict, "card_settled", says));
+        assert_eq!(desk.settled(1, late), ["closed settled_elsewhere", "shown"]);
+        let notice = json!({"page": "notice", "notice": "late", "title": "Card 1", "says": says});
+        assert_eq!(desk.shown["page"], notice);
+        assert_eq!(
+            desk.closed(),
+            ["unanswered", "closed answered", "destroyed"]
+        );
+    }
     let mut desk = Desk::showing(confirmation(1));
     desk.arm();
     desk.verdict("sign");
