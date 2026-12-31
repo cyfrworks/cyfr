@@ -84,7 +84,7 @@ impl Page {
         };
         let own = match scheme {
             "https" => 443,
-            "http" if matches!(host, "localhost" | "127.0.0.1" | "[::1]") => 80,
+            "http" if is_this_computer(host) => 80,
             _ => return None,
         };
         let port = match port.strip_prefix(':') {
@@ -185,6 +185,12 @@ fn part_of(part: &str) -> Option<u64> {
     };
     let are_digits = digits.chars().all(|digit| digit.is_digit(radix));
     are_digits.then(|| u64::from_str_radix(digits, radix).ok())?
+}
+
+/// Whether `host` is this computer, by a name that is never anybody else's
+/// (RFC 6761): only there does anything go without TLS.
+pub fn is_this_computer(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
 
 /// A host by its name or its IPv4 address.

@@ -733,8 +733,10 @@ func TestLine11AHomeThatAnotherNodeStandsByForByNow(t *testing.T) {
 			eventually(t, "it has the last secret", func() bool { return a.keyring(home) != first && a.keyring(home) == b.keyring(home) }, a, b)
 			keeps(t, b, a, home)
 			if name == "the other node refuses" {
-				// It was off as the home was opened last, and the one that could tell it is put back.
+				// It was off as the home was opened last, and the one that could tell it is put back
+				// before it did. What was told has it refuse for another reason than the claim.
 				a.stops()
+				b.Standbys.Stop()
 				if err := b.Node.Close(t.Context(), home); err != nil {
 					t.Fatal(err)
 				}

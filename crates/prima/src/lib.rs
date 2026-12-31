@@ -45,6 +45,7 @@ pub mod task;
 pub mod teller;
 #[cfg(feature = "testkit")]
 pub mod testkit;
+#[cfg(feature = "websocket")]
 pub mod websocket;
 pub mod words;
 

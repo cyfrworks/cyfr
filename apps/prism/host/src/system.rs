@@ -523,6 +523,18 @@ impl Surface {
         self.shown.is_some()
     }
 
+    /// The number of a page that `is_it` knows, where one is presented or is
+    /// about to be.
+    pub fn page(&self, is_it: impl Fn(&Page) -> bool) -> Option<u64> {
+        let shown = self.shown.iter().map(|it| &it.item);
+        shown
+            .chain(&self.waiting)
+            .find_map(|item| match &item.subject {
+                Subject::Page { number, page } if is_it(page) => Some(*number),
+                Subject::Page { .. } | Subject::Card(_) | Subject::Question { .. } => None,
+            })
+    }
+
     /// How many cards of `home` wait for their person.
     pub fn waiting(&self, home: &Home) -> usize {
         let shown = self.shown.iter().map(|it| &it.item);
@@ -613,34 +625,42 @@ impl Surface {
         Ok((number, self.advance(now)))
     }
 
-    /// A page says something else now: it is presented anew.
+    /// A page says something else now: it is presented anew. One that says
+    /// what it said stands as it is, unless whoever sent something from it
+    /// waits to hear.
     pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);
         if let Some(item) = self.waiting.iter_mut().find(|item| is_it(item)) {
             item.subject = Subject::Page { number, page };
             return Vec::new();
         }
-        let Some(shown) = self.shown.take_if(|shown| is_it(&shown.item)) else {
+        let is_new = |shown: &mut Shown| {
+            let says = |subject: &Subject| matches!(subject, Subject::Page { page: it, .. } if *it == page);
+            let works = matches!(shown.stage, Stage::Working);
+            is_it(&shown.item) && (works || !says(&shown.item.subject))
+        };
+        let Some(shown) = self.shown.take_if(is_new) else {
             return Vec::new();
         };
-        let subject = Subject::Page { number, page };
         let item = Item {
-            subject,
+            subject: Subject::Page { number, page },
             ..shown.item
         };
         self.again(&shown.token, item, now)
     }
 
     /// What was submitted was not done: the page is presented anew, and says
-    /// why not.
+    /// why not. One that has said so stands as it is, with what its person
+    /// typed since, and says this now.
     pub fn finish(&mut self, number: u64, why: GateRejection, now: Steady) -> Vec<Act> {
-        let is_it = |shown: &mut Shown| {
-            shown.item.number() == Some(number) && matches!(shown.stage, Stage::Working)
-        };
-        match self.shown.take_if(is_it) {
-            Some(shown) => self.again_saying(&shown.token, shown.item, why, now),
-            None => Vec::new(),
+        let is_it = |shown: &Shown| shown.item.number() == Some(number);
+        let works = |shown: &mut Shown| is_it(shown) && matches!(shown.stage, Stage::Working);
+        if let Some(shown) = self.shown.take_if(works) {
+            return self.again_saying(&shown.token, shown.item, why, now);
         }
+        let stands = self.shown.as_ref().is_some_and(is_it);
+        let said = stands.then(|| self.say(None, why)).flatten();
+        said.into_iter().collect()
     }
 
     /// The page `number` has done what it was for, and closes.
@@ -740,8 +760,32 @@ impl Surface {
         };
         match came {
             Ok(()) => self.closed(&shown.token, Why::Answered, now),
+            // The card is another by now, and comes again as it is: nothing
+            // is said of the one that was. Where what it became waits
+            // already, that is asked; until it comes, this one is.
+            Err(why) if why.refusal().reason.as_str() == CHANGED => {
+                let is_it = |item: &Item| {
+                    let place = shown.item.place.as_ref();
+                    place.is_some_and(|place| item.is_card(&place.home, card))
+                };
+                if self.waiting.iter().any(is_it) {
+                    self.closed(&shown.token, Why::Replaced, now)
+                } else {
+                    self.again(&shown.token, shown.item, now)
+                }
+            }
+            // It is over, and the home says how: answered, run out or taken
+            // back. Its own words are said, and no guess at them.
             Err(why) if is_over(&why) => {
-                self.over_card(&shown.item, Why::SettledElsewhere);
+                if let Some(card) = shown.item.card() {
+                    let (title, says) = (card.title.clone(), why.refusal().message.to_string());
+                    let number = self.number();
+                    let page = Page::Notice(Notice::Late { title, says });
+                    self.waiting.push_front(Item {
+                        place: shown.item.place.clone(),
+                        subject: Subject::Page { number, page },
+                    });
+                }
                 self.closed(&shown.token, Why::SettledElsewhere, now)
             }
             Err(why) => self.again_saying(&shown.token, shown.item, why, now),
@@ -1444,6 +1488,10 @@ fn ended(card: &Card, stage: &Stage) -> Why {
         },
     }
 }
+
+/// The home's reason for refusing an answer to a card that changed since it
+/// was shown.
+const CHANGED: &str = "card_changed";
 
 /// Whether a settlement was refused because the card is over already.
 fn is_over(why: &GateRejection) -> bool {

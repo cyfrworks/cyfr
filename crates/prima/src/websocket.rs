@@ -6,7 +6,21 @@
 //! speaks it to a chat platform, and Prism's native host to a home, which
 //! has the server's half.
 //!
-//! It is handed bytes and hands bytes back, whatever carries them.
+//! It is handed bytes and hands bytes back, whatever carries them. How a
+//! server shows that it read the request for one is here for both.
+
+use sha1::{Digest as _, Sha1};
+
+use crate::b64;
+
+/// The `Sec-WebSocket-Accept` of whoever read the `Sec-WebSocket-Key` `key`.
+/// It protects nothing: it tells a server that speaks WebSocket from one that
+/// answers anything alike.
+pub fn accept_of(key: &str) -> String {
+    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
+    b64::encode(&digest)
+}
 
 /// The most a control frame carries.
 const MAX_CONTROL_BYTES: usize = 125;
@@ -307,6 +321,13 @@ mod tests {
             let pieces = [sent(0x01, b"x"), sent(control, &[0; 126])].concat();
             assert_eq!(reads(&pieces, 64), (vec![], true), "{control:x}");
         }
+    }
+
+    /// RFC 6455's own example.
+    #[test]
+    fn a_server_shows_that_it_read_the_key() {
+        let shown = accept_of("dGhlIHNhbXBsZSBub25jZQ==");
+        assert_eq!(shown, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
     }
 
     /// RFC 6455's own example of a client's, and each way a length is

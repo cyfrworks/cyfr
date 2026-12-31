@@ -5,33 +5,14 @@
 //!
 //! A home holds a proof to the challenge it issued. A device holds the
 //! challenge to what it knows: that it is of the home it is connected to,
-//! and asks for this very key.
+//! and asks for this very key. Whether it is answered in its time is the
+//! home's to say, by the home's clock.
 
 use prima::device::Signer;
 use prima::device::proof::{Challenge, Proof};
-use prima::identity::grammar::{Home, Invalid};
-use prima::json::Value;
+use prima::identity::grammar::Home;
 
 use crate::keys::{PublicKey, Signature};
-use crate::outside::Wall;
-
-/// Why a device does not answer a challenge.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unanswerable {
-    /// It is no challenge of this protocol.
-    Invalid(Invalid),
-    /// It is for another home than the one that sent it.
-    OtherHome,
-    /// It asks another key.
-    OtherKey,
-    Expired,
-}
-
-impl From<Invalid> for Unanswerable {
-    fn from(why: Invalid) -> Self {
-        Self::Invalid(why)
-    }
-}
 
 /// A challenge this device may prove its key by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,24 +29,12 @@ impl Signer for Made {
 }
 
 impl ProofRequest {
-    /// The challenge `value` is, sent by `home` to the device of `key`.
-    pub fn read(
-        value: &Value,
-        home: &Home,
-        key: &PublicKey,
-        now: Wall,
-    ) -> Result<Self, Unanswerable> {
-        let challenge = Challenge::read(value)?;
-        if challenge.binding().home != *home {
-            return Err(Unanswerable::OtherHome);
-        }
-        if challenge.binding().device_key != key.0 {
-            return Err(Unanswerable::OtherKey);
-        }
-        if challenge.expires_at().is_some_and(|at| now >= at) {
-            return Err(Unanswerable::Expired);
-        }
-        Ok(Self(challenge))
+    /// `challenge`, where it is of `home`, which sent it, to the device of
+    /// `key`.
+    pub fn of(challenge: Challenge, home: &Home, key: &PublicKey) -> Option<Self> {
+        let binding = challenge.binding();
+        let is_its = binding.home == *home && binding.device_key == key.0;
+        is_its.then_some(Self(challenge))
     }
 
     /// The bytes the device's key signs.
@@ -84,8 +53,8 @@ mod tests {
     use super::*;
     use crate::keys::{Holder as _, Unattended};
     use crate::testkit::FakeHolder;
-    use prima::json::read;
-    use prima::testkit::{integer, text, vectors};
+    use prima::json::{Value, read};
+    use prima::testkit::{text, vectors};
     use serde_json::Value as Json;
 
     fn value(json: &Json) -> Value {
@@ -106,9 +75,8 @@ mod tests {
                 let mut challenge = proof.clone();
                 challenge.as_object_mut().unwrap().remove("sig").unwrap();
                 let home = Home::parse(text(&challenge["home"])).unwrap();
-                let now = challenge["expires_at"].as_u64().map_or(0, |at| at - 1);
-                let request =
-                    ProofRequest::read(&value(&challenge), &home, &holder.key(), now).unwrap();
+                let challenge = Challenge::read(&value(&challenge)).unwrap();
+                let request = ProofRequest::of(challenge, &home, &holder.key()).unwrap();
                 let signature = holder.sign_unattended(Unattended::Proof(&request)).unwrap();
                 let same = request.answer(&signature).to_json() == value(proof);
                 assert_eq!(same, !name.starts_with("by_another"), "{name}");
@@ -129,29 +97,13 @@ mod tests {
                 .unwrap(),
         );
         let home = Home::parse("https://alice.example").unwrap();
-        let until = integer(&connect["expires_at"]);
-        let read = |json: &Json, home: &Home, key: &PublicKey, now| {
-            ProofRequest::read(&value(json), home, key, now).map(|it| it.0.purpose())
+        let of = |home: &Home, key: &PublicKey| {
+            let challenge = Challenge::read(&value(connect)).unwrap();
+            ProofRequest::of(challenge, home, key).map(|it| it.0.purpose())
         };
-        assert_eq!(read(connect, &home, &key, until - 1), Ok("connect"));
-        assert_eq!(
-            read(connect, &home, &key, until),
-            Err(Unanswerable::Expired)
-        );
+        assert_eq!(of(&home, &key), Some("connect"));
         let other = Home::parse("https://bob.example").unwrap();
-        assert_eq!(read(connect, &other, &key, 0), Err(Unanswerable::OtherHome));
-        let another = PublicKey([7; 32]);
-        assert_eq!(
-            read(connect, &home, &another, 0),
-            Err(Unanswerable::OtherKey)
-        );
-        for case in vectors.cases("challenge_refusals") {
-            let refused = read(&case["challenge"], &home, &key, 0);
-            assert!(
-                matches!(refused, Err(Unanswerable::Invalid(_))),
-                "{}",
-                case["name"]
-            );
-        }
+        assert_eq!(of(&other, &key), None);
+        assert_eq!(of(&home, &PublicKey([7; 32])), None);
     }
 }
