@@ -429,6 +429,22 @@ impl Programs<'_> {
         let is_one = program.is_some_and(|it| it.way == Some(Way::Mcp));
         is_one.then_some(()).ok_or(NOT_ONE)
     }
+
+    /// Whether the program `name`, as it is defined now, was given up when it was
+    /// last started and ended: it never answered its greeting. A start of it
+    /// since says nothing else before it has.
+    pub(crate) fn was_given_up(rows: &impl arca::ScopedRead, name: &str) -> Result<bool, Refusal> {
+        let Some(program) = super::rows::program(rows, name)? else {
+            return Ok(false);
+        };
+        let sessions = super::rows::sessions_of(rows, &program.id)?;
+        let mut ended = sessions.iter().filter(|it| {
+            let is_its = it.way == Way::Mcp && it.epoch == program.epoch;
+            is_its && it.reason.is_some()
+        });
+        let last = ended.next().and_then(|it| it.reason.as_ref());
+        Ok(last == Some(&Over::SILENT))
+    }
 }
 
 /// What a program is started for: the session that is wanted, by whom, and

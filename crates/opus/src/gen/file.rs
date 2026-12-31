@@ -136,7 +136,9 @@ pub mod file {
             summary: "Turn down files someone offered you.",
             args_schema: None,
             title: "Turn these down",
-            sentence: None,
+            sentence: Some(
+                "Whoever offered them sees that you turned them down. You can take them only if they are offered again.",
+            ),
         };
         type Args = FileDeclineArgs;
         type Answer = FileDeclineAnswer;
@@ -236,7 +238,7 @@ pub mod file {
                 "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"whole\":{\"description\":\"All of it\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
             ),
             title: "Delete this",
-            sentence: None,
+            sentence: Some("What is deleted is gone for good."),
         };
         type Args = FileDeleteArgs;
         type Answer = FileDeleteAnswer;
@@ -837,7 +839,9 @@ pub mod file {
                 "{\"additionalProperties\":false,\"properties\":{\"offer\":{\"description\":\"Offer\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"offer\",\"thread\"],\"type\":\"object\"}",
             ),
             title: "Take these back",
-            sentence: None,
+            sentence: Some(
+                "They can take them no more. Your own files stay as they are.",
+            ),
         };
         type Args = FileWithdrawArgs;
         type Answer = FileWithdrawAnswer;

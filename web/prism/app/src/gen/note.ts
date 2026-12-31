@@ -64,6 +64,7 @@ export const operations = {
       "labels": {
         "note": "Note"
       },
+      "sentence": "It is gone for good.",
       "title": "Throw this note away"
     }
   }

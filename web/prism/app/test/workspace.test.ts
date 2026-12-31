@@ -453,7 +453,7 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const stream = at.reading().findLast(({ stream }) => stream === "thread.events");
       at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
       const turn = at.body.classed("turn")[0] as Page;
-      assert.match(turn.textContent, /There is no key here for its model/);
+      assert.match(turn.textContent, /There was no key here for its model/);
       assert.ok(turn.button("Add a credential"));
     }
   }
@@ -1438,6 +1438,27 @@ test("whoever sits in a thread no more, wherever they left it, has nothing they 
   await at.press("Show those in use");
   await open("Garden");
   assert.deepEqual([stands(), words().disabled], [["", false], false]);
+});
+
+test("a thread that its person was removed from says no more who reads it and offers no change of it, and Threads leads back to it no more, also where the list cannot be read", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const { open } = composer(at);
+  await open("Garden");
+  const parts = () => ["seated", "with", "readers", "manage"].map((name) => at.body.classed("page")[0]?.classed(name)[0]?.hidden);
+  assert.deepEqual(parts(), [false, false, false, false]);
+  answers["shared_thread.list"] = undefined;
+  at.says({ t: "end", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, reason: "revoked" });
+  await at.turns();
+  assert.deepEqual([at.heading(), parts()], ["Garden", [true, true, true, true]]);
+  at.home("lost");
+  at.home("live");
+  await at.turns();
+  assert.deepEqual(parts(), [true, true, true, true]);
+  const rail = at.body.classed("rail")[0] as Page;
+  await at.press("Files", rail);
+  await at.press("Threads", rail);
+  assert.equal(at.heading(), "Today");
 });
 
 test("one of the crew to begin a thread with is chosen of those there are, without Aqua itself and whoever is retired", async () => {

@@ -293,6 +293,10 @@ fn described(
             .map(|it| entry::Stored {
                 digest: it.manifest.to_string(),
                 origin: it.origin.into(),
+                pulled: it.pulled.map(|(digest, signed)| entry::StoredPulled {
+                    digest: digest.to_string(),
+                    signed,
+                }),
                 stored_at: it.stored_at,
                 version: it.version,
             })

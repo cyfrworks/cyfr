@@ -101,6 +101,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: Stop sharing
+      sentence: They use it no more, and what they always allowed with it is gone. A request that was sent already may still be answered.
       labels: { share: Share }
 
   # An owner sees how often each person used a share, and never what for.

@@ -12,7 +12,7 @@ import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
-import { stopped } from "./stopped.ts";
+import { UNSEATED, stopped } from "./stopped.ts";
 import { givenAt } from "../../shared/src/names.ts";
 
 /** Something said. */
@@ -193,7 +193,7 @@ export class Thread {
         end: (reason, message) => {
           this.#stop = undefined;
           if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#clear({ trouble: undefined });
-          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
+          this.#set({ trouble: stopped(reason, "this thread", message ?? (reason === "refused" && isShared(thread) ? UNSEATED : undefined)), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
         },
       },
       { retryActivation: false },
