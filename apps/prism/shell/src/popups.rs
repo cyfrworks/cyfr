@@ -1,45 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Linux: what the application's window has open beside itself, a list or a
-//! menu of its page's or its own menu. It would lie over the window that asks,
-//! with the page's words on it, or take the presses that are for that one.
+//! Linux: what the program has open beside the window that asks, a list or a
+//! menu of the application's page or the application's own menu. It would lie
+//! over that window, with the page's words on it, or take the presses that are
+//! for that one.
 
 use std::cell::Cell;
 use std::time::Duration;
 
 use gtk::prelude::*;
-use gtk::{Menu, Popover, Widget, Window, WindowType, gdk, glib};
+use gtk::{Dialog, Menu, Popover, Window, WindowType, gdk, glib};
 
-/// GTK tells nobody that a window came, and a page may have WebKit open one
-/// while its window takes nothing. So it is looked for, as often as this.
-const LOOKS_EVERY: Duration = Duration::from_millis(50);
-
-/// Does `closes` again and again for as long as `asking` is there.
-pub(crate) fn keeps_closed(asking: &impl IsA<Widget>, closes: impl Fn() + 'static) {
-    let looks = glib::timeout_add_local(LOOKS_EVERY, move || {
-        closes();
-        glib::ControlFlow::Continue
-    });
-    let looks = Cell::new(Some(looks));
-    asking.connect_destroy(move |_| {
-        if let Some(looks) = looks.take() {
-            looks.remove();
+/// Has nothing open beside `asking` for as long as that is there. GTK says that
+/// something came in the turn in which it does, and draws it in a later one: it
+/// is off the screen by then, and closed.
+pub(crate) fn keeps_closed(asking: &impl IsA<Window>) {
+    let asking = asking.upcast_ref::<Window>();
+    let its = asking.downgrade();
+    let shown = prism_platform::shown(move || {
+        let Some(asking) = its.upgrade() else {
+            return;
+        };
+        for surface in beside(&asking).filter_map(|open| open.window()) {
+            surface.hide();
         }
+        // WebKit takes no press before it has done with opening, and a part of
+        // a window has the presses of all only then.
+        glib::timeout_add_local_once(Duration::ZERO, move || close(&asking));
     });
+    let shown = Cell::new(Some(shown));
+    asking.connect_destroy(move |_| drop(shown.take()));
 }
 
-/// Closes whatever `application` has open, as its person would.
-pub(crate) fn close(application: &impl IsA<Window>) {
-    let application = application.upcast_ref();
-    let windows = Window::list_toplevels().into_iter();
-    for open in windows.filter_map(|window| window.downcast::<Window>().ok()) {
-        if open.window_type() != WindowType::Popup
-            || !open.is_visible()
-            || belongs_to(&open).as_ref() != Some(application)
-        {
-            continue;
-        }
+/// Closes whatever is open beside `asking`, as its person would.
+pub(crate) fn close(asking: &impl IsA<Window>) {
+    let asking = asking.upcast_ref();
+    for open in beside(asking) {
         if let Some(menu) = menu_of(&open) {
             menu.cancel();
             continue;
@@ -51,15 +48,28 @@ pub(crate) fn close(application: &impl IsA<Window>) {
         // What it offers to who types, and a word on what is pointed at, do not.
         open.hide();
     }
-    // A day is chosen in a part of the window, which has the presses of all.
+    // A day is chosen in a part of the application's window.
     let day = gtk::grab_get_current().and_then(|it| it.downcast::<Popover>().ok());
-    if let Some(day) = day.filter(|day| day.toplevel().as_ref() == Some(application.upcast_ref())) {
+    if let Some(day) = day.filter(|day| day.toplevel().as_ref() != Some(asking.upcast_ref())) {
         day.popdown();
     }
 }
 
+/// The popups that are open and were not opened from `asking`, nor from one of
+/// the system's own dialogs, which the host has open. One that leads back to no
+/// window is taken for the application's.
+fn beside(asking: &Window) -> impl Iterator<Item = Window> {
+    let windows = Window::list_toplevels().into_iter();
+    windows
+        .filter_map(|window| window.downcast::<Window>().ok())
+        .filter(|window| window.window_type() == WindowType::Popup && window.is_visible())
+        .filter(move |open| {
+            !opened_from(open).is_some_and(|from| from == *asking || from.is::<Dialog>())
+        })
+}
+
 /// The window that `open` was opened from. A menu may be another one's.
-fn belongs_to(open: &Window) -> Option<Window> {
+fn opened_from(open: &Window) -> Option<Window> {
     let mut window = open.clone();
     while window.window_type() == WindowType::Popup {
         window = match menu_of(&window).and_then(|menu| menu.attach_widget()) {

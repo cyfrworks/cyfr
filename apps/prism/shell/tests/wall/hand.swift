@@ -18,11 +18,11 @@ func posts(_ event: CGEvent?) {
 guard AXIsProcessTrusted() else { fatalError("it is not let control this computer") }
 switch said.first {
 case "windows":
-  // Those of a program, by its process.
+  // Those of a program, by its process, that can be seen.
   let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
   for window in all as? [[String: Any]] ?? [] {
     let its = { (key: CFString) in window[key as String].map { "\($0)" } ?? "" }
-    guard its(kCGWindowOwnerPID) == "\(Int(numbers[0]))" else { continue }
+    guard its(kCGWindowOwnerPID) == "\(Int(numbers[0]))", its(kCGWindowAlpha) != "0" else { continue }
     print(its(kCGWindowNumber), its(kCGWindowName))
   }
 case "press", "menu":

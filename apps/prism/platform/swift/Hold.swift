@@ -37,14 +37,21 @@ private let pressed: NSEvent.EventTypeMask = [
 /// window that asks.
 @MainActor private func closeWhatIsHeld(_ asking: UInt) {
   for window in NSApplication.shared.windows
-  where window.isVisible && address(window) != asking && !(window is NSSavePanel) {
-    guard let owner = window.parent, address(owner) != asking else { continue }
-    owner.removeChildWindow(window)
+  where window.isVisible && belongsToWhatIsHeld(window, asking) {
+    window.parent?.removeChildWindow(window)
     window.orderOut(nil)
+    window.alphaValue = 1
   }
 }
 
-/// Whoever is told each time the program has been through its events.
+@MainActor private func belongsToWhatIsHeld(_ window: NSWindow, _ asking: UInt) -> Bool {
+  guard let owner = window.parent, address(window) != asking else { return false }
+  return address(owner) != asking && !(window is NSSavePanel)
+}
+
+/// Whoever is told of each window of the program's that is brought up to date,
+/// which AppKit does with one before it comes on the screen. A page may have one
+/// opened again and again.
 @MainActor private var looking: (any NSObjectProtocol)?
 
 /// The window that asks, by its address, or 0.
@@ -143,8 +150,18 @@ func windowsHold(_ asking: UInt) {
     }
     closeWhatIsHeld(asking)
     looking = NotificationCenter.default.addObserver(
-      forName: NSApplication.didUpdateNotification, object: nil, queue: nil
-    ) { _ in MainActor.assumeIsolated { closeWhatIsHeld(asking) } }
+      forName: NSWindow.didUpdateNotification, object: nil, queue: nil
+    ) {
+      let comes = $0.object as? NSWindow
+      MainActor.assumeIsolated {
+        guard let comes, belongsToWhatIsHeld(comes, asking) else { return }
+        // Nothing of it is seen, and it is closed once it is all there.
+        comes.alphaValue = 0
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { if asks == asking { closeWhatIsHeld(asking) } }
+        }
+      }
+    }
     holding = NSEvent.addLocalMonitorForEvents(matching: pressed) { event in
       let (number, at) = (event.windowNumber, event.timestamp)
       let isPress = [.leftMouseDown, .rightMouseDown, .keyDown].contains(event.type)

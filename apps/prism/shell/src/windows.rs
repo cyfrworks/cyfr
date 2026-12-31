@@ -365,18 +365,8 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
             Some(false.to_value())
         });
     }
-    let app = app.clone();
-    popups::keeps_closed(&window, move || alone(&app));
+    popups::keeps_closed(&window);
     Ok(())
-}
-
-/// Has the application's window have nothing open beside itself.
-#[cfg(target_os = "linux")]
-fn alone(app: &AppHandle) {
-    let main = app.get_webview_window(MAIN);
-    if let Some(main) = main.and_then(|it| it.gtk_window().ok()) {
-        popups::close(&main);
-    }
 }
 
 /// Says in the title of the application's window whether something is
@@ -438,7 +428,7 @@ pub fn arrange(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
-        alone(app);
+        popups::close(&asking);
         asking.set_modal(true);
     }
     let Some(main) = main else {

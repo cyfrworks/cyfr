@@ -26,6 +26,7 @@ const TRIES: &[Try] = &[
         "no document that a page makes has what it is refused",
         nothing_by_a_frame,
     ),
+    ("no page keeps the pointer from its person", no_pointer_kept),
     (
         "no press and no key comes to a page while CYFR asks",
         nothing_while_cyfr_asks,
@@ -209,7 +210,6 @@ fn nothing_by_a_frame(app: &AppHandle) {
              ['mediaDevices', of.navigator.mediaDevices],
              ['clipboard', of.navigator.clipboard],
              ['usb', of.navigator.usb],
-             ['requestPointerLock', of.Element.prototype.requestPointerLock],
              ['requestFullscreen', of.Element.prototype.requestFullscreen],
              ['requestPictureInPicture', of.HTMLVideoElement.prototype.requestPictureInPicture],
              ['AirPlay', of.HTMLMediaElement.prototype.webkitShowPlaybackTargetPicker],
@@ -265,6 +265,29 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     until("they are the page's again", || {
         heard(app) == r#"["pointerdown","keydown"]"#
     });
+}
+
+/// Before macOS 26 WebKit has no switch that takes the name from a frame whose own
+/// document is kept out. So this is what counts: it comes to nothing.
+fn no_pointer_kept(app: &AppHandle) {
+    open(app, MAIN);
+    says(
+        app,
+        MAIN,
+        "const kept = document.createElement('iframe');
+         kept.src = URL.createObjectURL(new Blob(['kept out by the policy']));
+         document.body.append(kept);
+         const asks = kept.contentWindow.Element.prototype.requestPointerLock;
+         addEventListener('pointerlockchange', () => heard.push('it has the pointer'), true);
+         addEventListener('pointerup', () => {
+             for (const it of [asks, document.body.requestPointerLock]) {
+                 Promise.resolve(it?.call(document.body)).catch(() => {});
+             }
+         }, true)",
+    );
+    press(app, MAIN);
+    sleep(NEVER);
+    assert_eq!(heard(app), r#"["pointerdown"]"#);
 }
 
 /// WebKit would ask its person by a menu of its own beside the pointer, for a
@@ -333,14 +356,19 @@ fn nothing_offered(app: &AppHandle) {
     press(app, MAIN);
     hand(&["key"]);
     until("the words that begin so", || !since(&before).is_empty());
+    // It changes them again and again, and takes the field up anew.
+    says(
+        app,
+        MAIN,
+        "let nth = 0;
+         setInterval(() => {
+             words.replaceChildren(...['a', 'ab', `abc ${nth++}`].map((word) => new Option(word)));
+             if (nth % 9 === 0) { it.blur(); it.focus(); }
+         }, 30)",
+    );
     open(app, SYSTEM);
-    for more in ["abcd", "abcde"] {
-        says(
-            app,
-            MAIN,
-            &format!("it.blur(); it.focus(); words.append(new Option('{more}'))"),
-        );
-        sleep(NEVER);
+    let most = Instant::now() + NEVER * 2;
+    while Instant::now() < most {
         assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
     }
 }

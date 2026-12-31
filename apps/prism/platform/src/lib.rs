@@ -33,6 +33,8 @@ pub use system::hold;
 #[cfg(windows)]
 pub use system::page_ends;
 pub use system::refuse;
+#[cfg(target_os = "linux")]
+pub use system::{Shown, shown};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {

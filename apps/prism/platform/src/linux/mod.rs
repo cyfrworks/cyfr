@@ -26,9 +26,11 @@ mod prompt;
 mod publish;
 mod refuse;
 mod sealed;
+mod shown;
 
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::refuse;
+pub use shown::{Shown, shown};
 
 /// How long a service has to answer what no person is asked for.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
