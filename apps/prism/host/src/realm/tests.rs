@@ -1894,3 +1894,55 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         assert_eq!(holder.holds(), Holds::Own);
     }
 }
+
+#[test]
+fn a_piece_of_a_file_is_the_page_s_that_asked_for_it() {
+    let bytes = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
+    let blob = |of: &str| Digest::of(&bytes(of)).to_string();
+    let asks = |app: &mut App, of: &str| {
+        app.app(&sub(1, "canvas.changes"));
+        let stream = app.frame("alice", "sub")["id"].clone();
+        let item = json!({"t": "ev", "id": stream, "seq": 1, "data": {}});
+        app.says("alice", &item);
+        app.app(&json!({"t": "asset", "id": 2, "thread": THREAD, "blob": blob(of)}));
+        app.told();
+        app.posts.pop_front().unwrap()
+    };
+    let one = bytes("one");
+    let piece = json!({"piece": {"media": "png", "size": one.len(),
+        "base64": prima::b64::encode(&one)}});
+    let answer = Raw::parse(&piece.to_string()).unwrap();
+    // Its page is loaded anew, or its WebView dies and is made again, while
+    // the answer is on its way.
+    for dies in [false, true] {
+        let mut app = App::live();
+        let (home, before) = asks(&mut app, "one");
+        let now = app.now();
+        if dies {
+            let acts = app.homes.main_gone(app.homes.generation, now);
+            app.done(acts);
+        }
+        app.listens();
+        let (_, after) = asks(&mut app, "two");
+        assert_ne!(before.errand, after.errand);
+        let came = Some(Ok(answer.clone()));
+        let acts = app.homes.posted(&home, before.errand, came, now);
+        app.done(acts);
+        assert_eq!(app.told(), Vec::<Json>::new());
+    }
+}
+
+#[test]
+fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    assert_eq!(app.did(), ["unread true"]);
+    app.says("alice", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(app.did().contains(&"unread false".to_owned()));
+    // Another home's end is none of this window's.
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.did();
+    app.says("bob", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(!app.did().contains(&"unread false".to_owned()));
+}
