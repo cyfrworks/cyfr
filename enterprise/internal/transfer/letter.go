@@ -23,7 +23,9 @@ const (
 	abandon = "abandon"
 	// Whether the node that has the home by its claim has it, by that opening or a later one,
 	// before anything of it is deleted here. It says routed to that, or refused. That is by
-	// an id of its own.
+	// an id of its own. With the name of a key it is asked by the node that the home is offered
+	// to, which has what was sealed to that: whether the home could be had back at the node that
+	// sent it.
 	confirm = "confirm"
 	// From the one it comes to: that it does not take the home, the key that what
 	// the teller keeps is sealed to, that the home is claimed, and that it is open.
@@ -87,8 +89,10 @@ func (s said) Has(kind string) bool {
 		only.KID, only.Bundle, only.Generation, only.AuthorityRev, is = s.KID, s.Bundle, s.Generation, s.AuthorityRev, is && marked && s.KID != "" && len(s.Bundle) > 0
 	case handedOff:
 		only.KID, only.Generation, only.AuthorityRev, is = s.KID, s.Generation, s.AuthorityRev, is && marked && s.KID != ""
-	case claimed, routed, confirm:
+	case claimed, routed:
 		only.Generation, is = s.Generation, is && s.Generation > 0
+	case confirm:
+		only.KID, only.Generation, is = s.KID, s.Generation, is && s.Generation > 0
 	case refused:
 		only.Why, is = s.Why, is && s.Why != ""
 	case abandon:

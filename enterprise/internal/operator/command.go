@@ -498,6 +498,13 @@ has handed it on since: the other node opens it by what was sent, and this one c
 is for where that machine is gone for good. The home is barred here then: a later backup
 may have what opens it, and ` + "`home remove`" + ` takes it away.
 
+On the node that the home was to come to, once it was handed over, the other node is asked
+first whether it has the home still. If it does, it has it back. If it says that it does
+not, nothing is done: what was sent here may be the last that opens the home, which goes on
+coming here. If it says nothing within 15 seconds, the hostname or --yes is asked for in
+the same way. What is given up by that is said before: the home is barred here, and opens
+nowhere if the other node has nothing of it either.
+
 ` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
 that went there long ago, has a transfer by itself where that node says that it has
 nothing of it, and by ` + "`node unbar`" + ` with its name where that node is gone.
@@ -537,7 +544,7 @@ No node takes a home over by itself: ` + "`standby takeover`" + ` is typed there
 	},
 	{
 		name: "standby clear", typed: "standby clear HOME", least: 1, most: 1, changes: true,
-		first: "the node that stands by for the home %s deletes its copy by this, the home's keys too, once the home's own node has said that it has them",
+		first: "the node that stands by for the home %s deletes its copy by this, the home's keys too, once the home's own node has said that it has them. If that node is lost after that, nothing else opens the home",
 		does:  "have no node stand by for the home any more",
 		more: `Has no node stand by for the home any more, and answers once the home's claim says
 so: from then on no other node can take it over. The other node deletes what was made

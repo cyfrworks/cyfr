@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
-	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -381,7 +380,8 @@ func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 // confirms answers the node that asks whether this one has a home that is this one's by its
 // claim: it has if the home has been open here, by that opening or a later one, and what opens it
 // is here still. One that is on its way here, or that this node stands by for, may be yet, and is
-// not answered before that. Of one that is another's by now it says nothing. What it answered
+// not answered before that. Of one that is another's by now it says nothing. Of one that it offers to
+// the node that asks it says whether it could have it back, if that is what is asked. What it answered
 // before is not what counts, but what is so now.
 func (e *Transfers) confirms(id, from string, asked *said, there []string) error {
 	row := store.Transfer{ID: id, Home: asked.Home, Host: asked.Host, From: from, To: e.self}
@@ -394,7 +394,7 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 		return err
 	}
 	yes, why := int64(0), "nothing of the home is there"
-	if claim != nil && claim.Owner == e.self && claim.OfferedTo == from {
+	if claim != nil && claim.Owner == e.self && claim.OfferedTo == from && asked.KID == "" {
 		why = "the home is offered to the node that asks, and opens for nobody else"
 	} else if i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home }); i >= 0 {
 		home := rows[i]
@@ -407,8 +407,11 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 			if errors.Is(err, homes.ErrAwake) {
 				return nil // It is asked again.
 			}
+			if err != nil && !errors.Is(err, homes.ErrKeyless) {
+				return fmt.Errorf("whether what is here opens the home %s is not known, and another node asks: %w", home.ID, err)
+			}
 			if yes = home.Generation; err != nil {
-				yes, why = 0, "nothing that opens the home is there: "+letters.Printed(err.Error())
+				yes, why = 0, "nothing that opens the home is there"
 			}
 		case home.State == store.Moving || home.State == store.Standby:
 			return nil
