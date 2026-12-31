@@ -25,9 +25,10 @@ use tokio::time::{Instant, sleep_until};
 /// What a run was over by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Over {
-    /// Its own time is used up.
+    /// Its own time: that is used up, or its `deadline` came and it had waited
+    /// for nobody.
     Own,
-    /// Its `deadline`: it waited for as long as it may.
+    /// Its `deadline`, once it had waited, itself or for one it called.
     Deadline,
     /// The run that called it is over.
     Caller,
@@ -49,7 +50,10 @@ struct Kept {
     /// How many questions wait, its own and those of what it called: while
     /// there is one, nothing goes from what is left.
     waits: usize,
-    /// When it is over, whatever is left.
+    /// Whether one ever did.
+    waited: bool,
+    /// Its assignment's, and when that is: it is over then, whatever is left.
+    deadline: u64,
     latest: Instant,
 }
 
@@ -72,6 +76,8 @@ impl Default for OwnTime {
                 left: Duration::ZERO,
                 from: now,
                 waits: 0,
+                waited: false,
+                deadline: 0,
                 latest: now,
             }),
             caller: None,
@@ -88,13 +94,14 @@ impl OwnTime {
         }
     }
 
-    /// The run begins its work: it has `whole` for it, and is over within
-    /// `latest`.
-    pub fn begins(&self, whole: Duration, latest: Duration) {
+    /// The run begins its work `now`: it has `whole` for it, and is over by
+    /// `deadline`. Both are the wall clock's, in milliseconds.
+    pub fn begins(&self, whole: Duration, deadline: u64, now: u64) {
+        let latest = Duration::from_millis(deadline.saturating_sub(now));
         let now = Instant::now();
         self.kept.send_modify(|kept| {
             (kept.whole, kept.left, kept.from) = (whole, whole, now);
-            kept.latest = now + latest;
+            (kept.deadline, kept.latest) = (deadline, now + latest);
         });
     }
 
@@ -141,7 +148,7 @@ impl OwnTime {
                     let own = own.filter(|own| *own <= now.latest);
                     tokio::select! {
                         () = sleep_until(own.unwrap_or(now.latest)) => {
-                            return own.map_or(Over::Deadline, |_| Over::Own);
+                            return own.map_or_else(|| self.by_deadline(), |_| Over::Own);
                         }
                         // The sender is this very time.
                         _ = kept.changed() => {}
@@ -159,6 +166,19 @@ impl OwnTime {
         })
     }
 
+    /// What the run was over by, as its `deadline` came first. CYFR gives a run
+    /// none later than its caller's, so the two are often the same one: what
+    /// CYFR gave is compared, as either may come a moment before the other here.
+    fn by_deadline(&self) -> Over {
+        let kept = *self.kept.borrow();
+        let callers = self.caller.as_ref().map(|it| it.kept.borrow().deadline);
+        match callers {
+            Some(callers) if callers <= kept.deadline => Over::Caller,
+            _ if kept.waited => Over::Deadline,
+            _ => Over::Own,
+        }
+    }
+
     /// A question of the run waits for its person, until what is answered is
     /// dropped.
     pub fn stands_still(self: &Arc<OwnTime>) -> StandsStill {
@@ -167,6 +187,7 @@ impl OwnTime {
             time.kept.send_modify(|kept| {
                 kept.left = kept.left(now);
                 kept.waits += 1;
+                kept.waited = true;
             });
         }
         StandsStill(self.clone())
@@ -201,11 +222,11 @@ mod tests {
     use super::*;
 
     const S: Duration = Duration::from_secs(1);
-    const FAR: Duration = Duration::from_secs(1_830);
+    const FAR: u64 = 1_830_000;
 
     fn begun(whole: Duration) -> Arc<OwnTime> {
         let time = Arc::new(OwnTime::default());
-        time.begins(whole, FAR);
+        time.begins(whole, FAR, 0);
         time
     }
 
@@ -248,7 +269,7 @@ mod tests {
         let root = begun(30 * S);
         let [asks, beside] = [(); 2].map(|()| {
             let called = Arc::new(OwnTime::called_by(&root));
-            called.begins(20 * S, FAR);
+            called.begins(20 * S, FAR, 0);
             called
         });
         let waits = asks.stands_still();
@@ -267,7 +288,7 @@ mod tests {
         let root = begun(10 * S);
         advance(4 * S).await;
         let called = OwnTime::called_by(&root);
-        called.begins(30 * S, FAR);
+        called.begins(30 * S, FAR, 4_000);
         assert_eq!(left(&called).await, (6 * S, Over::Caller));
         assert_eq!(called.worked(), 6 * S);
     }
@@ -293,10 +314,40 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn nobody_waits_past_the_latest_there_is() {
         let time = Arc::new(OwnTime::default());
-        time.begins(30 * S, 90 * S);
+        time.begins(30 * S, 90_000, 0);
         advance(10 * S).await;
         let _waits = time.stands_still();
         assert_eq!(left(&time).await, (80 * S, Over::Deadline));
         assert_eq!(time.worked(), 10 * S);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_that_is_over_at_its_deadline_names_its_waits_only_where_it_had_some() {
+        // It waited for nobody, though it had still time of its own.
+        let time = OwnTime::default();
+        time.begins(30 * S, 20_000, 0);
+        assert_eq!(left(&time).await, (20 * S, Over::Own));
+
+        // A run it called did, and is answered by then.
+        let root = Arc::new(OwnTime::default());
+        root.begins(30 * S, 32_000, 0);
+        let [asks, beside] = [(); 2].map(|()| {
+            let called = Arc::new(OwnTime::called_by(&root));
+            // They have their caller's deadline, and theirs comes first.
+            called.begins(60 * S, 32_000, 1);
+            called
+        });
+        let waits = asks.stands_still();
+        advance(5 * S).await;
+        drop(waits);
+        let (root, asks, beside) = tokio::join!(left(&root), left(&asks), left(&beside));
+        assert_eq!(root, (27 * S, Over::Deadline));
+        assert_eq!((asks.1, beside.1), (Over::Caller, Over::Caller));
+
+        // One whose own deadline is the earlier is over by that.
+        let root = begun(60 * S);
+        let called = OwnTime::called_by(&root);
+        called.begins(30 * S, 20_000, 0);
+        assert_eq!(left(&called).await, (20 * S, Over::Own));
     }
 }

@@ -703,10 +703,10 @@ async fn attempt(
         ],
     })
     .await;
-    let latest = assignment.deadline.saturating_sub(now_ms());
     host.time().begins(
         Duration::from_millis(assignment.timeout_ms),
-        Duration::from_millis(latest),
+        assignment.deadline,
+        now_ms(),
     );
     let imports = Arc::new(Run {
         host: host.clone(),
