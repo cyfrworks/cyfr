@@ -218,6 +218,7 @@ impl App {
                 }
                 Act::Open(_) => "open".to_owned(),
                 Act::Visit(home) => format!("visit {}", home.host()),
+                Act::Guide => "guide".to_owned(),
                 Act::Read(_) => "read".to_owned(),
                 Act::Update(version) => format!("update {version}"),
                 Act::StopUpdate => "stop update".to_owned(),
@@ -1755,11 +1756,46 @@ fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
     assert_eq!(app.holder.asked(), 0, "nothing asks without a press");
     for presses in 1..=2 {
         app.did.clear();
-        app.submits(&json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}));
+        app.submits(
+            &json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}),
+        );
         assert_eq!(app.did(), ["say \"key_locked\""]);
         assert_eq!(app.holder.asked(), presses);
     }
     assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+}
+
+/// Whoever has no CYFR yet can have the page opened that says how one of
+/// their own is started. Its address is the host's: the document names none,
+/// and one that tries is refused. A list with a CYFR in it offers no such key.
+#[test]
+fn an_empty_list_opens_the_hosts_own_guide() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    app.did.clear();
+    app.submits(&json!({"page": "homes", "act": {"guide": {}}}));
+    assert_eq!(app.did(), ["say \"malformed\""], "a list that has one");
+    for name in ["bob", "alice"] {
+        let acts = app.homes.remove(&origin(name), now);
+        app.done(acts);
+    }
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    let empty = json!({"page": "homes", "homes": []});
+    assert_eq!(app.shown["page"], empty);
+    app.did.clear();
+    for chosen in [
+        json!({"address": "https://elsewhere.example"}),
+        json!({"home": "https://alice.example"}),
+    ] {
+        app.submits(&json!({"page": "homes", "act": {"guide": chosen}}));
+        assert_eq!(app.did(), ["say \"malformed\""]);
+    }
+    app.submits(&json!({"page": "homes", "act": {"guide": {}}}));
+    assert_eq!(app.did(), ["guide"]);
+    assert_eq!(app.shown["page"], empty, "the list stands");
 }
 
 /// The device is open, and its keyring is not: a home says so by a word of its

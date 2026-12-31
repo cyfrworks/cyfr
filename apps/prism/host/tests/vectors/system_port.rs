@@ -220,6 +220,7 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
+            HomesAct::Guide => json!({"guide": {}}),
         }}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),

@@ -358,6 +358,7 @@ impl Shell {
             }
             Act::Open(address) => open::address(self, &address.0),
             Act::Visit(home) => open::home(self, &home),
+            Act::Guide => open::guide(self),
             Act::Read(account) => self.network.read(&account),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),

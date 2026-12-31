@@ -128,11 +128,17 @@ async function run(keep, pictures) {
   step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");
-  const lists = { "homes-first": { page: "homes", homes: [] }, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
+  const first = pages.find(({ why }) => why === "the list of whoever has no CYFR yet");
+  const lists = { "homes-first": first.page, "homes-notes": pages.find(({ why }) => why === "what there is to say of a home").page };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
     await arms(name);
     await picture(name);
+    if (page === first.page) {
+      // Whoever has none yet is shown how one is started: the key names no address, which is the host's own.
+      await press("How to install cyfr");
+      assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { guide: {} } }, token: name }]);
+    }
     await says({ t: "close", token: name, why: "replaced" });
   }
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
