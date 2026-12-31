@@ -11,6 +11,7 @@
 use prima::Secret;
 use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::identity::grammar::Home;
 
 use crate::outside::Draw;
 
@@ -136,6 +137,13 @@ fn unescaped(text: &str) -> Option<String> {
         });
     }
     String::from_utf8(bytes).ok()
+}
+
+/// Whether a home is on this computer, by a name that is never anybody
+/// else's (RFC 6761). It alone may be gone to in the clear.
+pub fn is_here(home: &Home) -> bool {
+    let host = home.host();
+    matches!(host, "localhost" | "127.0.0.1") || host.ends_with(".localhost")
 }
 
 /// One opening of the account pages: 32 random bytes, by which its return

@@ -245,6 +245,15 @@ impl FakeHome {
         }
     }
 
+    /// A ticket for a session, as whoever proved the key is given one.
+    pub fn ticketed(&mut self) -> String {
+        let drawn = self.draws();
+        let session = id(&format!("ses_{}", self.drawn));
+        let (ticket, _) = Ticket::issue(drawn, session, NOW);
+        self.ticket = Some(ticket);
+        prima::b64::encode_url(&drawn)
+    }
+
     /// Whether `ticket` begins a session.
     pub fn redeems(&mut self, ticket: &str) -> bool {
         let digest = Ticket::digest_of(ticket);

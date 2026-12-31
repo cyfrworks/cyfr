@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A connection to one place: in the clear on this computer alone, and over
+//! TLS to any other, which has to be who it says it is by whom the system
+//! trusts.
+
+use std::future::poll_fn;
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
+use std::time::Duration;
+
+use hyper::Uri;
+use prism_host::links::is_here;
+use prism_host::prima::identity::grammar::Home;
+use prism_host::prima::task::BoxFuture;
+use rustls::ClientConfig;
+use rustls::client::danger::ServerCertVerifier;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use rustls::pki_types::ServerName;
+use rustls_platform_verifier::Verifier;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpStream, lookup_host};
+use tokio::time::{sleep, timeout};
+use tokio_rustls::TlsConnector;
+
+/// How long a connection may take to be made.
+const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long one address of a place has to answer before the next is tried
+/// beside it (RFC 8305).
+const NEXT_AFTER: Duration = Duration::from_millis(250);
+
+pub(crate) trait Carries: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Carries for T {}
+
+pub(crate) type Stream = Box<dyn Carries>;
+
+/// Where somebody is reached.
+pub(crate) struct Place {
+    /// As a page there says where it is.
+    pub(crate) origin: String,
+    /// The host, and its port where that is not the scheme's own.
+    pub(crate) authority: String,
+    host: String,
+    port: u16,
+    /// Who has to be there. None on this computer, where nobody says.
+    name: Option<ServerName<'static>>,
+}
+
+impl Place {
+    /// None for a place in the clear that is not this computer.
+    pub(crate) fn of(home: &Home) -> Option<Self> {
+        let url: Uri = home.as_str().parse().ok()?;
+        let is_secure = url.scheme_str() == Some("https");
+        let host = home.host().to_owned();
+        let name = if is_secure {
+            Some(ServerName::try_from(host.clone()).ok()?)
+        } else if is_here(home) {
+            None
+        } else {
+            return None;
+        };
+        Some(Self {
+            origin: home.as_str().to_owned(),
+            authority: url.authority()?.as_str().to_owned(),
+            port: url.port_u16().unwrap_or(if is_secure { 443 } else { 80 }),
+            host,
+            name,
+        })
+    }
+
+    /// Every address of the place. A name of this computer's own is asked of
+    /// nobody (RFC 6761).
+    async fn addresses(&self) -> io::Result<Vec<SocketAddr>> {
+        if self.host == "localhost" || self.host.ends_with(".localhost") {
+            let own = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()];
+            return Ok(own.map(|ip| SocketAddr::new(ip, self.port)).to_vec());
+        }
+        let found = lookup_host((self.host.as_str(), self.port)).await?;
+        Ok(found.collect())
+    }
+
+    /// A connection to it, by `trust` where it is over TLS.
+    pub(crate) async fn dials(&self, tls: Option<TlsConnector>) -> Option<Stream> {
+        let dials = async {
+            let stream = first(self.addresses().await?).await?;
+            stream.set_nodelay(true)?;
+            Ok::<Stream, io::Error>(match (&self.name, tls) {
+                (None, _) => Box::new(stream),
+                (Some(name), Some(tls)) => Box::new(tls.connect(name.clone(), stream).await?),
+                (Some(_), None) => return Err(io::ErrorKind::PermissionDenied.into()),
+            })
+        };
+        timeout(CONNECTED_WITHIN, dials).await.ok()?.ok()
+    }
+
+    pub(crate) fn is_secure(&self) -> bool {
+        self.name.is_some()
+    }
+}
+
+/// The addresses of both families in turn, as each has them.
+fn in_turn(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let first_is_v6 = addresses.first().is_some_and(SocketAddr::is_ipv6);
+    let (one, other): (Vec<_>, Vec<_>) = addresses
+        .into_iter()
+        .partition(|it| it.is_ipv6() == first_is_v6);
+    let (mut one, mut other) = (one.into_iter(), other.into_iter());
+    let mut all = Vec::new();
+    loop {
+        let (next, after) = (one.next(), other.next());
+        if next.is_none() && after.is_none() {
+            return all;
+        }
+        all.extend(next.into_iter().chain(after));
+    }
+}
+
+/// The first connection there is to one of `addresses`. Each is tried beside
+/// the ones before it once they have not answered at once: an address that
+/// leads nowhere holds up nothing.
+async fn first(addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
+    let mut left = in_turn(addresses).into_iter();
+    let mut tries: Vec<BoxFuture<'static, io::Result<TcpStream>>> = Vec::new();
+    loop {
+        if let Some(next) = left.next() {
+            tries.push(Box::pin(TcpStream::connect(next)));
+        } else if tries.is_empty() {
+            return Err(io::ErrorKind::HostUnreachable.into());
+        }
+        let next = async {
+            if left.len() == 0 {
+                std::future::pending().await
+            } else {
+                sleep(NEXT_AFTER).await;
+            }
+        };
+        // One that connected, or none once one of them did not.
+        let answers = poll_fn(|cx| {
+            let before = tries.len();
+            let mut came = None;
+            tries.retain_mut(|it| match it.as_mut().poll(cx) {
+                Poll::Pending => true,
+                Poll::Ready(stream) => {
+                    came = came.take().or(stream.ok());
+                    false
+                }
+            });
+            if came.is_some() || tries.len() < before {
+                Poll::Ready(came)
+            } else {
+                Poll::Pending
+            }
+        });
+        tokio::select! {
+            Some(stream) = answers => return Ok(stream),
+            () = next => {}
+            else => {}
+        }
+    }
+}
+
+/// Whom the system trusts to say who somebody is, as its browser does.
+pub(crate) struct Trust {
+    provider: Arc<CryptoProvider>,
+    verifier: Mutex<Option<Arc<dyn ServerCertVerifier>>>,
+}
+
+impl Trust {
+    pub(crate) fn of_the_system() -> Self {
+        Self {
+            provider: Arc::new(aws_lc_rs::default_provider()),
+            verifier: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(verifier: Arc<dyn ServerCertVerifier>) -> Self {
+        Self {
+            verifier: Mutex::new(Some(verifier)),
+            ..Self::of_the_system()
+        }
+    }
+
+    /// A system that has nobody it trusts is asked again the next time.
+    fn verifier(&self) -> Option<Arc<dyn ServerCertVerifier>> {
+        let mut held = self.verifier.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.is_none() {
+            *held = match Verifier::new(self.provider.clone()) {
+                Ok(verifier) => Some(Arc::new(verifier)),
+                Err(_) => None,
+            };
+        }
+        held.clone()
+    }
+
+    /// What goes to one place by TLS. What one remembers of that place, to
+    /// come back to it sooner, is no other's.
+    pub(crate) fn connector(&self) -> Option<TlsConnector> {
+        let config = ClientConfig::builder_with_provider(self.provider.clone());
+        let config = config.with_safe_default_protocol_versions().ok()?;
+        let config = config
+            .dangerous()
+            .with_custom_certificate_verifier(self.verifier()?);
+        let mut config = config.with_no_client_auth();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Some(TlsConnector::from(Arc::new(config)))
+    }
+}

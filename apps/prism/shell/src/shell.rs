@@ -115,7 +115,8 @@ impl Shell {
             kept.account.clone(),
             kept.known,
         );
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let network = Network::new(Arc::new(Told(app.clone())), runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -251,7 +252,7 @@ impl Shell {
                 });
             }
             Act::EndPrompt(decision) => self.presence.end(decision),
-            Act::Redeem(code) => self.network.redeem(code),
+            Act::Redeem(code) => self.network.hand_in(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider(page) => grants::provider(self, &page),
             Act::NotFinished => grants::not_finished(self),

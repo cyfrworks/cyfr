@@ -40,6 +40,7 @@ prima = { path = "../../crates/prima" }
 prism-host = { path = "host" }
 prism-net = { path = "net" }
 prism-platform = { path = "platform" }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23.49", default-features = false, features = ["prefer-post-quantum", "std", "tls12"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 semver = { version = "1.0.28", default-features = false, features = ["std"] }

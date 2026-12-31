@@ -36,7 +36,7 @@ use crate::catalog::Catalog;
 use crate::channel::{Channel, Door};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::Page as Address;
+use crate::links::{Page as Address, is_here};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
@@ -201,6 +201,8 @@ pub struct SignedOut;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unenrolled {
     Already,
+    /// It is on another computer, and nothing on the way there is sealed.
+    InTheClear,
     /// The switcher lists no more.
     TooMany,
 }
@@ -465,6 +467,9 @@ impl Homes {
     ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
+        }
+        if !home.as_str().starts_with("https://") && !is_here(&home) {
+            return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
             return Err(Unenrolled::TooMany);

@@ -116,6 +116,18 @@ pub(crate) fn answer(value: &Value) -> Answer {
     }
 }
 
+/// What the body of an answer at a home's HTTP door says: what was done where
+/// its status says `is_done`, and otherwise why not. None for a refusal that
+/// is none of a home's, as a proxy's before it is: nobody knows by that
+/// whether the home was asked.
+pub fn posted(is_done: bool, body: &[u8]) -> Option<Answer> {
+    let value = json::read(body).ok();
+    if is_done {
+        return Some(value.map(|it| Raw::of(&it)).ok_or_else(unreadable));
+    }
+    rejection(&value?).map(Err)
+}
+
 /// The rejection `value` spells.
 pub(crate) fn rejection(value: &Value) -> Option<GateRejection> {
     serde_json::from_str(&json::write(value)).ok()
@@ -340,6 +352,24 @@ mod tests {
             (None, Some("two".to_owned()))
         );
         assert_eq!(ready(r#","catalog":null,"release":2"#), (None, None));
+    }
+
+    #[test]
+    fn a_door_answers_what_was_done_or_why_not() {
+        let done = posted(true, br#"{"sent":{}}"#).unwrap().unwrap();
+        assert_eq!(done.as_str(), r#"{"sent":{}}"#);
+        assert_eq!(posted(true, b"<html>"), Some(Err(unreadable())));
+        let why = crate::refusals::Fault::NotGranted.rejection();
+        let said = serde_json::to_vec(&why).unwrap();
+        assert_eq!(posted(false, &said), Some(Err(why)));
+        for other in [
+            &b"<html>Bad Gateway"[..],
+            b"",
+            b"{}",
+            br#"{"error":"busy"}"#,
+        ] {
+            assert_eq!(posted(false, other), None);
+        }
     }
 
     #[test]
