@@ -19,12 +19,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { until } from "../../web/prism/test/browser.mjs";
 import { OUTSIDE, certificates, told } from "../slice-proof/stack.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-/** How long the homes take to begin, with every processor of theirs emulated. */
-const BEGIN_MS = 180_000;
+/** How long the homes take to begin at most, with every processor of theirs emulated. */
+const BEGIN_MS = 90_000;
+/** How many times the machine is begun at most: an emulator may stand still as it starts, and then nothing of the homes was tried. */
+const TIMES = 3;
 
 /** The files of the machine's that are written for this once, as a kernel unpacks them: an archive of cpio's, after the one that `machine/build.sh` made. */
 function archive(files) {
@@ -116,12 +117,17 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
     children.push(child);
     const said = () => readFile(log, "utf8");
     /** Waits until it said something that matches `line`. */
-    said.until = (line, most) => until(`${line} by ${called}`, async () => {
-      const match = line.exec(await said());
-      if (match) return match;
-      if (child.why || child.exitCode !== null) throw new Error(`${called} ended before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
-      return undefined;
-    }, most);
+    said.until = async (line, most = 20_000) => {
+      const end = performance.now() + most;
+      for (;;) {
+        const match = line.exec(await said());
+        if (match) return match;
+        const isOver = child.why !== undefined || child.exitCode !== null;
+        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? "ended" : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    };
+    said.ends = () => new Promise((resolve) => (child.exitCode === null && child.kill() ? child.once("exit", resolve) : resolve()));
     return said;
   }
   async function remove(isFailed) {
@@ -169,11 +175,26 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
     const made = await readFile(join(folder, "root"));
     await writeFile(start, Buffer.concat([made, Buffer.alloc(-made.length & 3), archive(files)]));
     const isArm = process.arch === "arm64";
-    const says = await begins("machine", isArm ? "qemu-system-aarch64" : "qemu-system-x86_64",
+    const starts = () => begins("machine", isArm ? "qemu-system-aarch64" : "qemu-system-x86_64",
       ...(isArm ? ["-machine", "virt", "-cpu", "cortex-a72"] : ["-machine", "q35", "-cpu", "max"]), "-accel", "kvm", "-accel", "tcg,thread=multi,tb-size=1024", "-smp", 3, "-m", 3072,
       "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot", "-kernel", join(folder, "kernel"), "-initrd", start,
       "-append", `console=${isArm ? "ttyAMA0" : "ttyS0"} quiet panic=-1`,
       "-netdev", ["user,id=out", ...begun.flatMap(({ ways }) => ways)].join(","), "-device", "virtio-net-pci,netdev=out");
+    let says;
+    for (let times = 1; ; times++) {
+      says = await starts();
+      try {
+        for (const home of begun) {
+          home.setup = (await says.until(new RegExp(`${home.nth} setup: (https://${home.host.replace(".", "\\.")}/setup#[0-9a-f]{64})`), BEGIN_MS))[1];
+          await says.until(new RegExp(`${home.nth} cyfrd: .*"t":"ready"`), BEGIN_MS);
+        }
+        break;
+      } catch (why) {
+        await says.ends();
+        if (times === TIMES) throw why;
+        console.error(`begun again: ${why.message}`);
+      }
+    }
     for (const home of begun) {
       /** What each end of the teller's was with. */
       const ends = async () => [...(await says()).matchAll(new RegExp(`^${home.nth} teller: ended with (\\d+)`, "gm"))].map(([, code]) => Number(code));
@@ -181,8 +202,6 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         if ((await ends()).some((code) => code !== 0)) throw new Error(`the teller ended with ${(await ends()).join(", ")}, and was to end with 0 alone`);
       };
       home.report = async (role) => `${role} of ${home.host}: ended with ${(await ends()).join(", ") || "nothing yet"}`;
-      home.setup = (await says.until(new RegExp(`${home.nth} setup: (https://${home.host.replace(".", "\\.")}/setup#[0-9a-f]{64})`), BEGIN_MS))[1];
-      await says.until(new RegExp(`${home.nth} cyfrd: .*"t":"ready"`), BEGIN_MS);
     }
     return { homes: begun, tls, names: [...names, directory, ...OUTSIDE], begins, count: front.count, remove, log: says };
   } catch (why) {
