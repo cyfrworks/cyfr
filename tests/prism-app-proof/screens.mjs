@@ -74,11 +74,11 @@ export async function wayland({ root, ada, text }) {
   const unasked = ["--setenv=WAYLAND_DEBUG=client", `--property=StandardError=append:${said}`];
   await ada("--unit=screen-watch", "sh", "-c", `exec swaymsg --type subscribe --monitor '["window"]' >/tmp/screen`);
   const told = async (what) => JSON.parse(await text(ada("--pipe", "--wait", "swaymsg", "--raw", "--type", what)));
-  /** The app's windows, the one that lies over the other first. */
+  /** The app's windows, the last that was used first. */
   async function its() {
     const all = [await told("get_tree")];
-    for (const { nodes, floating_nodes: over } of all) all.push(...over, ...nodes);
-    return all.filter(({ app_id: whose }) => whose === "prism").sort((one, other) => (other.type === "floating_con") - (one.type === "floating_con"));
+    for (const { nodes, floating_nodes: over } of all) all.push(...nodes, ...over);
+    return all.filter(({ app_id: whose }) => whose === "prism").reverse();
   }
   return {
     unasked,
