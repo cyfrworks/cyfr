@@ -224,7 +224,7 @@ await proof(async (keep) => {
   };
   const UNANSWERED = {
     runs: "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.",
-    guest: "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own.",
+    guest: "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.",
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */
   const keyless = async (who) => {

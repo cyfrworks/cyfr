@@ -492,7 +492,7 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const turn = at.body.classed("turn")[0] as Page;
       assert.equal(turn.textContent.replace("Add a credential", ""), runs
         ? "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."
-        : "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own.");
+        : "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.");
       assert.ok(turn.button("Add a credential"));
     }
   }

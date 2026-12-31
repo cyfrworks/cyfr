@@ -4742,7 +4742,7 @@ test("an open group that is titled as a pair is called never looks like the pair
 test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
   for (const [runs, says] of [
     [true, "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."],
-    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own."],
+    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));

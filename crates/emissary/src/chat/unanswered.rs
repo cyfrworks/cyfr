@@ -11,7 +11,7 @@
 pub(super) fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one."
+            "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. Then ask again."
         }
         "key_elsewhere" => {
             "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
@@ -119,7 +119,7 @@ mod tests {
             assert!(says != runs && says != guest, "{why}: {says}");
             own.push((why, says));
         }
-        let key = "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one.";
+        let key = "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. Then ask again.";
         assert_eq!(own, [("key_missing", key)]);
     }
 }
