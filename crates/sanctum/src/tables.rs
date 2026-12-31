@@ -2045,6 +2045,11 @@ impl Rows<'_, '_> {
 }
 
 impl RowsMut<'_, '_> {
+    /// When the transaction began, in Unix milliseconds.
+    pub(crate) fn now(&self) -> u64 {
+        self.tx.now().0
+    }
+
     /// Runs a change, of however many rows it is.
     fn run(&self, change: &'static Change<SanctumTables>, binds: Binds) -> Kept<()> {
         self.tx.run(change, binds).map(drop)

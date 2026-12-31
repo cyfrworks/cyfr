@@ -2164,7 +2164,7 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
     };
     let said = Note {
         note: "Good morning".to_owned(),
-        thread: ThreadId::mint(1, [1; 10]),
+        thread: Some(ThreadId::mint(1, [1; 10])),
     };
     let at_that_time = format!("{schedule}/{now}");
     // With what it was written from, though a person set it otherwise since.
@@ -2208,7 +2208,7 @@ async fn a_notes_record_never_says_what_it_says() {
             "opus.schedule.fired".to_owned(),
             format!("{schedule}/{now}"),
             scope.clone(),
-            json!({ "schedule": schedule, "due_at": now }).to_string(),
+            json!({ "schedule": schedule, "due_at": now, "zone": 0 }).to_string(),
         ],
         [
             "opus.webhook.received".to_owned(),

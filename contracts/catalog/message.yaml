@@ -66,6 +66,11 @@ operations:
         # named above, also where it is said aside. Of a person alone: a
         # chat has no canvas.
         pointing: { $ref: "#/$defs/Pointing" }
+        # Of a person at their own page: how far its clock is from UTC, in
+        # minutes, 480 for UTC+08:00. Their Aqua is told the time by it, and in
+        # UTC without it. Nobody else is told it, and what a chat or a script
+        # says of one counts for nothing.
+        zone: { type: integer, minimum: -840, maximum: 840 }
         attachments:
           type: array
           maxItems: 2
@@ -112,6 +117,7 @@ operations:
         body: Message
         aside: To your Aqua alone
         pointing: Pointing at
+        zone: Your clock
         attachments: Attached
 
   # An attached file never changes, so its pieces are of one file however

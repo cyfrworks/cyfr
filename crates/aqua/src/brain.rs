@@ -229,7 +229,8 @@ pub(crate) struct Telling<'a> {
 }
 
 pub(crate) enum Next<'a> {
-    /// The question the turn answers, and what its person points at with it.
+    /// The question the turn answers, what its person points at with it, and
+    /// when it was sent.
     Question(Vec<String>),
     /// What the calls it made in this turn came to since it last spoke.
     Results(Vec<Came<'a>>),
@@ -306,7 +307,7 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     let Some(at) = called else {
         let asks = said.iter().rposition(Message::starts_exchange);
         let (before, question) = match asks {
-            Some(at) => (at, words(&said[at])),
+            Some(at) => (at, said[at].said()),
             None => (said.len(), vec![String::new()]),
         };
         return Telling {
@@ -414,35 +415,15 @@ pub(crate) fn in_words(results: &[Came<'_>], sight: Sight) -> String {
     said
 }
 
-/// What a message that is asked says, without who said it, and what its
-/// person points at with it.
-fn words(message: &Message) -> Vec<String> {
-    match message {
-        Message::Person { body, points, .. } => {
-            let points = points.iter().map(aqua_core::Pointed::told);
-            std::iter::once(body.clone()).chain(points).collect()
-        }
-        Message::Note { body } | Message::Context { body } | Message::Aqua { body, .. } => {
-            vec![body.clone()]
-        }
-        Message::Tool { outcome, .. } => vec![outcome.told(Sight::Older).0],
-    }
-}
-
 /// The message at `at` as a program reads it that was not there when it was
 /// said. Each says by itself what it is, since what stands before it may be
 /// left out. `sight` is of the picture a call looked at.
 fn read(said: &Transcript, at: usize, sight: Sight) -> String {
     match &said.0[at] {
-        Message::Person { body, points, .. } => {
-            let mut said = format!("Your person said:\n{body}");
-            if let Some(points) = points {
-                said.push_str("\n\n");
-                said.push_str(&points.told());
-            }
-            said
+        it @ Message::Person { .. } => format!("Your person said:\n{}", it.said().join("\n\n")),
+        it @ (Message::Note { .. } | Message::Context { .. }) => {
+            format!("The home said:\n{}", it.said().join("\n\n"))
         }
-        Message::Note { body } | Message::Context { body } => format!("The home said:\n{body}"),
         Message::Aqua { body, calls } => {
             let mut said = format!("You said:\n{body}");
             for call in calls {
@@ -725,6 +706,7 @@ mod tests {
             id: MessageId::mint(1, [1; 10]),
             body: body.to_owned(),
             points: None,
+            sent: None,
         }
     }
 
@@ -845,6 +827,7 @@ mod tests {
         for exchange in 1..=5 {
             history.push(Message::Note {
                 body: format!("Scheduled trigger {exchange}\n{}", "n".repeat(29_000)),
+                sent: None,
             });
             history.push(Message::Aqua {
                 body: format!("Scheduled reply {exchange}\n{}", "a".repeat(29_000)),
@@ -853,6 +836,7 @@ mod tests {
         }
         history.push(Message::Note {
             body: "Current webhook trigger".to_owned(),
+            sent: None,
         });
         let asked = looks(BrainRequest {
             history: history.len() - 1,
@@ -1131,6 +1115,7 @@ mod tests {
             },
             Message::Note {
                 body: "Good morning".to_owned(),
+                sent: None,
             },
             person("My sister is called Ada."),
             person("What is she called?"),

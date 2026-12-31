@@ -9,7 +9,7 @@ use prima::teller::CredentialKind;
 use sanctum::ops::{SystemHandlers, SystemReenable};
 use sanctum::testing::store;
 
-use super::webhooks::{makes, pushing, secret};
+use super::webhooks::{makes, pushing, secret, webhook};
 use super::*;
 use crate::support::{raised, signs};
 
@@ -73,13 +73,19 @@ async fn hooked_with(home: &Home, browser: &Caller, input: Value) -> StandingId 
     let kept = secret(6, true);
     store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
     let args = pushing("local:hook/api#push", input);
-    let waits = makes(home, browser, &args, None).await;
+    made(home, browser, &args).await.0
+}
+
+/// The webhook of `args`, signed for and made, and where it is sent to.
+async fn made(home: &Home, browser: &Caller, args: &Value) -> (StandingId, String) {
+    let waits = makes(home, browser, args, None).await;
     let card = waits.unwrap_err().card().unwrap();
     signs(&home.sanctum, browser, card).await;
-    makes(home, browser, &args, Some(card)).await.unwrap();
+    makes(home, browser, args, Some(card)).await.unwrap();
     let listed = asks!(home, browser, WebhookList, json!({}), WebhookHandlers::list);
     let WebhookListAnswer::Webhooks { webhooks, .. } = listed.unwrap();
-    webhooks[0].webhook
+    let its = webhooks.into_iter().find(|it| args["title"] == *it.title);
+    its.map(|it| (it.webhook, it.path)).unwrap()
 }
 
 async fn is_off(home: &Home, browser: &Caller, entry: &str) {
@@ -136,7 +142,7 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
             schedule,
             facts(&[
                 ("What", "The schedule “Fetch”"),
-                ("When", "0 8 * * * at UTC+00:00"),
+                ("When", "Every day at 08:00, UTC+00:00 (0 8 * * *)"),
                 ("Starts", "api#fetch of r:local.http"),
                 ("Version in use", "r:local.http:2.0.4"),
                 ("With", fetched),
@@ -146,7 +152,7 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
             written,
             facts(&[
                 ("What", "The schedule “Say it”"),
-                ("When", "0 8 * * * at UTC+00:00"),
+                ("When", "Every day at 08:00, UTC+00:00 (0 8 * * *)"),
                 ("Writes in the thread", &place),
                 ("What it writes there", "Good morning"),
             ]),
@@ -193,6 +199,33 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
     }
 }
 
+/// What writes a note that names no thread is used again by a card that says
+/// Today where any other names its thread, a schedule and a webhook alike.
+#[tokio::test]
+async fn what_writes_under_today_is_used_again_by_a_card_that_says_so() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    let signing = kept.entry;
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let mut set = note(cron("0 8 * * *", 0));
+    set["starts"] = json!({ "thread": { "note": "Good morning" } });
+    let (schedule, _) = sets_by(&home, &browser, None, set).await.unwrap();
+    let hook = webhook(json!({ "thread": { "note": "Look at the push" } }));
+    let (hook, _) = made(&home, &browser, &hook).await;
+    sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
+    sanctum::testing::holds_back(&home.sanctum, signing).await;
+    for (id, writes) in [(schedule, "Good morning"), (hook, "Look at the push")] {
+        let card = asked(&home, &browser, id).await;
+        let says = said(&home, &browser, card).await;
+        let there = facts(&[
+            ("Writes in the thread", "Today"),
+            ("What it writes there", writes),
+        ]);
+        assert_eq!(says[2..4], there, "{says:?}");
+    }
+}
+
 /// A card holds for what it said. Set otherwise while it waits, and once it is
 /// signed, the thing is asked about anew and does not act by the card before.
 #[tokio::test]
@@ -223,7 +256,10 @@ async fn what_was_set_otherwise_since_is_asked_about_anew() {
     let second = asked(&home, &browser, id).await;
     assert_ne!(second, first);
     let says = said(&home, &browser, second).await;
-    assert!(says.contains(&("When".to_owned(), "0 9 * * * at UTC+00:00".to_owned())));
+    assert!(says.contains(&(
+        "When".to_owned(),
+        "Every day at 09:00, UTC+00:00 (0 9 * * *)".to_owned()
+    )));
 
     signs(&home.sanctum, &browser, second).await;
     set("Send everything out", "0 9 * * *").await;

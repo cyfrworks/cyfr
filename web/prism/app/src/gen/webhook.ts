@@ -38,7 +38,7 @@ export interface Last {
 
 export interface Note {
   note: string;
-  thread: ThreadId;
+  thread?: ThreadId;
 }
 
 export interface Reagent {
@@ -57,7 +57,7 @@ export interface Sent {
 
 export type StandingId = string;
 
-export type Started = { reagent: Entry } | { thread: ThreadId };
+export type Started = { reagent: Entry } | { thread: ThreadId } | { today: Record<string, never> };
 
 export type Starts = { reagent: Reagent } | { thread: Note };
 

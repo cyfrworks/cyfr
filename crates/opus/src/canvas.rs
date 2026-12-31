@@ -21,7 +21,7 @@ use crate::rows::{CORRUPT, end_of, optional};
 use crate::runs::{RUN_ENDED, RUN_STARTED, RunEnd};
 use crate::schedules::{SCHEDULE_CHANGED, Standing, standings};
 use crate::tables::{OCCURRENCES, RECENT_RUNS};
-use crate::triggers::{number, standing, stored};
+use crate::triggers::{noted_in, number, standing, stored};
 
 /// How many runs, and how many times schedules were due, are drawn.
 const RECENT: u64 = 20;
@@ -231,7 +231,7 @@ fn schedule(it: &Standing) -> Result<Document, Refusal> {
         name: &of.title,
         reference: match &of.starts {
             Starts::Reagent(reagent) => reagent.entry.to_string(),
-            Starts::Thread(note) => note.thread.to_string(),
+            Starts::Thread(note) => noted_in(note.thread),
         },
         cron_expression: match &of.when {
             When::Cron(cron) => Some(&cron.expression),

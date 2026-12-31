@@ -339,8 +339,10 @@ $defs:
   Note:
     type: object
     additionalProperties: false
-    required: [thread, note]
+    required: [note]
     properties:
+      # Without one, under Today: each time in the Daily thread of the day it
+      # comes.
       thread: { $ref: "#/$defs/ThreadId" }
       note: { type: string, minLength: 1, maxLength: 4096 }
   Schedule:
@@ -367,6 +369,11 @@ $defs:
         additionalProperties: false
         required: [thread]
         properties: { thread: { $ref: "#/$defs/ThreadId" } }
+      # A note under Today.
+      - type: object
+        additionalProperties: false
+        required: [today]
+        properties: { today: { type: object, additionalProperties: false, properties: {} } }
   Last:
     type: object
     additionalProperties: false

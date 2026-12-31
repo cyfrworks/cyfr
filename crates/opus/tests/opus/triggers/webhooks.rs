@@ -661,6 +661,25 @@ async fn a_thread_that_is_renamed_as_its_webhook_is_made_is_asked_about_anew() {
         .unwrap();
 }
 
+/// One whose note names no thread says that it writes under Today, in the same
+/// place.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_today_where_it_names_no_thread() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let kept = secret(6, true);
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let args = webhook(json!({ "thread": { "note": "Look at the push" } }));
+    let said = card_of(&home, &browser, &args).await.unwrap();
+    let label = "Writes in the thread";
+    assert_eq!(said.first(), facts(&[(label, "Today")]).first());
+    assert_eq!(said.iter().filter(|(it, _)| it == label).count(), 1);
+    assert!(said.contains(&(
+        "What it writes there".to_owned(),
+        "Look at the push".to_owned()
+    )));
+}
+
 /// What stands before a signature may be nothing, and that takes other
 /// deliveries than any text does: each reads as what it is, to its last space,
 /// and one that was not said is not on the card.

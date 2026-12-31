@@ -56,6 +56,7 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
 /// a turn said by which right they were asked for.
 pub const BEFORE_RIGHTS: &str = "
     DROP TABLE aqua_seen;
+    ALTER TABLE aqua_messages DROP COLUMN zone;
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN began_after;
@@ -194,7 +195,7 @@ pub fn daily_message<'x>(
     grant: &arca::AthanorGrant<'x>,
 ) -> Result<MessageId, Refusal> {
     let rows = tx.athanor(grant);
-    let thread = crate::threads::Threads::daily(&rows)?;
+    let thread = crate::threads::Threads::daily(&rows, rows.now())?;
     let mut said = crate::messages::latest(&rows, ThreadRef::Own(thread), 1_000)?;
     let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
     Ok(first.id)

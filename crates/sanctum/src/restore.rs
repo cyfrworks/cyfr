@@ -76,9 +76,8 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
         let Some(athanor) = rows.athanor_of(person.id)? else {
             continue;
         };
-        for mut card in rows.cards_waiting(athanor.id)? {
-            card.state = CardState::Withdrawn;
-            deck::close(rows, &mut card)?;
+        for card in rows.cards_waiting(athanor.id)? {
+            deck::withdrawn(rows, card, tx.now().0)?;
         }
         deck::lapse_all(rows, athanor.id)?;
         let mut groups = suspended(rows, person, &athanor)?;

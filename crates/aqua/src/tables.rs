@@ -91,7 +91,7 @@ arca::statements! { AquaTables;
 
     ADD_MESSAGE = insert aqua_messages (
         thread_id, seq, message_id, person_id, standing_id, standing_rev, author, member, body,
-        turn_id, source_scopes, surface, beside, pointing, idem, at, record
+        turn_id, source_scopes, surface, beside, pointing, zone, idem, at, record
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -553,6 +553,9 @@ pub(crate) struct MessageRow {
     /// What its person points at with it.
     pub(crate) pointing: Option<Pointing>,
     pub(crate) at: WallTime,
+    /// How far the clock it was said by is from UTC, in minutes. None where
+    /// that is not known.
+    pub(crate) zone: Option<i64>,
     /// The place among the home's records of what asked for it.
     pub(crate) record: Seq,
 }
@@ -579,6 +582,7 @@ impl Record for MessageRow {
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
             pointing: unless_null(row, "pointing", || read_json(row, "pointing"))?,
             at: WallTime(number(row, "at")?),
+            zone: unless_null(row, "zone", || row.integer("zone"))?,
             record: Seq(number(row, "record")?),
         })
     }

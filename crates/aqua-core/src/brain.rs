@@ -73,13 +73,9 @@ fn told(transcript: &Transcript, seen: Seen<'_>) -> Vec<Told> {
             messages.extend(shown.take());
         }
         let (role, content) = match message {
-            Message::Person { body, points, .. } => {
-                let points = points.iter().map(|it| Block::Text(it.told()));
-                let said = std::iter::once(Block::Text(body.clone()));
-                (Role::User, said.chain(points).collect())
-            }
-            Message::Note { body } | Message::Context { body } => {
-                (Role::User, vec![Block::Text(body.clone())])
+            Message::Person { .. } | Message::Note { .. } | Message::Context { .. } => {
+                let said = message.said().into_iter().map(Block::Text);
+                (Role::User, said.collect())
             }
             Message::Aqua { body, calls } => {
                 let said = (!body.is_empty()).then(|| Block::Text(body.clone()));
@@ -324,6 +320,7 @@ mod tests {
             id: MessageId::mint(1, [1; 10]),
             body: "Hi".to_owned(),
             points: None,
+            sent: None,
         };
         let messages = vec![
             question,
@@ -380,6 +377,7 @@ mod tests {
         let messages = vec![
             Message::Note {
                 body: "Look".to_owned(),
+                sent: None,
             },
             Message::Aqua {
                 body: String::new(),
@@ -452,6 +450,7 @@ mod tests {
         let messages = vec![
             Message::Note {
                 body: "Look".to_owned(),
+                sent: None,
             },
             calls("note.list"),
             came(ToolOutcome::of(Value::from("nothing"))),
@@ -518,6 +517,7 @@ mod tests {
                 id: MessageId::mint(1, [1; 10]),
                 body: "Move this".to_owned(),
                 points,
+                sent: None,
             };
             let nothing = Err(Sight::Older);
             let said = request(vec![message(None), message(points)]);
