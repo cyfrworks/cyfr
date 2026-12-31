@@ -2471,11 +2471,15 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
     for (code, abandoned) in [
         ("method_blocked", false),
         ("connect_timeout", false),
+        ("econnrefused", false),
+        ("ehostunreach", false),
+        ("enetunreach", false),
         ("response_too_large", false),
+        ("response_headers_too_large", false),
         ("timeout", true),
         ("http_error", true),
         ("fetch_failed", true),
-        ("econnreset", true),
+        ("closed", true),
         ("lost", true),
         ("uncertain", true),
     ] {

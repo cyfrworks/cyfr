@@ -1386,16 +1386,29 @@ pub enum Ended {
     Closed,
 }
 
+/// The codes a service ends a fetch with whose connection was never made, so
+/// that nothing of its request went out.
+const UNCONNECTED_CODES: [&str; 4] = [
+    "connect_timeout",
+    "econnrefused",
+    "ehostunreach",
+    "enetunreach",
+];
+
+/// Those of a fetch that was answered with more than may be read.
+const ANSWERED_CODES: [&str; 2] = ["response_too_large", "response_headers_too_large"];
+
 impl Ended {
-    /// Whether what a request did is known that ended so with no head before:
-    /// nothing, or that it was answered. One that was never connected did
-    /// nothing, and CYFR's own `error` frame says that its request did not go
-    /// out or was answered. Any other was sent, and may have been done.
+    /// Whether it is known what a request did that ended so with no head
+    /// before. In doubt is what may have been sent and has no answer: CYFR's
+    /// own `error` frame says that its request did not go out or was answered,
+    /// and a code says so of a pinned one or leaves it open.
     fn is_known(&self) -> bool {
         match self {
             Ended::Whole | Ended::Failed { .. } => true,
             Ended::Code(code)
-                if matches!(code.as_str(), "connect_timeout" | "response_too_large") =>
+                if UNCONNECTED_CODES.contains(&code.as_str())
+                    || ANSWERED_CODES.contains(&code.as_str()) =>
             {
                 true
             }
