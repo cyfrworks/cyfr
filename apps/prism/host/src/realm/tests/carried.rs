@@ -332,9 +332,13 @@ impl App {
     /// Alice has asked `home` for a token of a script of hers, which is made
     /// once at the most.
     fn makes_once(home: &mut Signing) -> Self {
+        Self::makes_once_by(home, "channel.create", &json!({"label": "A script"}))
+    }
+
+    fn makes_once_by(home: &mut Signing, op: &str, args: &Json) -> Self {
         let mut app = Self::live();
         opens(&mut app, "pair_form");
-        app.calls(1, "channel.create", &json!({"label": "A script"}));
+        app.calls(1, op, args);
         home.serves(&mut app);
         app
     }
@@ -1579,7 +1583,7 @@ type Told = (App, Json);
 
 /// Everything there is that says how something ended, each as it stands there
 /// before its person.
-const ENDS: [fn() -> Told; 8] = [
+const ENDS: [fn() -> Told; 10] = [
     // A call of the application's, whose page is gone.
     || {
         let mut home = Signing::new();
@@ -1618,6 +1622,8 @@ const ENDS: [fn() -> Told; 8] = [
         page["done"] = json!({"op": op, "args": args, "ok": gives});
         (app, page)
     },
+    || App::given_once("channel.create", &json!({"token": "t0ken"})),
+    || App::given_once("channel.pair", &json!({"code": "c0de"})),
     // An answer to a card that was over, and a card that went.
     || {
         let mut app = App::live();
@@ -1668,6 +1674,17 @@ impl App {
         self.done(acts);
     }
 
+    /// Alice signed for what the home gives once, as the token of a script.
+    fn given_once(op: &str, gives: &Json) -> Told {
+        let mut home = Signing::new();
+        home.answer = json!({"ok": {"made": gives}});
+        let mut app = Self::makes_once_by(&mut home, op, &json!({"label": "A script"}));
+        app.signs_it();
+        home.serves(&mut app);
+        assert_eq!(app.shown["page"]["done"]["ok"]["made"], *gives);
+        app.says_now()
+    }
+
     fn says_now(self) -> Told {
         let page = self.shown["page"].clone();
         (self, page)
@@ -1685,9 +1702,28 @@ impl App {
     }
 }
 
+/// What `page` says after a lock: the same, but for what was shown once.
+fn after_a_lock(mut page: Json) -> Json {
+    let once = ["channel.create", "channel.pair", "invitation.create"];
+    if let Some(done) = page.get_mut("done").and_then(Json::as_object_mut)
+        && once.contains(&done["op"].as_str().unwrap())
+        && done.remove("ok").is_some()
+    {
+        let no_more = form::shown_no_more();
+        done.insert("refusal".to_owned(), serde_json::to_value(no_more).unwrap());
+    }
+    page
+}
+
+/// Whether the `nth` of `ENDS` is of alice's home. The last is of the app.
+const fn is_of_alices(nth: usize) -> bool {
+    nth + 1 != ENDS.len()
+}
+
 /// Whoever leaves before they read how something ended finds it as they come
 /// back, until they close it. Nothing of it is shown while the device is locked,
-/// and no session that ends or begins takes it from them.
+/// nor before its home has them signed in again, and no session that ends or
+/// begins takes it from them.
 #[test]
 fn how_something_ended_is_said_until_its_person_closes_it() {
     let locks = [
@@ -1706,10 +1742,11 @@ fn how_something_ended_is_said_until_its_person_closes_it() {
         app.pass(3_600_000);
         app.enters(DeviceState::Suspended);
         assert!(app.is_dark(), "{state:?}, {nth}: {}", app.shown);
-        // It waits for no home.
         app.enters(DeviceState::Unlocked);
-        assert_eq!(app.shown["page"], page, "{state:?}, {nth}");
+        assert_eq!(app.is_dark(), is_of_alices(nth), "{state:?}, {nth}");
         app.connects("alice", ACT, 7);
+        let page = after_a_lock(page);
+        assert_eq!(app.shown["page"], page, "{state:?}, {nth}");
         let revoke = json!({"t": "revoke", "reason": "expired"});
         app.says("alice", &revoke);
         app.sent.get_mut("alice").unwrap().clear();
@@ -1738,8 +1775,7 @@ fn how_something_ended_is_said_to_nobody_else() {
             .closed(&origin(name), socket, Some(&why), app.now())
     };
     for (nth, tells) in (0..).zip(ENDS) {
-        // That one is of the app, and of no home.
-        let is_of_alices = nth != 7;
+        let is_of_alices = is_of_alices(nth);
         for is_locked in [false, true] {
             for (goes, stays_for_alice) in [("out", false), ("alice", !is_of_alices), ("bob", true)]
             {
@@ -1755,7 +1791,11 @@ fn how_something_ended_is_said_to_nobody_else() {
                 assert_eq!(app.is_told_of_an_end(), stays_for_alice, "{nth}, {goes}");
                 app.shown = Json::Null;
                 app.enters(DeviceState::Unlocked);
+                if is_locked && goes == "bob" {
+                    app.connects("alice", ACT, 7);
+                }
                 if is_locked && stays_for_alice {
+                    let page = after_a_lock(page);
                     assert_eq!(app.shown["page"], page, "{nth}, {goes}");
                 }
             }
@@ -1785,9 +1825,38 @@ fn a_locked_keyring_hides_nothing_of_how_something_ended() {
         assert!(app.is_dark(), "{nth}: {}", app.shown);
         app.watch.set(DeviceState::KeyLocked);
         app.pass(1);
-        assert_eq!(app.shown["page"], page, "{nth}");
-        app.closes();
+        // Nobody is signed in at a home before the keyring is open.
+        assert_eq!(app.is_dark(), is_of_alices(nth), "{nth}");
         app.enters(DeviceState::Unlocked);
+        app.connects("alice", ACT, 7);
+        assert_eq!(app.shown["page"], after_a_lock(page), "{nth}");
+        app.closes();
+        assert!(!app.is_told_of_an_end(), "{nth}");
+    }
+}
+
+/// A device that its person takes off a home while it is locked, as one that was
+/// stolen, shows nothing of what stood there: not while it is kept offline, and
+/// not once the home says so.
+#[test]
+fn a_device_that_was_put_out_behind_a_lock_shows_nothing_of_that_home() {
+    for (nth, tells) in (0..).zip(ENDS).filter(|(nth, _)| is_of_alices(*nth)) {
+        let (mut app, _) = tells();
+        app.shown = Json::Null;
+        app.enters(DeviceState::Locked);
+        app.pass(3_600_000);
+        app.enters(DeviceState::Unlocked);
+        app.pass(60_000);
+        assert!(app.is_dark(), "{nth}: {}", app.shown);
+        let socket = app.homes.homes[0].socket(Line::Device);
+        let why = Closed {
+            code: Close::StandingEnded.code(),
+            reason: String::new(),
+        };
+        let acts = app
+            .homes
+            .closed(&origin("alice"), socket, Some(&why), app.now());
+        app.done(acts);
         assert!(!app.is_told_of_an_end(), "{nth}");
     }
 }
@@ -1864,7 +1933,7 @@ fn a_form_that_goes_on_from_an_end_closes_with_its_session() {
     app.told();
     app.locks_for(1_000, 2);
     assert_eq!(form_state(&mut app), Some("done".into()));
-    assert_eq!(app.shown["page"], page);
+    assert_eq!(app.shown["page"], after_a_lock(page));
     app.closes();
     assert_eq!(form_state(&mut app), None, "it was told already");
 }

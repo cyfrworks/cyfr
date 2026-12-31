@@ -9,12 +9,13 @@
 //! and a row. `system_port.json` has the same table, and the kernel's tests
 //! run every form against it.
 
-use prima::EntryId;
 use prima::json::Value;
 use prima::op::Replay;
+use prima::{Class, EntryId, GateRejection};
 use serde::Serialize;
 
 use crate::catalog::{Catalog, Operation};
+use crate::refusals::refused;
 use crate::sync::frame::Answer;
 use crate::wire::Raw;
 
@@ -112,7 +113,7 @@ pub(crate) fn is_unsaid(operation: &Operation) -> bool {
 #[serde(untagged)]
 pub enum Came {
     Ok { ok: Raw },
-    Refused { refusal: prima::GateRejection },
+    Refused { refusal: GateRejection },
 }
 
 impl From<Answer> for Came {
@@ -137,7 +138,29 @@ pub struct Done {
     pub came: Came,
 }
 
+/// What is said in the place of an answer that is shown once and was there as the
+/// device was locked.
+pub(crate) fn shown_no_more() -> GateRejection {
+    let why = "It was taken away when this computer locked.";
+    refused(Class::Conflict, "shown_no_more", why)
+}
+
+/// Which operations' answers stand over a lock though they are shown once: none.
+const STANDS_OVER_A_LOCK: &[&str] = &[];
+
 impl Done {
+    /// The device is locked. What is shown once goes, but for what stands: its
+    /// person is told that it was made, and where to end it.
+    fn locks(&mut self) {
+        let operation = Catalog::GENERATED.operation(&self.op);
+        let is_once = operation.is_some_and(|it| it.replay == Replay::Never);
+        let is_shown = matches!(self.came, Came::Ok { .. }) && self.says_an_end();
+        if is_once && is_shown && !STANDS_OVER_A_LOCK.contains(&&*self.op) {
+            let refusal = shown_no_more();
+            self.came = Came::Refused { refusal };
+        }
+    }
+
     /// Whether it has words for how that ended. What is unsaid has none, and
     /// from a provider's page it goes on, in the session that asked for it.
     fn says_an_end(&self) -> bool {
@@ -162,6 +185,12 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub(crate) fn locks(&mut self) {
+        if let Some(done) = &mut self.done {
+            done.locks();
+        }
+    }
+
     pub(crate) fn says_an_end(&self) -> bool {
         self.done.as_ref().is_some_and(Done::says_an_end)
     }

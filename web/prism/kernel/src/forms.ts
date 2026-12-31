@@ -12,7 +12,7 @@ import { type Home, readList } from "./home.ts";
 import { el } from "./dom.ts";
 import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
-import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, PUBLISHED, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
+import { AT_WORK, type Asked, DONE_BEFORE, DONE_ELSEWHERE, NOT_COPIED, OVER, PUBLISHED, SHOWN_NO_MORE, type Outcome, cardOf, undone, unreadable } from "./outcome.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
@@ -83,6 +83,12 @@ const stored = (platform: string): string => `${CHATS[platform]?.[0]} takes ${CH
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
 /** What became of a tool server that was signed for: it is asked what it offers after that, and may not answer. */
+/** What is said in the place of what is shown once and was taken away as the computer was locked: that it was made, and where to end it and make another. By the operation that made it, with the key to begin again where that is a form's here. */
+const TAKEN_AWAY: Readonly<Record<string, [title: (label: string) => string, what: string, again: string]>> = {
+  "channel.create": [(label) => `A token for ${label} was made`, "It is shown no more. End it in Settings, under Chats, and make another.", "Make another"],
+  "channel.pair": [() => "The pairing code was taken away", "Start again to get another.", "Start again"],
+  "invitation.create": [(label) => `A link for ${label} was made`, "Take it back in Settings, under People, then make another.", ""],
+};
 const SERVED = "It is kept. Settings, under Tool servers, says whether it answers.";
 /** What an answer says became of what was signed for, by the answer's own name. */
 const BECAME: Record<string, string> = {
@@ -552,6 +558,8 @@ export class Forms extends FormDialog {
       const isLost = outcome.refusal.class === "uncertain" || outcome.refusal.reason === DONE_BEFORE;
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
+      const [title, what, again] = (outcome.refusal.reason === SHOWN_NO_MORE && TAKEN_AWAY[asked?.op ?? ""]) || [];
+      if (title) return void this.ask(title(quoted(String(asked?.args.label))), `${outcome.refusal.message} ${what}`, [], undefined, { next: again && anew ? [again, anew] : undefined });
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
       return void this.ask(...undone(outcome.refusal), first, undefined, { next: isLost && anew ? ["Start again", anew] : undefined });
@@ -573,7 +581,7 @@ export class Forms extends FormDialog {
     const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
     const [title, what] = said[asked?.op ?? ""] ?? [signed, asked?.op === "toolserver.create" ? SERVED : BECAME[became ?? ""]];
     // An app that posts what is written to it asks where to, and for a word that is said here and never again.
-    const { channel, verify_token: word, token } = given;
+    const { channel, verify_token: word, token, expires_at: until } = given;
     const posts = word
       ? [
           el("p", {}, "First give the chat app these two. They are shown once."),
@@ -585,7 +593,9 @@ export class Forms extends FormDialog {
             el("p", {}, "What it writes, and your Aqua's answer, stand in your Daily thread of today. CYFR's README has a script that asks and hears the answer, under “A script of yours”."),
             el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${origin.replace("http", "ws")}/sync`)),
           ]
-        : [];
+        : asked?.op === "channel.pair" && Number.isSafeInteger(until)
+          ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`)]
+          : [];
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 

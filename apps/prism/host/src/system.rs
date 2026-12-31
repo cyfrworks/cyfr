@@ -44,8 +44,10 @@
 //!
 //! **What says how something ended is its person's to close.** No session's
 //! end takes it from them. While the device is locked it is shown to nobody,
-//! and it is there again once they are back. It goes with whoever is signed
-//! in, at its home or to the app, and is never shown to another.
+//! and it is there again once its home has them signed in: it may have put the
+//! device out meanwhile. It goes with whoever is signed in, at its home or to
+//! the app, and is never shown to another. What is shown once stands over no
+//! lock: that it was made is said in its place.
 //!
 //! **That something is at work keeps nobody waiting.** It is said only while
 //! there is nothing else to show, and goes for good as anything comes.
@@ -237,6 +239,17 @@ impl Item {
     /// Whether it says how something ended that its person had asked for.
     fn says_an_end(&self) -> bool {
         matches!(&self.subject, Subject::Page { page, .. } if page.says_an_end())
+    }
+
+    /// The device is locked, and nothing that is shown once stands over that.
+    fn locks(&mut self) {
+        if let Subject::Page {
+            page: Page::Form(form),
+            ..
+        } = &mut self.subject
+        {
+            form.locks();
+        }
     }
 
     /// Whether it only says that something is at work.
@@ -488,6 +501,9 @@ pub struct Surface {
     /// The cards whose answer was on its way as their home went out of
     /// reach. None is asked again before that answer has come to something.
     answered: Cards,
+    /// The homes whose session is over, and that have no other yet. What they
+    /// had told waits for it: they may let this device in no more.
+    over: Vec<Home>,
     /// Whether the device is locked, so that nobody can be before it.
     locked: bool,
     /// The last number given to an instance, a presentation, a page, a
@@ -509,6 +525,7 @@ impl Surface {
             again: Cards::default(),
             lost: Vec::new(),
             answered: Cards::default(),
+            over: Vec::new(),
             locked: false,
             last: 0,
         }
@@ -581,11 +598,11 @@ impl Surface {
     }
 
     /// Whether it cannot be presented now: what says how something ended, while
-    /// the device is locked; and a card that was set aside, whose home is out
-    /// of reach, or whose answer is on its way.
+    /// the device is locked and until its home has a session; and a card that was
+    /// set aside, whose home is out of reach, or whose answer is on its way.
     fn is_held(&self, item: &Item) -> bool {
         if item.says_an_end() {
-            return self.locked;
+            return self.locked || self.over.iter().any(|home| item.is_of(home));
         }
         let is_lost = self.lost.iter().any(|home| item.is_of(home));
         let held = self.aside.has(item) || self.answered.has(item) || is_lost;
@@ -1212,6 +1229,7 @@ impl Surface {
     pub fn reaches(&mut self, home: &Home, is: bool, now: Steady) -> Vec<Act> {
         self.lost.retain(|it| it != home);
         if is {
+            self.over.retain(|it| it != home);
             return self.advance(now);
         }
         self.lost.push(home.clone());
@@ -1576,6 +1594,13 @@ impl Surface {
     /// says how something ended waits for its person to be back.
     pub fn locked(&mut self, is: bool, now: Steady) -> Vec<Act> {
         self.locked = is;
+        if is {
+            let shown = self.shown.as_mut().map(|it| &mut it.item);
+            shown
+                .into_iter()
+                .chain(&mut self.waiting)
+                .for_each(Item::locks);
+        }
         let waits = |shown: &mut Shown| is && shown.item.says_an_end();
         match self.shown.take_if(waits) {
             Some(shown) => self.taken_down(shown, now),
@@ -1630,12 +1655,15 @@ impl Surface {
         self.again.end(home);
         self.answered.end(home);
         self.lost.retain(|it| it != home);
+        self.over.retain(|it| it != home);
+        self.over.push(home.clone());
         self.ends(|item| item.is_of(home) && !item.says_an_end(), now)
     }
 
     /// Nobody is signed in at `home` any more, or in the app where none is
     /// given: how something ended is said to nobody who comes after them.
     pub fn left(&mut self, home: Option<&Home>, now: Steady) -> Vec<Act> {
+        self.over.retain(|it| Some(it) != home);
         let is_there = |item: &Item| item.place.as_ref().map(|it| &it.home) == home;
         self.ends(|item| item.says_an_end() && is_there(item), now)
     }

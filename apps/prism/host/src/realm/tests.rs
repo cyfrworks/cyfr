@@ -2871,6 +2871,18 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     assert_eq!(app.shown["page"], not_finished);
     app.closes();
     assert!(!app.homes.surface.is_open());
+    // Behind a lock it is the same, and nothing else is said of that page.
+    let mut app = signed(&page);
+    for state in [DeviceState::Locked, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let acts = app.homes.device(state, app.now());
+        app.done(acts);
+    }
+    app.sent.get_mut("alice").unwrap().clear();
+    app.connects("alice", ACT, 2);
+    assert_eq!(app.shown["page"], not_finished);
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
     // One that names no page a person is sent to is said so, and leads nowhere.
     let mut app = signed("http://provider.example/a");
     assert_eq!(
