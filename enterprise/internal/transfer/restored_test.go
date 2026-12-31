@@ -1561,11 +1561,21 @@ func waits(teller string) (is, bundled bool) {
 	return pending == nil, beside == nil
 }
 
+// mends has nothing cut an import off any more on the node, which is stopped then.
+func (s *side) mends(teller string) {
+	s.Helper()
+	s.stops()
+	if err := os.Remove(filepath.Join(teller, "custody-fault")); err != nil {
+		s.Fatal(err)
+	}
+}
+
 // lastIsCutOff is a node that is put back to when the import of what opens a home was cut off: as the home was
 // on its way, or as it was being taken away by its operator's word. The home came since and is this node's by
 // its claim, and the node that sent it has nothing of it any more: so the keyring that is here is the last.
-// bundled is whether the backup has what that import was of, which is kept beside the test in any case.
-func lastIsCutOff(t *testing.T, left, bundled bool) (b *side, id, home, teller, keyring string, bundle []byte) {
+// bundled is whether the backup has what that import was of, which is kept beside the test in any case, and
+// fails whether the import is cut off there each time that it is done again, until mends.
+func lastIsCutOff(t *testing.T, left, bundled, fails bool) (b *side, id, home, teller, keyring string, bundle []byte) {
 	t.Helper()
 	bucket, a, b, home := two(t)
 	is, was := b.sticks(), a.is(host)
@@ -1583,10 +1593,20 @@ func lastIsCutOff(t *testing.T, left, bundled bool) (b *side, id, home, teller, 
 	if err == nil && !bundled {
 		err = os.Remove(beside)
 	}
-	if err := errors.Join(err, os.Remove(filepath.Join(teller, "custody-fault"))); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
+	if !fails {
+		b.mends(teller)
+	}
+	if is, there := waits(teller); !is || there != bundled || b.keyring(home) != was.Teller.Keyring {
+		t.Fatalf("the backup is not of an import that was cut off: it waits: %t, for what is here: %t", is, there)
+	}
 	back := b.backup()
+	if fails {
+		b.mends(teller)
+		b.starts()
+	}
 	if left {
 		is.Store(false)
 		b.again() // It would try again later and later.
@@ -1610,7 +1630,7 @@ func TestAnImportThatWasCutOffAsTheBackupWasMadeIsDoneAgain(t *testing.T) {
 	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, id, home, teller, keyring, _ := lastIsCutOff(t, left, true)
+			b, id, home, teller, keyring, _ := lastIsCutOff(t, left, true, false)
 			b.comes(id, store.TransferDone)
 			if is, bundled := waits(teller); is || bundled || b.keyring(home) != keyring {
 				t.Errorf("it waits: %t, for what is here: %t, and has %q", is, bundled, b.keyring(home))
@@ -1640,7 +1660,7 @@ func TestAKeyringThatMayBeTheLastIsToldAsThat(t *testing.T) {
 	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, id, home, teller, keyring, bundle := lastIsCutOff(t, left, false)
+			b, id, home, teller, keyring, bundle := lastIsCutOff(t, left, false, false)
 			b.comes(id, store.TransferDone)
 			says := func(where, said string) {
 				t.Helper()
@@ -1676,6 +1696,40 @@ func TestAKeyringThatMayBeTheLastIsToldAsThat(t *testing.T) {
 			}
 			if is, err := b.Unbar(t.Context(), home); err != nil || !slices.Equal(is.Fetched, []string{home}) {
 				t.Errorf("%+v, %v", is, err)
+			}
+			if is := b.is(host); is.Teller.Keyring != keyring {
+				t.Errorf("it answers %+v, and its teller had %q", is, keyring)
+			}
+		})
+	}
+}
+
+// The same, and the import is cut off each time that it is done again, as where the disk is full. That is no
+// word that nothing opens the home, and it is not settled by it: it is said that the keyring is here and may be
+// the last, and it is done again until it is over.
+func TestAnImportThatIsCutOffAgainIsNoWordThatNothingIsHere(t *testing.T) {
+	t.Parallel()
+	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, id, home, teller, keyring, _ := lastIsCutOff(t, left, true, true)
+			const here = "the keyring of the home is here, and may be the last that opens it"
+			b.says(id, here, "has not come to its end yet")
+			if left {
+				if _, err := b.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), here) || strings.Contains(err.Error(), "home remove") {
+					t.Errorf("who makes another at its name is told %v", err)
+				}
+			}
+			if is, bundled := waits(teller); !is || !bundled || b.keyring(home) != keyring || b.transfer(id).State.Finished() {
+				t.Errorf("it waits: %t, for what is here: %t, and has %q, by %+v", is, bundled, b.keyring(home), b.transfer(id))
+			}
+			b.mends(teller)
+			b.starts()
+			b.comes(id, store.TransferDone)
+			if left {
+				if is, err := b.Unbar(t.Context(), home); err != nil || !slices.Equal(is.Fetched, []string{home}) {
+					t.Errorf("%+v, %v", is, err)
+				}
 			}
 			if is := b.is(host); is.Teller.Keyring != keyring {
 				t.Errorf("it answers %+v, and its teller had %q", is, keyring)

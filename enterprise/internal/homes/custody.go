@@ -261,7 +261,11 @@ func (h *Host) Finishes(ctx context.Context, row store.Home) (is store.Custody, 
 	if refused := new(ended); errors.As(err, &refused) && refused.exit.Then() == control.Report {
 		return is, &CutOff{fmt.Sprintf("%s is not taken, %v", at.bundle(), refused)}
 	}
-	return is, err
+	if err != nil {
+		// As where the disk is full: it may be done the next time, and is no word that nothing is here.
+		return is, fmt.Errorf("the keyring of the home is here, and may be the last that opens it: its import was cut off, is done again, and has not come to its end yet: %w", err)
+	}
+	return is, nil
 }
 
 func (h *Host) keeps(ctx context.Context, row store.Home, folder string) (is store.Custody, err error) {

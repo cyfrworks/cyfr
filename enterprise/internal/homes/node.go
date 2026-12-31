@@ -449,6 +449,8 @@ func stands(host, home, standby string, none error) error {
 	switch {
 	case isCutOff(none):
 		return fmt.Errorf("%w: %s at %s: %w", errStands, home, host, none)
+	case none != nil && !errors.Is(none, ErrKeyless):
+		return fmt.Errorf("%w: %s at %s. Whether what is here opens it is not known: %w", errStands, home, host, none)
 	case none == nil:
 		leads = "`cyfr-hostd standby list` or `transfer list` says what has it open here again, if it is to be"
 	case standby != "":
