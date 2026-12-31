@@ -167,6 +167,9 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	switch o.continueAs {
 	case "":
 		if folderHoldsCYFR() {
+			if err := refuseSELinux(ctx, o.again); err != nil {
+				return err
+			}
 			// Whatever the program step is then refused, it leaves no device
 			// setting the stack refuses to start with, as the home step does.
 			var err error

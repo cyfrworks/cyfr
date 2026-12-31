@@ -48,7 +48,9 @@ joined, or HTTPS off; the message says what to do);
 	// asked anything; a command that reaches Docker, in a terminal older
 	// than the account's docker group, runs again through it
 	// (withDockerGroup); that run printed its own outcome, and its status
-	// is this one's.
+	// is this one's. Once Docker is reached, a command that starts the stack
+	// refuses one that CYFR does not run in (refuseSELinux); a first run, an
+	// update and a restore refuse it themselves.
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := enterFolder(cmd, args); err != nil {
 			return err
@@ -67,11 +69,17 @@ joined, or HTTPS off; the message says what to do);
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		continued, err := withDockerGroup(ctx, cmd, args, cmd.OutOrStdout(), cmd.ErrOrStderr())
-		if err == nil && continued {
+		ran, err := withDockerGroup(ctx, cmd, args, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+		if ran {
 			return handedOver{0}
 		}
-		return err
+		if cmd.Annotations[startsAnnotation] != "" && folderHoldsCYFR() {
+			return refuseSELinux(ctx, commandSaid(continued(cmd, args).said))
+		}
+		return nil
 	},
 }
 

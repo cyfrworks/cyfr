@@ -641,7 +641,7 @@ func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err e
 		"--security-opt", "no-new-privileges", "--read-only",
 		"--mount", "type=bind,source=" + data + ",target=/place", "--entrypoint", "sh", image}, script...)...)})
 	if err != nil {
-		return false, fmt.Errorf("access: CYFR's folders could not be written: %s", e.callFailed("docker run", err, res.Stderr))
+		return false, fmt.Errorf("access: CYFR's folders could not be written: %s", e.runFailed(err, res.Stderr))
 	}
 	return strings.TrimSpace(string(res.Stdout)) == "fresh", nil
 }

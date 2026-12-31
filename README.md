@@ -40,7 +40,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 ## Quick start
 
-CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported: use a host without that setting, or give CYFR a Docker daemon of its own. Turning the setting off would take SELinux's separation from every other container of that daemon.
+CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported. Fedora's own package, `moby-engine`, turns it on in its service. [Docker's packages for Fedora](https://docs.docker.com/engine/install/fedora/) leave it off, and SELinux itself may stay enforcing. Use one without that setting, or give CYFR a Docker daemon of its own: turning the setting off takes SELinux's separation from every other container of that daemon. `cyfr up` says how to turn it off.
 
 On Linux, check for cgroup v2 with `stat -fc %T /sys/fs/cgroup` (it prints `cgroup2fs`). As starting estimates, allow at least 4 GiB of memory visible to Linux for a small start, at least 8 GiB with coding programs, and at least 10 GB of free disk space for container images and runtime data, plus extra room for snapshots. On macOS and Windows with Hyper-V, set that under **Settings → Resources → Memory limit** in Docker Desktop (its VM defaults to half of host RAM where the slider applies, and Docker Desktop on Windows requires at least 8 GB of system RAM). On Windows with the WSL 2 backend, Docker Desktop has no memory slider: put this in `%UserProfile%\.wslconfig` (using `4GB` for a small start or `8GB` with coding programs), then run `wsl --shutdown`:
 
@@ -335,6 +335,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a folder that is a copy of another CYFR's, a stack in Docker that nothing says the folder of, or a `COMPOSE_PROJECT_NAME` in `.env` that is no name Docker takes;
 - any other `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
 - a port that is no port, or a trust in more than one proxy;
+- a Docker with `selinux-enabled` on;
 - an AppArmor profile this machine has not loaded, or a device in `.env` that it does not have. `cyfr update` corrects the devices;
 - a restore that was cut short. Run the same `cyfr restore` again;
 - a damaged database. [Restore a snapshot](#backup-and-restore).

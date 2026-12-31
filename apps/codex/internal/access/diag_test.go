@@ -4,8 +4,10 @@
 package access
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -68,5 +70,29 @@ func TestDiagnosesSayOnlyWhatTheEngineKnows(t *testing.T) {
 	}
 	if !errors.Is(&CallError{Deadline: true}, ErrDeadline) {
 		t.Error("a call killed at its deadline is not ErrDeadline")
+	}
+}
+
+// A container that cyfr runs itself has no .env in it to quote, so what it or
+// docker said is the reason a start gives, where no diagnosis is recognized.
+func TestAStartSaysWhyItsFoldersCouldNotBeWritten(t *testing.T) {
+	for stderr, says := range map[string]string{
+		"chown: changing ownership of '.': Permission denied\n":                                                                        ": chown: changing ownership of '.': Permission denied",
+		"data/home is a link, and it is CYFR's own folder\n":                                                                           ": data/home is a link, and it is CYFR's own folder",
+		"docker: Error response from daemon: error while creating mount source path\n\nRun 'docker run --help' for more information\n": ": Error response from daemon: error while creating mount source path",
+		"permission denied while trying to connect to the docker API at unix:///run/docker.sock\n":                                     ": this user may not use the Docker daemon",
+		"": "",
+	} {
+		h := newHome(t)
+		h.fake.hook = func(_ context.Context, c *fakeCall) *fakeAnswer {
+			if slices.Contains(c.Args, placeScript) {
+				return &fakeAnswer{Stderr: stderr, Code: 1}
+			}
+			return nil
+		}
+		_, err := h.e.Start(bg, "up")
+		if want := "CYFR's folders could not be written: docker run failed (docker exited with status 1" + says + ")"; err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%q:\nsays %v\nwant …%s", stderr, err, want)
+		}
 	}
 }

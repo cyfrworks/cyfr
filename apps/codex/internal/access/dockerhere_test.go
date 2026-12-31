@@ -68,3 +68,26 @@ func TestDockerIsHereOnlyThroughASocketOrAPipe(t *testing.T) {
 		}
 	}
 }
+
+// Docker's own list of what it confines containers by says whether SELinux is
+// among them.
+func TestConfinesBySELinuxIsDockersOwnWord(t *testing.T) {
+	for options, want := range map[string]bool{
+		`["name=seccomp,profile=builtin","name=selinux","name=cgroupns"]`: true,
+		`["name=selinux,x=y"]`: true,
+		`["name=apparmor","name=seccomp,profile=builtin","name=cgroupns"]`: false,
+		`["name=selinuxless"]`: false,
+		`null`:                 false,
+	} {
+		got, err := ConfinesBySELinux(t.Context(), &answering{answers: map[string]string{"info": options + "\n"}})
+		if err != nil || got != want {
+			t.Errorf("%s: %v, %v", options, got, err)
+		}
+	}
+	if _, err := ConfinesBySELinux(t.Context(), &answering{answers: map[string]string{"info": "WARNING: none"}}); err == nil {
+		t.Error("an answer that is not its JSON was read")
+	}
+	if _, err := ConfinesBySELinux(t.Context(), failing{Result{ExitCode: 1}, &CallError{ExitCode: 1}}); err == nil {
+		t.Error("a docker that failed answered")
+	}
+}

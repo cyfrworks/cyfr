@@ -50,6 +50,9 @@ type machineSeams struct {
 	// dockerHere is whether the Docker this process reaches runs its
 	// containers on this computer.
 	dockerHere func(ctx context.Context) (bool, error)
+	// selinux is whether the Docker this process reaches confines its
+	// containers by SELinux.
+	selinux func(ctx context.Context) (bool, error)
 	// installed is whether dpkg holds the package installed.
 	installed func(pkg string) bool
 	// there is whether path is on this machine, a link among them.
@@ -122,6 +125,9 @@ var machine = machineSeams{
 	},
 	dockerHere: func(ctx context.Context) (bool, error) {
 		return access.DockerIsHere(ctx, dockerProgram{})
+	},
+	selinux: func(ctx context.Context) (bool, error) {
+		return access.ConfinesBySELinux(ctx, dockerProgram{})
 	},
 	installed: func(pkg string) bool {
 		out, err := exec.Command("dpkg-query", "-W", "-f", "${db:Status-Status}", pkg).Output()
@@ -440,6 +446,22 @@ func dockerAnswersHere(ctx context.Context) error {
 		return fmt.Errorf("%s. Nothing was written", why)
 	}
 	return nil
+}
+
+// refuseSELinux refuses a Docker that confines its containers by SELinux
+// (selinux-enabled), under which none of CYFR's can write CYFR's folders and
+// Locus refuses to start, before command, which starts or changes the stack,
+// pulls or writes anything. A Docker that does not say is left to the command,
+// which asks it next and says why it does not answer.
+func refuseSELinux(ctx context.Context, command string) error {
+	if on, err := machine.selinux(ctx); err != nil || !on {
+		return nil
+	}
+	return fmt.Errorf(`CYFR does not run in this Docker, because Docker's own setting selinux-enabled is on. Nothing was changed.
+Turn that setting off where it is set. SELinux itself may stay enforcing:
+  Fedora's own Docker (moby-engine) sets it in its service: run `+"`sudo systemctl edit --full docker.service`"+` and take the line with --selinux-enabled out.
+  Any other Docker has it as "selinux-enabled" in /etc/docker/daemon.json: take it out there.
+Then run `+"`sudo systemctl restart docker`, and `%s`"+` again. SELinux then no longer keeps this Docker's other containers apart; where you need that, give CYFR a Docker of its own`, command)
 }
 
 // requirementCommands are the commands that give account what this machine

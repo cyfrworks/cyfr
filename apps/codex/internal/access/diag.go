@@ -23,7 +23,8 @@ import (
 // service only if the project's configuration or the engine names it, a
 // configuration path only under such a service and in compose's grammar
 // of keys and indexes, a line or a port by its digits. Anything else is
-// said only by the call's exit status.
+// said only by the call's exit status. A container that cyfr runs itself is
+// apart (runFailed).
 var diagnoses = []struct {
 	form *regexp.Regexp
 	say  func(k known, m []string) string
@@ -186,4 +187,31 @@ func (e *Engine) callFailed(step string, err error, stderr []byte) string {
 		}
 	}
 	return fmt.Sprintf("%s failed (%v)", step, err)
+}
+
+// runFailed is callFailed for a container that cyfr runs itself, a program of
+// its image's over a folder: no .env is read for it, so nothing docker or that
+// program writes quotes one, and where no diagnosis is recognized its own
+// words are the reason: docker's line of what it refused, or the program's last.
+func (e *Engine) runFailed(err error, stderr []byte) string {
+	const step = "docker run"
+	said := e.callFailed(step, err, stderr)
+	if said != e.callFailed(step, err, nil) {
+		return said
+	}
+	why := ""
+	for line := range strings.Lines(string(stderr)) {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		why = line
+		if refused, ok := strings.CutPrefix(line, "docker: "); ok {
+			why = refused
+			break
+		}
+	}
+	if why == "" {
+		return said
+	}
+	return fmt.Sprintf("%s failed (%v: %s)", step, err, why)
 }

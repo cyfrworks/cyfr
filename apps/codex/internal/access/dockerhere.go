@@ -5,8 +5,10 @@ package access
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -35,4 +37,19 @@ func DockerIsHere(ctx context.Context, d Docker) (bool, error) {
 	}
 	endpoint := strings.TrimSpace(string(res.Stdout))
 	return strings.HasPrefix(endpoint, "unix://") || strings.HasPrefix(endpoint, "npipe://"), nil
+}
+
+// ConfinesBySELinux is whether the Docker that calls reach gives its
+// containers SELinux's container label, which its own setting selinux-enabled
+// says, whatever SELinux of the host enforces.
+func ConfinesBySELinux(ctx context.Context, d Docker) (bool, error) {
+	res, err := d.Run(ctx, Call{Args: []string{"info", "--format", "{{json .SecurityOptions}}"}, Deadline: probeDeadline})
+	if err != nil || res.ExitCode != 0 {
+		return false, noAnswer(ctx, "info", res, err)
+	}
+	var options []string
+	if err := json.Unmarshal(res.Stdout, &options); err != nil {
+		return false, fmt.Errorf("docker info answered what is not its JSON: %w", err)
+	}
+	return slices.ContainsFunc(options, func(o string) bool { return o == "name=selinux" || strings.HasPrefix(o, "name=selinux,") }), nil
 }

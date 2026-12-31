@@ -435,6 +435,9 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if _, err := exec.LookPath("docker"); err != nil {
 		return errors.New("cyfr restore needs docker on PATH to stop and start the stack; nothing was changed")
 	}
+	if err := refuseSELinux(ctx, "cyfr restore "+shellQuote([]string{snapshot})); err != nil {
+		return err
+	}
 	// Beside the snapshot, not in it: a restore run again reads the
 	// snapshot's folder, which holds only its parts.
 	log := filepath.Join(filepath.Dir(snap.dir), "restore-"+filepath.Base(snap.dir)+".log")

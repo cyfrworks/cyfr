@@ -452,6 +452,9 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 	if err := dockerAnswersHere(ctx); err != nil {
 		return err
 	}
+	if err := refuseSELinux(ctx, o.continuation.typed()); err != nil {
+		return err
+	}
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		o.dir = dir
 	}
