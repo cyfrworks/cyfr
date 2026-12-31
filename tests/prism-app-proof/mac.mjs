@@ -159,7 +159,7 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
     shows: () => hand("shows", "prism"),
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
-    opens: () => run("open", [APP]),
+    opens: () => run("open", ["--stdout", join(scratch, "said"), "--stderr", join(scratch, "said"), APP]),
     async closes() {
       await hand("goes", "prism");
       await wait(500);
@@ -235,7 +235,8 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
     async log() {
       const said = [`handed on: ${relay.handed.join(", ") || "nothing"}`];
       for (const [page, where] of pagesOpen) said.push(`the browser shows at ${where}: ${await page.call(where, () => `${location.href.split("#").map((part, nth) => (nth ? part.length : part)).join(" ")} ${document.body.innerText}`).catch(String)}`);
-      said.push((await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND subsystem == "run.cyfr.app"'], { check: false }))).split("\n").slice(-40).join("\n"));
+      said.push(`the app says: ${await readFile(join(scratch, "said"), "utf8").catch(String)}`);
+      said.push((await text(run("log", ["show", "--last", "3m", "--style", "compact", "--predicate", '(process == "prism" AND subsystem == "run.cyfr.app") OR (process == "prism" AND subsystem == "com.apple.WebKit" AND category IN {"Process", "Loading", "ProcessSwapping"})'], { check: false }))).split("\n").slice(-40).join("\n"));
       return said.join("\n");
     },
     async leaves() {
