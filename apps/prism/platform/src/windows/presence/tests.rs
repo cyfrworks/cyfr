@@ -60,6 +60,7 @@ fn nobody_is_asked_who_is_in_another_program() {
 /// Windows is asked over a window for real, and says that it cannot ask.
 #[test]
 #[ignore = "takes the focus, and has a machine with Windows Hello ask its person"]
+#[expect(unsafe_code, reason = "a window has no safe way in")]
 fn a_machine_without_hello_says_so_over_a_window() {
     let hello = Hello(Arc::new(SystemClock::start()));
     assert_eq!(hello.available(), PresenceKind::None);

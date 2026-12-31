@@ -484,7 +484,7 @@ A native client holds one Ed25519 device key for its account, as `device.json` a
 
 | Platform | What the host watches |
 |---|---|
-| Windows | What the session answers at each call: that it is unlocked, and shown at a screen or to a remote one. Its change notices say when to ask. The machine sleeps from the notice before a suspend until the one after it |
+| Windows | What the session answers at each call: that it is unlocked, and shown at a screen or to a remote one. Its change notices say when to ask. The machine sleeps from the notice before a suspend until two seconds after the one that it runs again, which does not say whether anybody is there |
 | macOS | The window server, asked at each signature whether the screen is locked and whose session is shown; beside it the screen-lock and unlock notifications, sleep and wake, and the session resigning |
 | Linux *(Not built yet)* | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
 | iOS *(Not built yet)* | Protected data becoming unavailable and available |

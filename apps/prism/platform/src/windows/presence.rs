@@ -5,8 +5,6 @@
 //! prompt is Windows' own, over the window its person has just pressed in, and
 //! says the card's title.
 
-#![expect(unsafe_code, reason = "a prompt over a window has no safe way in")]
-
 use std::sync::Arc;
 
 use prism_host::keys::{Attended, CardFace, Presence, PresenceError, PresenceKind};
@@ -87,6 +85,7 @@ async fn or_taken_away<P: IntoFuture>(prompt: P, take_away: impl Fn()) -> P::Out
 }
 
 /// Puts the prompt up over `window`, and hands back what `_over_none` would.
+#[expect(unsafe_code, reason = "a prompt over a window has no safe way in")]
 fn over<T: Interface>(
     window: HWND,
     said: &str,
@@ -99,6 +98,7 @@ fn over<T: Interface>(
 }
 
 /// The window in front, where it is this program's own.
+#[expect(unsafe_code, reason = "the window in front has no safe way in")]
 fn in_front() -> Option<HWND> {
     // SAFETY: it takes nothing.
     let window = unsafe { GetForegroundWindow() };
