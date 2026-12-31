@@ -22,7 +22,7 @@ import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, mod
 import { Card, EDGE } from "./card.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, page } from "./page.ts";
+import { Page, comesToFront, page } from "./page.ts";
 
 const NAMES: Record<string, string> = { per_me: "You", per_ana: "Ana", per_ben: "Ben" };
 const at = (x: number, y: number, w: number, h: number) => ({ rect: { x, y, w, h } });
@@ -403,6 +403,18 @@ test("the focus comes back to the control only for who stayed at Add", async () 
     assert.equal(document.activeElement, (then === "summary" ? made.summary : at) as unknown as Element, what);
     assert.deepEqual([made.field.value, made.adding.open], ["", open], what);
   }
+});
+
+test("a note that is written while a card of the kernel's has the keyboard leaves it there: the control has the focus once the page does", async () => {
+  const written = later<unknown>();
+  const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+  const { add, summary, adding } = await adds(root, "Plan");
+  comesToFront(false);
+  written.resolve(APPLIED);
+  await settle(8);
+  assert.deepEqual([adding.open, document.activeElement], [false, add]);
+  comesToFront(true);
+  assert.equal(document.activeElement, summary);
 });
 
 test("a note and a drag go to the home one after the other, in either order, and the note waits for its own answer", async () => {

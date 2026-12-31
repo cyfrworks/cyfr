@@ -21,7 +21,7 @@ import { Realm } from "../src/canvas/world3d.ts";
 import { Cards } from "../src/cards.ts";
 import { FakeHome, THREAD, batch, clock, later, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel } from "./home.ts";
-import { Page, page } from "./page.ts";
+import { Page, comesToFront, page } from "./page.ts";
 
 const FACE = `sha256:${"ab".repeat(32)}`;
 const at = (x: number, y: number, w = 200, h = 100) => ({ rect: { x, y, w, h }, face: FACE });
@@ -621,6 +621,16 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
     await settle();
     assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, part("cv-world-failed").button("Back to Studio")], name);
   }
+  // Under a card of the kernel's the way back waits: it has the focus once the page does.
+  const under = await walked(NODES, { load: async () => Promise.reject(new Error("no WebGL2")) });
+  const lens = under.part("cv-lens").button("Voxel");
+  lens.focus();
+  lens.click();
+  comesToFront(false);
+  await settle();
+  assert.deepEqual([under.part("cv-world-failed").hidden, document.activeElement], [false, lens]);
+  comesToFront(true);
+  assert.equal(document.activeElement, under.part("cv-world-failed").button("Back to Studio"));
   const writing = later<never>();
   const { part, appearance } = await walked(NODES, { load: () => writing.promise });
   appearance.setLens("voxel");

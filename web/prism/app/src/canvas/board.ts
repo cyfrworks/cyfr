@@ -11,7 +11,7 @@
 
 import type { Appearance } from "../appearance.ts";
 import { type CardView, type Cards, cardView } from "../cards.ts";
-import { type View, button, el, floating } from "../dom.ts";
+import { type View, button, el, floating, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -424,7 +424,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (words.value.trim() !== "" || at === words) return;
     adding.open = false;
     // Whoever stayed at Add stays at the control. A button that is disabled may leave the focus to the page itself.
-    if (at === add || at === document.body) (adding.children[0] as HTMLElement).focus();
+    if (at === add || at === document.body) focuses(adding.children[0] as HTMLElement);
   }
 
   /** Begins the reading again, where it ended and nothing reads it. */

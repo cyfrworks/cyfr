@@ -8,7 +8,7 @@
 // card holds the node itself, as the board draws it: a control in it is the
 // one control there is.
 
-import { button, el } from "../dom.ts";
+import { button, el, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -323,7 +323,8 @@ export class WorldView {
     this.#close();
     this.#chosen = undefined;
     this.#block(true);
-    if (!isWriting) this.#failed.querySelector<HTMLElement>(".primary")?.focus();
+    const back = this.#failed.querySelector<HTMLElement>(".primary");
+    if (back && !isWriting) focuses(back);
   }
 
   /** Lays what is said of a world that is not there over the ground, and takes the ground out of reach under it, or gives it back. */
