@@ -876,7 +876,10 @@ test("a call of the application's that is refused once it was signed for is hand
   }
 });
 
-test("cards that are set aside are counted in the bar, with when the first runs out where that is soon, and are asked again from there", async () => {
+test("cards that are set aside are counted in the bar, with when the first runs out where that is soon, and are asked again from there", async (t) => {
+  // At noon, by the clock of wherever this runs: a time of another day is said with its day.
+  const noon = new Date(2026, 11, 31, 12).getTime();
+  t.mock.method(Date, "now", () => noon);
   const kernel = await document_();
   kernel.home.greet("app1");
   const app = application(kernel);
