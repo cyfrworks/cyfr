@@ -1094,29 +1094,26 @@ fn a_turn_says_what_it_did_and_how_it_ended() {
     assert_eq!(state.summary(), "Called run.start. Answered.");
     let (stopped, _) = after(calling(call("c1")), [STOP]);
     assert_eq!(stopped.summary(), "Called run.start. Was stopped.");
+    let (late, _) = after(calling(call("c1")), [TurnEvent::Timeout(TimerId::Turn)]);
+    assert_eq!(late.summary(), "Called run.start. Ran out of time.");
 }
 
 /// Of a turn that called nothing there is no more to say than what was said in
-/// it, unless it came to nothing: then why.
+/// it, however it ended.
 #[test]
-fn a_turn_that_called_nothing_says_only_why_it_came_to_nothing() {
+fn a_turn_that_called_nothing_says_nothing_of_itself() {
     let ends = |event| step(&asked(), event).0;
     let answered = after(asked(), [said("Hello.")]).0;
     assert_eq!(answered.phase, Phase::Ended(EndReason::Answered));
-    for silent in [answered, ends(STOP), asked()] {
-        assert_eq!(silent.summary(), "", "{:?}", silent.phase);
-    }
     let failed = TurnEvent::BrainDone(BrainEnd::Failed(Refusal::new(
         Class::Unavailable,
         Reason::new("provider_away"),
         "The service your Aqua thinks with does not answer.",
     )));
-    assert_eq!(
-        ends(failed).summary(),
-        "Failed: The service your Aqua thinks with does not answer."
-    );
-    let late = ends(TurnEvent::Timeout(TimerId::Turn));
-    assert_eq!(late.summary(), "Ran out of time.");
+    let late = TurnEvent::Timeout(TimerId::Turn);
+    for silent in [answered, asked(), ends(STOP), ends(failed), ends(late)] {
+        assert_eq!(silent.summary(), "", "{:?}", silent.phase);
+    }
 }
 
 /// What a person points at who picked the part `name` of a model.
