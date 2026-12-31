@@ -19,7 +19,8 @@ trap 'docker rm --force "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 cargo build --manifest-path "$prism/Cargo.toml" --locked -p prism-platform --example linux-proof
 install -m 0755 "${CARGO_TARGET_DIR:-$prism/target}/debug/examples/linux-proof" "$work/linux-proof"
-docker build --quiet --tag cyfr-prism-platform:proof "$here" >/dev/null
+# By its own id: a name would be another checkout's too.
+image="$(docker build --quiet "$here")"
 
 mkdir "$work/no-terminals"
 echo 'freeze mem' >"$work/sleeps"
@@ -29,7 +30,7 @@ docker run --detach --name "$name" --memory 2g --pids-limit 800 \
   --volume "$work/sleeps:/sys/power/state" \
   --volume "$work/no-terminals:/sys/devices/virtual/tty:ro" \
   --volume "$work/linux-proof:/linux-proof:ro" \
-  cyfr-prism-platform:proof >/dev/null
+  "$image" >/dev/null
 docker exec "$name" timeout 30 sh -c \
   'until systemctl is-system-running --wait 2>/dev/null; do sleep 0.1; done' >/dev/null
 if ! docker exec "$name" /seated.sh /linux-proof; then
