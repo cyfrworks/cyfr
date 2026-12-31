@@ -10,9 +10,12 @@
 //                               for, and its inventory
 //   dist/manifest.json          which is which, and what each weighs
 //
-// and beside it into native/, for the desktop app and no home:
+// and beside it into native/, for the desktop app and no home, which has both
+// in its own program (apps/prism/shell/tauri.conf.json):
 //
-//   native/system.html          its system document
+//   native/app.html             the application's document, with the same
+//                               files beside it as a home serves
+//   native/system.html          the system document
 //   native/system.js            that document's script
 //
 // The kernel document names its account directory as the one token
@@ -241,19 +244,23 @@ async function sources(root, directory, language = /\.ts$/) {
   return Promise.all(found.map(async ({ parentPath, name }) => ({ path: join(parentPath, name), text: await readFile(join(parentPath, name), "utf8") })));
 }
 
-/** Builds everything under `root` into `out`, and resolves to the manifest it wrote. */
-export async function build(out = join(ROOT, "dist/"), root = ROOT) {
-  const at = (path) => join(root, path);
-  const [kernel, app, appStyle, appPage, nunito, nunitoLicense, kernelPage] = await Promise.all([
-    kernelScript(root, "main.ts"),
+/** The application whole, the same on both hosts: its document, each file that reads beside it by its name, which of them it reads at the start, its inventory, and the license of its font. */
+async function applied(root) {
+  const at = (path) => join(root, "app/static", path);
+  const [{ files, first, inventory }, style, page, nunito, license] = await Promise.all([
     application(root),
-    readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
-    readFile(at("app/static/index.html")),
-    readFile(at("app/static/nunito.woff2")),
-    readFile(at("app/static/OFL.txt")),
-    readFile(at("kernel/static/index.html"), "utf8"),
+    readFile(at("app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
+    readFile(at("index.html")),
+    readFile(at("nunito.woff2")),
+    readFile(at("OFL.txt")),
   ]);
-  const appFiles = { ...app.files, "app.css": Buffer.from(appStyle.code), "index.html": appPage, "nunito.woff2": nunito, "inventory.json": Buffer.from(`${JSON.stringify(app.inventory, null, 2)}\n`) };
+  return { page, files: { ...files, "app.css": Buffer.from(style.code), "nunito.woff2": nunito }, first, inventory: Buffer.from(`${JSON.stringify(inventory, null, 2)}\n`), license };
+}
+
+/** Builds everything a home serves under `root` into `out`, and resolves to the manifest it wrote. */
+export async function build(out = join(ROOT, "dist/"), root = ROOT, applying = applied(root)) {
+  const [kernel, app, kernelPage] = await Promise.all([kernelScript(root, "main.ts"), applying, readFile(join(root, "kernel/static/index.html"), "utf8")]);
+  const appFiles = { ...app.files, "index.html": app.page, "inventory.json": app.inventory };
   const appNames = Object.keys(appFiles).sort();
   const appHash = hashOf(...appNames.flatMap((name) => [name, appFiles[name]]));
   const weighs = (names) => names.reduce((total, name) => total + gzipped(appFiles[name]), 0);
@@ -284,24 +291,26 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
     writeFile(`${out}/${manifest.kernel.script}`, kernel),
     ...Object.entries(appFiles).map(([name, bytes]) => writeFile(`${out}/${manifest.app.root}${name}`, bytes)),
     // The font's license accompanies the bundle outside the served files.
-    writeFile(`${out}/OFL.txt`, nunitoLicense),
+    writeFile(`${out}/OFL.txt`, app.license),
     writeFile(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`),
   ]);
   return manifest;
 }
 
-/** Builds the desktop app's system document under `root` into `out`, and resolves to its script. */
-export async function system(out = join(ROOT, "native/"), root = ROOT) {
-  const [script, page] = await Promise.all([kernelScript(root, "system.ts"), readFile(join(root, "kernel/static/system.html"))]);
+/** Builds the desktop app's two documents under `root` into `out`, and resolves to the system document's script. */
+export async function native(out = join(ROOT, "native/"), root = ROOT, applying = applied(root)) {
+  const [script, page, app] = await Promise.all([kernelScript(root, "system.ts"), readFile(join(root, "kernel/static/system.html")), applying]);
+  const files = { ...app.files, "app.html": app.page, "OFL.txt": app.license, "system.html": page, "system.js": script };
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
-  await Promise.all([writeFile(join(out, "system.html"), page), writeFile(join(out, "system.js"), script)]);
+  await Promise.all(Object.entries(files).map(([name, bytes]) => writeFile(join(out, name), bytes)));
   return script;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const started = performance.now();
-  const [{ kernel, app }, script] = await Promise.all([build(), system()]);
+  const applying = applied(ROOT);
+  const [{ kernel, app }, script] = await Promise.all([build(undefined, undefined, applying), native(undefined, undefined, applying)]);
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
   console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip`);
   console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
