@@ -209,7 +209,7 @@ Keep the app and your CYFR at the same release. If it cannot open your CYFR, it 
 
 ### What only some need
 
-- **What stays after a removal** is the app's key and its list of your CYFRs: on a Mac in `~/Library/Application Support/run.cyfr.app`, on Windows in `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data**, and on Linux in `~/.local/share/run.cyfr.app` and as "CYFR: the key of this device" in your keyring. To be rid of it, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **What stays after a removal** is the app's key and its list of your CYFRs: on a Mac in `~/Library/Application Support/run.cyfr.app`, on Windows in `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data**, and on Linux in `~/.local/share/run.cyfr.app` and as "CYFR: the key of this device" in your keyring. Its cache stays too: on a Mac in `~/Library/Caches/run.cyfr.app`, on Linux in `~/.cache/run.cyfr.app`, and on Windows in the same folder. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
 ## In Prism
