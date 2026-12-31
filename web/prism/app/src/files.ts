@@ -259,15 +259,15 @@ function file(ground: Ground, path: string): View {
   const pictures = new Pictures();
   const shown = el("div", { class: "file file-preview" });
   let over = false;
-  const read = async () => {
+  const read = async (isAsked = false): Promise<void> => {
     shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the file…"));
     const parts: Uint8Array<ArrayBuffer>[] = [];
     let first: number | undefined;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page.does(() => kernel.call("file.read", { path, ...(start > 0 ? { from: start } : {}) }), "That file could not be read.");
+      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("file.read", { path, ...(start > 0 ? { from: start } : {}) }), "That file could not be read.");
       if (over) return;
-      if (!answer) return shown.replaceChildren(button("Try again", read));
+      if (!answer) return shown.replaceChildren(button("Try again", () => read(true)));
       const { content, next, revision, size } = answer.piece;
       if (size > SHOWN) return shown.replaceChildren(el("p", {}, `It is ${bytes(size)}: download it to look at it.`));
       if (revision !== (first ??= revision)) return shown.replaceChildren(el("p", {}, "It changed while it was read. Open it again."));

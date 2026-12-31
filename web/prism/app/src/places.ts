@@ -7,7 +7,8 @@ export type Section = (typeof SECTIONS)[number];
 export type Place =
   /** Today's thread, where none is named. */
   | { page: "thread"; thread?: string; fresh?: true }
-  | { page: "entries"; entry?: string }
+  /** Of a scroll, with the file of its that is to be read. */
+  | { page: "entries"; entry?: string; file?: string }
   | { page: "automation"; run?: string }
   | { page: "files"; path?: string }
   | { page: "settings"; section: Section };

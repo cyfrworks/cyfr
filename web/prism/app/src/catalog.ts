@@ -24,6 +24,7 @@ import * as pairing from "./gen/pairing.ts";
 import * as program from "./gen/program.ts";
 import * as registry from "./gen/registry.ts";
 import * as run from "./gen/run.ts";
+import type * as runs from "./gen/runs.ts";
 import * as schedule from "./gen/schedule.ts";
 import * as session from "./gen/session.ts";
 import * as settings from "./gen/settings.ts";
@@ -69,7 +70,7 @@ export type Operations = athanor.Operations &
   vault.Operations &
   webhook.Operations;
 
-export type Streams = canvas.Streams & cards.Streams & feed.Streams & program.Streams & run.Streams & thread.Streams;
+export type Streams = canvas.Streams & cards.Streams & feed.Streams & program.Streams & run.Streams & runs.Streams & thread.Streams;
 
 export type Operation = Exclude<keyof Operations, "canvas.asset">;
 export type Args<Name extends Operation> = Operations[Name]["args"];
