@@ -408,6 +408,18 @@ async fn a_channel_lets_in_nobody_the_home_does_not_and_reads_no_cookie() {
     let proof = json!({ "protocol": "cyfr-device/v1", "type": "capabilities", "capabilities": [] });
     hasty.socket.says(&proof).await;
     assert_eq!(hasty.closes().await, code("unproven"));
+    // One that is asked to sign for an address and leaves is told of, once:
+    // its person may have given it another.
+    let mut unsigned = house.emissary.unsigned();
+    for _ in 0..2 {
+        let mut gone = Device::opens(&house, alice()).await;
+        let hello = alice().device_hello("Laptop", None);
+        gone.says(FromDevice::Hello(Box::new(hello))).await;
+        assert!(matches!(gone.hears().await, FromHome::SignInRequest(_)));
+        drop(gone);
+        let known = unsigned.wait_for(|known| !known.is_empty()).await;
+        assert_eq!(*known.unwrap(), [ORIGIN]);
+    }
     // A key that signs for another account's device is nobody's.
     let mut forged = Device::opens(&house, bob()).await;
     let hello = alice().device_hello("Laptop", None);

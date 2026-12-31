@@ -47,6 +47,8 @@ pub enum Lets {
 
 pub struct FakeHome {
     home: Home,
+    /// The address it takes itself to be at, by what stands before it.
+    pub goes_by: Home,
     /// The device's key, by which it says hello.
     key: PublicKey,
     /// The keys it had before. Its account lists them still, and the home
@@ -99,6 +101,7 @@ impl FakeHome {
     /// The home at `home`, for the device of `key`.
     pub fn new(home: Home, key: PublicKey) -> Self {
         Self {
+            goes_by: home.clone(),
             home,
             key,
             before: Vec::new(),
@@ -202,9 +205,9 @@ impl FakeHome {
                     self.heard.push(format!("{admission:?}"));
                 }
                 (self.account, self.device_name) = (Some(hello.identifier), hello.display_name);
-                let return_to = Address::parse(&format!("{}/login", self.home.as_str()));
+                let return_to = Address::parse(&format!("{}/login", self.goes_by.as_str()));
                 let request = Request {
-                    audience: self.home.clone(),
+                    audience: self.goes_by.clone(),
                     challenge: self.draws(),
                     expires_at: NOW + 1,
                     return_to: return_to.expect("an address"),

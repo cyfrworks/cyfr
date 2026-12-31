@@ -94,7 +94,14 @@ struct Home {
     strangers: places::Strangers,
     /// How much was asked, and how long it took.
     counts: telemetry::Counts,
+    /// The home's addresses at which a device was asked to sign in and left
+    /// without an answer, each once.
+    unsigned: watch::Sender<Vec<String>>,
 }
+
+/// The most of them that are kept. The port of one is whoever asks to say, so
+/// anybody may bring any number.
+const MAX_UNSIGNED: usize = 8;
 
 /// One connection, socket or chat, for as long as this is kept.
 struct Opened(Arc<Home>);
@@ -123,6 +130,17 @@ impl Home {
     fn may_take_away(&self, name: &OpName) -> bool {
         let declared = self.sanctum.gate().catalog().operation(name);
         declared.is_some_and(|decl| decl.reduces_authority != Reduces::No)
+    }
+
+    /// A device was asked to sign in at `address`, and left.
+    fn is_left_unsigned(&self, address: &str) {
+        self.unsigned.send_if_modified(|known| {
+            let is_new = known.len() < MAX_UNSIGNED && !known.iter().any(|it| it == address);
+            if is_new {
+                known.push(address.to_owned());
+            }
+            is_new
+        });
     }
 
     fn closing(&self) -> Token {
@@ -161,6 +179,7 @@ impl Emissary {
             holders: places::Holders::of(of_a_peer),
             strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
+            unsigned: watch::Sender::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
         Self { home, chat }
@@ -200,6 +219,14 @@ impl Emissary {
     /// what they accepted is gone.
     pub fn open_connections(&self) -> watch::Receiver<usize> {
         self.home.open.subscribe()
+    }
+
+    /// The addresses at which a device was asked to sign in here and left
+    /// without an answer, each once, as they come to be known: a device signs
+    /// for the address its person gave it alone, so what stands in front of
+    /// the home may be telling it another.
+    pub fn unsigned(&self) -> watch::Receiver<Vec<String>> {
+        self.home.unsigned.subscribe()
     }
 
     /// Carries every paired chat, until the home takes nothing new. `cyfrd`

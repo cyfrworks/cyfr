@@ -380,7 +380,12 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         let request = FromHome::SignInRequest(Box::new(asking.request().clone()));
         self.says(&request).await.map_err(|_| None)?;
         let within = Instant::now() + SIGNS_WITHIN;
-        let FromDevice::SignInAnswer(answer) = self.hears_within(within).await? else {
+        let heard = self.hears_within(within).await;
+        if let Err(None) = heard {
+            self.home
+                .is_left_unsigned(asking.request().audience.as_str());
+        }
+        let FromDevice::SignInAnswer(answer) = heard? else {
             return Err(Some(Close::Unproven));
         };
         let let_in = match self.devices().answer(asking, &answer).await {

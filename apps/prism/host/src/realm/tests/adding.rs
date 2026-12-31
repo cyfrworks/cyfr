@@ -321,6 +321,24 @@ fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
     }
 }
 
+/// What stands before it tells it another address. Its person reads both, and
+/// is let in by the same link once that was put right, with no press of theirs.
+#[test]
+fn a_home_that_goes_by_another_address_says_which_and_lets_in_once_it_is_put_right() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.carol().goes_by = Home::parse("http://carol.example").unwrap();
+    app.adds(&format!("{CAROL}/setup#{}", "0f".repeat(32)));
+    assert_eq!(app.says_why(), "say \"elsewhere\"");
+    for address in ["http://carol.example", CAROL] {
+        assert!(app.said.contains(&format!("at {address}")), "{}", app.said);
+    }
+    assert_eq!(app.keeps(), []);
+    app.carol().goes_by = origin("carol");
+    app.pass(10_000);
+    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+}
+
 /// Its certificate ran out, or somebody answers in its place.
 #[test]
 fn a_home_that_nobody_vouches_for_is_told_so_and_stays_what_it_is() {

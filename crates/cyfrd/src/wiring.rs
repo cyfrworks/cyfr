@@ -360,6 +360,31 @@ async fn notes(mut notices: watch::Receiver<Option<Notice>>, token: Token) -> Ex
     }
 }
 
+/// Says at which addresses a device was asked to sign in here and left, each
+/// once: nobody else learns that what stands in front of the home tells it
+/// another address than its people come by, since a page opens all the same.
+async fn leaves(mut unsigned: watch::Receiver<Vec<String>>, token: Token) -> Exit {
+    let mut said = 0;
+    loop {
+        let known = unsigned.borrow_and_update().clone();
+        for address in known.iter().skip(said) {
+            eprintln!(
+                "cyfrd: an app was asked to sign in at {address} and left without an answer. It \
+                 signs only for the address its person gave it. If that is another one, the proxy \
+                 in front has to pass on Host and X-Forwarded-Proto as its people's browsers have \
+                 them"
+            );
+        }
+        said = known.len();
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            changed = unsigned.changed() => if changed.is_err() {
+                return Exit::Done;
+            }
+        }
+    }
+}
+
 /// What consumers of the home's records gave up on and nobody has seen to yet,
 /// and the last that was done about any.
 #[derive(Debug, Default)]
@@ -557,6 +582,8 @@ impl Home {
         self.scopes.files.run("blobs", work(store, collects));
         let notices = self.sanctum.notices();
         self.scopes.files.run("notices", work(notices, notes));
+        let unsigned = self.emissary.unsigned();
+        self.scopes.files.run("unsigned", work(unsigned, leaves));
         let given_up = (self.sanctum.store().clone(), self.given_up.clone(), dumps);
         self.scopes.files.run("given-up", work(given_up, tells));
         let emissary = self.emissary.clone();
