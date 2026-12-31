@@ -12,7 +12,7 @@ use prima::identity::grammar::Home;
 
 use super::{Act, Homes};
 use crate::bridge::FormEnd;
-use crate::links::{Page as Address, Return};
+use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::Now;
 use crate::signin::{self, Directory, Failure, Pending, Step};
@@ -151,13 +151,15 @@ impl Homes {
         acts
     }
 
-    /// `home` took a provider's code, or it did not. The application reads
-    /// again what it shows of its person's accounts.
-    pub fn handed_in(&mut self, home: &Home, is_taken: bool) -> Vec<Act> {
+    /// `home` took the code of the grant with `state`, or it did not. The
+    /// application reads again what it shows of its person's accounts, or the
+    /// link may bring the code again.
+    pub fn handed_in(&mut self, home: &Home, state: &GrantState, is_taken: bool) -> Vec<Act> {
         let mut acts = Vec::new();
         if is_taken {
             self.tell_signed(home, &mut acts);
         } else {
+            self.grants.untaken(state);
             acts.push(Act::NotFinished);
         }
         acts

@@ -1734,6 +1734,7 @@ fn a_thread_that_left_the_list_is_given_out_nothing_of() {
 
 #[test]
 fn a_providers_code_goes_to_the_session_that_asked() {
+    use crate::links::GrantState;
     const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     let link = format!("run.cyfr.app:/oauth?state=n.{DRAWN}&code=c0de");
     let answer = |url: &str| {
@@ -1772,18 +1773,21 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
     // The button on its page was pressed twice.
     assert_eq!(returns(&mut app), Vec::<String>::new());
+    let state = GrantState::parse(&format!("n.{DRAWN}")).unwrap();
     // The home took it, and the application reads its accounts again.
     app.told();
-    let acts = app.homes.handed_in(&origin("alice"), true);
+    let acts = app.homes.handed_in(&origin("alice"), &state, true);
     app.done(acts);
     let told = app.told();
     assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
-    let acts = app.homes.handed_in(&origin("alice"), false);
+    let acts = app.homes.handed_in(&origin("alice"), &state, false);
     app.done(acts);
     assert_eq!(
         (app.did(), app.told()),
         (vec!["not finished".to_owned()], vec![])
     );
+    // It waits there still, and the button brings it again.
+    assert_eq!(returns(&mut app), ["redeem alice.example"]);
     let mut app = begun();
     app.reconnects("alice", ACT, 2);
     assert_eq!(
