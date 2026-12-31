@@ -36,3 +36,6 @@ windows.workspace = true
 [dev-dependencies]
 ed25519-dalek.workspace = true
 prism-host = { workspace = true, features = ["testkit"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_Shutdown"] }

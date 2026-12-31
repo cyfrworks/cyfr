@@ -12,6 +12,7 @@ use prism_host::outside::Clock;
 use crate::Platform;
 
 mod clipboard;
+mod lock;
 mod publish;
 mod zone;
 
@@ -20,5 +21,8 @@ pub use publish::{NO_LINKS, move_new};
 pub use zone::came_from_elsewhere;
 
 pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
-    crate::absent::open()
+    Platform {
+        watch: Arc::new(lock::Watch::default()),
+        ..crate::absent::open()
+    }
 }

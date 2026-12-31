@@ -511,11 +511,11 @@ A native client holds one Ed25519 device key for its account, as `device.json` a
 | Windows *(Not built yet)* | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
 | Linux *(Not built yet)* | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest | `software` | Where there is no keyring the app says so and offers the browser |
 
-**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Mac's Secure Enclave and a Windows data-protection key each open for their user whether or not the session is locked. `prism-platform` therefore watches the device's state itself, and `prism-host` holds the key to it:
+**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Mac's Secure Enclave and a Windows data-protection key each open for their user whether or not the session is locked. `prism-platform` therefore watches the device's state itself *(on Windows; on the others Not built yet)*, and `prism-host` holds the key to it:
 
 | Platform | What the host watches |
 |---|---|
-| Windows *(Not built yet)* | Session-change notifications for lock, unlock, and sign-out, and power broadcasts for suspend and resume |
+| Windows *(Not built yet)* | What the session answers at each call: that it is unlocked, and shown at a screen or to a remote one. Its change notices say when to ask. The machine sleeps from the notice before a suspend until two seconds after the one that it runs again, which does not say whether anybody is there |
 | macOS | The window server, asked at each signature whether the screen is locked and whose session is shown. The notifications of the lock, the unlock, sleep, wake, and a switch of the user say when to look; what is remembered of them is a sleep, which cannot be asked, until 2 s after the wake, and a lock that the window server did not say |
 | Linux *(Not built yet)* | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
 | iOS *(Not built yet)* | Protected data becoming unavailable and available |
