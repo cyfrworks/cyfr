@@ -74,13 +74,25 @@ impl Folder {
         all.map_err(Stop::failed("listing --dir"))
     }
 
-    /// Takes `name` away, if it is there, for good once this answers.
+    /// Takes `name` away, if it is there, for good once this answers. One that
+    /// is gone already may have been taken away by a process that was ended
+    /// before that would survive a power cut.
     pub(crate) fn remove(&self, name: &str) -> io::Result<()> {
+        self.unlink(name)?;
+        self.settle()
+    }
+
+    fn unlink(&self, name: &str) -> io::Result<()> {
         match rustix::fs::unlinkat(&self.0, name, AtFlags::empty()) {
-            Ok(()) => Ok(rustix::fs::fsync(&self.0)?),
-            Err(Errno::NOENT) => Ok(()),
+            Ok(()) | Err(Errno::NOENT) => Ok(()),
             Err(why) => Err(why.into()),
         }
+    }
+
+    /// Has the names that are in it, and those that are not any more, survive
+    /// a power cut.
+    pub(crate) fn settle(&self) -> io::Result<()> {
+        Ok(rustix::fs::fsync(&self.0)?)
     }
 
     /// What `name` holds, or none when there is nothing of that name. What is
@@ -110,7 +122,7 @@ impl Folder {
     /// and answers once they would survive a power cut.
     pub(crate) fn replace(&self, name: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
         let new = format!("{name}.new");
-        self.remove(&new)?;
+        self.unlink(&new)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = rustix::fs::openat(&self.0, &new, flags, Mode::from_raw_mode(mode))?;
@@ -118,8 +130,7 @@ impl Folder {
         file.write_all(bytes)?;
         file.sync_all()?;
         rustix::fs::renameat(&self.0, &new, &self.0, name)?;
-        rustix::fs::fsync(&self.0)?;
-        Ok(())
+        self.settle()
     }
 }
 

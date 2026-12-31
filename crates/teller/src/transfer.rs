@@ -158,11 +158,14 @@ fn import_key(folder: &Folder, of: Move<'_>) -> Result<IntakeKey, Stop> {
 /// off anywhere, it is done again whole.
 fn import(folder: &Folder, of: Move<'_>, bundle: &[u8]) -> Result<Generation, Stop> {
     let Some(key) = pending(folder, of, Why::NO_IMPORT_KEY)? else {
-        let why = match has(folder, keyring::FILE)? {
-            true => Why::KEYRING_EXISTS,
-            false => Why::NO_IMPORT_KEY,
-        };
-        return Err(why.into());
+        if !has(folder, keyring::FILE)? {
+            return Err(Why::NO_IMPORT_KEY.into());
+        }
+        // Whoever asks takes this for an import that is over, and one that was
+        // ended last may not have seen to it that `import.json` stays away.
+        let settled = folder.settle();
+        settled.map_err(Stop::failed("writing --dir"))?;
+        return Err(Why::KEYRING_EXISTS.into());
     };
     let custody = Bundle::open(bundle, &key, of)?;
     let floor = Floor::load(folder).map_err(|_| Why::UNREADABLE)?;
