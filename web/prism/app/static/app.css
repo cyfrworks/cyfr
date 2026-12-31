@@ -490,6 +490,8 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
+/* A computer that is let in no more shows no thread by its name. */
+[data-out] .threads { visibility: hidden; }
 .notes > :is(.asking, .trouble, .held-up:not(:empty)) { border-radius: 0; }
 .asking, .trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
   padding: var(--space-2) var(--space-3);
