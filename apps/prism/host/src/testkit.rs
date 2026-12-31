@@ -315,6 +315,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
     let (seq, head) = log.head();
     let account = Account {
         identifier: log.account(),
+        name: "alice".to_owned(),
         seq,
         head,
         signed_in,

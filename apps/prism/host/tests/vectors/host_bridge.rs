@@ -577,7 +577,7 @@ impl Host {
         };
         for (nth, home) in (1..).zip(vectors.cases("homes")) {
             let at = origin(&home["origin"]);
-            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]), "alice");
+            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]));
             assert_eq!(enrolled, Ok(()));
             let acts = host.homes.connect(&at, host.now()).unwrap();
             host.done(acts);

@@ -5,7 +5,8 @@
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
 // and not before the host's guard is over, a page keeps what was typed in
-// it, the kernel's own forms read and call their home by the host, and all
+// it, what its person is done with stands until the host has it go, the
+// kernel's own forms read and call their home by the host, and all
 // of it is laid out in the app's window.
 //
 //   node build.mjs && node test/system.mjs [FOLDER FOR PICTURES]
@@ -113,9 +114,19 @@ async function run(keep, pictures) {
   await picture("homes-refused");
   step("a page takes what is typed at once, sends it, and keeps it where the host does not take it");
 
+  await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
+  const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
+  // A browser closes a dialog at a second Escape whatever its page says.
+  for (let nth = 0; nth < 3; nth++) for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(50);
+  assert.deepEqual([(await asked()).at(-1), await stands()], [["system_closed", { t: "closed", token: "ask" }], [["Open this in your browser?", 0]]]);
+  await says({ t: "close", token: "ask", why: "answered" });
+  assert.deepEqual(await stands(), []);
+  step("a question that is closed before the host takes an answer stands until the host has it go");
+
   for (const [nth, { page: signIn }] of pages.filter(({ page }) => page.page === "sign_in").entries()) {
     const token = `sign-in-${nth}`;
-    await says({ t: "page", showing: { token, seq: 5 + nth, home: null }, page: signIn });
+    await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
     await picture(`sign-in-${signIn.step}`);
   }
