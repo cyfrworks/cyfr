@@ -52,8 +52,8 @@ mkdir "$work/installed"
 app=$work/installed/CYFR.app
 ditto "$work/image/CYFR.app" "$app"
 # To somebody who may not read its signature, it was changed by another.
-closed=$(find "$app" ! -perm -004)
-[ -z "$closed" ] || refuse "only who installs the app may read ${closed//$'\n'/, }"
+closed=$(cd "$app" && find . ! -perm -004)
+[ -z "$closed" ] || refuse "only who installs the app may read" $closed
 codesign --verify --deep --strict -R "$signer" "$app" || refuse "the app is not signed by the team"
 xcrun stapler validate -q "$app" || refuse "the app has no ticket"
 spctl --assess --type execute "$app" || refuse "Gatekeeper refuses the app"
