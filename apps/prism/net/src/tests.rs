@@ -21,6 +21,7 @@ use prism_host::prima::device::Id;
 use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
 use prism_host::prima::{CardId, GateRejection};
+use prism_host::sync::SILENCE_MS;
 use prism_host::testkit::{
     CATALOG_DIGEST, FakeHolder, FakeHome, FakeLockWatch, FakeLog, directory, following, signed_in,
 };
@@ -759,6 +760,7 @@ async fn a_channel_that_leads_nowhere_is_found_out() {
     let began = Instant::now();
     assert!(matches!(open.next().await, Came::Quiet));
     let quiet = began.elapsed();
+    assert_eq!(quiet, Duration::from_millis(SILENCE_MS));
     open.pings().await.unwrap();
     assert_eq!(hears(&mut theirs).await.unwrap(), (0x9, vec![]));
     // It is there, and is asked again as late as before.
@@ -942,7 +944,7 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         (vec![one.clone(), two, name.clone()], read("alice")),
         (
             vec![whole.clone(), ("404 Not Found", nameless.to_string())],
-            read(&account.to_string()),
+            read(""),
         ),
         // It has no such account, which the host takes for no log.
         (

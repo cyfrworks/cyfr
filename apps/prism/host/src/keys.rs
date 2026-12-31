@@ -116,7 +116,7 @@ pub enum HolderError {
 /// What is signed with nobody there.
 #[derive(Debug, Clone, Copy)]
 pub enum Unattended<'a> {
-    /// To connect, renew, unlock or lock.
+    /// To have a certificate, or to unlock or lock a session.
     Proof(&'a ProofRequest),
     /// To sign in at a home.
     SignIn(&'a SignInRequest),

@@ -14,6 +14,7 @@ use hyper::{Method, StatusCode};
 use prism_host::outside::{Draw, SystemDraw};
 use prism_host::prima::b64;
 use prism_host::prima::websocket::{Closed, Incoming, Kind, Reader, accept_of, frame};
+use prism_host::sync::SILENCE_MS;
 use prism_host::sync::frame::MAX_FRAME_BYTES;
 use prism_host::transport::Line;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -32,9 +33,8 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(20);
 const LEFT_WITHIN: Duration = Duration::from_secs(2);
 
 /// How long the device's channel may be quiet before the home is asked
-/// whether it is there, and how long it then has to say so. `/sync` is asked
-/// by its home, and the host listens for that.
-const QUIET: Duration = Duration::from_secs(10);
+/// whether it is there, and how long it then has to say so (`Transport`).
+const QUIET: Duration = Duration::from_millis(SILENCE_MS);
 
 /// The most one read takes.
 const READ_BYTES: usize = 16 * 1024;
