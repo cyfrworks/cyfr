@@ -7,7 +7,7 @@
 // address: using one says what its person did, and nothing else. Who drew a
 // node and who sees it stand in a strip outside what the node itself says.
 
-import { type Cards, cardView } from "../cards.ts";
+import { type Tiles, tileView } from "../tiles.ts";
 import { type Child, button, el } from "../dom.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -23,8 +23,8 @@ import { ACTED, kindOf, propsOf } from "./types.ts";
 /** What the second layer is drawn with. */
 export interface Drawing {
   store: CanvasStore;
-  /** The thread's own cards: a node that shows one draws it as the thread does. */
-  cards: Cards;
+  /** The thread's own tiles: a node that shows one draws it as the thread does. */
+  tiles: Tiles;
   palette: Palette;
   /** Counts the surface of each chart. */
   ledger: Ledger;
@@ -37,8 +37,8 @@ export interface Drawing {
   asks: Asks;
   /** Opens the composer on a message to the person's own Aqua, aside the thread, with this pointing. Nothing is sent by it. */
   askAqua(pointing: Pointing): void;
-  /** Opens a card of the thread whole, over the board: what its node leaves room for may be less than the card says. */
-  showCard(card: string): void;
+  /** Opens a tile of the thread whole, over the board: what its node leaves room for may be less than the tile says. */
+  showTile(tile: string): void;
   /** Shows everyone who used a control. */
   showActs(node: NodeId): void;
   /** What was last done with a control, once it was read of the home, or that it could not be read: a node says only how many used it, and at which revision last. */
@@ -70,13 +70,13 @@ export interface Mounted {
   status: HTMLElement;
   /** An input method is composing in it: it is not drawn anew under the caret. */
   composing(): boolean;
-  /** Says anew who drew it, who sees it and who used it last, in the strip, and who put the card there that it shows. All else the node itself says stays as it is, under whatever caret is in it. */
+  /** Says anew who drew it, who sees it and who used it last, in the strip, and who put the tile there that it shows. All else the node itself says stays as it is, under whatever caret is in it. */
   attributed(): void;
   /** Says where someone else holds a slider, before they let go. */
   remote?(says: string): void;
   /** The drawing of a chart, which is there only while it is on the screen. */
   plot?: Plot;
-  /** It is drawn no more: the surface of a chart, and what a card hears of the home, are let go of. */
+  /** It is drawn no more: the surface of a chart, and what a box hears of the home, are let go of. */
   end?(): void;
 }
 
@@ -87,7 +87,7 @@ export interface Plot {
 }
 
 /** The kinds that are elements. The others are painted. */
-export const ELEMENTS: readonly KindName[] = ["card", "table", "form", "chart", "inspector", "slider", "toggle", "button", "markdown", "note", "annotation", "group", "scene"];
+export const ELEMENTS: readonly KindName[] = ["box", "table", "form", "chart", "inspector", "slider", "toggle", "button", "markdown", "note", "annotation", "group", "scene"];
 
 /** A figure as it is read: `value` with `decimals` of its digits behind the point, and what it is a figure of. */
 export const figure = (value: number, decimals = 0, unit?: string): string => `${(value / 10 ** decimals).toFixed(decimals)}${unit ? ` ${unit}` : ""}`;
@@ -96,7 +96,7 @@ const UNITS: Record<Unit, string> = { none: "", um: "µm", mm: "mm", cm: "cm", m
 export const unitOf = (unit: Unit | undefined): string => (unit === undefined ? "" : UNITS[unit]);
 
 const KIND: Record<KindName, string> = {
-  card: "Card",
+  box: "Box",
   table: "Table",
   form: "Form",
   chart: "Chart",
@@ -149,9 +149,9 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
     if (acted) parts.push(el("span", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("span", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Write to your own Aqua about this, beside the thread" }));
   }
-  // The way to all of a card of the thread stands in the strip, which nothing clips, however long the card is.
-  const shows = propsOf(view, "card")?.shows;
-  if (shows !== undefined) parts.push(button("Open card", () => drawing.showCard(shows), { class: "cv-all", "aria-label": `Open the card ${called(view)} shows, to read all of it and answer it` }));
+  // The way to all of a tile of the thread stands in the strip, which nothing clips, however long the tile is.
+  const shows = propsOf(view, "box")?.shows;
+  if (shows !== undefined) parts.push(button("Open in full", () => drawing.showTile(shows), { class: "cv-all", "aria-label": `Open what ${called(view)} shows, to read all of it and answer it` }));
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
   if (!view.locked) parts.push(button("Remove", () => drawing.remove(view.node), { class: "cv-remove", "aria-label": `Remove ${called(view)}`, title: "Undo brings it back" }));
   return el("div", { class: `cv-strip${acted || kind === "form" || shows !== undefined ? " cv-told" : ""}` }, ...parts);
@@ -168,12 +168,12 @@ function outcome(view: NodeView, drawing: Drawing, tells: boolean): (came: Outco
 /** What a person's Aqua is called beside what it put somewhere. */
 export const aquaOf = (drawing: Pick<Drawing, "name">, person: string): string => (drawing.name(person) === "You" ? "Your Aqua" : `${drawing.name(person)}’s Aqua`);
 
-/** A card of the canvas, and the card of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
-function drawCard(card: Kinds["card"], drawing: Drawing): { content: Child[]; named?: () => void; end?: () => void } {
-  const { shows } = card;
-  const shown = shows === undefined ? undefined : cardView(drawing.cards, shows, { aqua: (person) => aquaOf(drawing, person), brief: true });
+/** A box of the canvas, and the tile of the thread it shows: that one is the thread's, read here and opened whole to be answered. */
+function drawBox(box: Kinds["box"], drawing: Drawing): { content: Child[]; named?: () => void; end?: () => void } {
+  const { shows } = box;
+  const shown = shows === undefined ? undefined : tileView(drawing.tiles, shows, { aqua: (person) => aquaOf(drawing, person), brief: true });
   return {
-    content: [card.title !== undefined && el("h3", {}, card.title), card.text !== undefined && el("p", { class: "cv-text" }, card.text), shown?.element],
+    content: [box.title !== undefined && el("h3", {}, box.title), box.text !== undefined && el("p", { class: "cv-text" }, box.text), shown?.element],
     ...(shown?.end ? { named: shown.named, end: shown.end } : {}),
   };
 }
@@ -510,7 +510,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   const kind = kindOf(view);
   const status = el("p", { class: "cv-status", role: "status" }, drawing.saying(view.node, view.made));
   const held = el("span", { class: "cv-moving" });
-  const tone = (propsOf(view, "card") ?? propsOf(view, "button") ?? propsOf(view, "annotation"))?.tone;
+  const tone = (propsOf(view, "box") ?? propsOf(view, "button") ?? propsOf(view, "annotation"))?.tone;
   let content: Child[];
   let plot: Plot | undefined;
   let named: (() => void) | undefined;
@@ -518,8 +518,8 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${called(view)} is not drawn: ${placeholder}`)];
   else {
     switch (kind) {
-      case "card":
-        ({ content, named, end } = drawCard(propsOf(view, "card") ?? {}, drawing));
+      case "box":
+        ({ content, named, end } = drawBox(propsOf(view, "box") ?? {}, drawing));
         break;
       case "table":
         content = drawTable(view, propsOf(view, "table") ?? {}, drawing);

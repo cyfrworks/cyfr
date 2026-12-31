@@ -24,17 +24,17 @@ use prima::{Class, Reason, Refusal, Seq, StandingId, ThreadRef};
 use sanctum::{Event, Grant, Items, Source};
 use tokio::sync::watch;
 
-use crate::cards::Cards;
 use crate::engine::either;
 use crate::ops::ThreadEvents;
 use crate::ops::thread::{
-    Attached, Author, PlacedCard, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
+    Attached, Author, PlacedTile, PostedMessage, ThreadEvent, TurnChange, TurnChangeState,
 };
 use crate::tables::{
-    ATTACHED_AFTER, AttachmentRow, CARDS_BY, CHANGES_AFTER, CHANGES_OF, CardRow, ChangeRow, EVENTS,
-    MESSAGES_AFTER, MESSAGES_OF, MessageRow, TURN, TurnRow, integer,
+    ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CHANGES_OF, ChangeRow, EVENTS, MESSAGES_AFTER,
+    MESSAGES_OF, MessageRow, TILES_BY, TURN, TileRow, TurnRow, integer,
 };
 use crate::threads::{self, Threads};
+use crate::tiles::Tiles;
 use crate::unanswered;
 
 /// How many are read at once.
@@ -124,8 +124,8 @@ impl Items<Event<ThreadEvent>> for Events {
 }
 
 /// Everything of one page, as the rows have it: what was said, how turns
-/// changed and which cards were placed, each in order.
-type Read = (Vec<MessageRow>, Vec<ChangeRow>, Vec<CardRow>);
+/// changed and which tiles were placed, each in order.
+type Read = (Vec<MessageRow>, Vec<ChangeRow>, Vec<TileRow>);
 
 /// What there is of `thread` after `after`, for whoever reads all of it.
 fn whole(rows: &EitherRead<'_, '_>, thread: ThreadRef, after: Seq) -> Result<Read, Refusal> {
@@ -139,7 +139,7 @@ fn whole(rows: &EitherRead<'_, '_>, thread: ThreadRef, after: Seq) -> Result<Rea
         ThreadRef::Own(_) => rows.many(CHANGES_AFTER, of)?,
         ThreadRef::Shared(_) => Vec::new(),
     };
-    let placed = Cards::after(rows, thread, after, PAGE)?;
+    let placed = Tiles::after(rows, thread, after, PAGE)?;
     Ok((rows.many(MESSAGES_AFTER, of)?, changed, placed))
 }
 
@@ -162,7 +162,7 @@ fn from_chat(
         ThreadRef::Own(_) => rows.many(CHANGES_OF, of)?,
         ThreadRef::Shared(_) => Vec::new(),
     };
-    let placed = rows.many(CARDS_BY, of)?;
+    let placed = rows.many(TILES_BY, of)?;
     Ok((rows.many(MESSAGES_OF, of)?, changed, placed))
 }
 
@@ -194,8 +194,8 @@ fn page(
     for turn in changed {
         events.push(change(rows, &turn)?);
     }
-    for card in placed {
-        events.push(self::card(card));
+    for tile in placed {
+        events.push(self::tile(tile));
     }
     events.sort_by_key(|event| event.seq);
     // Past its length a page of any kind may lack what comes between.
@@ -231,13 +231,13 @@ fn message(row: MessageRow, attached: Vec<AttachmentRow>) -> Event<ThreadEvent> 
     }
 }
 
-fn card(row: CardRow) -> Event<ThreadEvent> {
+fn tile(row: TileRow) -> Event<ThreadEvent> {
     Event {
         seq: row.seq,
-        data: ThreadEvent::Card(PlacedCard {
+        data: ThreadEvent::Tile(PlacedTile {
             at: row.made_at.0,
             author: Author::Aqua(row.person),
-            card_kind: row.kind,
+            tile_kind: row.kind,
             id: row.id,
             title: row.title,
         }),

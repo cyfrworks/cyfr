@@ -13,7 +13,7 @@ pub enum MessageKind {
     Person,
     Aqua,
     /// The home, to a person's Aqua: what a schedule or a webhook says when
-    /// it fires, and what was done with a card.
+    /// it fires, and what was done with a tile.
     Home,
 }
 

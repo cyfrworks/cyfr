@@ -13,7 +13,7 @@
 // They set the home up by the link its operator was given; store a model's
 // key; ask their Aqua something and let the key be used; stop a turn before
 // its answer, after it and as it comes; look up the weather with a reagent;
-// have their Aqua keep a note, place a thread card and draw a canvas form;
+// have their Aqua keep a note, place a tile and draw a canvas form;
 // answer the form; pair a chat with their bot on Telegram, on
 // Discord and on WhatsApp, are refused one whose token may not go where it
 // has to, and are answered in each. Then the home's memory, its folder and
@@ -419,7 +419,7 @@ try {
 
   // ── 6. what the Aqua itself does, and a card it asks with ───
   const offered = Object.fromEntries((await model()).at(-1).body.tools.map(({ name, parameters }) => [name, parameters]));
-  const needs = Object.entries({ put_cards: ["cards"], "note-add": ["body"], "memory-recall": ["about"] });
+  const needs = Object.entries({ put_tiles: ["tiles"], "note-add": ["body"], "memory-recall": ["about"] });
   assert.deepEqual(needs.map(([tool]) => [tool, offered[tool]?.required]), needs);
   const { added } = await askFor(`Keep a note: ${NOTE}`, "note-add");
   assert.equal(typeof added.note, "string");
@@ -431,9 +431,9 @@ try {
   step("the model is told what each tool takes, by a schema it calls it by; it keeps a note, which is among its person's own");
 
   const question = "Which day do we meet?";
-  const { put } = await askFor(`Ask me: ${question}`, "put_cards");
-  assert.equal(typeof put.cards[0].card, "string");
-  await page.waitFor(APP, "the thread card", says, "li.card h3", question);
+  const { put } = await askFor(`Ask me: ${question}`, "put_tiles");
+  assert.equal(typeof put.tiles[0].tile, "string");
+  await page.waitFor(APP, "the tile", says, "li.tile h3", question);
 
   const { applied } = await askFor(`Draw a meeting form: ${question}`, "canvas-apply");
   assert.ok(applied.revision > 0);
@@ -459,8 +459,8 @@ try {
   const sentForm = outcome(await ended(before));
   assert.deepEqual(sentForm.states, ["answered"]);
   assert.equal(sentForm.replies.length, 1);
-  assert.match(sentForm.replies[0], /sent the form "Which day do we meet\?" on this thread's canvas\. You drew it, as the node "meeting"\. They answered:\n"Day": \["Tuesday"\]$/);
-  step("Aqua puts a card in the thread and draws a form on its canvas. One submission is recorded and wakes Aqua with the person's choice");
+  assert.match(sentForm.replies[0], /sent the form "Which day do we meet\?" on this thread's canvas\. You drew it, as the item "meeting"\. They answered:\n"Day": \["Tuesday"\]$/);
+  step("Aqua puts a tile in the thread and draws a form on its canvas. One submission is recorded and wakes Aqua with the person's choice");
 
   // ── 7. chats ────────────────────────────────────────────────
   await store("chat", "Telegram bot", TELEGRAM, "api.telegram.org");

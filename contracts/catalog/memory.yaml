@@ -11,7 +11,7 @@ operations:
     summary: Find what you and your Aqua remember, by what it is about.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false

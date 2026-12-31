@@ -10,11 +10,11 @@ use opus::ports::Called;
 use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
-use crate::cards::dated;
 use crate::messages;
 use crate::tables::{
     Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
 };
+use crate::tiles::dated;
 
 /// The threads people have of their own, for what is drawn on one.
 pub struct Threads;

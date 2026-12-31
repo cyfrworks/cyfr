@@ -11,7 +11,7 @@ operations:
     # Whatever it starts runs: a reagent, or a turn of your Aqua.
     effect: execute
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -98,7 +98,7 @@ operations:
     summary: What starts at a time for you.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -132,7 +132,7 @@ operations:
     summary: Have a schedule start nothing until it is resumed.
     effect: write
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -175,7 +175,7 @@ operations:
     summary: Have a schedule that is paused go on.
     effect: execute
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -219,7 +219,7 @@ operations:
     summary: End a schedule for good.
     effect: destructive
     planes: [external, turn]
-    turn_approval: once_only
+    turn_card: once_only
     caller: person
     scope: athanor
     kernel_only: false

@@ -11,12 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use aqua::ops::{
-    CardAct, CardList, CardOpenLink, CardsChanges, CrewInspect, CrewList, CrewSet,
-    MessageAttachment, MessageSend, MessageSendArgs, NoteAdd, NoteList, NoteRemove, ThreadChanges,
-    ThreadCreate, ThreadEvents, ThreadList, ThreadSeen, ThreadStop, ThreadUnread, ThreadUpdate,
+    CrewInspect, CrewList, CrewSet, MessageAttachment, MessageSend, MessageSendArgs, NoteAdd,
+    NoteList, NoteRemove, ThreadChanges, ThreadCreate, ThreadEvents, ThreadList, ThreadSeen,
+    ThreadStop, ThreadUnread, ThreadUpdate, TileAct, TileList, TileOpenLink, TilesChanges,
 };
 use arca::AthanorRead;
-use prima::op::{Bounded, CallerClass, Effect, Reduces, ScopeClass, TurnApproval};
+use prima::op::{Bounded, CallerClass, Effect, Reduces, ScopeClass, TurnCard};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
@@ -34,7 +34,7 @@ use serde::de::DeserializeOwned;
 use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 
-const FAMILIES: [&str; 6] = ["card", "cards", "crew", "message", "note", "thread"];
+const FAMILIES: [&str; 6] = ["tile", "tiles", "crew", "message", "note", "thread"];
 
 /// `value` with each `{"$repeat": [what, times]}` written out.
 fn spelled(value: &Value) -> Value {
@@ -254,10 +254,10 @@ async fn every_example_of_the_six_families_is_met_as_it_says_by_every_caller() {
     homes.operation::<NoteAdd>().await;
     homes.operation::<NoteList>().await;
     homes.operation::<NoteRemove>().await;
-    homes.operation::<CardAct>().await;
-    homes.operation::<CardList>().await;
-    homes.operation::<CardOpenLink>().await;
-    homes.stream::<CardsChanges>().await;
+    homes.operation::<TileAct>().await;
+    homes.operation::<TileList>().await;
+    homes.operation::<TileOpenLink>().await;
+    homes.stream::<TilesChanges>().await;
     homes.stream::<ThreadChanges>().await;
     homes.stream::<ThreadEvents>().await;
 
@@ -370,8 +370,8 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call
         // Whether its person is asked is said of each a turn is offered, and
         // of no other. None of these asks: a turn reads, and keeps a note.
         let of_a_turn = decl.planes.contains(&Plane::Turn);
-        let asks = of_a_turn.then_some(TurnApproval::None);
-        assert_eq!(decl.turn_approval, asks, "{name}");
+        let asks = of_a_turn.then_some(TurnCard::None);
+        assert_eq!(decl.turn_card, asks, "{name}");
         // A chat calls what its ceiling names, and nothing else here.
         let by_chat = tables().may_call(StandingKind::Channel, decl);
         assert_eq!(by_chat, decl.caller == CallerClass::Any, "{name}");
@@ -383,7 +383,7 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call
     assert_eq!(
         named(&|decl| decl.planes.contains(&Plane::Turn)),
         these(&[
-            "card.list",
+            "tile.list",
             "crew.list",
             "note.add",
             "note.list",
@@ -394,9 +394,9 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call
     assert_eq!(
         named(&|decl| decl.scope == ScopeClass::Thread),
         these(&[
-            "card.act",
-            "card.list",
-            "card.open_link",
+            "tile.act",
+            "tile.list",
+            "tile.open_link",
             "message.attachment",
             "message.send",
             "thread.seen"

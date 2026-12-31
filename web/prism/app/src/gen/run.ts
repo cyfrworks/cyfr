@@ -152,25 +152,25 @@ export const streams = {
 /** What your Aqua may do of `run`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "run.get": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "How a run stands, and what it returned.",
     "title": "Run"
   },
   "run.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "Your runs, the last one started first.",
     "title": "Your runs"
   },
   "run.start": {
-    "approval": "none",
+    "card": "none",
     "effect": "execute",
     "summary": "Run a reagent.",
     "title": "Run"
   },
   "run.stop": {
-    "approval": "none",
+    "card": "none",
     "effect": "write",
     "summary": "Stop a run.",
     "title": "Stop this run"

@@ -7,7 +7,7 @@
 
 use arca::{AthanorRead, Lane, ReserveState, ScopedTx, Value};
 use prima::digest::Digest;
-use prima::op::TurnApproval;
+use prima::op::TurnCard;
 use prima::task::BoxFuture;
 use prima::{Catalog, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
@@ -127,15 +127,15 @@ async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
     let catalog = crate::ops::declare(Catalog::default());
     let asks = catalog
         .operations()
-        .filter_map(|decl| match decl.turn_approval {
-            Some(approval @ (TurnApproval::Scoped | TurnApproval::OnceOnly)) => {
-                Some((decl.name.to_string(), approval))
+        .filter_map(|decl| match decl.turn_card {
+            Some(turn_card @ (TurnCard::Scoped | TurnCard::OnceOnly)) => {
+                Some((decl.name.to_string(), turn_card))
             }
-            Some(TurnApproval::None) | None => None,
+            Some(TurnCard::None) | None => None,
         });
     let asks: Vec<_> = asks.collect();
     let mut asked = Vec::new();
-    for (named, approval) in asks {
+    for (named, turn_card) in asks {
         let args = match named.as_str() {
             "file.write" => json!({ "path": "data/a.txt", "content": { "text": "a" } }),
             "file.move" => json!({ "path": "data/a.txt", "to": "data/b.txt" }),
@@ -167,7 +167,7 @@ async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
             card,
             "{named}"
         );
-        asked.push((named, approval, args, card));
+        asked.push((named, turn_card, args, card));
     }
     assert_eq!(asked.len(), 14, "{asked:?}");
     let kept: Vec<_> = home.cards().await.iter().map(|card| card.card).collect();
@@ -178,11 +178,11 @@ async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
     // starts by itself, which is there still.
     let files = home.everything(home.sender).await;
     assert_eq!(files, [("data/a.txt".to_owned(), b"here".to_vec())].into());
-    for (named, approval, args, card) in asked {
+    for (named, turn_card, args, card) in asked {
         // What is allowed once at a time is allowed no other way.
         let for_good = home.says(card, Verdict::AllowAlways).await;
         let refused = for_good.err().map(|why| why.reason.as_str().to_owned());
-        let each_time = (approval == TurnApproval::OnceOnly).then(|| "asked_each_time".to_owned());
+        let each_time = (turn_card == TurnCard::OnceOnly).then(|| "asked_each_time".to_owned());
         assert_eq!(refused, each_time, "{named}");
         if KINDS.iter().any(|(_, ends)| *ends == named) {
             let ended = home.does(&by_device(home.sender), &named, args).await;

@@ -173,28 +173,28 @@ await proof(async (keep) => {
   await press("Threads", ".rail button");
   await page.waitFor(APP, "today's thread", isHeading, "Today");
   home.say({ message: { id: "a1", at: Date.now(), author: { aqua: ME }, body: `## Plan\n\nI read **all** of [the docs](${home.accounts}/probe/docs):\n\n- one\n- two\n\n\`\`\`\nconst a = 1;\n\`\`\`` } });
-  home.say({ card: { card_kind: "question", title: "Move the blog where?", asks: "one", choices: ["Netlify", "Fly"] } });
-  await page.waitFor(APP, "the message and the card", () => document.querySelectorAll(".said > li").length === 2);
+  home.say({ tile: { tile_kind: "question", title: "Move the blog where?", asks: "one", choices: ["Netlify", "Fly"] } });
+  await page.waitFor(APP, "the message and the tile", () => document.querySelectorAll(".said > li").length === 2);
   assert.deepEqual(await page.call(APP, () => [...document.querySelector(".said > li").children].map(({ tagName }) => tagName)), ["H4", "P", "UL", "DIV", "BUTTON"]);
-  await page.waitFor(APP, "what the card that was put asks", () => document.querySelector(".said li.card h3")?.textContent === "Move the blog where?" && document.querySelectorAll(".said li.card .tc-choice").length === 2);
-  await page.call(APP, () => document.querySelectorAll(".said li.card .tc-choice input")[1].click());
-  await press("Answer", ".said li.card button");
-  await page.waitFor(APP, "the card as it was answered", () => document.querySelector(".said li.card .tc-answer")?.textContent.startsWith("Answered Fly") && document.querySelector(".said li.card .tc-said").textContent === "Told your Aqua.");
+  await page.waitFor(APP, "what the tile that was put asks", () => document.querySelector(".said li.tile h3")?.textContent === "Move the blog where?" && document.querySelectorAll(".said li.tile .tile-choice").length === 2);
+  await page.call(APP, () => document.querySelectorAll(".said li.tile .tile-choice input")[1].click());
+  await press("Answer", ".said li.tile button");
+  await page.waitFor(APP, "the tile as it was answered", () => document.querySelector(".said li.tile .tile-answer")?.textContent.startsWith("Answered Fly") && document.querySelector(".said li.tile .tile-said").textContent === "Told your Aqua.");
   await page.call(APP, say, "What is the weather?");
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the answer", () => document.querySelectorAll(".said > li").length === 4);
-  step("a message is drawn as its Markdown, a card its Aqua put is read and answered where it stands, and a turn is answered");
+  step("a message is drawn as its Markdown, a tile its Aqua put is read and answered where it stands, and a turn is answered");
 
   // ── what is asked twice ────────────────────────────────────
   for (const [width, height] of [[360, 740], [1520, 810]]) {
     await page.resize(width, height);
     const title = `Pack, ${width} wide`;
-    home.say({ card: { card_kind: "task", title } });
-    const outer = await page.waitFor(APP, "the card", (title) => [...document.querySelectorAll(".said [data-card]")].find((card) => card.querySelector("h3")?.textContent === title)?.dataset.card, title);
-    home.say({ card: { card_kind: "note", title: "What is to go, whose title is longer than the thread is wide wherever that stands", inside: outer } });
+    home.say({ tile: { tile_kind: "task", title } });
+    const outer = await page.waitFor(APP, "the tile", (title) => [...document.querySelectorAll(".said [data-tile]")].find((tile) => tile.querySelector("h3")?.textContent === title)?.dataset.tile, title);
+    home.say({ tile: { tile_kind: "note", title: "What is to go, whose title is longer than the thread is wide wherever that stands", inside: outer } });
     /** Where all of the thread stands, what the note at Dismiss says, and whether all of that can be seen. */
     const asks = () => page.call(APP, (outer) => {
-      const made = [...document.querySelectorAll(`.said [data-card="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss");
+      const made = [...document.querySelectorAll(`.said [data-tile="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss");
       const [note] = document.querySelectorAll(".asks");
       const reaches = ({ left, right, top, bottom }) => [[left + 1, top + 4], [right - 1, bottom - 4]].every(([x, y]) => note.contains(document.elementFromPoint(x, y)));
       return {
@@ -205,10 +205,10 @@ await proof(async (keep) => {
       };
     }, outer);
     // Its key is there once it is read, which is the last that moves the thread.
-    await page.waitFor(APP, "the card inside", () => document.querySelector(".said > li:last-child .tc-kind")?.textContent.startsWith("note · C"));
+    await page.waitFor(APP, "the tile inside", () => document.querySelector(".said > li:last-child .tile-kind")?.textContent.startsWith("Note · T"));
     // A key goes to the frame that its person last pressed in. The first press after a window became another size may not reach it.
     const head = await page.call(APP, (outer) => {
-      const made = document.querySelector(`.said [data-card="${outer}"] h3`);
+      const made = document.querySelector(`.said [data-tile="${outer}"] h3`);
       made.scrollIntoView({ block: "center" });
       const { x, y } = made.getBoundingClientRect();
       return { x: x + 4, y: y + 4 };
@@ -218,13 +218,13 @@ await proof(async (keep) => {
       for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: frame.x + head.x, y: frame.y + head.y, button: "left", clickCount: 1 });
       return page.call(APP, () => document.hasFocus());
     });
-    await page.call(APP, (outer) => [...document.querySelectorAll(`.said [data-card="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss").focus({ preventScroll: true }), outer);
+    await page.call(APP, (outer) => [...document.querySelectorAll(`.said [data-tile="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss").focus({ preventScroll: true }), outer);
     const { stands } = await asks();
     const key = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}), ...more });
-    const sent = () => page.carried.filter(({ sent, text }) => sent && text.includes("card.act") && text.includes("dismiss")).length;
+    const sent = () => page.carried.filter(({ sent, text }) => sent && text.includes("tile.act") && text.includes("dismiss")).length;
     const before = sent();
     await key("keyDown");
-    await page.waitFor(APP, "what goes with the card", () => document.querySelector(".asks li") !== null);
+    await page.waitFor(APP, "what goes with the tile", () => document.querySelector(".asks li") !== null);
     for (let times = 0; times < 4; times++) await key("keyDown", { autoRepeat: true });
     assert.deepEqual([await asks(), sent()], [{ stands, focused: true, says: ["Dismiss: press again", "stands"], seen: true }, before], `${width} pixels wide`);
     await page.resize(width, height - 40);
@@ -667,17 +667,17 @@ await proof(async (keep) => {
     for (let nth = 0; nth < 20 && !document.querySelector(".cv-world > .unseen").textContent.startsWith("Book the rooms"); nth++) ground.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }));
     ground.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
   });
-  await page.waitFor(APP, "the card of the button", () => document.querySelector(".cv-world-card:not([hidden]) .cv-press")?.textContent === "Book the rooms");
-  await page.call(APP, () => document.querySelector(".cv-world-card .cv-press").click());
+  await page.waitFor(APP, "the panel of the button", () => document.querySelector(".cv-world-panel:not([hidden]) .cv-press")?.textContent === "Book the rooms");
+  await page.call(APP, () => document.querySelector(".cv-world-panel .cv-press").click());
   await until("the press reached the home", () => acts().length === 1);
   assert.deepEqual(acts(), [["book", { pressed: {} }]]);
-  await press("Point in chat", ".cv-world-card button");
+  await press("Point in chat", ".cv-world-panel button");
   assert.match(await page.call(APP, () => document.querySelector(".composer .pointing").textContent), /^Pointing · 1 Canvas item/);
-  const goes = () => [...document.querySelectorAll(".cv-world-card .acts button")].find((made) => made.textContent === "Point in chat").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
+  const goes = () => [...document.querySelectorAll(".cv-world-panel .acts button")].find((made) => made.textContent === "Point in chat").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
   assert.equal(await page.call(APP, goes), "trueIt goes with your next message.");
   await press("Leave it out", ".composer .pointing button");
-  assert.equal(await page.call(APP, goes), "false", "and the card says so too");
-  await press("Close", ".cv-world-card button");
+  assert.equal(await page.call(APP, goes), "false", "and the panel says so too");
+  await press("Close", ".cv-world-panel button");
   // By pointer: the middle of the newest message's light is found by going to it, and a press there opens it.
   const pressAt = async () => {
     const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
@@ -687,8 +687,8 @@ await proof(async (keep) => {
   await page.call(APP, () => document.querySelector(".cv-world-ground").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true })));
   await sleep(1500);
   await pressAt();
-  await page.waitFor(APP, "the card of what the pointer pressed", () => document.querySelector(".cv-world-card:not([hidden]) h3") !== null);
-  step("a control in the world's card is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
+  await page.waitFor(APP, "the panel of what the pointer pressed", () => document.querySelector(".cv-world-panel:not([hidden]) h3") !== null);
+  step("a control in the world's panel is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
 
   await page.resize(360, 740);
   await press("On the canvas", ".tabs button");

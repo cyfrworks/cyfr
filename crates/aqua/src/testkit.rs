@@ -15,8 +15,8 @@ use prima::canvas::Pointing;
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
-    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, StandingId, ThreadCardId,
-    ThreadId, ThreadRef, TurnId,
+    CardId, MessageId, PersonId, Refusal, ScopeId, ScopeSet, Seq, StandingId, ThreadId, ThreadRef,
+    TileId, TurnId,
 };
 use sanctum::testing::{Listed, numbered};
 use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
@@ -55,6 +55,8 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
 /// What makes the file of a closed home one that was left before a message and
 /// a turn said by which right they were asked for.
 pub const BEFORE_RIGHTS: &str = "
+    ALTER TABLE aqua_tiles RENAME COLUMN tile_id TO card_id;
+    ALTER TABLE aqua_tiles RENAME TO aqua_cards;
     DROP TABLE aqua_seen;
     ALTER TABLE aqua_messages DROP COLUMN zone;
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
@@ -145,46 +147,46 @@ pub fn settled_early(rows: &impl ScopedRead, card: CardId) -> Result<bool, Refus
     Ok(kept.is_some())
 }
 
-/// What each card of `thread` was written from, in the order they were
+/// What each tile of `thread` was written from, in the order they were
 /// put there.
-pub fn card_sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
-    let placed = crate::cards::Cards::after(rows, thread, Seq(0), 1_000)?;
+pub fn tile_sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
+    let placed = crate::tiles::Tiles::after(rows, thread, Seq(0), 1_000)?;
     Ok(placed.into_iter().map(|it| it.source_scopes).collect())
 }
 
-/// A card as it was put: its id, what it is called and its revision.
-pub type PutCard = (ThreadCardId, String, u64);
+/// A tile as it was put: its id, what it is called and its revision.
+pub type PutTile = (TileId, String, u64);
 
-/// Puts the cards of `args`, those of a call of `put_cards`, in `thread` as
+/// Puts the tiles of `args`, those of a call of `put_tiles`, in `thread` as
 /// `by` would, written from `read`. Otherwise why nothing was put, in a word.
-pub fn put_cards(
+pub fn put_tiles(
     rows: &impl arca::ScopedTx,
     thread: ThreadRef,
     by: (PersonId, TurnId, Option<StandingId>),
     args: &str,
     read: &ScopeSet,
-) -> Result<Result<Vec<PutCard>, String>, Refusal> {
+) -> Result<Result<Vec<PutTile>, String>, Refusal> {
     let call = aqua_core::ToolCall {
         id: aqua_core::CallId("c1".to_owned()),
-        operation: aqua_core::PUT_CARDS.to_owned(),
+        operation: aqua_core::PUT_TILES.to_owned(),
         args: args.to_owned(),
         provider: None,
     };
     let edits = match aqua_core::parse(&call) {
-        Ok(aqua_core::Parsed::Put { cards, .. }) => cards,
+        Ok(aqua_core::Parsed::Put { tiles, .. }) => tiles,
         Ok(_) => return Ok(Err("another tool".to_owned())),
         Err(why) => return Ok(Err(why.reason.as_str().to_owned())),
     };
     Ok(
-        match crate::cards::Cards::put(rows, thread, by, &edits, read)? {
-            crate::cards::Put::Done(cards) => Ok(cards
+        match crate::tiles::Tiles::put(rows, thread, by, &edits, read)? {
+            crate::tiles::Put::Done(tiles) => Ok(tiles
                 .into_iter()
-                .map(|it| (it.card, it.key, it.revision))
+                .map(|it| (it.tile, it.key, it.revision))
                 .collect()),
-            crate::cards::Put::Stale { at, revision, .. } => {
+            crate::tiles::Put::Stale { at, revision, .. } => {
                 Err(format!("{at}: stale at {revision}"))
             }
-            crate::cards::Put::Refused { at, why } => Err(format!("{at}: {}", why.reason.as_str())),
+            crate::tiles::Put::Refused { at, why } => Err(format!("{at}: {}", why.reason.as_str())),
         },
     )
 }
@@ -249,6 +251,9 @@ const ADDED_SINCE: [&str; 8] = [
 /// A table that a later migration makes.
 const MADE_SINCE: &str = "aqua_seen";
 
+/// A table that a later migration names otherwise, and its name before.
+const NAMED_SINCE: (&str, &str) = ("aqua_tiles", "aqua_cards");
+
 /// Whether `statement` is of the tables as those migrations leave them.
 fn is_of_older(statement: &arca::Statement) -> bool {
     let says: Vec<&str> = match statement.shape {
@@ -264,7 +269,8 @@ fn is_of_older(statement: &arca::Statement) -> bool {
         } => vec![table, set, condition],
     };
     let names = |column: &str| says.iter().any(|it| it.contains(column));
-    !ADDED_SINCE.into_iter().chain([MADE_SINCE]).any(names)
+    let since = [MADE_SINCE, NAMED_SINCE.0];
+    !ADDED_SINCE.into_iter().chain(since).any(names)
 }
 
 /// This crate's domain as those migrations leave it.
@@ -274,6 +280,13 @@ pub fn older() -> arca::DomainSpec {
     let its_own = <Older as arca::Statements>::ALL.iter().copied();
     let tables = now.tables.iter().copied();
     let tables = tables.filter(|table| table.name != MADE_SINCE);
+    let tables = tables.map(|table| match table.name == NAMED_SINCE.0 {
+        true => arca::Table {
+            name: NAMED_SINCE.1,
+            ..table
+        },
+        false => table,
+    });
     arca::DomainSpec {
         migrations: &now.migrations[..4],
         tables: tables.collect::<Vec<_>>().leak(),

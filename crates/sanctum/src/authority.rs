@@ -12,7 +12,7 @@
 use std::sync::OnceLock;
 
 use prima::entry::EntryKind;
-use prima::op::{CallerClass, Effect, Fresh, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Effect, Fresh, ScopeClass, TurnCard};
 use prima::{OpDecl, Plane, StreamDecl};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -224,7 +224,7 @@ enum Elsewhere {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Declared {
-    TurnApproval,
+    TurnCard,
 }
 
 #[derive(Debug, Deserialize)]
@@ -293,7 +293,7 @@ pub struct Done<'a> {
     /// An act of storage by its word, and an operation by its name.
     pub what: &'a str,
     /// What that operation declares.
-    pub approval: Option<TurnApproval>,
+    pub turn_card: Option<TurnCard>,
     /// The kind of the entry it is done to or with: where nobody says, it may
     /// be any.
     pub entry: Option<EntryKind>,
@@ -456,7 +456,7 @@ impl Tables {
     pub fn card_of(&self, line: LineName, done: Done<'_>) -> Option<Card> {
         let Done {
             what,
-            approval,
+            turn_card,
             entry,
             elsewhere,
         } = done;
@@ -472,7 +472,7 @@ impl Tables {
                     }
                     OfEntries::Moved(of) => of.operation == what && elsewhere,
                 };
-                approval != Some(TurnApproval::Scoped) || entries.iter().any(is_it)
+                turn_card != Some(TurnCard::Scoped) || entries.iter().any(is_it)
             }
         };
         Some(if each_time { Card::LineOnce } else { row.card })

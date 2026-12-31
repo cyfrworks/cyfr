@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // A thread's canvas as a world: what stands in it and where, what a hand
-// and a keyboard do there, the one real control in its card, and that
+// and a keyboard do there, the one real control in its panel, and that
 // everything it holds is let go of.
 
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ import type { World, WorldId } from "../src/canvas/world.ts";
 import { citadel } from "../src/canvas/citadel3d.ts";
 import { voxel } from "../src/canvas/voxel3d.ts";
 import { Realm } from "../src/canvas/world3d.ts";
-import { Cards } from "../src/cards.ts";
+import { Tiles } from "../src/tiles.ts";
 import { FakeHome, THREAD, batch, clock, later, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel } from "./home.ts";
 import { Page, comesToFront, page } from "./page.ts";
@@ -29,7 +29,7 @@ import { Page, comesToFront, page } from "./page.ts";
 const FACE = `sha256:${"ab".repeat(32)}`;
 const at = (x: number, y: number, w = 200, h = 100) => ({ rect: { x, y, w, h }, face: FACE });
 const NODES: NodeView[] = [
-  view("plan", { card: { title: "Plan", text: "Three **steps**" } }, at(0, 0)),
+  view("plan", { box: { title: "Plan", text: "Three **steps**" } }, at(0, 0)),
   view("step", { button: { label: "Begin" } }, { inside: "plan", ...at(10, 40, 80, 40) }),
   view("note", { note: { text: "Pack light", fill: "yellow" } }, at(400, 0)),
   view("text", { markdown: { text: "## Route\nBy the [river](https://river.example)" } }, at(800, 0)),
@@ -61,7 +61,7 @@ async function stored(nodes: NodeView[]): Promise<CanvasStore> {
 
 // ── what stands there ──────────────────────────────────────────
 
-test("each item of a canvas is a landmark of its own form, a card or a scene one with what it holds, and the newest messages light the way in", async () => {
+test("each item of a canvas is a landmark of its own form, a box or a scene one with what it holds, and the newest messages light the way in", async () => {
   const survey = surveyed(await stored(NODES), says(12));
   const forms = Object.fromEntries(survey.landmarks.filter(({ node }) => node).map(({ id, form }) => [id, form]));
   assert.deepEqual(forms, { budget: "bench", costs: "frame", go: "bench", note: "sign", plan: "house", rain: "frame", ring: "sign", held: "sign", square: "crystal", text: "house", warn: "bench", who: "bench" });
@@ -71,7 +71,7 @@ test("each item of a canvas is a landmark of its own form, a card or a scene one
   // What a control shows is how it is set, and what a frame holds is its own figures and rows.
   assert.deepEqual([of("budget").dial, of("warn").dial, of("go").dial], [{ level: 0.25 }, { on: true }, { press: true }]);
   assert.deepEqual([of("costs").rows, of("rain").series], [[["Item", "Euro"], ["Rooms", "310"]], { values: [3, 5, 1], as: "bar" }]);
-  // What is joined to something inside a card is joined to the card, and a card to nothing within it.
+  // What is joined to something inside a box is joined to the box, and a box to nothing within it.
   assert.deepEqual(survey.links, [{ from: "plan", to: "note" }]);
   const lights = survey.landmarks.filter(({ message }) => message);
   assert.deepEqual([lights.length, lights[0]?.words, lights.at(-1)?.words, lights.at(-1)?.title], [LIGHTS, "Message **5**", "Message 12", "Your Aqua"], "what a person wrote is their own words, marks and all");
@@ -133,7 +133,7 @@ test("the same items stand in the same places whatever order they are told in, n
 });
 
 test("items in one place, a board as wide as it goes, and a board with nothing on it are each still a place", () => {
-  const item = (id: string, x: number, y: number): Landmark => ({ id, node: id, form: "house", title: id, kind: "Card", words: "", at: { x, y } });
+  const item = (id: string, x: number, y: number): Landmark => ({ id, node: id, form: "house", title: id, kind: "Box", words: "", at: { x, y } });
   const pile = [...laid(Array.from({ length: 30 }, (_, nth) => item(`n${nth}`, 0, 0))).places.values()];
   assert.equal(new Set(pile.map(({ x, z }) => `${x} ${z}`)).size, 30);
   const wide = laid([item("a", -1_000_000, 0), item("b", 1_000_000, 900_000), item("c", 0, 0)]);
@@ -221,7 +221,7 @@ async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | World
   const messages = more.messages ?? says(2);
   const made: CanvasView = canvasView({
     port: home,
-    cards: new Cards(home, THREAD),
+    tiles: new Tiles(home, THREAD),
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => (person === "per_ana" ? "Ana" : person),
@@ -263,7 +263,7 @@ async function walked(nodes: NodeView[] = NODES, more: { lens?: "studio" | World
     ground.dispatch("pointerdown", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
     ground.dispatch("pointerup", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
   };
-  return { made, home, appearance, root, part, worlds, frame, key, press, pointed, asked, showed, time, messages, ground, card: part("cv-world-card") };
+  return { made, home, appearance, root, part, worlds, frame, key, press, pointed, asked, showed, time, messages, ground, panel: part("cv-world-panel") };
 }
 
 test("a view is chosen in the canvas's own bar, takes the place of the board, and lets go of all it had when another is", async () => {
@@ -309,61 +309,61 @@ test("a world is what the document and the thread say now, and people move about
   assert.equal(part("cv-world-note").textContent, "");
 });
 
-test("a press on a landmark opens a card with the node itself: its control acts for its person as it does on the board", async () => {
-  const { home, press, card, frame, part, pointed, asked, ground, time } = await walked(NODES, { lens: "citadel" });
+test("a press on a landmark opens a panel with the node itself: its control acts for its person as it does on the board", async () => {
+  const { home, press, panel, frame, part, pointed, asked, ground, time } = await walked(NODES, { lens: "citadel" });
   home.says("canvas.presence", { you: 1, done: true, here: [], left: [] } as never);
   await settle();
   time.pass(100);
   press("go");
   frame(1);
-  assert.deepEqual([card.hidden, card.getAttribute("role"), card.getAttribute("aria-label"), document.activeElement], [false, "dialog", "Book it, Button", card]);
+  assert.deepEqual([panel.hidden, panel.getAttribute("role"), panel.getAttribute("aria-label"), document.activeElement], [false, "dialog", "Book it, Button", panel]);
   // Whoever is on the board sees this person at what they opened.
   await settle();
   assert.deepEqual(home.asked("canvas.tell").at(-1)?.now.cursor, { board: { x: 900, y: 350 } });
-  card.button("Book it").click();
+  panel.button("Book it").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: FACE, did: { pressed: {} } }]);
-  assert.equal(card.classed("cv-status")[0]?.textContent, "Noted here for everyone. Nobody’s Aqua was started.");
+  assert.equal(panel.classed("cv-status")[0]?.textContent, "Noted here for everyone. Nobody’s Aqua was started.");
 
-  const point = card.button("Point in chat");
+  const point = panel.button("Point in chat");
   assert.equal(point.getAttribute("aria-pressed"), "false");
   point.click();
-  assert.deepEqual([pointed.at(-1), point.getAttribute("aria-pressed"), card.classed("cv-world-pointed")[0]?.textContent], [{ revision: 4, nodes: ["go"] }, "true", "It goes with your next message."]);
-  (card.classed("cv-world-ask")[0] as Page).click();
+  assert.deepEqual([pointed.at(-1), point.getAttribute("aria-pressed"), panel.classed("cv-world-pointed")[0]?.textContent], [{ revision: 4, nodes: ["go"] }, "true", "It goes with your next message."]);
+  (panel.classed("cv-world-ask")[0] as Page).click();
   assert.deepEqual(asked.at(-1)?.nodes, ["go"]);
 
-  card.button("Close").click();
-  assert.deepEqual([card.hidden, part("cv-world-slot")?.children.length ?? 0, document.activeElement], [true, 0, ground]);
+  panel.button("Close").click();
+  assert.deepEqual([panel.hidden, part("cv-world-slot")?.children.length ?? 0, document.activeElement], [true, 0, ground]);
 });
 
-test("the card is the node as it is now: a slider, a form's answers, and what a card holds are all there, and it closes with its node", async () => {
-  const { home, press, card, frame } = await walked(NODES, { lens: "voxel", shared: false });
+test("the panel is the node as it is now: a slider, a form's answers, and what a panel holds are all there, and it closes with its node", async () => {
+  const { home, press, panel, frame } = await walked(NODES, { lens: "voxel", shared: false });
   press("budget");
-  const range = card.tagged("input")[0] as Page;
+  const range = panel.tagged("input")[0] as Page;
   range.value = "120";
   range.dispatch("change");
   await settle();
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { moved: 120 });
   home.says("canvas.changes", batch(5, [view("budget", { slider: { label: "Budget", least: 0, most: 200, value: 120 } }, { changed: 5, ...at(1200, 300) })]));
-  assert.match(card.textContent, /120/);
+  assert.match(panel.textContent, /120/);
 
   press("who");
-  const field = card.tagged("input")[0] as Page;
+  const field = panel.tagged("input")[0] as Page;
   field.value = "Ana";
   field.dispatch("input");
-  card.button("Send").click();
+  panel.button("Send").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act")[1]?.did, { sent: [{ key: "n", value: { words: "Ana" } }] });
 
   press("plan");
   frame(1);
-  assert.match(card.textContent, /Three \*\*steps\*\*/);
-  card.button("Begin").click();
+  assert.match(panel.textContent, /Three \*\*steps\*\*/);
+  panel.button("Begin").click();
   await settle();
   assert.equal(home.asked("canvas.act")[2]?.node, "step");
-  assert.deepEqual(card.classed("cv-world-ask"), [], "alone with one's Aqua, nobody else is asked");
+  assert.deepEqual(panel.classed("cv-world-ask"), [], "alone with one's Aqua, nobody else is asked");
   home.says("canvas.changes", batch(6, [], [{ node: "plan", at: 6 }, { node: "step", at: 6 }]));
-  assert.equal(card.hidden, true);
+  assert.equal(panel.hidden, true);
 });
 
 /** Everything `of` says, to an eye or to a screen reader: its words, and the names and titles in it. `but` is left out, with all that is in it. */
@@ -373,9 +373,9 @@ function wordsIn(of: Page, but?: Page): string[] {
 }
 const FORBIDDEN = /switch|workspace|role|owner|member/i;
 
-test("nothing a world says speaks of roles, or of another place to be: its bar, its ground, its names, its cards, and what it says when it cannot be drawn", async () => {
+test("nothing a world says speaks of roles, or of another place to be: its bar, its ground, its names, its panels, and what it says when it cannot be drawn", async () => {
   // A control may have a name that is marks alone, or none.
-  const { press, card, worlds, part, frame, ground, key } = await walked([...NODES, view("marks", { toggle: { label: "***", is_on: false } }, at(1600, 0)), view("bare", { toggle: { is_on: false } } as never, at(1600, 300))], { lens: "voxel" });
+  const { press, panel, worlds, part, frame, ground, key } = await walked([...NODES, view("marks", { toggle: { label: "***", is_on: false } }, at(1600, 0)), view("bare", { toggle: { is_on: false } } as never, at(1600, 300))], { lens: "voxel" });
   const world = worlds[0] as FakeWorld;
   const holds = (words: string[], where: string) => {
     assert.ok(words.length > 0, where);
@@ -386,11 +386,11 @@ test("nothing a world says speaks of roles, or of another place to be: its bar, 
   for (const { id, title, kind, words } of world.survey.landmarks) {
     holds([title, kind, words], id);
     press(id);
-    // The card is the world's: its heading, what it says of the item, what can be done with it, and what became of that. In its slot is the board's own element, as the board has it.
-    const slot = card.classed("cv-world-slot")[0];
-    card.tagged("button").find(({ textContent }) => textContent === "Point in chat")?.click();
-    holds(wordsIn(card, slot), `the card of ${id}`);
-    card.button("Close").click();
+    // The panel is the world's: its heading, what it says of the item, what can be done with it, and what became of that. In its slot is the board's own element, as the board has it.
+    const slot = panel.classed("cv-world-slot")[0];
+    panel.tagged("button").find(({ textContent }) => textContent === "Point in chat")?.click();
+    holds(wordsIn(panel, slot), `the panel of ${id}`);
+    panel.button("Close").click();
     world.picks = id;
     ground.dispatch("pointermove", { pointerId: 9, clientX: 40, clientY: 40 });
     frame(1);
@@ -416,90 +416,90 @@ test("nothing a world says speaks of roles, or of another place to be: its bar, 
   holds(wordsIn(failed.part("cv-world")), "what is said of a world that is not there");
 });
 
-test("a message is read in its card, and shown among the others from there; a scene is looked at on the board", async () => {
-  const { press, card, showed, appearance, part, root } = await walked(NODES, { lens: "citadel" });
+test("a message is read in its panel, and shown among the others from there; a scene is looked at on the board", async () => {
+  const { press, panel, showed, appearance, part, root } = await walked(NODES, { lens: "citadel" });
   press("#2");
-  assert.deepEqual([card.tagged("h3")[0]?.textContent, card.tagged("strong")[0]?.textContent], ["Your Aqua", "2"]);
+  assert.deepEqual([panel.tagged("h3")[0]?.textContent, panel.tagged("strong")[0]?.textContent], ["Your Aqua", "2"]);
   // What a person wrote is shown as they wrote it.
   press("#1");
-  assert.deepEqual([card.classed("cv-world-said")[0]?.textContent, card.tagged("strong")], ["Message **1**", []]);
+  assert.deepEqual([panel.classed("cv-world-said")[0]?.textContent, panel.tagged("strong")], ["Message **1**", []]);
   press("#2");
-  card.button("Show in Messages").click();
+  panel.button("Show in Messages").click();
   assert.deepEqual(showed, ["2"]);
   press("square");
   // The board's own way to a scene is the same way: it opens it there, and closes nothing.
-  assert.equal((card.classed("cv-inspect-on")[0] as Page).textContent, "Inspect");
-  card.button("Open in Studio").click();
+  assert.equal((panel.classed("cv-inspect-on")[0] as Page).textContent, "Inspect");
+  panel.button("Open in Studio").click();
   assert.deepEqual([appearance.get().lens, part("cv-world").hidden, part("cv-alone").hidden], ["studio", true, false]);
   assert.ok(root.button("Back to the board"));
   const again = await walked(NODES, { lens: "voxel" });
   again.press("square");
-  const [inspect, open] = [again.card.classed("cv-inspect-on")[0] as Page, again.card.button("Open in Studio")];
+  const [inspect, open] = [again.panel.classed("cv-inspect-on")[0] as Page, again.panel.button("Open in Studio")];
   inspect.click();
   open.click();
   assert.deepEqual([again.appearance.get().lens, again.part("cv-alone").hidden], ["studio", false]);
 });
 
-test("an open card says what its item says now, and leaves what is typed in it as it is", async () => {
-  const { home, press, card, frame, made, messages, part } = await walked(NODES, { lens: "voxel" });
+test("an open panel says what its item says now, and leaves what is typed in it as it is", async () => {
+  const { home, press, panel, frame, made, messages, part } = await walked(NODES, { lens: "voxel" });
   press("ring");
-  assert.deepEqual([card.getAttribute("aria-label"), card.classed("cv-text")[0]?.textContent], ["Here, Shape", "Here"]);
+  assert.deepEqual([panel.getAttribute("aria-label"), panel.classed("cv-text")[0]?.textContent], ["Here, Shape", "Here"]);
   home.says("canvas.changes", batch(5, [view("ring", { shape: { form: "ellipse", text: "Updated" } }, { changed: 5, ...at(1200, 600) })]));
-  assert.deepEqual([card.getAttribute("aria-label"), card.tagged("h3")[0]?.textContent, card.classed("cv-text").map(({ textContent }) => textContent)], ["Updated, Shape", "Updated", ["Updated"]]);
+  assert.deepEqual([panel.getAttribute("aria-label"), panel.tagged("h3")[0]?.textContent, panel.classed("cv-text").map(({ textContent }) => textContent)], ["Updated, Shape", "Updated", ["Updated"]]);
 
   press("#2");
   messages[1] = { ...(messages[1] as Spoken), who: "Ana’s Aqua", says: "Now **this**" };
   made.spoke();
-  assert.deepEqual([card.tagged("h3")[0]?.textContent, card.classed("cv-world-said")[0]?.textContent, card.tagged("strong")[0]?.textContent, card.getAttribute("aria-label")], ["Ana’s Aqua", "Now this", "this", "Ana’s Aqua, Message"]);
+  assert.deepEqual([panel.tagged("h3")[0]?.textContent, panel.classed("cv-world-said")[0]?.textContent, panel.tagged("strong")[0]?.textContent, panel.getAttribute("aria-label")], ["Ana’s Aqua", "Now this", "this", "Ana’s Aqua, Message"]);
   messages.splice(1, 1);
   made.spoke();
-  assert.equal(card.hidden, true, "a message that is there no more is read no more");
+  assert.equal(panel.hidden, true, "a message that is there no more is read no more");
 
   // A form is filled in by an input method while its canvas goes on changing.
   press("who");
-  const [slot, field] = [part("cv-world-slot"), card.tagged("input")[0] as Page];
+  const [slot, field] = [part("cv-world-slot"), panel.tagged("input")[0] as Page];
   field.value = "あ";
   field.dispatch("input");
   const node = slot.children[0] as Page;
   node.dispatch("compositionstart");
   home.says("canvas.changes", batch(6, [view("who", { form: { title: "Who comes?", fields: [{ key: "n", label: "Name", asks: "words" }] } }, { changed: 6, ...at(0, 600) }), view("note", { note: { text: "Else" } }, { changed: 6, ...at(400, 0) })]));
   frame(1);
-  assert.deepEqual([slot.children[0], card.tagged("input")[0], field.value], [node, field, "あ"], "under the caret nothing is drawn anew");
-  assert.equal(card.getAttribute("aria-label"), "Who comes?, Form");
+  assert.deepEqual([slot.children[0], panel.tagged("input")[0], field.value], [node, field, "あ"], "under the caret nothing is drawn anew");
+  assert.equal(panel.getAttribute("aria-label"), "Who comes?, Form");
   // An Escape that gives up what is being composed is the input method's.
-  for (const more of [{ isComposing: true }, { keyCode: 229 }]) card.dispatch("keydown", { key: "Escape", ...more });
-  assert.equal(card.hidden, false);
+  for (const more of [{ isComposing: true }, { keyCode: 229 }]) panel.dispatch("keydown", { key: "Escape", ...more });
+  assert.equal(panel.hidden, false);
   node.dispatch("compositionend");
-  assert.deepEqual([card.tagged("h3").some(({ textContent }) => textContent === "Who comes?"), card.tagged("input")[0]?.value], [true, "あ"]);
-  card.dispatch("keydown", { key: "Escape" });
-  assert.equal(card.hidden, true);
+  assert.deepEqual([panel.tagged("h3").some(({ textContent }) => textContent === "Who comes?"), panel.tagged("input")[0]?.value], [true, "あ"]);
+  panel.dispatch("keydown", { key: "Escape" });
+  assert.equal(panel.hidden, true);
 });
 
 test("what is left out of the next message, or went with the last, is no more said to go with it", async () => {
-  const { press, card, made } = await walked(NODES, { lens: "voxel" });
+  const { press, panel, made } = await walked(NODES, { lens: "voxel" });
   press("go");
-  const says = () => [card.button("Point in chat").getAttribute("aria-pressed"), card.classed("cv-world-pointed")[0]?.textContent];
-  card.button("Point in chat").click();
+  const says = () => [panel.button("Point in chat").getAttribute("aria-pressed"), panel.classed("cv-world-pointed")[0]?.textContent];
+  panel.button("Point in chat").click();
   assert.deepEqual(says(), ["true", "It goes with your next message."]);
   made.attached(false);
   assert.deepEqual(says(), ["false", ""]);
   // Closed and opened again it says the same, until it is pointed at again.
-  card.button("Close").click();
+  panel.button("Close").click();
   press("go");
   assert.deepEqual(says(), ["false", ""]);
-  card.button("Point in chat").click();
+  panel.button("Point in chat").click();
   assert.deepEqual(says(), ["true", "It goes with your next message."]);
 });
 
 test("a change that is met first by the outline is drawn in the world all the same", async () => {
-  const { home, root, card, worlds, frame } = await walked(NODES, { lens: "voxel" });
+  const { home, root, panel, worlds, frame } = await walked(NODES, { lens: "voxel" });
   const world = worlds[0] as FakeWorld;
   const sets = () => world.did.filter(([what]) => what === "set").length;
   frame(2);
   const before = sets();
   home.says("canvas.changes", batch(5, [view("go", { button: { label: "Changed" } }, { changed: 5, ...at(800, 300) })]));
   (root.tagged("li").find(({ textContent }) => textContent === "Changed, Button") as Page).click();
-  assert.equal(card.getAttribute("aria-label"), "Changed, Button");
+  assert.equal(panel.getAttribute("aria-label"), "Changed, Button");
   frame(1);
   assert.deepEqual([sets() - before, world.survey.landmarks.find(({ id }) => id === "go")?.title], [1, "Changed"]);
 });
@@ -508,7 +508,7 @@ test("a world reads the pictures that stand in it alone, and holds what a hand h
   const MiB = 1024 * 1024;
   const assets = ["a", "b", "c", "d", "e"].map((of) => ({ asset: of, blob: `sha256:${of.repeat(64)}`, media: "png" as const, size: 33, texture_bytes: Math.ceil((4096 * 4096 * 16) / 3), width: 4096, height: 4096 }));
   const image = (of: string, more: Partial<NodeView>) => view(`pic_${of}`, { image: { asset: of, says: of } }, more);
-  const nodes = [...["a", "b", "c", "d"].map((of, nth) => image(of, at(nth * 400, 0))), view("album", { card: { title: "Album" } }, at(0, 400)), image("e", { inside: "album", ...at(10, 10, 50, 50) })];
+  const nodes = [...["a", "b", "c", "d"].map((of, nth) => image(of, at(nth * 400, 0))), view("album", { box: { title: "Album" } }, at(0, 400)), image("e", { inside: "album", ...at(10, 10, 50, 50) })];
   const decodes: { wide: number | undefined; isClosed: boolean }[] = [];
   const more: NonNullable<Parameters<typeof walked>[1]> = {
     lens: "voxel",
@@ -530,7 +530,7 @@ test("a world reads the pictures that stand in it alone, and holds what a hand h
   assert.deepEqual([ledger.limit, ledger.total, pictured()], [512 * MiB, 256 * MiB, ["a", "b", "c", "d"].map((of) => [`pic_${of}`, 4096])]);
   press("album");
   await settle(8);
-  assert.equal(decodes.length, 4, "what a card holds is said in words there");
+  assert.equal(decodes.length, 4, "what a box holds is said in words there");
   more.posture = "hand";
   made.resize();
   await settle(8);
@@ -540,7 +540,7 @@ test("a world reads the pictures that stand in it alone, and holds what a hand h
 });
 
 test("the keyboard goes from landmark to landmark, opens one, closes it, and leaves", async () => {
-  const { key, card, worlds, frame, part, ground } = await walked(NODES, { lens: "voxel" });
+  const { key, panel, worlds, frame, part, ground } = await walked(NODES, { lens: "voxel" });
   const world = worlds[0] as FakeWorld;
   const order = world.survey.landmarks.map(({ id }) => id);
   const chosen = () => (frame(1), world.did.findLast(([what]) => what === "mark")?.[2]);
@@ -557,9 +557,9 @@ test("the keyboard goes from landmark to landmark, opens one, closes it, and lea
   key("Tab", { shiftKey: true });
   assert.equal(chosen(), order.at(-2));
   key("Enter");
-  assert.equal(card.hidden, false);
-  card.dispatch("keydown", { key: "Escape" });
-  assert.deepEqual([card.hidden, document.activeElement], [true, ground]);
+  assert.equal(panel.hidden, false);
+  panel.dispatch("keydown", { key: "Escape" });
+  assert.deepEqual([panel.hidden, document.activeElement], [true, ground]);
   key("Escape");
   assert.equal(chosen(), undefined);
   assert.equal(key("Tab"), false, "after Escape, Tab leaves at once");
@@ -597,7 +597,7 @@ test("a hand turns, moves and nears the world, and Fit gives back the whole of i
   ground.dispatch("pointermove", { pointerId: 2, clientX: 300, clientY: 100 });
   for (const pointerId of [1, 2]) ground.dispatch("pointerup", { pointerId, clientX: 0, clientY: 0, button: 0 });
   assert.ok(look().distance < wide.distance);
-  assert.equal((root.classed("cv-world-card")[0] as Page).hidden, true, "none of it was a press");
+  assert.equal((root.classed("cv-world-panel")[0] as Page).hidden, true, "none of it was a press");
   root.button("Fit").click();
   assert.deepEqual(look(), world.around());
 });
@@ -615,11 +615,11 @@ test("what is under the pointer is lifted and named", async () => {
   assert.equal(label.hidden, true);
 });
 
-test("the outline reaches what stands in a world, and what is inside a card by its card", async () => {
-  const { root, card } = await walked(NODES, { lens: "voxel" });
+test("the outline reaches what stands in a world, and what is inside a box by its box", async () => {
+  const { root, panel } = await walked(NODES, { lens: "voxel" });
   const row = root.tagged("li").find(({ textContent }) => textContent === "Begin, Button") as Page;
   row.click();
-  assert.deepEqual([card.hidden, card.getAttribute("aria-label")], [false, "Plan, Card"]);
+  assert.deepEqual([panel.hidden, panel.getAttribute("aria-label")], [false, "Plan, Box"]);
 });
 
 test("a screen with no 3D says so, with the way back to the board and to try again", async () => {
@@ -631,7 +631,7 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is on the board in Studio too\./);
   // What lies under it is reached by no key and no pointer.
   const ground = part("cv-world-ground");
-  const isOut = () => [ground.inert, ground.getAttribute("tabindex"), part("cv-world-card").hidden];
+  const isOut = () => [ground.inert, ground.getAttribute("tabindex"), part("cv-world-panel").hidden];
   assert.deepEqual(isOut(), [true, "-1", true]);
   for (const key of ["ArrowRight", "Enter", "Tab", " "]) ground.dispatch("keydown", { key });
   ground.dispatch("pointerdown", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
@@ -679,19 +679,19 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
 
   // Typing outside the world stays focused even when an inspector is open, on both context loss and lens reload failure.
   {
-    const { worlds, time, part: p, press, card } = await walked(NODES, { lens: "voxel" });
+    const { worlds, time, part: p, press, panel } = await walked(NODES, { lens: "voxel" });
     press("who");
-    assert.equal(card.hidden, false);
+    assert.equal(panel.hidden, false);
     const outside = document.createElement("textarea");
     outside.focus();
     worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault() {} });
     time.pass(5000);
-    assert.deepEqual([card.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, outside]);
+    assert.deepEqual([panel.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, outside]);
   }
   {
     let first: FakeWorld | undefined;
     const second = later<never>();
-    const { part: p, card, ground, appearance } = await walked(NODES, {
+    const { part: p, panel, ground, appearance } = await walked(NODES, {
       lens: "voxel",
       load: async (canvas, id) => (!first ? (first = new FakeWorld(canvas, id)) : second.promise),
     });
@@ -699,29 +699,29 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
     first.picks = "who";
     ground.dispatch("pointerdown", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
     ground.dispatch("pointerup", { pointerId: 1, clientX: 10, clientY: 10, button: 0 });
-    assert.equal(card.hidden, false);
+    assert.equal(panel.hidden, false);
     const outside = document.createElement("textarea");
     outside.focus();
     second.promise.catch(() => {});
     appearance.setLens("citadel");
     second.resolve(Promise.reject(new Error("no WebGL2")) as never);
     await settle();
-    assert.deepEqual([card.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, outside]);
+    assert.deepEqual([panel.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, outside]);
   }
   {
-    const { worlds, time, part: p, press, card } = await walked(NODES, { lens: "voxel" });
+    const { worlds, time, part: p, press, panel } = await walked(NODES, { lens: "voxel" });
     press("who");
-    const inside = card.tagged("input")[0];
+    const inside = panel.tagged("input")[0];
     assert.ok(inside);
     inside.focus();
     worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault() {} });
     time.pass(5000);
-    assert.deepEqual([card.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, p("cv-world-failed").button("Back to Studio")]);
+    assert.deepEqual([panel.hidden, p("cv-world-failed").hidden, document.activeElement], [true, false, p("cv-world-failed").button("Back to Studio")]);
   }
 });
 
 test("a lost context is waited for and the world built again in a new one; one that keeps being lost, or never comes back, says so", async () => {
-  const { worlds, time, part, press, frame, card, ground, key } = await walked(NODES, { lens: "voxel" });
+  const { worlds, time, part, press, frame, panel, ground, key } = await walked(NODES, { lens: "voxel" });
   const lose = () => {
     let isPrevented = false;
     worlds.at(-1)?.canvas.dispatch("webglcontextlost", { preventDefault: () => void (isPrevented = true) });
@@ -743,15 +743,15 @@ test("a lost context is waited for and the world built again in a new one; one t
   frame(1);
   assert.ok((worlds[1]?.looks.length ?? 0) > 0, "it is drawn again in the new one");
   press("go");
-  assert.equal(card.hidden, false);
+  assert.equal(panel.hidden, false);
   lose();
-  assert.equal(card.hidden, false, "what is read is read on while it is waited for");
+  assert.equal(panel.hidden, false, "what is read is read on while it is waited for");
   time.pass(RESTORE_MS);
   assert.deepEqual([part("cv-world-failed").hidden, worlds[1]?.disposed], [false, 1]);
-  assert.deepEqual([card.hidden, card.children.length, ground.inert, ground.getAttribute("tabindex"), document.activeElement], [true, 0, true, "-1", part("cv-world-failed").button("Back to Studio")]);
+  assert.deepEqual([panel.hidden, panel.children.length, ground.inert, ground.getAttribute("tabindex"), document.activeElement], [true, 0, true, "-1", part("cv-world-failed").button("Back to Studio")]);
   key("ArrowRight");
   key("Enter");
-  assert.equal(card.hidden, true, "nothing opens behind what is said");
+  assert.equal(panel.hidden, true, "nothing opens behind what is said");
   part("cv-world-failed").button("Try 3D again").click();
   await settle();
   for (let nth = 0; nth < LOSSES - 2; nth++) lose();
@@ -1013,7 +1013,7 @@ test("the outline goes to where an item stands now, though it moved since anythi
     const was = stands();
     home.says("canvas.changes", batch(5, [button("go", "Changed", 1800, 5)]));
     (root.tagged("li").find(({ textContent }) => textContent === "Changed, Button") as Page).click();
-    assert.equal(part("cv-world-card").getAttribute("aria-label"), "Changed, Button");
+    assert.equal(part("cv-world-panel").getAttribute("aria-label"), "Changed, Button");
     frame(60);
     const now = stands();
     assert.ok(now.x > was.x + 5, "it stands elsewhere now");

@@ -100,7 +100,7 @@ const FORMS: Record<string, Form> = {
   note: "sign",
   annotation: "sign",
   shape: "sign",
-  card: "house",
+  box: "house",
   markdown: "house",
   inspector: "house",
   form: "bench",
@@ -143,7 +143,7 @@ function wordsOf(view: NodeView): string {
   const chart = propsOf(view, "chart");
   const form = propsOf(view, "form");
   const slider = propsOf(view, "slider");
-  const text = propsOf(view, "note")?.text ?? propsOf(view, "annotation")?.text ?? propsOf(view, "shape")?.text ?? propsOf(view, "card")?.text ?? propsOf(view, "markdown")?.text ?? propsOf(view, "image")?.says;
+  const text = propsOf(view, "note")?.text ?? propsOf(view, "annotation")?.text ?? propsOf(view, "shape")?.text ?? propsOf(view, "box")?.text ?? propsOf(view, "markdown")?.text ?? propsOf(view, "image")?.says;
   if (text !== undefined) return plain(text).slice(0, WORDS);
   if (table) return `${table.rows?.length ?? 0} rows`;
   if (chart) return (chart.series ?? []).map(({ key, label }) => label ?? key).join(", ").slice(0, WORDS);
@@ -198,7 +198,7 @@ function landmark(view: NodeView, store: CanvasStore, picture: (node: NodeId) =>
 /**
  * The nodes that stand in a thread's world, what joins them, and how many
  * there was no room for. A group is only the ground of what it holds, and
- * what a card or a scene holds is inside it: the card is one landmark, and
+ * what a box or a scene holds is inside it: the box is one landmark, and
  * is opened to reach the rest.
  */
 export function itemsOf(store: CanvasStore): { items: NodeView[]; joins: Kinds["connector"][]; more: number } {

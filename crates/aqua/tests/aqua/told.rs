@@ -269,8 +269,8 @@ fn every_tool_it_names_is_one_a_turn_has() {
         "run.start",
         "note.add",
         "schedule.set",
-        "put_cards",
-        "card.list",
+        "put_tiles",
+        "tile.list",
     ] {
         assert!(told[SOUL].contains(&format!("`{named}`")), "{named}");
     }
@@ -562,8 +562,8 @@ fn a_call_there_is_not_is_found_however_it_is_written() {
     assert_eq!(read[1].1["body"], "x");
 
     let puts = |kind: &str| {
-        let args = serde_json::json!({ "cards": [{ "card_kind": kind, "title": "One file?" }] });
-        refused("put_cards", args.as_object().unwrap())
+        let args = serde_json::json!({ "tiles": [{ "tile_kind": kind, "title": "One file?" }] });
+        refused("put_tiles", args.as_object().unwrap())
     };
     assert_eq!(puts("question"), None);
     assert_eq!(puts("A question").as_deref(), Some("arguments_malformed"));

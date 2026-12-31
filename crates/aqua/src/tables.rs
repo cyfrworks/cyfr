@@ -11,7 +11,7 @@ use prima::canvas::Pointing;
 use prima::digest::Digest;
 use prima::{
     Generation, MessageId, PersonId, Revision, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
-    ThreadCardId, ThreadId, ThreadRef, TurnId,
+    ThreadId, ThreadRef, TileId, TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -37,7 +37,7 @@ arca::domain! {
         aqua_crew: Athanor,
         aqua_crew_revisions: Athanor,
         aqua_notes: Athanor,
-        aqua_cards: Either,
+        aqua_tiles: Either,
         aqua_attachments: Either,
         aqua_seen: Athanor,
         aqua_outbox_cursors: Home,
@@ -50,7 +50,7 @@ arca::domain! {
         aqua_messages (body, pointing) from source_scopes,
         aqua_turns (state, brain_session) from read_scopes,
         aqua_notes (body) from source_scopes,
-        aqua_cards (kind, title, text, asks, choices, params, words) from source_scopes,
+        aqua_tiles (kind, title, text, asks, choices, params, words) from source_scopes,
     }
     sourceless {
         aqua_threads: "A person names their threads.",
@@ -290,7 +290,7 @@ arca::statements! { AquaTables;
                     )
             ), 0),
             coalesce((
-                SELECT max(c.seq) FROM own_aqua_cards c
+                SELECT max(c.seq) FROM own_aqua_tiles c
                 WHERE c.thread_id = t.thread_id AND c.seq > coalesce(s.seq, 0) AND NOT EXISTS (
                     SELECT 1 FROM own_aqua_turns l WHERE l.turn_id = c.turn_id AND l.live = 1
                 )
@@ -308,7 +308,7 @@ arca::statements! { AquaTables;
     NEWER_MESSAGE = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.seq > :seen AND m.person_id != :person
         ORDER BY m.seq DESC LIMIT 1";
-    NEWER_CARD = query "SELECT c.* FROM own_aqua_cards c
+    NEWER_TILE = query "SELECT c.* FROM own_aqua_tiles c
         WHERE c.thread_id = :thread AND c.seq > :seen AND c.person_id != :person
         ORDER BY c.seq DESC LIMIT 1";
 
@@ -322,43 +322,43 @@ arca::statements! { AquaTables;
     DROP_NOTE = update aqua_notes set "gone = 1, body = '', source_scopes = '[]'"
         where "number = :number AND gone = 0";
 
-    ADD_CARD = insert aqua_cards (
-        card_id, thread_id, number, seq, person_id, turn_id, standing_id, kind, title, text,
+    ADD_TILE = insert aqua_tiles (
+        tile_id, thread_id, number, seq, person_id, turn_id, standing_id, kind, title, text,
         mark, asks, choices, inside, follows, params, picked, words, answered_at, dismissed_at,
         closed_at, revision, source_scopes, made_at, changed_at
     );
-    SAVE_CARD = update aqua_cards
+    SAVE_TILE = update aqua_tiles
         set "kind = :kind, title = :title, text = :text, mark = :mark, asks = :asks,
             choices = :choices, inside = :inside, follows = :follows, params = :params,
             picked = :picked, words = :words, answered_at = :answered_at,
             dismissed_at = :dismissed_at, closed_at = :closed_at, revision = :revision,
             source_scopes = :source_scopes, standing_id = :standing_id,
             changed_at = :changed_at"
-        where "card_id = :card";
-    CARD = query "SELECT c.* FROM own_aqua_cards c WHERE c.card_id = :card";
-    LAST_CARD = query "SELECT c.* FROM own_aqua_cards c
+        where "tile_id = :tile";
+    TILE = query "SELECT c.* FROM own_aqua_tiles c WHERE c.tile_id = :tile";
+    LAST_TILE = query "SELECT c.* FROM own_aqua_tiles c
         WHERE c.thread_id = :thread ORDER BY c.seq DESC LIMIT 1";
-    CARDS_AFTER = query "SELECT c.* FROM own_aqua_cards c
+    TILES_AFTER = query "SELECT c.* FROM own_aqua_tiles c
         WHERE c.thread_id = :thread AND c.seq > :after ORDER BY c.seq LIMIT :limit";
     // Those nothing but `:standing` has put or changed.
-    CARDS_BY = query "SELECT c.* FROM own_aqua_cards c
+    TILES_BY = query "SELECT c.* FROM own_aqua_tiles c
         WHERE c.thread_id = :thread AND c.seq > :after AND c.standing_id = :standing
         ORDER BY c.seq LIMIT :limit";
-    CARDS_OF = query "SELECT c.card_id, c.thread_id, c.number, NULL AS day, c.kind, c.mark,
+    TILES_OF = query "SELECT c.tile_id, c.thread_id, c.number, NULL AS day, c.kind, c.mark,
             c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at,
             c.revision
-        FROM own_aqua_cards c
+        FROM own_aqua_tiles c
         WHERE c.thread_id = :thread ORDER BY c.made_at, c.seq";
-    DAILY_CARDS = query "SELECT c.card_id, c.thread_id, c.number, t.day, c.kind, c.mark,
+    DAILY_TILES = query "SELECT c.tile_id, c.thread_id, c.number, t.day, c.kind, c.mark,
             c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at,
             c.revision
         FROM own_aqua_threads t
-        CROSS JOIN own_aqua_cards c ON c.thread_id = t.thread_id
+        CROSS JOIN own_aqua_tiles c ON c.thread_id = t.thread_id
         WHERE t.kind = 'daily' AND t.day <= :day ORDER BY c.made_at, t.day, c.seq";
-    WORKSPACE_CARDS = query "SELECT c.card_id, c.thread_id, c.number, NULL AS day, c.kind,
+    WORKSPACE_TILES = query "SELECT c.tile_id, c.thread_id, c.number, NULL AS day, c.kind,
             c.mark, c.asks, c.answered_at, c.dismissed_at, c.closed_at, c.inside, c.changed_at, c.revision
         FROM own_aqua_threads t
-        CROSS JOIN own_aqua_cards c ON c.thread_id = t.thread_id
+        CROSS JOIN own_aqua_tiles c ON c.thread_id = t.thread_id
         WHERE t.kind = 'workspace' AND t.archived = 0 ORDER BY c.made_at, c.seq";
     WORKSPACES = query "SELECT t.* FROM own_aqua_threads t
         WHERE t.kind = 'workspace' AND t.archived = 0 ORDER BY t.thread_id";
@@ -366,9 +366,9 @@ arca::statements! { AquaTables;
 
 /// Rises with everything `thread.events` tells of.
 pub(crate) const EVENTS: Head = Head::new("aqua.thread.events");
-/// Rises with every thread card that is put or changed, and with every thread
+/// Rises with every tile that is put or changed, and with every thread
 /// that is made, renamed or put away: with all a canvas draws of either.
-pub(crate) const CARD_CHANGED: Head = Head::new("aqua.card.changed");
+pub(crate) const TILE_CHANGED: Head = Head::new("aqua.tile.changed");
 
 /// Rises within an athanor with every thread there that is made, renamed or
 /// put away, with every change of the crew, and with what is seen or stands
@@ -905,7 +905,7 @@ impl Record for NoteRow {
     }
 }
 
-/// What a person answered a card.
+/// What a person answered a tile.
 #[derive(Clone)]
 pub(crate) struct Answered {
     /// The places of what was picked among its choices.
@@ -914,10 +914,10 @@ pub(crate) struct Answered {
     pub(crate) at: WallTime,
 }
 
-/// A thread card, whole.
+/// A tile, whole.
 #[derive(Clone)]
-pub(crate) struct CardRow {
-    pub(crate) id: ThreadCardId,
+pub(crate) struct TileRow {
+    pub(crate) id: TileId,
     pub(crate) thread: ThreadRef,
     pub(crate) number: u64,
     pub(crate) seq: Seq,
@@ -933,8 +933,8 @@ pub(crate) struct CardRow {
     pub(crate) mark: Mark,
     pub(crate) asks: Asks,
     pub(crate) choices: Vec<String>,
-    pub(crate) inside: Option<ThreadCardId>,
-    pub(crate) follows: Vec<ThreadCardId>,
+    pub(crate) inside: Option<TileId>,
+    pub(crate) follows: Vec<TileId>,
     /// JSON, as its text.
     pub(crate) params: Option<String>,
     pub(crate) answer: Option<Answered>,
@@ -952,7 +952,7 @@ fn time(row: &Row<'_>, column: &'static str) -> Result<Option<WallTime>, StoreEr
     unless_null(row, column, || number(row, column).map(WallTime))
 }
 
-impl Record for CardRow {
+impl Record for TileRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let answered = |at| {
             Ok::<_, StoreError>(Answered {
@@ -962,7 +962,7 @@ impl Record for CardRow {
             })
         };
         Ok(Self {
-            id: parsed(row, "card_id")?,
+            id: parsed(row, "tile_id")?,
             thread: parsed(row, "thread_id")?,
             number: number(row, "number")?,
             seq: Seq(number(row, "seq")?),
@@ -989,10 +989,10 @@ impl Record for CardRow {
     }
 }
 
-/// How a thread card stands among the others, and none of its words.
+/// How a tile stands among the others, and none of its words.
 #[derive(Clone)]
 pub(crate) struct StandsRow {
-    pub(crate) id: ThreadCardId,
+    pub(crate) id: TileId,
     pub(crate) thread: ThreadRef,
     pub(crate) number: u64,
     /// The day of its thread, where that was asked for.
@@ -1003,7 +1003,7 @@ pub(crate) struct StandsRow {
     pub(crate) asks: bool,
     pub(crate) dismissed: bool,
     pub(crate) closed_at: Option<WallTime>,
-    pub(crate) inside: Option<ThreadCardId>,
+    pub(crate) inside: Option<TileId>,
     pub(crate) changed_at: WallTime,
     pub(crate) revision: u64,
 }
@@ -1012,7 +1012,7 @@ impl Record for StandsRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let asks = Asks::parse(row.text("asks")?).ok_or(corrupt("asks"))?;
         Ok(Self {
-            id: parsed(row, "card_id")?,
+            id: parsed(row, "tile_id")?,
             thread: parsed(row, "thread_id")?,
             number: number(row, "number")?,
             day: unless_null(row, "day", || number(row, "day"))?,

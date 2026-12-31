@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Thread cards: what a turn puts in a thread, what whoever reads it does
+//! Tiles: what a turn puts in a thread, what whoever reads it does
 //! with them, and what a canvas is told of all that
-//! (`contracts/vectors/cards_stream.json`).
+//! (`contracts/vectors/tiles_stream.json`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use aqua::ops::card::{Card, CardAsks, CardStands};
+use aqua::ops::tile::{Tile, TileAsks, TileStands};
 use aqua::ops::{
-    CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardOpenLink,
-    CardOpenLinkAnswer, CardsChanges, CardsHandlers, ThreadHandlers, ThreadUpdate,
+    ThreadHandlers, ThreadUpdate, TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer,
+    TileOpenLink, TileOpenLinkAnswer, TilesChanges, TilesHandlers,
 };
 use arca::Lane;
 use opus::RunState;
@@ -19,8 +19,8 @@ use prima::json::{Document, write};
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
-    Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadCardId,
-    ThreadId, ThreadRef, TurnId,
+    Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId, ThreadRef,
+    TileId, TurnId,
 };
 use sanctum::testing::{AllowGate, Parts, athanor_of, people, person};
 use sanctum::{Event, RawSubject, Source};
@@ -32,23 +32,23 @@ use super::turns::{Home, Named, calls, ended, home, home_of, me, says, turns_of,
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 
-/// Puts `cards` in `thread` as a turn of `me`'s does that drew on `read`.
+/// Puts `tiles` in `thread` as a turn of `me`'s does that drew on `read`.
 async fn puts_from(
     home: &Home,
     thread: impl Into<Named>,
-    cards: Value,
+    tiles: Value,
     read: ScopeSet,
-) -> Result<Vec<(ThreadCardId, String, u64)>, String> {
-    puts_by(home, None, (thread, cards, read)).await
+) -> Result<Vec<(TileId, String, u64)>, String> {
+    puts_by(home, None, (thread, tiles, read)).await
 }
 
 /// The same of a turn that `standing` began.
 pub(super) async fn puts_by(
     home: &Home,
     standing: Option<StandingId>,
-    (thread, cards, read): (impl Into<Named>, Value, ScopeSet),
-) -> Result<Vec<(ThreadCardId, String, u64)>, String> {
-    let (thread, args) = (thread.into().0, json!({ "cards": cards }).to_string());
+    (thread, tiles, read): (impl Into<Named>, Value, ScopeSet),
+) -> Result<Vec<(TileId, String, u64)>, String> {
+    let (thread, args) = (thread.into().0, json!({ "tiles": tiles }).to_string());
     let by = (me(), TurnId::mint(1, [3; 10]), standing);
     let put = home
         .sanctum
@@ -56,11 +56,11 @@ pub(super) async fn puts_by(
         .write(Lane::Normal, move |tx| match thread {
             ThreadRef::Own(_) => {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
-                aqua::testkit::put_cards(&rows, thread, by, &args, &read)
+                aqua::testkit::put_tiles(&rows, thread, by, &args, &read)
             }
             ThreadRef::Shared(shared) => {
                 let rows = tx.shared(&arca::testkit::seated(tx, shared, me()));
-                aqua::testkit::put_cards(&rows, thread, by, &args, &read)
+                aqua::testkit::put_tiles(&rows, thread, by, &args, &read)
             }
         });
     put.await.unwrap()
@@ -69,26 +69,26 @@ pub(super) async fn puts_by(
 async fn puts(
     home: &Home,
     thread: impl Into<Named>,
-    cards: Value,
-) -> Result<Vec<(ThreadCardId, String, u64)>, String> {
-    puts_from(home, thread, cards, ScopeSet::new()).await
+    tiles: Value,
+) -> Result<Vec<(TileId, String, u64)>, String> {
+    puts_from(home, thread, tiles, ScopeSet::new()).await
 }
 
-/// The cards of `thread` that `args` ask for, as `me` lists them.
-pub(super) async fn list(home: &Home, thread: ThreadId, mut args: Value) -> Vec<Card> {
+/// The tiles of `thread` that `args` ask for, as `me` lists them.
+pub(super) async fn list(home: &Home, thread: ThreadId, mut args: Value) -> Vec<Tile> {
     args["thread"] = json!(thread);
-    let call = admitted::<CardList>(home, me(), "l", &args).await;
-    let CardListAnswer::Cards { cards, next } =
-        CardHandlers::list(&*home.aqua, call).await.unwrap();
+    let call = admitted::<TileList>(home, me(), "l", &args).await;
+    let TileListAnswer::Tiles { tiles, next } =
+        TileHandlers::list(&*home.aqua, call).await.unwrap();
     assert_eq!(next, None);
-    cards
+    tiles
 }
 
-/// The dismissal of `card` as `me` reads it alone now: at its revision, with
+/// The dismissal of `tile` as `me` reads it alone now: at its revision, with
 /// what stands inside it.
-async fn dismissal(home: &Home, thread: ThreadId, card: ThreadCardId) -> Value {
-    let shown = list(home, thread, json!({ "card": card })).await.remove(0);
-    json!({ "dismiss": { "card": card, "seen": shown.revision, "holds": shown.holds } })
+async fn dismissal(home: &Home, thread: ThreadId, tile: TileId) -> Value {
+    let shown = list(home, thread, json!({ "tile": tile })).await.remove(0);
+    json!({ "dismiss": { "tile": tile, "seen": shown.revision, "holds": shown.holds } })
 }
 
 /// What `who` is answered when they do `acts` in `thread`.
@@ -97,17 +97,17 @@ pub(super) async fn acts(
     who: PersonId,
     thread: impl Into<Named>,
     acts: Value,
-) -> Result<CardActAnswer, Class> {
+) -> Result<TileActAnswer, Class> {
     let args = json!({ "thread": thread.into().0, "acts": acts });
-    let call = admitted::<CardAct>(home, who, "a", &args).await;
-    let done: Result<_, Refusal> = CardHandlers::act(&*home.aqua, call).await;
+    let call = admitted::<TileAct>(home, who, "a", &args).await;
+    let done: Result<_, Refusal> = TileHandlers::act(&*home.aqua, call).await;
     done.map_err(|why| why.class)
 }
 
-/// The revisions `acted` says its cards are at.
-fn revisions(acted: Result<CardActAnswer, Class>) -> Vec<u64> {
+/// The revisions `acted` says its tiles are at.
+fn revisions(acted: Result<TileActAnswer, Class>) -> Vec<u64> {
     match acted {
-        Ok(CardActAnswer::Acted { cards }) => cards.iter().map(|it| it.revision).collect(),
+        Ok(TileActAnswer::Acted { tiles }) => tiles.iter().map(|it| it.revision).collect(),
         other => panic!("{other:?}"),
     }
 }
@@ -120,15 +120,15 @@ async fn home_said(home: &Home, thread: ThreadId) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_turn_puts_cards_and_changes_them_and_is_told_once_what_was_done_with_them() {
-    let first = json!({ "cards": [
-        { "as": "move", "card_kind": "group", "title": "Move the blog" },
-        { "as": "write", "card_kind": "task", "title": "Write the pages", "inside": "move" },
-        { "card_kind": "question", "title": "Where should it run?", "asks": "one",
+async fn a_turn_puts_tiles_and_changes_them_and_is_told_once_what_was_done_with_them() {
+    let first = json!({ "tiles": [
+        { "as": "move", "tile_kind": "group", "title": "Move the blog" },
+        { "as": "write", "tile_kind": "task", "title": "Write the pages", "inside": "move" },
+        { "tile_kind": "question", "title": "Where should it run?", "asks": "one",
           "choices": ["Netlify", "Fly"], "inside": "move", "after": ["write"] },
     ]});
     let script = Scripted::default()
-        .then(ended(&calls("put_cards", &first.to_string())))
+        .then(ended(&calls("put_tiles", &first.to_string())))
         .then(ended(&says("Asked.")))
         .then(ended(&says("Fly it is.")));
     let home = home(script);
@@ -138,9 +138,9 @@ async fn a_turn_puts_cards_and_changes_them_and_is_told_once_what_was_done_with_
     let said: Vec<_> = read.iter().map(|(_, it)| it.as_str()).collect();
     let expected = [
         "person: Move my blog",
-        "card: group: Move the blog",
-        "card: task: Write the pages",
-        "card: question: Where should it run?",
+        "tile: group: Move the blog",
+        "tile: task: Write the pages",
+        "tile: question: Where should it run?",
         "aqua: Asked.",
         "Answered",
     ];
@@ -148,27 +148,27 @@ async fn a_turn_puts_cards_and_changes_them_and_is_told_once_what_was_done_with_
     // The brain is told each by its id, its name and its revision.
     let told = write(&home.runs.started()[1].input);
     for named in [
-        r#"\"key\":\"C1\""#,
-        r#"\"key\":\"C3\""#,
+        r#"\"key\":\"T1\""#,
+        r#"\"key\":\"T3\""#,
         r#"\"revision\":1"#,
     ] {
         assert!(told.contains(named), "{named}: {told}");
     }
 
-    let cards = list(&home, thread, json!({})).await;
-    let [group, task, question] = &cards[..] else {
-        panic!("{cards:?}")
+    let tiles = list(&home, thread, json!({})).await;
+    let [group, task, question] = &tiles[..] else {
+        panic!("{tiles:?}")
     };
     assert_eq!(
         (task.inside, question.inside),
-        (Some(group.card), Some(group.card))
+        (Some(group.tile), Some(group.tile))
     );
-    assert_eq!(question.after, [task.card]);
-    assert!(question.waits && question.asks == CardAsks::One && !task.waits);
+    assert_eq!(question.after, [task.tile]);
+    assert!(question.waits && question.asks == TileAsks::One && !task.waits);
     // All that is done at once is said once, and answered by one turn.
-    let which = asked(&home, thread, question.card).await;
-    // Whoever lists a card reads the question an answer names, and none of a
-    // card that asks nothing.
+    let which = asked(&home, thread, question.tile).await;
+    // Whoever lists a tile reads the question an answer names, and none of a
+    // tile that asks nothing.
     assert_eq!(
         (question.question.as_deref(), &task.question),
         (Some(which.as_str()), &None)
@@ -176,156 +176,152 @@ async fn a_turn_puts_cards_and_changes_them_and_is_told_once_what_was_done_with_
     // And whose Aqua put it there.
     assert_eq!(question.by, me());
     let done = json!([
-        { "answer": { "card": question.card, "question": which, "picked": [1], "words": "It is \"ours\"" } },
-        { "change": { "card": task.card, "set": { "title": "Write four pages" }, "base": 1 } },
-        { "dismiss": { "card": group.card, "seen": group.revision, "holds": group.holds } },
+        { "answer": { "tile": question.tile, "question": which, "picked": [1], "words": "It is \"ours\"" } },
+        { "change": { "tile": task.tile, "set": { "title": "Write four pages" }, "base": 1 } },
+        { "dismiss": { "tile": group.tile, "seen": group.revision, "holds": group.holds } },
     ]);
     assert_eq!(revisions(acts(&home, me(), thread, done).await), [2, 2, 2]);
     home.carry().await;
     let lines = [
-        r#"Answered C3 "Where should it run?": "Fly", "It is \"ours\"""#,
-        r#"Changed C2 at revision 2 to title "Write four pages""#,
-        r#"Dismissed C1 "Move the blog""#,
+        r#"Answered T3 "Where should it run?": "Fly", "It is \"ours\"""#,
+        r#"Changed T2 at revision 2 to title "Write four pages""#,
+        r#"Dismissed T1 "Move the blog""#,
     ];
     assert_eq!(home_said(&home, thread).await, [lines.join("\n")]);
     assert_eq!(turns_of(&home, thread).await.len(), 2);
     // What is inside what was dismissed is dropped with it.
     assert!(list(&home, thread, json!({})).await.is_empty());
     let closed = list(&home, thread, json!({ "closed": true })).await;
-    assert!(closed.iter().all(|it| it.stands == CardStands::Dropped) && closed.len() == 3);
+    assert!(closed.iter().all(|it| it.stands == TileStands::Dropped) && closed.len() == 3);
     assert_eq!(closed[2].answer.as_ref().unwrap().picked, ["Fly"]);
 }
 
-/// Which question `card` asks now, as a canvas is told it.
-async fn asked(home: &Home, thread: impl Into<Named>, card: ThreadCardId) -> String {
+/// Which question `tile` asks now, as a canvas is told it.
+async fn asked(home: &Home, thread: impl Into<Named>, tile: TileId) -> String {
     let (picture, _) = picture(&mut changes(home, thread.into().0).await).await;
     let of = picture
         .iter()
-        .find(|it| it["id"] == card.to_string())
+        .find(|it| it["id"] == tile.to_string())
         .unwrap();
     of["question"].as_str().unwrap().to_owned()
 }
 
 #[tokio::test]
-async fn cards_are_put_whole_or_not_at_all() {
+async fn tiles_are_put_whole_or_not_at_all() {
     let home = home(Scripted::default());
     let (thread, other) = (home.say("k1", "Hi").await, workspace(&home).await);
     let known = puts(
         &home,
         thread,
-        json!([{ "card_kind": "note", "title": "A" }]),
+        json!([{ "tile_kind": "note", "title": "A" }]),
     )
     .await;
     let (a, key, revision) = known.unwrap().remove(0);
-    assert_eq!((key.as_str(), revision), ("C1", 1));
+    assert_eq!((key.as_str(), revision), ("T1", 1));
     let elsewhere = puts(
         &home,
         other,
-        json!([{ "card_kind": "group", "title": "B" }]),
+        json!([{ "tile_kind": "group", "title": "B" }]),
     )
     .await;
     let elsewhere = elsewhere.unwrap()[0].0;
-    let new = json!({ "card_kind": "note", "title": "New" });
-    let inside = |of: &str| json!({ "as": "x", "card_kind": "note", "title": "X", "inside": of });
+    let new = json!({ "tile_kind": "note", "title": "New" });
+    let inside = |of: &str| json!({ "as": "x", "tile_kind": "note", "title": "X", "inside": of });
     let id = a.to_string();
-    for (cards, why) in [
+    for (tiles, why) in [
         // Somebody changed it since it was read, or it is another's.
         (
-            json!([new, { "card": a, "base": 7, "title": "Z" }]),
+            json!([new, { "tile": a, "base": 7, "title": "Z" }]),
             "1: stale at 1",
         ),
         (
-            json!([new, { "card": elsewhere, "base": 1, "title": "Z" }]),
-            "1: thread_card_not_found",
+            json!([new, { "tile": elsewhere, "base": 1, "title": "Z" }]),
+            "1: tile_not_found",
         ),
-        (
-            json!([new, inside(&elsewhere.to_string())]),
-            "1: thread_card_link",
-        ),
+        (json!([new, inside(&elsewhere.to_string())]), "1: tile_link"),
         // Around in a circle, among new ones and with one there is.
         (
-            json!([{ "as": "y", "card_kind": "note", "title": "Y", "inside": "x" }, inside("y")]),
-            "0: thread_card_loops",
+            json!([{ "as": "y", "tile_kind": "note", "title": "Y", "inside": "x" }, inside("y")]),
+            "0: tile_loops",
         ),
         (
-            json!([inside(&id), { "card": a, "base": 1, "inside": "x" }]),
-            "0: thread_card_loops",
+            json!([inside(&id), { "tile": a, "base": 1, "inside": "x" }]),
+            "0: tile_loops",
         ),
         (
-            json!([new, { "card": a, "base": 1, "inside": a }]),
-            "1: thread_card_loops",
+            json!([new, { "tile": a, "base": 1, "inside": a }]),
+            "1: tile_loops",
         ),
         (
-            json!([new, { "card": a, "base": 1, "after": [a] }]),
-            "1: thread_card_link",
+            json!([new, { "tile": a, "base": 1, "after": [a] }]),
+            "1: tile_link",
         ),
         // It asks nothing, so nothing is picked.
         (
-            json!([new, { "card": a, "base": 1, "choices": ["a"] }]),
-            "1: thread_card_choices",
+            json!([new, { "tile": a, "base": 1, "choices": ["a"] }]),
+            "1: tile_choices",
         ),
         (
-            json!([new, { "card": a, "base": 1, "asks": "one" }]),
-            "1: thread_card_choices",
+            json!([new, { "tile": a, "base": 1, "asks": "one" }]),
+            "1: tile_choices",
         ),
     ] {
         assert_eq!(
-            puts(&home, thread, cards.clone()).await.unwrap_err(),
+            puts(&home, thread, tiles.clone()).await.unwrap_err(),
             why,
-            "{cards}"
+            "{tiles}"
         );
         let there = list(&home, thread, json!({})).await;
         let there: Vec<_> = there
             .iter()
             .map(|it| (it.title.as_str(), it.revision))
             .collect();
-        assert_eq!(there, [("A", 1)], "{cards}");
+        assert_eq!(there, [("A", 1)], "{tiles}");
     }
     // Once its person dismissed it, it is theirs to have done so.
     let gone = json!([dismissal(&home, thread, a).await]);
     revisions(acts(&home, me(), thread, gone).await);
-    for cards in [
-        json!([{ "card": a, "base": 2, "title": "Z" }]),
+    for tiles in [
+        json!([{ "tile": a, "base": 2, "title": "Z" }]),
         json!([inside(&id)]),
     ] {
-        let refused = puts(&home, thread, cards).await.unwrap_err();
-        assert_eq!(refused, "0: thread_card_dismissed");
+        let refused = puts(&home, thread, tiles).await.unwrap_err();
+        assert_eq!(refused, "0: tile_dismissed");
     }
 }
 
 #[tokio::test]
-async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
+async fn acts_are_done_together_on_tiles_and_questions_as_they_were_seen() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
-    let cards = json!([
-        { "card_kind": "question", "title": "Tea?", "asks": "one", "choices": ["Yes", "No"] },
-        { "card_kind": "question", "title": "Which?", "asks": "many", "choices": ["Mint", "Oolong"] },
-        { "card_kind": "question", "title": "When?", "asks": "words" },
-        { "card_kind": "task", "title": "Boil water", "mark": "done" },
-        { "card_kind": "note", "title": "Cups" },
+    let tiles = json!([
+        { "tile_kind": "question", "title": "Tea?", "asks": "one", "choices": ["Yes", "No"] },
+        { "tile_kind": "question", "title": "Which?", "asks": "many", "choices": ["Mint", "Oolong"] },
+        { "tile_kind": "question", "title": "When?", "asks": "words" },
+        { "tile_kind": "task", "title": "Boil water", "mark": "done" },
+        { "tile_kind": "note", "title": "Cups" },
     ]);
-    let put = puts(&home, thread, cards).await.unwrap();
+    let put = puts(&home, thread, tiles).await.unwrap();
     let [tea, which, when, water, cups] = [0, 1, 2, 3, 4].map(|at: usize| put[at].0);
     let [tea_asks, which_asks, when_asks] = [
         asked(&home, thread, tea).await,
         asked(&home, thread, which).await,
         asked(&home, thread, when).await,
     ];
-    let answers = |card: ThreadCardId, question: &str, answer: Value| {
-        let mut of = json!({ "card": card, "question": question });
+    let answers = |tile: TileId, question: &str, answer: Value| {
+        let mut of = json!({ "tile": tile, "question": question });
         for (name, value) in answer.as_object().unwrap() {
             of[name] = value.clone();
         }
         json!({ "answer": of })
     };
     // Nothing stands inside any of them.
-    let nothing = list(&home, thread, json!({ "card": cups }))
+    let nothing = list(&home, thread, json!({ "tile": cups }))
         .await
         .remove(0)
         .holds;
-    let drops =
-        |card: ThreadCardId| json!({ "dismiss": { "card": card, "seen": 1, "holds": nothing } });
-    let titles = |card: ThreadCardId, base: u64| json!({ "change": { "card": card, "set": { "title": "Mugs" }, "base": base } });
+    let drops = |tile: TileId| json!({ "dismiss": { "tile": tile, "seen": 1, "holds": nothing } });
+    let titles = |tile: TileId, base: u64| json!({ "change": { "tile": tile, "set": { "title": "Mugs" }, "base": base } });
     // What was seen is another by now, and so nothing is done.
     for (acts_, at) in [
         (json!([drops(tea), titles(cups, 3)]), 1),
@@ -346,7 +342,7 @@ async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
         ),
     ] {
         let stale = acts(&home, me(), thread, acts_.clone()).await.unwrap();
-        let CardActAnswer::Refused {
+        let TileActAnswer::Refused {
             at: of, revision, ..
         } = stale
         else {
@@ -359,20 +355,20 @@ async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
         (json!([drops(tea), drops(water)]), Class::Conflict),
         (json!([drops(tea), titles(water, 1)]), Class::Conflict),
         (
-            json!([drops(tea), drops(ThreadCardId::mint(1, [9; 10]))]),
+            json!([drops(tea), drops(TileId::mint(1, [9; 10]))]),
             Class::NotFound,
         ),
         (json!([drops(tea), titles(tea, 1)]), Class::InvalidArgument),
         (
-            json!([drops(tea), { "change": { "card": cups, "set": {}, "base": 1 } }]),
+            json!([drops(tea), { "change": { "tile": cups, "set": {}, "base": 1 } }]),
             Class::InvalidArgument,
         ),
         (
-            json!([{ "change": { "card": cups, "set": { "params": "null" }, "base": 1 } }]),
+            json!([{ "change": { "tile": cups, "set": { "params": "null" }, "base": 1 } }]),
             Class::InvalidArgument,
         ),
         (
-            json!([{ "change": { "card": cups, "set": { "title": "a\nb" }, "base": 1 } }]),
+            json!([{ "change": { "tile": cups, "set": { "title": "a\nb" }, "base": 1 } }]),
             Class::InvalidArgument,
         ),
         (
@@ -423,22 +419,22 @@ async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
     let kept = puts(
         &home,
         thread,
-        json!([{ "card": tea, "base": 2, "mark": "open" }]),
+        json!([{ "tile": tea, "base": 2, "mark": "open" }]),
     )
     .await;
     assert_eq!(kept.unwrap()[0].2, 3);
-    let of_tea = list(&home, thread, json!({ "card": tea })).await.remove(0);
+    let of_tea = list(&home, thread, json!({ "tile": tea })).await.remove(0);
     assert!(of_tea.answer.is_some() && !of_tea.waits);
-    let again = json!([{ "change": { "card": tea, "set": { "text": "Or coffee" }, "base": 3 } }]);
+    let again = json!([{ "change": { "tile": tea, "set": { "text": "Or coffee" }, "base": 3 } }]);
     assert_eq!(revisions(acts(&home, me(), thread, again).await), [4]);
-    // A card is dismissed as it was shown, and not once it is another.
-    let late = json!([{ "dismiss": { "card": tea, "seen": 3, "holds": nothing } }]);
+    // A tile is dismissed as it was shown, and not once it is another.
+    let late = json!([{ "dismiss": { "tile": tea, "seen": 3, "holds": nothing } }]);
     let stale = acts(&home, me(), thread, late).await.unwrap();
-    assert!(matches!(stale, CardActAnswer::Refused { revision: 4, .. }));
-    let of_tea = list(&home, thread, json!({ "card": tea })).await.remove(0);
+    assert!(matches!(stale, TileActAnswer::Refused { revision: 4, .. }));
+    let of_tea = list(&home, thread, json!({ "tile": tea })).await.remove(0);
     assert!(of_tea.answer.is_none() && of_tea.waits);
     let stale = acts(&home, me(), thread, answer).await.unwrap();
-    assert!(matches!(stale, CardActAnswer::Refused { revision: 4, .. }));
+    assert!(matches!(stale, TileActAnswer::Refused { revision: 4, .. }));
     // Nobody else acts in a thread that is not theirs.
     let stranger = people().seated[1];
     let refused = acts(&home, stranger, thread, json!([drops(cups)])).await;
@@ -446,17 +442,17 @@ async fn acts_are_done_together_on_cards_and_questions_as_they_were_seen() {
 }
 
 #[tokio::test]
-async fn what_only_a_page_keeps_on_a_card_is_told_to_nobody() {
+async fn what_only_a_page_keeps_on_a_tile_is_told_to_nobody() {
     let home = home(Scripted::default());
     let thread = workspace(&home).await;
     let put = puts(
         &home,
         thread,
-        json!([{ "card_kind": "task", "title": "A" }]),
+        json!([{ "tile_kind": "task", "title": "A" }]),
     )
     .await;
-    let card = put.unwrap()[0].0;
-    let set = |params: &str, base: u64| json!([{ "change": { "card": card, "set": { "params": params }, "base": base } }]);
+    let tile = put.unwrap()[0].0;
+    let set = |params: &str, base: u64| json!([{ "change": { "tile": tile, "set": { "params": params }, "base": base } }]);
     let kept = acts(
         &home,
         me(),
@@ -478,19 +474,19 @@ async fn what_only_a_page_keeps_on_a_card_is_told_to_nobody() {
     assert!(turns_of(&home, thread).await.is_empty() && home.begun().is_none());
 }
 
-/// What a turn reads of a card it has read all of, wherever it was written
+/// What a turn reads of a tile it has read all of, wherever it was written
 /// from, and in a shared thread the thread as well.
 #[tokio::test]
-async fn whoever_lists_cards_has_read_what_they_were_written_from() {
+async fn whoever_lists_tiles_has_read_what_they_were_written_from() {
     let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
     let home = home(Scripted::default());
     let (thread, shared) = (home.say("k1", "Hi").await, people().thread);
     let from = ScopeSet::from_iter([lent]);
-    let cards = json!([{ "card_kind": "note", "title": "A" }]);
-    puts_from(&home, thread, cards.clone(), from.clone())
+    let tiles = json!([{ "tile_kind": "note", "title": "A" }]);
+    puts_from(&home, thread, tiles.clone(), from.clone())
         .await
         .unwrap();
-    puts_from(&home, shared, cards, from).await.unwrap();
+    puts_from(&home, shared, tiles, from).await.unwrap();
     for (of, reads) in [
         (
             json!({ "thread": thread }),
@@ -502,12 +498,12 @@ async fn whoever_lists_cards_has_read_what_they_were_written_from() {
         ),
     ] {
         let caller = person(me());
-        let answered = home.sanctum.gate().answer::<CardList>(
+        let answered = home.sanctum.gate().answer::<TileList>(
             &caller,
             super::turns::raw(&of, "l"),
             |call| {
                 let aqua = home.aqua.clone();
-                Box::pin(async move { CardHandlers::list(&*aqua, call).await })
+                Box::pin(async move { TileHandlers::list(&*aqua, call).await })
             },
             |_| unreachable!("a list is no keyed call"),
         );
@@ -519,15 +515,15 @@ async fn whoever_lists_cards_has_read_what_they_were_written_from() {
 }
 
 #[tokio::test]
-async fn a_turn_lists_the_cards_of_its_own_thread_and_says_which_otherwise() {
+async fn a_turn_lists_the_tiles_of_its_own_thread_and_says_which_otherwise() {
     let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
     let script = Scripted::default()
-        .then(ended(&calls("card-list", "{}")))
+        .then(ended(&calls("tile-list", "{}")))
         .then(Ok(RunState::Running));
     let home = home(script);
     let thread = workspace(&home).await;
-    let cards = json!([{ "card_kind": "note", "title": "Lent" }]);
-    puts_from(&home, thread, cards, ScopeSet::from_iter([lent]))
+    let tiles = json!([{ "tile_kind": "note", "title": "Lent" }]);
+    puts_from(&home, thread, tiles, ScopeSet::from_iter([lent]))
         .await
         .unwrap();
     home.answers_itself();
@@ -539,9 +535,9 @@ async fn a_turn_lists_the_cards_of_its_own_thread_and_says_which_otherwise() {
     assert!(write(&home.runs.started()[1].input).contains("Lent"));
     let turn = *turns_of(&home, thread).await.last().unwrap();
     assert!(read_by(&home, turn).await.unwrap().contains(&lent));
-    // A person says whose cards they mean.
-    let call = admitted::<CardList>(&home, me(), "l", &json!({})).await;
-    let refused = CardHandlers::list(&*home.aqua, call).await.unwrap_err();
+    // A person says whose tiles they mean.
+    let call = admitted::<TileList>(&home, me(), "l", &json!({})).await;
+    let refused = TileHandlers::list(&*home.aqua, call).await.unwrap_err();
     assert_eq!(refused.class, Class::InvalidArgument);
 }
 
@@ -550,17 +546,17 @@ async fn long_lists_are_read_in_pages() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
     let long = "x".repeat(4_000);
-    let cards: Vec<_> = (0..20)
-        .map(|n| json!({ "card_kind": "note", "title": format!("{n}"), "text": long }))
+    let tiles: Vec<_> = (0..20)
+        .map(|n| json!({ "tile_kind": "note", "title": format!("{n}"), "text": long }))
         .collect();
-    puts(&home, thread, json!(cards)).await.unwrap();
+    puts(&home, thread, json!(tiles)).await.unwrap();
     let (mut titles, mut args) = (Vec::new(), json!({ "thread": thread }));
     loop {
-        let call = admitted::<CardList>(&home, me(), "l", &args).await;
-        let CardListAnswer::Cards { cards, next } =
-            CardHandlers::list(&*home.aqua, call).await.unwrap();
-        assert!((1..=7).contains(&cards.len()), "{}", cards.len());
-        titles.extend(cards.into_iter().map(|it| it.title));
+        let call = admitted::<TileList>(&home, me(), "l", &args).await;
+        let TileListAnswer::Tiles { tiles, next } =
+            TileHandlers::list(&*home.aqua, call).await.unwrap();
+        assert!((1..=7).contains(&tiles.len()), "{}", tiles.len());
+        titles.extend(tiles.into_iter().map(|it| it.title));
         match next {
             Some(next) => args["after"] = json!(next),
             None => break,
@@ -571,19 +567,19 @@ async fn long_lists_are_read_in_pages() {
 }
 
 #[tokio::test]
-async fn a_link_is_opened_where_the_card_holds_it_now() {
+async fn a_link_is_opened_where_the_tile_holds_it_now() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
     let text = "See (https://a.example/x), or xhttps://b.example.";
-    let cards = json!([{ "card_kind": "note", "title": "A", "text": text }]);
-    let card = puts(&home, thread, cards).await.unwrap()[0].0;
+    let tiles = json!([{ "tile_kind": "note", "title": "A", "text": text }]);
+    let tile = puts(&home, thread, tiles).await.unwrap()[0].0;
     let opens = async |who: PersonId, revision: u64, url: &str| {
-        let args = json!({ "thread": thread, "card": card, "revision": revision, "url": url });
-        let call = admitted::<CardOpenLink>(&home, who, "o", &args).await;
-        let opened = CardHandlers::open_link(&*home.aqua, call).await;
+        let args = json!({ "thread": thread, "tile": tile, "revision": revision, "url": url });
+        let call = admitted::<TileOpenLink>(&home, who, "o", &args).await;
+        let opened = TileHandlers::open_link(&*home.aqua, call).await;
         opened.map(|it| match it {
-            CardOpenLinkAnswer::Found {} => "found".to_owned(),
-            CardOpenLinkAnswer::Refused { reason } => format!("{reason:?}"),
+            TileOpenLinkAnswer::Found {} => "found".to_owned(),
+            TileOpenLinkAnswer::Refused { reason } => format!("{reason:?}"),
         })
     };
     let link = "https://a.example/x";
@@ -597,7 +593,7 @@ async fn a_link_is_opened_where_the_card_holds_it_now() {
         assert_eq!(opens(me(), 1, other).await.unwrap(), "NoLink", "{other}");
     }
     assert_eq!(opens(me(), 2, link).await.unwrap(), "Stale");
-    let moves = json!([{ "card": card, "base": 1, "text": "Nothing." }]);
+    let moves = json!([{ "tile": tile, "base": 1, "text": "Nothing." }]);
     puts(&home, thread, moves).await.unwrap();
     assert_eq!(opens(me(), 1, link).await.unwrap(), "Stale");
     assert_eq!(opens(me(), 2, link).await.unwrap(), "NoLink");
@@ -605,27 +601,27 @@ async fn a_link_is_opened_where_the_card_holds_it_now() {
     assert_eq!(refused.class, Class::NotFound);
 }
 
-/// Whatever a page of cards holds, a turn is told all of it, and where to go
+/// Whatever a page of tiles holds, a turn is told all of it, and where to go
 /// on.
 #[tokio::test]
-async fn a_page_of_cards_fits_what_a_turn_is_told() {
+async fn a_page_of_tiles_fits_what_a_turn_is_told() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
     // Most of each is its choices, and what is written of its parameters
     // twice over.
     let choices: Vec<_> = (0..8).map(|n| format!("{n}{}", "\"".repeat(99))).collect();
     let params = json!({ "a": "\"".repeat(1_500) });
-    let card = |n: usize| {
-        json!({ "card_kind": "question", "title": format!("{n}"), "asks": "one",
+    let tile = |n: usize| {
+        json!({ "tile_kind": "question", "title": format!("{n}"), "asks": "one",
             "choices": choices, "params": params })
     };
-    let cards: Vec<_> = (0..20).map(card).collect();
-    puts(&home, thread, json!(cards)).await.unwrap();
+    let tiles: Vec<_> = (0..20).map(tile).collect();
+    puts(&home, thread, json!(tiles)).await.unwrap();
     let (mut titles, mut args) = (Vec::new(), json!({ "thread": thread }));
     loop {
-        let (cards, next) = told_page(&home, &args).await;
-        assert!(cards.len() > 1 || next.is_none(), "{}", cards.len());
-        titles.extend(cards.into_iter().map(|it| it.title));
+        let (tiles, next) = told_page(&home, &args).await;
+        assert!(tiles.len() > 1 || next.is_none(), "{}", tiles.len());
+        titles.extend(tiles.into_iter().map(|it| it.title));
         match next {
             Some(next) => args["after"] = json!(next),
             None => break,
@@ -634,10 +630,10 @@ async fn a_page_of_cards_fits_what_a_turn_is_told() {
     assert_eq!(titles, (0..20).map(|n| n.to_string()).collect::<Vec<_>>());
 }
 
-/// What a turn is told of an answer of `card.list`, which is all of it.
-async fn told_page(home: &Home, args: &Value) -> (Vec<Card>, Option<ThreadCardId>) {
-    let call = admitted::<CardList>(home, me(), "l", args).await;
-    let answer = CardHandlers::list(&*home.aqua, call).await.unwrap();
+/// What a turn is told of an answer of `tile.list`, which is all of it.
+async fn told_page(home: &Home, args: &Value) -> (Vec<Tile>, Option<TileId>) {
+    let call = admitted::<TileList>(home, me(), "l", args).await;
+    let answer = TileHandlers::list(&*home.aqua, call).await.unwrap();
     let written = serde_json::to_string(&answer).unwrap();
     let told = aqua_core::ToolOutcome::of(prima::json::read(written.as_bytes()).unwrap());
     let aqua_core::ToolOutcome::Done(told) = told else {
@@ -646,24 +642,24 @@ async fn told_page(home: &Home, args: &Value) -> (Vec<Card>, Option<ThreadCardId
     let told = write(told.value());
     assert!(told.len() <= aqua_core::MAX_RESULT_BYTES, "{}", told.len());
     // One that was cut as text would be no such answer.
-    let CardListAnswer::Cards { cards, next } = serde_json::from_str(&told).unwrap();
-    (cards, next)
+    let TileListAnswer::Tiles { tiles, next } = serde_json::from_str(&told).unwrap();
+    (tiles, next)
 }
 
-/// One card may be more than a turn is told at once. Its words end early then,
+/// One tile may be more than a turn is told at once. Its words end early then,
 /// which it says, and what comes after it is reached all the same.
 #[tokio::test]
-async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
+async fn a_tile_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
     let wave = "\u{1f30a}".repeat(4_096);
-    // Written as six bytes each, beside the most of all else a card holds.
+    // Written as six bytes each, beside the most of all else a tile holds.
     let bell = "\u{7}".repeat(4_096);
     let choices: Vec<_> = (0..8)
         .map(|n| format!("{n}{}", "\u{1f30a}".repeat(99)))
         .collect();
     let params = json!("\"".repeat(2_047));
-    for (text, words, card) in [
+    for (text, words, tile) in [
         (&wave, Some(&wave), json!({ "asks": "words" })),
         (
             &bell,
@@ -672,33 +668,33 @@ async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
         ),
         (&bell, None, json!({ "params": params })),
     ] {
-        let mut long = card;
-        long["card_kind"] = json!("question");
+        let mut long = tile;
+        long["tile_kind"] = json!("question");
         long["title"] = json!("\u{1f30a}".repeat(120));
         long["text"] = json!(text);
-        let short = json!({ "card_kind": "note", "title": "Whole", "text": "All of it." });
+        let short = json!({ "tile_kind": "note", "title": "Whole", "text": "All of it." });
         let put = puts(&home, thread, json!([long, short])).await.unwrap();
         let (long, last) = (put[0].0, put[1].0);
-        // A person who reads the one card reads all of it, whatever a turn
+        // A person who reads the one tile reads all of it, whatever a turn
         // is told of it.
-        let of = list(&home, thread, json!({ "card": long })).await.remove(0);
+        let of = list(&home, thread, json!({ "tile": long })).await.remove(0);
         assert_eq!((&of.text, of.cut), (text, None));
         if let Some(words) = words {
             let picked: Vec<_> = (0..of.choices.map_or(0, |it| it.len())).collect();
             let answer = json!([{ "answer": {
-                "card": long, "question": asked(&home, thread, long).await,
+                "tile": long, "question": asked(&home, thread, long).await,
                 "picked": picked, "words": words,
             } }]);
             revisions(acts(&home, me(), thread, answer).await);
         }
 
         let mut args = json!({ "thread": thread });
-        let (cards, next) = told_page(&home, &args).await;
-        let [first] = &cards[..] else {
-            panic!("{} cards", cards.len())
+        let (tiles, next) = told_page(&home, &args).await;
+        let [first] = &tiles[..] else {
+            panic!("{} tiles", tiles.len())
         };
         let expected = (long, Some(true), Some(long));
-        assert_eq!((first.card, first.cut, next), expected);
+        assert_eq!((first.tile, first.cut, next), expected);
         // Each is a beginning of what is there, and as much as fits is told.
         let told = first.answer.as_ref().map_or("", |it| it.words.as_str());
         assert!(text.starts_with(&first.text) && !first.text.is_empty());
@@ -707,11 +703,11 @@ async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
         assert!(whole > aqua_core::MAX_RESULT_BYTES - 1_100, "{whole}");
 
         args["after"] = json!(next);
-        let (cards, next) = told_page(&home, &args).await;
-        let [second] = &cards[..] else {
-            panic!("{} cards", cards.len())
+        let (tiles, next) = told_page(&home, &args).await;
+        let [second] = &tiles[..] else {
+            panic!("{} tiles", tiles.len())
         };
-        assert_eq!((second.card, second.cut, next), (last, None, None));
+        assert_eq!((second.tile, second.cut, next), (last, None, None));
         assert_eq!(second.text, "All of it.");
         let gone = json!([
             dismissal(&home, thread, long).await,
@@ -721,44 +717,44 @@ async fn a_card_too_long_to_tell_is_cut_and_the_next_one_is_reached() {
     }
 }
 
-/// A dismissal drops what is inside a card with it, so it names what stood
-/// there when the card was shown: a card that came in since is not dropped
+/// A dismissal drops what is inside a tile with it, so it names what stood
+/// there when the tile was shown: a tile that came in since is not dropped
 /// unseen.
 #[tokio::test]
-async fn a_dismissal_drops_nothing_that_came_into_the_card_after_it_was_shown() {
+async fn a_dismissal_drops_nothing_that_came_into_the_tile_after_it_was_shown() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
-    let cards = json!([{ "card_kind": "group", "title": "Move" }]);
-    let group = puts(&home, thread, cards).await.unwrap()[0].0;
+    let tiles = json!([{ "tile_kind": "group", "title": "Move" }]);
+    let group = puts(&home, thread, tiles).await.unwrap()[0].0;
     let shown = dismissal(&home, thread, group).await;
-    let child = json!([{ "card_kind": "task", "title": "Pack", "inside": group }]);
+    let child = json!([{ "tile_kind": "task", "title": "Pack", "inside": group }]);
     puts(&home, thread, child).await.unwrap();
     // The group itself is at the revision it was shown at.
     let stale = acts(&home, me(), thread, json!([shown])).await.unwrap();
-    assert!(matches!(stale, CardActAnswer::Refused { revision: 1, .. }));
+    assert!(matches!(stale, TileActAnswer::Refused { revision: 1, .. }));
     assert_eq!(list(&home, thread, json!({})).await.len(), 2);
     let now = json!([dismissal(&home, thread, group).await]);
     assert_eq!(revisions(acts(&home, me(), thread, now).await), [2]);
     assert!(list(&home, thread, json!({})).await.is_empty());
 }
 
-/// Whoever is to dismiss a card reads first what goes with it: all inside it,
+/// Whoever is to dismiss a tile reads first what goes with it: all inside it,
 /// however deep, that is open or done, and nothing that is dropped already or
 /// is beside it.
 #[tokio::test]
-async fn what_a_dismissal_drops_with_a_card_is_listed_before_it() {
+async fn what_a_dismissal_drops_with_a_tile_is_listed_before_it() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
-    let cards = json!([
-        { "as": "move", "card_kind": "group", "title": "Move" },
-        { "as": "pack", "card_kind": "group", "title": "Pack", "inside": "move" },
-        { "card_kind": "task", "title": "Books", "inside": "pack", "mark": "done" },
-        { "card_kind": "task", "title": "Lamps", "inside": "pack", "mark": "dropped" },
-        { "card_kind": "task", "title": "Tea" },
+    let tiles = json!([
+        { "as": "move", "tile_kind": "group", "title": "Move" },
+        { "as": "pack", "tile_kind": "group", "title": "Pack", "inside": "move" },
+        { "tile_kind": "task", "title": "Books", "inside": "pack", "mark": "done" },
+        { "tile_kind": "task", "title": "Lamps", "inside": "pack", "mark": "dropped" },
+        { "tile_kind": "task", "title": "Tea" },
     ]);
-    let put = puts(&home, thread, cards).await.unwrap();
+    let put = puts(&home, thread, tiles).await.unwrap();
     let (group, tea) = (put[0].0, put[4].0);
-    let inside = async |of: ThreadCardId| {
+    let inside = async |of: TileId| {
         let listed = list(&home, thread, json!({ "inside": of })).await;
         listed.into_iter().map(|it| it.title).collect::<Vec<_>>()
     };
@@ -767,41 +763,41 @@ async fn what_a_dismissal_drops_with_a_card_is_listed_before_it() {
     let gone = json!([dismissal(&home, thread, group).await]);
     revisions(acts(&home, me(), thread, gone).await);
     assert!(inside(group).await.is_empty());
-    // A card that is not in the thread has nothing inside it to read.
-    let args = json!({ "thread": thread, "inside": ThreadCardId::mint(1, [9; 10]) });
-    let call = admitted::<CardList>(&home, me(), "l", &args).await;
-    let refused = CardHandlers::list(&*home.aqua, call).await.unwrap_err();
+    // A tile that is not in the thread has nothing inside it to read.
+    let args = json!({ "thread": thread, "inside": TileId::mint(1, [9; 10]) });
+    let call = admitted::<TileList>(&home, me(), "l", &args).await;
+    let refused = TileHandlers::list(&*home.aqua, call).await.unwrap_err();
     assert_eq!(refused.class, Class::NotFound);
 }
 
-/// What an entry leaves out of a card stays, and an empty `inside` takes it
+/// What an entry leaves out of a tile stays, and an empty `inside` takes it
 /// out of the one it was in.
 #[tokio::test]
-async fn a_card_is_taken_out_of_its_group_by_an_empty_inside_and_by_nothing_else() {
+async fn a_tile_is_taken_out_of_its_group_by_an_empty_inside_and_by_nothing_else() {
     let home = home(Scripted::default());
     let thread = home.say("k1", "Hi").await;
-    let cards = json!([
-        { "as": "move", "card_kind": "group", "title": "Move" },
-        { "card_kind": "task", "title": "Pack", "inside": "move" },
+    let tiles = json!([
+        { "as": "move", "tile_kind": "group", "title": "Move" },
+        { "tile_kind": "task", "title": "Pack", "inside": "move" },
     ]);
-    let put = puts(&home, thread, cards).await.unwrap();
+    let put = puts(&home, thread, tiles).await.unwrap();
     let (group, task) = (put[0].0, put[1].0);
     let inside = async || {
-        let of = list(&home, thread, json!({ "card": task })).await;
+        let of = list(&home, thread, json!({ "tile": task })).await;
         of[0].inside
     };
     assert_eq!(inside().await, Some(group));
-    let edits = json!([{ "card": task, "base": 1, "title": "Pack the books" }]);
+    let edits = json!([{ "tile": task, "base": 1, "title": "Pack the books" }]);
     puts(&home, thread, edits).await.unwrap();
     assert_eq!(inside().await, Some(group));
-    let edits = json!([{ "card": task, "base": 2, "inside": "" }]);
+    let edits = json!([{ "tile": task, "base": 2, "inside": "" }]);
     puts(&home, thread, edits).await.unwrap();
     assert_eq!(inside().await, None);
     // What becomes of the group is nothing to it any more.
     let gone = json!([dismissal(&home, thread, group).await]);
     revisions(acts(&home, me(), thread, gone).await);
     let open = list(&home, thread, json!({})).await;
-    assert_eq!(open.iter().map(|it| it.card).collect::<Vec<_>>(), [task]);
+    assert_eq!(open.iter().map(|it| it.tile).collect::<Vec<_>>(), [task]);
 }
 
 type Changes = Source<Event<Projected<Document>>>;
@@ -810,8 +806,8 @@ async fn changes(home: &Home, thread: ThreadRef) -> Changes {
     let subject = json!({ "thread": thread });
     let subject = RawSubject(to_raw_value(&subject).unwrap().into());
     let caller = person(me());
-    let grant = home.sanctum.gate().open::<CardsChanges>(&caller, subject);
-    CardsHandlers::changes(&*home.aqua, grant.await.unwrap(), None)
+    let grant = home.sanctum.gate().open::<TilesChanges>(&caller, subject);
+    TilesHandlers::changes(&*home.aqua, grant.await.unwrap(), None)
         .await
         .unwrap()
 }
@@ -824,9 +820,9 @@ async fn a_canvas_that_comes_back_is_drawn_anew_past_its_place() {
     let subject = to_raw_value(&json!({ "thread": thread })).unwrap();
     let gate = home.sanctum.gate();
     let caller = person(me());
-    let grant = gate.open::<CardsChanges>(&caller, RawSubject(subject.into()));
+    let grant = gate.open::<TilesChanges>(&caller, RawSubject(subject.into()));
     let after = Some(prima::Seq(40));
-    let changes = CardsHandlers::changes(&*home.aqua, grant.await.unwrap(), after);
+    let changes = TilesHandlers::changes(&*home.aqua, grant.await.unwrap(), after);
     let mut changes = changes.await.unwrap();
     let first = changes.next().await.unwrap();
     assert_eq!((first.seq.0, first.data), (41, Projected::Resync {}));
@@ -893,7 +889,7 @@ async fn again(home: &Home, changes: &mut Changes, thread: impl Into<Named>) -> 
 
 /// The names of the members of each kind of item, as the canvas reads them.
 fn shapes() -> BTreeMap<(String, bool), BTreeSet<String>> {
-    let fixture = include_str!("../../../../contracts/vectors/cards_stream.json");
+    let fixture = include_str!("../../../../contracts/vectors/tiles_stream.json");
     let fixture: Value = serde_json::from_str(fixture).unwrap();
     let mut shapes = BTreeMap::new();
     for binding in fixture["bindings"].as_object().unwrap().values() {
@@ -916,20 +912,20 @@ fn names(item: &Value) -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn a_canvas_is_drawn_every_card_it_shows_and_drawn_anew_after_each_change() {
+async fn a_canvas_is_drawn_every_tile_it_shows_and_drawn_anew_after_each_change() {
     let home = home(Scripted::default());
     let thread = workspace(&home).await;
-    let cards = json!([
-        { "as": "move", "card_kind": "group", "title": "Move" },
-        { "as": "write", "card_kind": "task", "title": "Write", "inside": "move" },
-        { "as": "pick", "card_kind": "task", "title": "Pick", "inside": "move", "mark": "done" },
-        { "card_kind": "task", "title": "Not now", "inside": "move", "mark": "dropped" },
-        { "card_kind": "question", "title": "Where?", "asks": "many", "choices": ["A", "B"],
+    let tiles = json!([
+        { "as": "move", "tile_kind": "group", "title": "Move" },
+        { "as": "write", "tile_kind": "task", "title": "Write", "inside": "move" },
+        { "as": "pick", "tile_kind": "task", "title": "Pick", "inside": "move", "mark": "done" },
+        { "tile_kind": "task", "title": "Not now", "inside": "move", "mark": "dropped" },
+        { "tile_kind": "question", "title": "Where?", "asks": "many", "choices": ["A", "B"],
           "after": ["write", "pick"], "params": [1, { "a": null }] },
-        { "card_kind": "group", "title": "Gone", "as": "gone" },
-        { "card_kind": "task", "title": "Gone too", "inside": "gone" },
+        { "tile_kind": "group", "title": "Gone", "as": "gone" },
+        { "tile_kind": "task", "title": "Gone too", "inside": "gone" },
     ]);
-    let put = puts(&home, thread, cards).await.unwrap();
+    let put = puts(&home, thread, tiles).await.unwrap();
     let gone = json!([dismissal(&home, thread, put[5].0).await]);
     revisions(acts(&home, me(), thread, gone).await);
 
@@ -985,8 +981,8 @@ async fn a_canvas_is_drawn_every_card_it_shows_and_drawn_anew_after_each_change(
     // An act on two at once is one change, and what it said is there.
     let asks = of("Where?")["question"].clone();
     let done = json!([
-        { "answer": { "card": of("Where?")["id"], "question": asks, "picked": [1, 0] } },
-        { "change": { "card": of("Write")["id"], "set": { "params": "7" }, "base": 1 } },
+        { "answer": { "tile": of("Where?")["id"], "question": asks, "picked": [1, 0] } },
+        { "change": { "tile": of("Write")["id"], "set": { "params": "7" }, "base": 1 } },
     ]);
     assert_eq!(revisions(acts(&home, me(), thread, done).await), [2, 2]);
     let items = again(&home, &mut changes, thread).await;
@@ -1004,7 +1000,7 @@ async fn a_canvas_is_drawn_every_card_it_shows_and_drawn_anew_after_each_change(
     puts(
         &home,
         home.say("k1", "Hi").await,
-        json!([{ "card_kind": "note", "title": "A" }]),
+        json!([{ "tile_kind": "note", "title": "A" }]),
     )
     .await
     .unwrap();
@@ -1024,19 +1020,19 @@ async fn a_day_draws_what_is_open_of_the_days_before_and_every_workspace() {
         AllowGate::default().sanctum(parts)
     });
     let first = home.say("k1", "Hi").await;
-    let cards = json!([
-        { "card_kind": "task", "title": "Call the plumber" },
-        { "card_kind": "task", "title": "Pay the rent", "mark": "done" },
+    let tiles = json!([
+        { "tile_kind": "task", "title": "Call the plumber" },
+        { "tile_kind": "task", "title": "Pay the rent", "mark": "done" },
     ]);
-    let earlier = puts(&home, first, cards).await.unwrap();
+    let earlier = puts(&home, first, tiles).await.unwrap();
     let day = home.sanctum.store().now().0 / DAY_MS;
     clock.advance_ms(DAY_MS);
     let today = home.say("k2", "Hi again").await;
     assert_ne!(first, today);
-    let cards = json!([{ "card_kind": "question", "title": "Lunch?", "asks": "words" }]);
-    puts(&home, today, cards.clone()).await.unwrap();
+    let tiles = json!([{ "tile_kind": "question", "title": "Lunch?", "asks": "words" }]);
+    puts(&home, today, tiles.clone()).await.unwrap();
     let busy = workspace(&home).await;
-    puts(&home, busy, cards).await.unwrap();
+    puts(&home, busy, tiles).await.unwrap();
 
     let mut changes = changes(&home, ThreadRef::Own(today)).await;
     let (items, _) = picture(&mut changes).await;
@@ -1051,10 +1047,10 @@ async fn a_day_draws_what_is_open_of_the_days_before_and_every_workspace() {
         (&items[0]["status"], &items[0]["threads_more"]),
         (&Value::Null, &json!(0))
     );
-    let keys: Vec<_> = items[1..].iter().map(|it| it["card_key"].clone()).collect();
-    let before = format!("{}/C1", written(day));
+    let keys: Vec<_> = items[1..].iter().map(|it| it["tile_key"].clone()).collect();
+    let before = format!("{}/T1", written(day));
     // What closed on a day before is drawn no more.
-    assert_eq!(keys, [json!("C1"), json!(before), Value::Null]);
+    assert_eq!(keys, [json!("T1"), json!(before), Value::Null]);
     assert_eq!(
         (&items[3]["id"], &items[3]["status"]),
         (&json!(busy), &json!("needs_you"))
@@ -1066,7 +1062,7 @@ async fn a_day_draws_what_is_open_of_the_days_before_and_every_workspace() {
         home_said(&home, today).await,
         [format!(r#"Dismissed {before} "Call the plumber""#)]
     );
-    // A workspace that is renamed or put away is told as a card is.
+    // A workspace that is renamed or put away is told as a tile is.
     again(&home, &mut changes, today).await;
     let away = json!({ "thread": busy, "archived": true });
     let call = admitted::<ThreadUpdate>(&home, me(), "u", &away).await;
@@ -1076,17 +1072,17 @@ async fn a_day_draws_what_is_open_of_the_days_before_and_every_workspace() {
 }
 
 #[tokio::test]
-async fn so_many_cards_are_drawn_and_the_rest_counted() {
+async fn so_many_tiles_are_drawn_and_the_rest_counted() {
     let home = home(Scripted::default());
     let thread = workspace(&home).await;
     for batch in 0..13 {
         let mark = if batch < 3 { "done" } else { "open" };
-        let cards: Vec<_> = (0..20)
-            .map(|n| json!({ "card_kind": "note", "title": format!("{batch}/{n}"), "mark": mark }))
+        let tiles: Vec<_> = (0..20)
+            .map(|n| json!({ "tile_kind": "note", "title": format!("{batch}/{n}"), "mark": mark }))
             .collect();
-        puts(&home, thread, json!(cards)).await.unwrap();
+        puts(&home, thread, json!(tiles)).await.unwrap();
     }
-    let more = json!([{ "card_kind": "question", "title": "Which?", "asks": "words" }]);
+    let more = json!([{ "tile_kind": "question", "title": "Which?", "asks": "words" }]);
     puts(&home, thread, more).await.unwrap();
     let (items, _) = picture(&mut changes(&home, ThreadRef::Own(thread)).await).await;
     assert_eq!(items.len(), 1 + 200 + 50);
@@ -1102,21 +1098,21 @@ async fn so_many_cards_are_drawn_and_the_rest_counted() {
 
 /// A shared thread's canvas is of several people, and is told of no one's.
 #[tokio::test]
-async fn a_shared_thread_draws_its_cards_and_itself_and_wakes_nobody() {
+async fn a_shared_thread_draws_its_tiles_and_itself_and_wakes_nobody() {
     let home = home(Scripted::default());
     let shared: SharedThreadId = people().thread;
-    let mine = json!([{ "card_kind": "note", "title": "Mine alone" }]);
+    let mine = json!([{ "tile_kind": "note", "title": "Mine alone" }]);
     puts(&home, home.say("k1", "Hi").await, mine).await.unwrap();
     let begun = home.begun();
-    let cards = json!([{ "card_kind": "task", "title": "Book the train" }]);
-    let card = puts(&home, shared, cards).await.unwrap()[0].0;
+    let tiles = json!([{ "tile_kind": "task", "title": "Book the train" }]);
+    let tile = puts(&home, shared, tiles).await.unwrap()[0].0;
     let mut changes = changes(&home, ThreadRef::Shared(shared)).await;
     let (items, _) = picture(&mut changes).await;
     let titles: Vec<_> = items
         .iter()
         .map(|it| it["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(titles, ["thread", "card"]);
+    assert_eq!(titles, ["thread", "tile"]);
     assert_eq!(
         (&items[0]["status"], &items[0]["at_work"]),
         (&json!("active"), &json!([]))
@@ -1125,7 +1121,7 @@ async fn a_shared_thread_draws_its_cards_and_itself_and_wakes_nobody() {
     // Whoever sits there acts on it, and no Aqua is told.
     let other = people().seated[1];
     let done = json!([
-        { "change": { "card": card, "set": { "title": "Book two seats" }, "base": 1 } },
+        { "change": { "tile": tile, "set": { "title": "Book two seats" }, "base": 1 } },
     ]);
     assert_eq!(revisions(acts(&home, other, shared, done).await), [2]);
     let items = again(&home, &mut changes, shared).await;

@@ -23,10 +23,10 @@ fn comment(text: &str) -> String {
 /// it is to them, and whether they are asked before it is done.
 fn turns(family: &Family) -> BTreeMap<&str, Value> {
     let operations = family.operations.iter();
-    let of_turns = operations.filter_map(|op| Some((op, op.turn_approval.as_ref()?)));
+    let of_turns = operations.filter_map(|op| Some((op, op.turn_card.as_ref()?)));
     of_turns
-        .map(|(op, approval)| {
-            let said = json!({ "title": op.words.title, "summary": op.summary, "effect": op.effect, "approval": approval });
+        .map(|(op, turn_card)| {
+            let said = json!({ "title": op.words.title, "summary": op.summary, "effect": op.effect, "card": turn_card });
             (&*op.name, said)
         })
         .collect()

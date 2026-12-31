@@ -9,7 +9,7 @@ operations:
     summary: The threads that are yours, the newest first.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -276,12 +276,12 @@ $defs:
     maxLength: 40
     x-rust: prima::MessageId
     examples: [msg_01a09fee-045b-770b-b745-a62792bb8798]
-  ThreadCardId:
+  TileId:
     type: string
     minLength: 40
     maxLength: 40
-    x-rust: prima::ThreadCardId
-    examples: [tcd_01a09fee-045b-770b-b745-a62792bb8798]
+    x-rust: prima::TileId
+    examples: [til_01a09fee-045b-770b-b745-a62792bb8798]
   PersonId:
     type: string
     minLength: 40
@@ -318,11 +318,11 @@ $defs:
         additionalProperties: false
         required: [turn]
         properties: { turn: { $ref: "#/$defs/TurnChange" } }
-      # A card was put here. What becomes of it is told by cards.changes.
+      # A tile was put here. What becomes of it is told by tiles.changes.
       - type: object
         additionalProperties: false
-        required: [card]
-        properties: { card: { $ref: "#/$defs/PlacedCard" } }
+        required: [tile]
+        properties: { tile: { $ref: "#/$defs/PlacedTile" } }
   PostedMessage:
     type: object
     additionalProperties: false
@@ -416,7 +416,7 @@ $defs:
         required: [aqua]
         properties: { aqua: { $ref: "#/$defs/PersonId" } }
       # The home, to that person's Aqua: what a schedule or a webhook says
-      # when it fires, and what was done with a card.
+      # when it fires, and what was done with a tile.
       - type: object
         additionalProperties: false
         required: [home]
@@ -467,7 +467,7 @@ $defs:
       # The program is not installed, or not in a version that works.
       - program_not_ready
       - program_signed_out
-      # The program asked for leave that no turn can give it.
+      # The program asked for something that nobody can allow in a turn.
       - program_denied
       # The folder the program keeps has no room left.
       - folder_full
@@ -475,7 +475,7 @@ $defs:
       - program_failed
       # Nobody knows whether the program was asked.
       - program_unsure
-      # Something needed leave, and nobody was there to give it.
+      # Something needed its person's yes, and nobody was there to give it.
       - nobody_allowed
       # The run that asked the model was stopped.
       - run_stopped
@@ -489,13 +489,13 @@ $defs:
       - too_long
       # It is the home's fault.
       - fault
-  PlacedCard:
+  PlacedTile:
     type: object
     additionalProperties: false
-    required: [id, author, card_kind, title, at]
+    required: [id, author, tile_kind, title, at]
     properties:
-      id: { $ref: "#/$defs/ThreadCardId" }
+      id: { $ref: "#/$defs/TileId" }
       author: { $ref: "#/$defs/Author" }
-      card_kind: { type: string, minLength: 1, maxLength: 32 }
+      tile_kind: { type: string, minLength: 1, maxLength: 32 }
       title: { $ref: "#/$defs/Title" }
       at: { $ref: "#/$defs/Time" }

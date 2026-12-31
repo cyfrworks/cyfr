@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Widening;
 use crate::brain::to_model;
-use crate::cards::CardEdit;
 use crate::parse::{Parsed, THREAD, parse};
+use crate::tiles::TileEdit;
 use crate::words::{Picture, Pointed, Sight};
 
 /// A thread turns run in. A shared thread is none of these: no turn runs in
@@ -528,19 +528,19 @@ pub enum Place {
     Beside(SharedThreadId),
 }
 
-/// Cards to put in a thread, or to change there: all of them, or none.
+/// Tiles to put in a thread, or to change there: all of them, or none.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CardsSpec {
+pub struct TilesSpec {
     /// The call that asked for it.
     pub call: CallId,
     pub place: Place,
-    pub cards: Vec<CardEdit>,
+    pub tiles: Vec<TileEdit>,
 }
 
-impl fmt::Debug for CardsSpec {
+impl fmt::Debug for TilesSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} in {:?}", self.cards, self.place)
+        write!(f, "{:?} in {:?}", self.tiles, self.place)
     }
 }
 
@@ -559,7 +559,7 @@ pub enum Decision {
         thread: SharedThreadId,
         line: NewMessage,
     },
-    PutCards(CardsSpec),
+    PutTiles(TilesSpec),
     /// Ask the person whether the held write may be made after all.
     RequestScopeCard(Widening),
     Wait(WaitFor),
@@ -572,7 +572,7 @@ impl Decision {
         match self {
             Self::CallTool(call) => Some(&call.id),
             Self::SayAloud { call, .. } => Some(call),
-            Self::PutCards(spec) => Some(&spec.call),
+            Self::PutTiles(spec) => Some(&spec.call),
             Self::CallBrain(_)
             | Self::PostMessage(_)
             | Self::RequestScopeCard(_)
@@ -585,7 +585,7 @@ impl Decision {
     fn is_aloud(&self) -> bool {
         match self {
             Self::SayAloud { .. } => true,
-            Self::PutCards(spec) => matches!(spec.place, Place::Beside(_)),
+            Self::PutTiles(spec) => matches!(spec.place, Place::Beside(_)),
             Self::CallBrain(_)
             | Self::CallTool(_)
             | Self::PostMessage(_)
@@ -802,10 +802,10 @@ impl TurnState {
                 thread: self.beside.ok_or(NOT_BESIDE)?,
                 line,
             },
-            Parsed::Put { beside, cards } => Decision::PutCards(CardsSpec {
+            Parsed::Put { beside, tiles } => Decision::PutTiles(TilesSpec {
                 call: id(),
                 place: place(beside)?,
-                cards,
+                tiles,
             }),
         })
     }
@@ -1061,7 +1061,7 @@ impl TurnState {
                     | Decision::CallTool(_)
                     | Decision::PostMessage(_)
                     | Decision::SayAloud { .. }
-                    | Decision::PutCards(_)
+                    | Decision::PutTiles(_)
                     | Decision::Wait(_)
                     | Decision::EndTurn(_) => {}
                 },

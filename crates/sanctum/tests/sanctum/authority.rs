@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use prima::entry::EntryKind;
-use prima::op::{CallerClass, Door, Effect, Fresh, Reduces, Replay, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Door, Effect, Fresh, Reduces, Replay, ScopeClass, TurnCard};
 use prima::{Catalog, Class, OpDecl, OpName, Plane, StreamDecl};
 use sanctum::authority::{
     self, CallerKind, Card, Circumstances, Done, LineName, Machine, Settlement, StandingKind,
@@ -173,7 +173,7 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         owner: "test",
         effect,
         planes: &[Plane::External],
-        turn_approval: None,
+        turn_card: None,
         caller: CallerClass::Any,
         scope,
         kernel_only: false,
@@ -503,12 +503,12 @@ fn a_line_is_asked_on_its_card() {
                 &["source", "shared_thread", "caller", "audience"],
             ),
         };
-        let scoped = Some(TurnApproval::Scoped);
+        let scoped = Some(TurnCard::Scoped);
         assert_eq!(
             tables().card_of(
                 line,
                 Done {
-                    approval: scoped,
+                    turn_card: scoped,
                     ..Done::default()
                 }
             ),
@@ -540,31 +540,31 @@ fn a_line_is_asked_on_its_card() {
     for act in ["read", "write", "list"] {
         assert_eq!(storage(act), Some(Card::Line), "{act}");
     }
-    for (approval, card) in [
-        (Some(TurnApproval::Scoped), Card::Line),
-        (Some(TurnApproval::OnceOnly), Card::LineOnce),
-        (Some(TurnApproval::None), Card::LineOnce),
+    for (turn_card, card) in [
+        (Some(TurnCard::Scoped), Card::Line),
+        (Some(TurnCard::OnceOnly), Card::LineOnce),
+        (Some(TurnCard::None), Card::LineOnce),
         (None, Card::LineOnce),
     ] {
         let asked = tables().card_of(
             LineName::Operation,
             Done {
                 what: "entry.remove",
-                approval,
+                turn_card,
                 ..Done::default()
             },
         );
-        assert_eq!(asked, Some(card), "{approval:?}");
+        assert_eq!(asked, Some(card), "{turn_card:?}");
     }
     // Having a version of a scroll used is, whatever its declaration says of
     // any other entry. One of which nobody says what it is may be a scroll.
     let activates = |kind, elsewhere| {
-        let scoped = Some(TurnApproval::Scoped);
+        let scoped = Some(TurnCard::Scoped);
         let asked = tables().card_of(
             LineName::Operation,
             Done {
                 what: "entry.activate",
-                approval: scoped,
+                turn_card: scoped,
                 entry: kind,
                 elsewhere,
             },
@@ -585,13 +585,13 @@ fn a_line_is_asked_on_its_card() {
         "entry.pull",
         "source.write",
     ] {
-        let scoped = Some(TurnApproval::Scoped);
+        let scoped = Some(TurnCard::Scoped);
         let kind = Some(EntryKind::Scroll);
         let asked = tables().card_of(
             LineName::Operation,
             Done {
                 what: named,
-                approval: scoped,
+                turn_card: scoped,
                 entry: kind,
                 elsewhere: true,
             },

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use prima::Reason;
 use prima::confirm::Reference;
-use prima::op::{CallerClass, Effect, Reduces, TurnApproval};
+use prima::op::{CallerClass, Effect, Reduces, TurnCard};
 use prima::task::Exit;
 use sanctum::asking::Leave;
 use sanctum::ops::{
@@ -928,7 +928,7 @@ impl Operation for Forget {
         let planes = &[Plane::External, Plane::Turn];
         let mut decl = declared(Self::NAME, Effect::Write, planes, None);
         decl.caller = CallerClass::Person;
-        decl.turn_approval = Some(TurnApproval::Scoped);
+        decl.turn_card = Some(TurnCard::Scoped);
         decl.reduces_authority = Reduces::Yes;
         decl
     };
@@ -963,7 +963,7 @@ async fn asks_for_nothing(in_a_part: bool) {
             let call = Arc::new(call);
             let (cards, asks) = (sanctum.cards(), call.clone());
             let lost = move |tx: &arca::WriteTx<'_>| {
-                let what = super::approvals::about("r:local.http", "1.0.0");
+                let what = super::turn_cards::about("r:local.http", "1.0.0");
                 assert!(matches!(cards.turn(tx, &asks, what)?, Leave::Asked(_)));
                 Err::<(), _>(Refusal::from(arca::StoreError::Internal))
             };

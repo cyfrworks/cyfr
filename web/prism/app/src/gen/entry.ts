@@ -266,49 +266,49 @@ export const streams = {} as const;
 /** What your Aqua may do of `entry`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "entry.activate": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Choose the version of a reagent, a tincture or a scroll that is used.",
     "title": "Use this version"
   },
   "entry.deactivate": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Switch a reagent, a tincture or a scroll off and keep every version of it.",
     "title": "Switch this off"
   },
   "entry.fork": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Make a reagent, a tincture or a scroll of your own from one you have.",
     "title": "Make your own"
   },
   "entry.inspect": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "One reagent, tincture or scroll, its versions, its source and its last build.",
     "title": "Entry"
   },
   "entry.publish": {
-    "approval": "once_only",
+    "card": "once_only",
     "effect": "external",
     "summary": "Make a version you built public in a registry.",
     "title": "Publish this"
   },
   "entry.pull": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "external",
     "summary": "Get a version of a reagent, a tincture or a scroll from a registry.",
     "title": "Get this"
   },
   "entry.remove": {
-    "approval": "once_only",
+    "card": "once_only",
     "effect": "destructive",
     "summary": "Remove a reagent, a tincture or a scroll and every version of it.",
     "title": "Remove this"
   },
   "entry.search": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "The reagents, tinctures and scrolls you have.",
     "title": "Entries"

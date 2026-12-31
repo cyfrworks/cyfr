@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use aqua_core::{
-    Board, BrainEnd, BrainRequest, CallId, CardEdit, CardLink, CardOf, CardsSpec, Decision, Delta,
-    EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place, Pointed,
-    ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall, ToolOutcome,
+    Board, BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, Inside, Message, NewMessage,
+    OwnThreadKind, Phase, Picture, Place, Pointed, ScheduleNote, Settlement, StepRecord,
+    StopReason, TURN_ENDED, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall, ToolOutcome,
     Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WallTime, WriteTx};
@@ -242,7 +242,7 @@ pub(crate) enum Work {
         thread: SharedThreadId,
         line: NewMessage,
     },
-    Put(CardsSpec),
+    Put(TilesSpec),
 }
 
 impl Work {
@@ -258,7 +258,7 @@ fn work(decision: Decision) -> Option<Work> {
         Decision::CallBrain(request) => Work::Brain(request),
         Decision::CallTool(call) => Work::Tool(call),
         Decision::SayAloud { call, thread, line } => Work::Say { call, thread, line },
-        Decision::PutCards(spec) => Work::Put(spec),
+        Decision::PutTiles(spec) => Work::Put(spec),
         Decision::PostMessage(_)
         | Decision::RequestScopeCard(_)
         | Decision::Wait(_)
@@ -348,19 +348,19 @@ pub(crate) fn ended(phase: &Phase) -> Option<&'static str> {
     })
 }
 
-/// All that `edit`, one of `cards`, writes on a card. What its Aqua wrote
-/// stands between quotes, so that none of it reads as another part, and a card
+/// All that `edit`, one of `tiles`, writes on a tile. What its Aqua wrote
+/// stands between quotes, so that none of it reads as another part, and a tile
 /// that the same call makes is the one of that number here.
-fn shows(cards: &[CardEdit], edit: &CardEdit) -> String {
+fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
     let quoted = |text: &String| json::write(&text.as_str().into());
-    let link = |link: &CardLink| match link {
-        CardLink::Card(card) => card.to_string(),
-        CardLink::New(name) => {
+    let link = |link: &TileLink| match link {
+        TileLink::Tile(tile) => tile.to_string(),
+        TileLink::New(name) => {
             let is_it =
-                |it: &CardEdit| matches!(&it.of, CardOf::New { name: Some(its) } if its == name);
-            match cards.iter().position(is_it) {
-                Some(at) => format!("card {} here", at + 1),
-                None => format!("a card that is not here, {}", quoted(name)),
+                |it: &TileEdit| matches!(&it.of, TileOf::New { name: Some(its) } if its == name);
+            match tiles.iter().position(is_it) {
+                Some(at) => format!("tile {} here", at + 1),
+                None => format!("a tile that is not here, {}", quoted(name)),
             }
         }
     };
@@ -382,14 +382,14 @@ fn shows(cards: &[CardEdit], edit: &CardEdit) -> String {
             "Inside",
             match &edit.inside {
                 Inside::Keep => None,
-                Inside::Clear => Some("no card any more".to_owned()),
+                Inside::Clear => Some("no tile any more".to_owned()),
                 Inside::Set(of) => Some(link(of)),
             },
         ),
         (
             "After",
             after.map(|it| match &it[..] {
-                [] => "no card any more".to_owned(),
+                [] => "no tile any more".to_owned(),
                 links => links.iter().map(link).collect::<Vec<_>>().join(", "),
             }),
         ),
@@ -410,22 +410,22 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
         Decision::SayAloud { thread, line, .. } => {
             (Aloud::said(*thread, line), Fact::whole("Words", &line.body))
         }
-        Decision::PutCards(spec) => {
+        Decision::PutTiles(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
             };
             let mut facts = Vec::new();
-            for (at, edit) in spec.cards.iter().enumerate() {
+            for (at, edit) in spec.tiles.iter().enumerate() {
                 let nth = at + 1;
                 facts.push(match &edit.of {
-                    CardOf::New { .. } => Fact::said("Card", format!("{nth}, a new one")),
-                    CardOf::Known { card, base } => {
-                        Fact::said("Card", format!("{nth}, {card} as it was at {base}"))
+                    TileOf::New { .. } => Fact::said("Tile", format!("{nth}, a new one")),
+                    TileOf::Known { tile, base } => {
+                        Fact::said("Tile", format!("{nth}, {tile} as it was at {base}"))
                     }
                 });
-                facts.extend(Fact::whole("Shows", &shows(&spec.cards, edit)));
+                facts.extend(Fact::whole("Shows", &shows(&spec.tiles, edit)));
             }
-            (Aloud::put(thread, &spec.cards)?, facts)
+            (Aloud::put(thread, &spec.tiles)?, facts)
         }
         Decision::CallBrain(_)
         | Decision::CallTool(_)
@@ -473,7 +473,7 @@ impl Turns<'_, '_, '_> {
     /// whatever ends that one begins the next. A turn that ended at a card
     /// its person has settled since goes on first, and then what was said
     /// and is not answered. Whatever else happens in a thread waits so: a
-    /// schedule that fires, a build that ends and a card that is pressed
+    /// schedule that fires, a build that ends and a tile that is pressed
     /// end no turn.
     ///
     /// A turn answers what was said from one place, of one thing, by one right. What was said
@@ -1665,7 +1665,7 @@ impl Turns<'_, '_, '_> {
             Decision::CallBrain(_) => ("call_brain", None, "pending"),
             Decision::CallTool(call) => ("call_tool", Some(call.id.0.as_str()), "pending"),
             Decision::SayAloud { call, .. } => ("say_aloud", Some(call.0.as_str()), "pending"),
-            Decision::PutCards(spec) => ("put_cards", Some(spec.call.0.as_str()), "pending"),
+            Decision::PutTiles(spec) => ("put_tiles", Some(spec.call.0.as_str()), "pending"),
             Decision::PostMessage(message) => {
                 if turn.state.omitted_history {
                     let body = "I left out some of your earlier messages to fit this request.";

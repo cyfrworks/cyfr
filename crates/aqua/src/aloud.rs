@@ -9,7 +9,7 @@
 //! read the thread. What its turn drew on stays with the turn, with its
 //! person's own rows and with the card they allowed it on.
 
-use aqua_core::{CardEdit, NewMessage};
+use aqua_core::{NewMessage, TileEdit};
 use arca::{ScopedRead, SharedTx};
 use prima::digest::Digest;
 use prima::{
@@ -18,9 +18,9 @@ use prima::{
 };
 use sanctum::Cleared;
 
-use crate::cards::{Cards, Put};
 use crate::messages::{self, By};
 use crate::tables::{Via, json as written};
+use crate::tiles::{Put, Tiles};
 
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -48,10 +48,10 @@ impl Aloud {
         Digest::of(format!("say\n{thread}\n{}", line.body).as_bytes())
     }
 
-    /// Of exactly `cards`, put in `thread`.
-    pub fn put(thread: SharedThreadId, cards: &[CardEdit]) -> Result<Digest, Refusal> {
-        let cards = written(cards)?;
-        Ok(Digest::of(format!("put\n{thread}\n{cards}").as_bytes()))
+    /// Of exactly `tiles`, put in `thread`.
+    pub fn put(thread: SharedThreadId, tiles: &[TileEdit]) -> Result<Digest, Refusal> {
+        let tiles = written(tiles)?;
+        Ok(Digest::of(format!("put\n{thread}\n{tiles}").as_bytes()))
     }
 
     /// Fails unless `clear` is of `digest` and of the thread `tx` writes, by
@@ -88,18 +88,18 @@ impl Aloud {
         messages::add(tx, ThreadRef::Shared(thread), &by, &line)
     }
 
-    /// Puts `cards` in the thread they were cleared for, or changes them
+    /// Puts `tiles` in the thread they were cleared for, or changes them
     /// there.
     pub(crate) fn puts<'x>(
         tx: &SharedTx<'_, 'x>,
         clear: Cleared<'x>,
         step: &OpenStep,
-        cards: &[CardEdit],
+        tiles: &[TileEdit],
     ) -> Result<Put, Refusal> {
         let thread = clear.thread();
-        Self::holds(tx, &clear, step, Self::put(thread, cards)?)?;
+        Self::holds(tx, &clear, step, Self::put(thread, tiles)?)?;
         let by = (step.person, step.turn, step.via.map(|(id, _)| id));
-        Cards::put(tx, ThreadRef::Shared(thread), by, cards, &of_thread(thread))
+        Tiles::put(tx, ThreadRef::Shared(thread), by, tiles, &of_thread(thread))
     }
 }
 
@@ -110,15 +110,15 @@ fn of_thread(thread: SharedThreadId) -> ScopeSet {
 
 #[cfg(test)]
 mod tests {
-    use aqua_core::{CardLink, CardOf, Inside};
-    use prima::ThreadCardId;
+    use aqua_core::{Inside, TileLink, TileOf};
+    use prima::TileId;
 
     use super::*;
 
-    /// An edit that says nothing of `card` but what it is inside.
-    fn moves(card: ThreadCardId, inside: Inside) -> CardEdit {
-        CardEdit {
-            of: CardOf::Known { card, base: 1 },
+    /// An edit that says nothing of `tile` but what it is inside.
+    fn moves(tile: TileId, inside: Inside) -> TileEdit {
+        TileEdit {
+            of: TileOf::Known { tile, base: 1 },
             kind: None,
             title: None,
             text: None,
@@ -132,35 +132,35 @@ mod tests {
     }
 
     /// What a person allows to be put where others read is that very edit:
-    /// a card that leaves its group is no card that stays there.
+    /// a tile that leaves its group is no tile that stays there.
     #[test]
-    fn a_card_that_is_taken_out_is_cleared_as_another_edit_than_one_that_stays() {
-        let card = ThreadCardId::mint(1, [1; 10]);
-        let of = |inside| moves(card, inside);
+    fn a_tile_that_is_taken_out_is_cleared_as_another_edit_than_one_that_stays() {
+        let tile = TileId::mint(1, [1; 10]);
+        let of = |inside| moves(tile, inside);
         let thread = SharedThreadId::mint(1, [2; 10]);
-        let link = CardLink::Card(ThreadCardId::mint(1, [3; 10]));
+        let link = TileLink::Tile(TileId::mint(1, [3; 10]));
         let all = [Inside::Keep, Inside::Clear, Inside::Set(link)];
         let [keeps, clears, sets] = all.map(|it| Aloud::put(thread, &[of(it)]).unwrap());
         assert!(keeps != clears && clears != sets && keeps != sets);
     }
 
-    /// Taking a card out of the one it was inside is no less said than
+    /// Taking a tile out of the one it was inside is no less said than
     /// putting it in another, wherever a turn is written down.
     #[test]
-    fn what_a_card_is_inside_is_kept_cleared_or_set_and_reads_as_it_was_written() {
-        let card = ThreadCardId::mint(1, [1; 10]);
-        let of = |inside| moves(card, inside);
+    fn what_a_tile_is_inside_is_kept_cleared_or_set_and_reads_as_it_was_written() {
+        let tile = TileId::mint(1, [1; 10]);
+        let of = |inside| moves(tile, inside);
         let all = [
             Inside::Keep,
             Inside::Clear,
-            Inside::Set(CardLink::Card(card)),
-            Inside::Set(CardLink::New("move".to_owned())),
+            Inside::Set(TileLink::Tile(tile)),
+            Inside::Set(TileLink::New("move".to_owned())),
         ];
         let mut met = std::collections::BTreeSet::new();
         for inside in all {
             let edit = of(inside);
             let written = serde_json::to_string(&edit).unwrap();
-            assert_eq!(serde_json::from_str::<CardEdit>(&written).unwrap(), edit);
+            assert_eq!(serde_json::from_str::<TileEdit>(&written).unwrap(), edit);
             assert!(met.insert(written), "{:?}", edit.inside);
         }
     }

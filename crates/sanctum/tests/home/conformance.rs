@@ -18,7 +18,7 @@
 
 use prima::confirm::{Record, Reference};
 use prima::identity::sign_in::Purpose;
-use prima::op::{Lane as StreamLane, StreamDecl, StreamKind, TurnApproval};
+use prima::op::{Lane as StreamLane, StreamDecl, StreamKind, TurnCard};
 use prima::teller::CredentialKind;
 use prima::{RestoreId, SessionId, ShareId, SharedThreadId, StreamName, ThreadId};
 use sanctum::Greeted;
@@ -544,7 +544,7 @@ elsewhere! {
     Stop = "thread.stop", OfOwn, Write, Athanor, Any, [External],
         replay: Replay::Safe, reduces_authority: Reduces::Yes, resource: of("thread");
     Run = "run.start", Runs, Execute, Athanor, Person, [External, Turn],
-        turn_approval: Some(TurnApproval::None), resource: of("entry");
+        turn_card: Some(TurnCard::None), resource: of("entry");
     Act = "canvas.act", Acts, Write, Thread, Person, [External], resource: of("node");
 }
 
@@ -724,7 +724,7 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
         let said = [
             ("effect", Some(word_of(decl.effect))),
             ("planes", Some(format!("[{}]", planes.join(", ")))),
-            ("turn_approval", decl.turn_approval.map(word_of)),
+            ("turn_card", decl.turn_card.map(word_of)),
             ("caller", Some(word_of(decl.caller))),
             ("scope", Some(word_of(decl.scope))),
             ("kernel_only", Some(decl.kernel_only.to_string())),

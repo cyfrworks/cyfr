@@ -92,7 +92,7 @@ async fn what_a_person_presses_is_said_to_their_aqua_as_they_read_it_and_answere
     hears(&home, "aqua.wake").await;
     home.carry().await;
     let said = "home: Your person pressed the button \"Go \\\"now\\\"\" on this thread's canvas. \
-                They drew it themselves, as the node \"go\".";
+                They drew it themselves, as the item \"go\".";
     let expected = [(1, said), (3, "aqua: On it."), (4, "Answered")];
     assert_eq!(home.read(me(), own).await, lines(expected));
     // It was told once, and is owed no more.
@@ -174,7 +174,7 @@ async fn what_is_told_of_a_control_was_written_from_what_that_was() {
     assert!(sources.last().unwrap().contains(&lent), "{sources:?}");
     let read = home.read(me(), own).await;
     let said = &read.last().unwrap().1;
-    assert!(said.ends_with("You drew it, as the node \"go\"."), "{said}");
+    assert!(said.ends_with("You drew it, as the item \"go\"."), "{said}");
 }
 
 /// What somebody pressed is passed by where the home does not let them in as

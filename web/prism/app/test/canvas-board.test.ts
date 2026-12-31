@@ -17,7 +17,7 @@ import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { HIDDEN_MS, LOSSES, RESTORE_MS, type Frame, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, Kinds, NodeView, Pointing } from "../src/canvas/types.ts";
-import { Cards } from "../src/cards.ts";
+import { Tiles } from "../src/tiles.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
 import { Card, EDGE } from "./card.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
@@ -169,7 +169,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   let loads = 0;
   const made = canvasView({
     port: home,
-    cards: new Cards(home, THREAD),
+    tiles: new Tiles(home, THREAD),
     thread: THREAD,
     shared: more.shared ?? true,
     name: (person) => NAMES[person] ?? person,
@@ -211,7 +211,7 @@ async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], wor
   page();
   const made = canvasView({
     port: new FakeHome({ "canvas.read": paged(4, [view("room", { scene: {} }, at(100, 100, 300, 200))]), "canvas.tell": { told: {} } }),
-    cards: new Cards(new FakeHome(), THREAD),
+    tiles: new Tiles(new FakeHome(), THREAD),
     thread: THREAD,
     shared: false,
     name: (person) => person,
@@ -238,23 +238,23 @@ const words = (element: Page, name: string) => element.classed(name).map((part) 
 
 test("each structured node is real elements at the rectangle its home resolved, and a painted one is reached through the outline", async () => {
   const nodes = [
-    view("plan", { card: { title: "Plan", text: "Three steps", tone: "good" } }, at(40, 40, 320, 200)),
+    view("plan", { box: { title: "Plan", text: "Three steps", tone: "good" } }, at(40, 40, 320, 200)),
     view("step", { markdown: { text: "**First**, measure." } }, { inside: "plan", ...at(16, 80, 280, 60) }),
     view("costs", { table: { columns: [{ key: "item", label: "Item" }, { key: "eur", label: "EUR", holds: "figure" }], rows: [{ key: "r1", cells: ["Wood", "12.50"] }, { key: "r2", cells: ["Glue", "3.99"] }], sort_by: "eur" } }, at(400, 40, 480, 320)),
     view("ring", { shape: { form: "ellipse", text: "Here" } }, at(40, 300, 160, 96)),
   ];
   const { node, root, made, loads } = await canvas(nodes);
-  const card = node("plan");
-  assert.deepEqual([card.style.left, card.style.top, card.style.width, card.style.height], ["40px", "40px", "320px", "200px"]);
-  assert.deepEqual([card.tagged("h3")[0]?.textContent, card.classList.contains("cv-good"), card.getAttribute("aria-label")], ["Plan", true, "Plan, Card"]);
-  // What a card holds is placed in the card's own space.
+  const box = node("plan");
+  assert.deepEqual([box.style.left, box.style.top, box.style.width, box.style.height], ["40px", "40px", "320px", "200px"]);
+  assert.deepEqual([box.tagged("h3")[0]?.textContent, box.classList.contains("cv-good"), box.getAttribute("aria-label")], ["Plan", true, "Plan, Box"]);
+  // What a box holds is placed in the box's own space.
   const step = node("step");
-  assert.deepEqual([step.parentElement?.parentElement, step.style.left, step.style.top, step.tagged("strong")[0]?.textContent], [card, "16px", "80px", "First"]);
+  assert.deepEqual([step.parentElement?.parentElement, step.style.left, step.style.top, step.tagged("strong")[0]?.textContent], [box, "16px", "80px", "First"]);
   // A table reads its figures as the home wrote them, in the order the document sorts by.
   assert.deepEqual(node("costs").tagged("td").map((cell) => cell.textContent), ["Glue", "3.99", "Wood", "12.50"]);
   // A shape is painted, not an element: it is reached through the outline.
   assert.equal(root.all.some((element) => element.getAttribute("data-node") === "ring"), false);
-  assert.deepEqual(root.tagged("li").map((row) => row.textContent), ["Table, Table", "Plan, Card", "Text, Text", "Here, Shape"]);
+  assert.deepEqual(root.tagged("li").map((row) => row.textContent), ["Table, Table", "Plan, Box", "Text, Text", "Here, Shape"]);
   // Nothing of the third layer is loaded for a canvas without a scene.
   assert.deepEqual([made.viewports.loaded, loads()], [false, 0]);
 });
@@ -791,11 +791,11 @@ test("the parts of a file are read on past a page that names movements alone, an
 });
 
 test("in a hand a canvas opens as one column of its nodes in outline order, with the board one tap away", async () => {
-  const nodes = [view("plan", { card: { title: "Plan" } }, { order: 1, ...at(400, 40, 320, 200) }), view("step", { note: { text: "First" } }, { inside: "plan", ...at(16, 60, 200, 100) }), view("ring", { shape: { form: "ellipse", text: "Here" } }, { order: 2, ...at(40, 300, 160, 96) })];
+  const nodes = [view("plan", { box: { title: "Plan" } }, { order: 1, ...at(400, 40, 320, 200) }), view("step", { note: { text: "First" } }, { inside: "plan", ...at(16, 60, 200, 100) }), view("ring", { shape: { form: "ellipse", text: "Here" } }, { order: 2, ...at(40, 300, 160, 96) })];
   const { root, stage, node } = await canvas(nodes, { posture: "hand" });
   const stack = root.classed("cv-stack")[0] as Page;
   assert.deepEqual([stage.hidden, stack.hidden, stack.children.map((child) => (child as Page).getAttribute("data-node"))], [true, false, ["plan", "ring"]]);
-  // A node flows with the column: no rectangle is put on it, and what a card holds follows inside it.
+  // A node flows with the column: no rectangle is put on it, and what a box holds follows inside it.
   assert.deepEqual([node("plan").style.left, node("plan").classList.contains("cv-flowing"), node("step").parentElement?.parentElement === node("plan")], ["", true, true]);
   // What is only painted on the board has a line of its own here, so nothing vanishes.
   assert.match(node("ring").textContent, /Here: shape, on the board\./);
@@ -1158,32 +1158,32 @@ test("a slider someone else holds says who holds it and where, before they let g
   assert.deepEqual(words(node("dim"), "cv-moving"), [""]);
 });
 
-test("what a card holds is cut where it reaches past the card, and the strip beside it never is", async () => {
-  const nodes = [view("plan", { card: { title: "Plan" } }, at(40, 40, 320, 200)), view("top", { button: { label: "Go" } }, { inside: "plan", face: fixtureDigest(16), ...at(16, 4, 160, 40) }), view("low", { note: { text: "long" } }, { inside: "plan", ...at(200, 150, 200, 100) })];
+test("what a box holds is cut where it reaches past the box, and the strip beside it never is", async () => {
+  const nodes = [view("plan", { box: { title: "Plan" } }, at(40, 40, 320, 200)), view("top", { button: { label: "Go" } }, { inside: "plan", face: fixtureDigest(16), ...at(16, 4, 160, 40) }), view("low", { note: { text: "long" } }, { inside: "plan", ...at(200, 150, 200, 100) })];
   const { node } = await canvas(nodes);
-  // A child near the card's top edge has its strip above it, outside the card's own box: nothing of the card clips it.
+  // A child near the box's top edge has its strip above it, outside the box's own box: nothing of the box clips it.
   const [top, low] = [node("top"), node("low")];
   assert.deepEqual([(top.classed("cv-content")[0] as Page).style.clipPath, (top.classed("cv-strip")[0] as Page).style.clipPath, (node("plan").classed("cv-inside")[0] as Page).style.clipPath], ["", undefined, undefined]);
   // One that reaches past the right and the bottom is cut there, by so much.
   assert.equal((low.classed("cv-content")[0] as Page).style.clipPath, "inset(0px 80px 50px 0px)");
 });
 
-test("a card that shows one of the thread's is read where it stands, says who put it, and is answered once it is opened whole", async () => {
-  const asks = { card: fixtureId("tcd", 1), by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
-  const nodes = [view("ask", { card: { title: "Hosting", shows: fixtureId("tcd", 1) } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { card: { shows: fixtureId("tcd", 9) } }, at(400, 40, 320, 200))];
-  const refused = Object.assign(new Error("There is no such card."), { name: "Refused" });
-  const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "card.list": ({ card }: { card: string }) => (card === fixtureId("tcd", 1) ? { cards: { cards: [asks] } } : refused), "card.act": { acted: { cards: [{ card: fixtureId("tcd", 1), revision: 2 }] } } } });
+test("a box that shows a tile of the thread is read where it stands, says who put it, and is answered once it is opened whole", async () => {
+  const asks = { tile: fixtureId("til", 1), by: "per_ana", holds: "0".repeat(16), key: "T4", revision: 1, tile_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
+  const nodes = [view("ask", { box: { title: "Hosting", shows: fixtureId("til", 1) } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { box: { shows: fixtureId("til", 9) } }, at(400, 40, 320, 200))];
+  const refused = Object.assign(new Error("There is no such tile."), { name: "Refused" });
+  const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "tile.list": ({ tile }: { tile: string }) => (tile === fixtureId("til", 1) ? { tiles: { tiles: [asks] } } : refused), "tile.act": { acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } } } });
   await settle();
-  const shown = node("ask").classed("thread-card")[0] as Page;
-  assert.deepEqual([home.asked("card.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, card: fixtureId("tcd", 1) }, ["Hosting", "Where should it run?"]]);
-  // Ben drew the node, and Ana's Aqua put the card it shows: each is said.
+  const shown = node("ask").classed("tile")[0] as Page;
+  assert.deepEqual([home.asked("tile.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, tile: fixtureId("til", 1) }, ["Hosting", "Where should it run?"]]);
+  // Ben drew the node, and Ana's Aqua put the tile it shows: each is said.
   assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);
-  // What a node leaves room for may be less than the card says: nothing is pressed there, and the way to all of it stands in the strip, which nothing cuts.
+  // What a node leaves room for may be less than the tile says: nothing is pressed there, and the way to all of it stands in the strip, which nothing cuts.
   const strip = node("ask").classed("cv-strip")[0] as Page;
-  assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open card")), strip.classList.contains("cv-told")], [0, 0, false, true]);
-  strip.button("Open card").click();
-  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A card of this thread") as Page;
-  assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tc-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
+  assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open in full")), strip.classList.contains("cv-told")], [0, 0, false, true]);
+  strip.button("Open in full").click();
+  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A tile of this thread") as Page;
+  assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tile-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
   (whole.tagged("input")[1] as Page).checked = true;
   // Whoever is called something else by now is said so in both drawings, and what was picked stays.
   NAMES.per_ana = "Anna";
@@ -1192,18 +1192,18 @@ test("a card that shows one of the thread's is read where it stands, says who pu
   assert.deepEqual([words(shown, "by"), words(whole, "by"), (whole.tagged("input")[1] as Page).checked], [["Anna’s Aqua"], ["Anna’s Aqua"], true]);
   whole.button("Answer").click();
   await settle(8);
-  assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: fixtureId("tcd", 1), question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
+  assert.deepEqual(home.asked("tile.act"), [{ thread: THREAD, acts: [{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);
   // What the home took is final in both drawings.
   assert.deepEqual([shown.classed("pill").length, whole.tagged("input").length], [0, 0]);
   whole.button("Close").click();
   assert.deepEqual([whole.hidden, whole.children.length], [true, 0]);
-  // One that could not be read is a failure with the way to try again, and never a card that looks whole.
-  assert.equal(node("lost").classed("tc-head")[0]?.textContent, "This card could not be read.Try again");
-  // A canvas that is closed draws its cards no more: nothing of them is read again.
-  const read = home.asked("card.list").length;
+  // One that could not be read is a failure with the way to try again, and never a box that looks whole.
+  assert.equal(node("lost").classed("tile-head")[0]?.textContent, "This could not be read.Try again");
+  // A canvas that is closed draws its tiles no more: nothing of them is read again.
+  const read = home.asked("tile.list").length;
   made.end?.();
   node("lost").button("Try again").click();
-  assert.equal(home.asked("card.list").length, read);
+  assert.equal(home.asked("tile.list").length, read);
 });
 
 const picture = (width: number, height: number): Asset => ({ asset: "photo", blob: BLOB, media: "png", size: 33, texture_bytes: Math.ceil((width * height * 16) / 3), width, height });
@@ -1621,21 +1621,21 @@ test("a pie that no slice could show gives its figures, and a chart without any 
 });
 
 test("what a node holds is let go of once: as it is drawn anew, as it goes, and as the canvas ends", async () => {
-  const asks = { card: fixtureId("tcd", 1), by: "per_ana", holds: "0".repeat(16), key: "C4", revision: 1, card_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
-  /** How often each drawing of a card was ended, in the order they were drawn. */
-  const cards: number[] = [];
-  const { draw } = Cards.prototype;
-  Cards.prototype.draw = function (card, hears) {
-    const [nth, end] = [cards.push(0) - 1, draw.call(this, card, hears)];
+  const asks = { tile: fixtureId("til", 1), by: "per_ana", holds: "0".repeat(16), key: "T4", revision: 1, tile_kind: "note", title: "Kept", text: "", mark: "open", stands: "open", waits: false, asks: "none", after: [], made_at: 1 };
+  /** How often each drawing of a tile was ended, in the order they were drawn. */
+  const ended: number[] = [];
+  const { draw } = Tiles.prototype;
+  Tiles.prototype.draw = function (tile, hears) {
+    const [nth, end] = [ended.push(0) - 1, draw.call(this, tile, hears)];
     return () => {
-      cards[nth] = (cards[nth] as number) + 1;
+      ended[nth] = (ended[nth] as number) + 1;
       end();
     };
   };
   try {
-    const shows = (changed: number) => view("ask", { card: { shows: fixtureId("tcd", 1) } }, { ...at(40, 40, 320, 200), changed });
+    const shows = (changed: number) => view("ask", { box: { shows: fixtureId("til", 1) } }, { ...at(40, 40, 320, 200), changed });
     const chart = (id: string, changed: number) => ({ ...sales(id, 400, 40, 320, 200), changed });
-    const { root, made, home, frame } = await canvas([shows(1), chart("a", 1), chart("b", 1)], { answers: { "card.list": { cards: { cards: [asks] } } } });
+    const { root, made, home, frame } = await canvas([shows(1), chart("a", 1), chart("b", 1)], { answers: { "tile.list": { tiles: { tiles: [asks] } } } });
     const { ledger } = made.viewports;
     /** How often the surface of each chart was let go of, in the order they were drawn. */
     const surfaces: Page[] = [];
@@ -1651,19 +1651,19 @@ test("what a node holds is let go of once: as it is drawn anew, as it goes, and 
     };
     const ends = () => surfaces.map((surface) => released.filter((of) => of === surface).length);
     draws();
-    root.button("Open card").click();
-    assert.deepEqual([cards, ends()], [[0, 0], [0, 0]]);
+    root.button("Open in full").click();
+    assert.deepEqual([ended, ends()], [[0, 0], [0, 0]]);
     const each = ledger.total / 2;
     home.says("canvas.changes", batch(5, [shows(5), chart("a", 5)]));
     draws();
-    assert.deepEqual([cards, ends(), ledger.total], [[1, 0, 0], [1, 0, 0], 2 * each]);
+    assert.deepEqual([ended, ends(), ledger.total], [[1, 0, 0], [1, 0, 0], 2 * each]);
     home.says("canvas.changes", batch(6, [], [{ node: "b", at: 6 }]));
     draws();
-    assert.deepEqual([cards, ends(), ledger.total], [[1, 0, 0], [1, 1, 0], each]);
+    assert.deepEqual([ended, ends(), ledger.total], [[1, 0, 0], [1, 1, 0], each]);
     made.end?.();
-    assert.deepEqual([cards, ends(), ledger.total], [[1, 1, 1], [1, 1, 1], 0]);
+    assert.deepEqual([ended, ends(), ledger.total], [[1, 1, 1], [1, 1, 1], 0]);
   } finally {
-    Cards.prototype.draw = draw;
+    Tiles.prototype.draw = draw;
   }
 });
 
@@ -1721,10 +1721,10 @@ test("a scene's last picture is of what is on the screen of it, at its own place
   assert.equal(ledger.total, 0);
 });
 
-test("a scene that a card cuts away has no last picture, one it leaves a part of has a picture of that part, and a group around it cuts nothing", async () => {
+test("a scene that a box cuts away has no last picture, one it leaves a part of has a picture of that part, and a group around it cuts nothing", async () => {
   for (const group of [undefined, "set"]) {
     const holds = group === undefined ? {} : { inside: group };
-    const nodes = [...(group === undefined ? [] : [view("set", { group: { title: "Set" } }, at(0, 0, 50, 50))]), view("edge", { card: { title: "Edge" } }, { ...at(0, 0, 100, 600), ...holds }), view("yard", { scene: { ground: "grid" } }, { ...at(120, 0, 1000, 600), inside: "edge" })];
+    const nodes = [...(group === undefined ? [] : [view("set", { group: { title: "Set" } }, at(0, 0, 50, 50))]), view("edge", { box: { title: "Edge" } }, { ...at(0, 0, 100, 600), ...holds }), view("yard", { scene: { ground: "grid" } }, { ...at(120, 0, 1000, 600), inside: "edge" })];
     const { node, frame, made, copied, drawing } = await canvas(nodes);
     await settle(8);
     const { ledger } = made.viewports;
@@ -2770,7 +2770,7 @@ test("where a pointer is inside a form is told to nobody, from the moment it goe
 });
 
 test("a finger on a scene that has not the focus moves the board, and a second finger joins the first wherever it comes down", async () => {
-  const { made, stage, node } = await canvas([...yard(), view("plan", { card: { title: "Plan", text: "Words of the card" } }, at(720, 40, 240, 200))], { assets: [model()], files: { [BLOB]: plate() } });
+  const { made, stage, node } = await canvas([...yard(), view("plan", { box: { title: "Plan", text: "Words of the box" } }, at(720, 40, 240, 200))], { assets: [model()], files: { [BLOB]: plate() } });
   await settle(8);
   const slot = node("yard").classed("cv-content")[0] as Page;
   const finger = (type: string, id: number, x: number, y: number, target: Page) => stage.dispatch(type, { pointerId: id, pointerType: "touch", clientX: x, clientY: y, target });
@@ -2780,7 +2780,7 @@ test("a finger on a scene that has not the focus moves the board, and a second f
   // The board went with the finger, and nothing was picked out by it.
   assert.deepEqual([made.camera.x, made.camera.y, made.pointing()], [440, 270, undefined]);
 
-  // One finger on empty board, and a second on the words of a card: the board is pinched.
+  // One finger on empty board, and a second on the words of a box: the board is pinched.
   const text = node("plan").classed("cv-content")[0] as Page;
   finger("pointerdown", 1, 900, 500, stage);
   finger("pointerdown", 2, 800, 100, text);
@@ -2790,21 +2790,21 @@ test("a finger on a scene that has not the focus moves the board, and a second f
   assert.deepEqual([made.camera.zoom > 1, made.pointing()], [true, undefined]);
 });
 
-test("the strip beside a node is clipped by nothing, however deep the node lies, and only what a node says is cut to what its cards leave", async () => {
+test("the strip beside a node is clipped by nothing, however deep the node lies, and only what a node says is cut to what its boxes leave", async () => {
   const nodes = [
-    view("outer", { card: { title: "Outer" } }, at(40, 40, 300, 200)),
-    view("inner", { card: { title: "Inner" } }, { inside: "outer", ...at(10, 150, 250, 200) }),
+    view("outer", { box: { title: "Outer" } }, at(40, 40, 300, 200)),
+    view("inner", { box: { title: "Inner" } }, { inside: "outer", ...at(10, 150, 250, 200) }),
     view("top", { button: { label: "Go" } }, { inside: "inner", face: fixtureDigest(16), order: 1, ...at(16, 4, 160, 40) }),
     view("half", { note: { text: "half" } }, { inside: "inner", order: 2, ...at(16, 30, 160, 40) }),
     view("under", { button: { label: "Hidden" } }, { inside: "inner", face: fixtureDigest(17), order: 3, ...at(16, 60, 160, 40) }),
   ];
   const { node } = await canvas(nodes);
   const clip = (of: Page, part: string) => (of.classed(part)[0] as Page).style.clipPath;
-  // The inner card reaches 150 past the outer one's bottom: of what it says, that much is cut.
+  // The inner box reaches 150 past the outer one's bottom: of what it says, that much is cut.
   assert.equal(clip(node("inner"), "cv-content"), "inset(0px 0px 150px 0px)");
   // A control at its top is whole, with its strip above it; no part between it and the board clips anything.
   assert.deepEqual([clip(node("top"), "cv-content"), clip(node("top"), "cv-strip"), clip(node("inner"), "cv-inside"), clip(node("outer"), "cv-inside"), node("top").classList.contains("cv-cut")], ["", undefined, undefined, undefined, false]);
-  // One that lies half below what the outer card leaves is cut there, and one wholly below it is cut away with its strip.
+  // One that lies half below what the outer box leaves is cut there, and one wholly below it is cut away with its strip.
   assert.equal(clip(node("half"), "cv-content"), "inset(0px 0px 20px 0px)");
   assert.deepEqual([clip(node("under"), "cv-content"), node("under").classList.contains("cv-cut")], ["inset(0px 0px 40px 0px)", true]);
 });

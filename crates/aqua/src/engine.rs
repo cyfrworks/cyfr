@@ -50,11 +50,11 @@ use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain::{self, Hearing, Look, Next, Past};
-use crate::cards::{Cards, Put};
 use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
 use crate::tables::{EVENTS, TurnRow};
+use crate::tiles::{Put, Tiles};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 
 /// Rises when a run ends.
@@ -1343,14 +1343,14 @@ impl Engine {
                 Place::Own => {
                     let by = (step.person, step.turn, step.via.map(|(id, _)| id));
                     let thread = ThreadRef::Own(turn.thread);
-                    let put = Cards::put(turns.rows, thread, by, &spec.cards, &step.read)?;
+                    let put = Tiles::put(turns.rows, thread, by, &spec.tiles, &step.read)?;
                     Ok(put_down(&spec.call, put))
                 }
                 Place::Beside(thread) => {
-                    let digest = Aloud::put(thread, &spec.cards)?;
+                    let digest = Aloud::put(thread, &spec.tiles)?;
                     let asked = (&spec.call, thread, digest);
                     self.aloud(tx, turns, (turn, step), asked, |shared, clear| {
-                        let put = Aloud::puts(shared, clear, step, &spec.cards)?;
+                        let put = Aloud::puts(shared, clear, step, &spec.tiles)?;
                         Ok(put_down(&spec.call, put))
                     })
                 }
@@ -1542,30 +1542,30 @@ fn done<const N: usize>(call: &CallId, answer: &str, members: [(&str, Value); N]
     }
 }
 
-/// What a brain is told of the cards it put.
+/// What a brain is told of the tiles it put.
 fn put_down(call: &CallId, put: Put) -> TurnEvent {
     let at = |at: usize| Value::from(at as u64);
     match put {
-        Put::Done(cards) => {
-            let cards = cards.into_iter().map(|it| {
+        Put::Done(tiles) => {
+            let tiles = tiles.into_iter().map(|it| {
                 object([
-                    ("card", it.card.to_string().as_str().into()),
+                    ("tile", it.tile.to_string().as_str().into()),
                     ("key", it.key.as_str().into()),
                     ("revision", it.revision.into()),
                 ])
             });
-            done(call, "put", [("cards", Value::List(cards.collect()))])
+            done(call, "put", [("tiles", Value::List(tiles.collect()))])
         }
         Put::Stale {
             at: entry,
-            card,
+            tile,
             revision,
         } => done(
             call,
             "stale",
             [
                 ("at", at(entry)),
-                ("card", card.to_string().as_str().into()),
+                ("tile", tile.to_string().as_str().into()),
                 ("revision", revision.into()),
             ],
         ),

@@ -264,7 +264,7 @@ async fn no_refusal_says_what_is_on_a_canvas() {
     for ops in [
         json!([{ "place": { "node": "g", "at": { "inside": "g" } } }]),
         json!([{ "add": { "node": "x", "is": { "light": { "form": "sun" } } } }]),
-        json!([{ "add": { "node": "x", "is": { "card": {} } } }]),
+        json!([{ "add": { "node": "x", "is": { "box": {} } } }]),
         json!([{ "set": { "node": "g", "to": { "group": { "pose": {}, "layout": {} } } } }]),
         json!([{ "set": { "node": "g", "align_to": { "node": "g", "side": "below" } } }]),
         json!([{ "set": { "node": "s", "without": ["nothing"] } }]),

@@ -65,7 +65,7 @@ pub mod source {
             owner: "compendium",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            turn_card: Some(::prima::op::TurnCard::Scoped),
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,

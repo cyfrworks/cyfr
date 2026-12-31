@@ -23,7 +23,7 @@ use compendium::testkit::{FakeBuilds, keeps};
 use compendium::{Provenance, Shipped};
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::digest::Digest;
-use prima::op::{CameTo, TurnApproval};
+use prima::op::{CameTo, TurnCard};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
 use prima::{
@@ -2414,7 +2414,7 @@ async fn every_operation_that_asks_a_turns_person_asks_them() {
     let catalog = compendium::ops::declare(Catalog::default());
     let asking = catalog
         .operations()
-        .filter(|decl| !matches!(decl.turn_approval, None | Some(TurnApproval::None)));
+        .filter(|decl| !matches!(decl.turn_card, None | Some(TurnCard::None)));
     let mut asked = Vec::new();
     for decl in asking {
         let name = decl.name.to_string();

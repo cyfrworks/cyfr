@@ -10,7 +10,7 @@ operations:
     summary: What is in a folder of your files.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -49,7 +49,7 @@ operations:
     summary: A file of yours, a piece at a time.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -85,7 +85,7 @@ operations:
     summary: What a picture in your files is.
     effect: read
     planes: [turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     replay: safe
@@ -121,7 +121,7 @@ operations:
     summary: Write a file of yours.
     effect: write
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -179,7 +179,7 @@ operations:
     summary: Move or rename a file or a folder of yours.
     effect: write
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: athanor
     kernel_only: false
@@ -222,7 +222,7 @@ operations:
     summary: Delete a file or a folder of yours.
     effect: destructive
     planes: [external, turn]
-    turn_approval: once_only
+    turn_card: once_only
     caller: person
     scope: athanor
     kernel_only: false
@@ -270,7 +270,7 @@ operations:
     summary: Offer copies of files of yours to someone in a shared thread.
     effect: write
     planes: [external, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: person
     scope: shared
     kernel_only: false
@@ -316,7 +316,7 @@ operations:
     summary: The files offered to you and by you in a shared thread.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: shared
     kernel_only: false
@@ -415,7 +415,7 @@ operations:
     summary: Take back files you offered.
     effect: write
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: shared
     kernel_only: false

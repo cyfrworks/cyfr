@@ -785,7 +785,7 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         "memory.recall",
         "note.list",
         "note.add",
-        "card.list",
+        "tile.list",
     ];
     let place = Place::new();
     let (home, lease) = place.opens(&Release::of("v1"));

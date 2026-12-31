@@ -225,7 +225,7 @@ export class SkinnedPart extends SkinnedMesh {
 
   /**
    * Carries a point by its joints to where the graphics card draws it. The
-   * card's sum of where they each carry it has for its fourth figure what
+   * sum it takes of where they each carry it has for its fourth figure what
    * its weights come to, and the part's own origin counts that many times as
    * the sum is taken into the part's space. three.js counts it once here.
    */

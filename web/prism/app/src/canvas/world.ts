@@ -3,9 +3,9 @@
 
 // A thread's canvas as a world on the stage: the drawing surface, what a
 // pointer and a keyboard do there, the name over what is looked at, and the
-// card that opens on it. What draws is loaded when a world is first asked
+// panel that opens on it. What draws is loaded when a world is first asked
 // for, and all of it is let go of when its person looks another way. The
-// card holds the node itself, as the board draws it: a control in it is the
+// panel holds the node itself, as the board draws it: a control in it is the
 // one control there is.
 
 import { button, el, focuses } from "../dom.ts";
@@ -63,7 +63,7 @@ export interface WorldOptions {
   /** The newest of what was said, oldest first. */
   messages(): readonly Spoken[];
   picture(node: NodeId): Landmark["picture"];
-  /** A card opened on a node or closed: the board puts the node itself in `slot`. */
+  /** A panel opened on a node or closed: the board puts the node itself in `slot`. */
   opened(): void;
   /** Picks a node out, to go with the person's next words. */
   point(node: NodeId): void;
@@ -105,7 +105,7 @@ export class WorldView {
   readonly #why = el("p", {});
   readonly #failed: HTMLElement;
   readonly #ground = el("div", { class: "cv-world-ground", tabindex: "0", role: "application", "aria-label": "This thread as a place. Tab or the arrow keys go from item to item, Enter opens one, Escape closes it." });
-  readonly #card = el("section", { class: "cv-world-card", role: "dialog", tabindex: "-1", hidden: "" });
+  readonly #panel = el("section", { class: "cv-world-panel", role: "dialog", tabindex: "-1", hidden: "" });
   readonly element: HTMLElement;
   /** Where the board puts the node that is open. */
   readonly slot = el("div", { class: "cv-world-slot" });
@@ -148,7 +148,7 @@ export class WorldView {
   #lostNow = false;
   /** There is no world to be in, and what is said of that stands over the ground: nothing under it is reached. */
   #blocked = false;
-  /** The parts of the open card that say what its landmark says, each put right where it stands. */
+  /** The parts of the open panel that say what its landmark says, each put right where it stands. */
   #parts: { kind: string; heading: HTMLElement; shows: HTMLElement; says: string; point?: HTMLButtonElement; pointed?: HTMLElement } | undefined;
   /** What goes with the person's next words. */
   #picked: readonly NodeId[] = [];
@@ -159,11 +159,11 @@ export class WorldView {
       this.#again();
       focuses(this.#ground, { preventScroll: true });
     }), button("Back to Studio", () => to.leave(), { class: "primary" })));
-    this.element = el("div", { class: "cv-world", hidden: "" }, this.#ground, this.#label, this.#note, this.#said, this.#card, this.#failed);
+    this.element = el("div", { class: "cv-world", hidden: "" }, this.#ground, this.#label, this.#note, this.#said, this.#panel, this.#failed);
     this.#hands();
   }
 
-  /** The node the card is open on, if it is on one. */
+  /** The node the panel is open on, if it is on one. */
   get node(): NodeId | undefined {
     return this.#open === undefined ? undefined : this.#landmark(this.#open)?.node;
   }
@@ -197,7 +197,7 @@ export class WorldView {
   changed(): void {
     if (!this.#shown) return;
     this.#stale = this.#old = true;
-    // Whoever reads a card reads it as it is now, whether or not the world is drawn meanwhile.
+    // Whoever reads a panel reads it as it is now, whether or not the world is drawn meanwhile.
     if (this.#open !== undefined) this.#read();
     this.#ask();
   }
@@ -209,7 +209,7 @@ export class WorldView {
     this.#ask();
   }
 
-  /** What goes with the person's next words is another: the card says whether its node does. */
+  /** What goes with the person's next words is another: the panel says whether its node does. */
   pickedChanged(picked: readonly NodeId[]): void {
     this.#picked = picked;
     const { node } = this;
@@ -312,14 +312,14 @@ export class WorldView {
     this.#why.textContent = `${why} Everything here is on the board in Studio too.`;
     // Whoever asked for the world, or was in it, goes on from what is said of it. Nobody is taken away from what they are writing elsewhere.
     const focused = document.activeElement as HTMLElement | null;
-    let inCard = false;
+    let inPanel = false;
     for (let at = focused; at; at = at.parentElement) {
-      if (at === this.#card) {
-        inCard = true;
+      if (at === this.#panel) {
+        inPanel = true;
         break;
       }
     }
-    const isWriting = focused !== null && !inCard && ["textarea", "input"].includes(focused.tagName.toLowerCase());
+    const isWriting = focused !== null && !inPanel && ["textarea", "input"].includes(focused.tagName.toLowerCase());
     this.#close();
     this.#chosen = undefined;
     this.#block(true);
@@ -449,7 +449,7 @@ export class WorldView {
     this.#ask();
   }
 
-  /** Goes and stands before a landmark, with room beside it for the card. */
+  /** Goes and stands before a landmark, with room beside it for the panel. */
   #goes(id: string): void {
     const from = this.#goal ?? this.#look;
     const world = this.#world;
@@ -480,23 +480,23 @@ export class WorldView {
     this.slot.replaceChildren();
     this.#parts = undefined;
     this.#tells(of);
-    this.#card.hidden = false;
-    this.#card.scrollTop = 0;
+    this.#panel.hidden = false;
+    this.#panel.scrollTop = 0;
     this.#to.opened();
     this.#goes(id);
-    focuses(this.#card, { preventScroll: true });
+    focuses(this.#panel, { preventScroll: true });
   }
 
   /**
-   * Has the open card say what its landmark says now. The node itself, in
+   * Has the open panel say what its landmark says now. The node itself, in
    * its slot, is the board's to draw: it stays where it is, with whatever a
-   * person is typing into it, and only what the card says around it is put
+   * person is typing into it, and only what the panel says around it is put
    * right.
    */
   #tells(of: Landmark): void {
     const { heading, says, shows } = this.#about(of);
     const title = `${of.title}, ${of.kind}`;
-    if (this.#card.getAttribute("aria-label") !== title) this.#card.setAttribute("aria-label", title);
+    if (this.#panel.getAttribute("aria-label") !== title) this.#panel.setAttribute("aria-label", title);
     if (this.#parts?.kind !== of.kind) this.#lays(of);
     const parts = this.#parts;
     if (!parts) return;
@@ -506,7 +506,7 @@ export class WorldView {
     parts.shows.replaceChildren(...shows());
   }
 
-  /** Lays out the card for a landmark of its kind: its heading, what is said of it, the node's own place, and what can be done with it. */
+  /** Lays out the panel for a landmark of its kind: its heading, what is said of it, the node's own place, and what can be done with it. */
   #lays(of: Landmark): void {
     const { shared, point, askAqua, leave, showMessage } = this.#to;
     const { message, node, form } = of;
@@ -515,18 +515,18 @@ export class WorldView {
     const top = el("header", {}, heading, button("Close", () => this.#shut(), { class: "cv-world-close" }));
     this.#parts = { kind: of.kind, heading, shows, says: "" };
     if (message || node === undefined) {
-      this.#card.replaceChildren(top, shows, el("div", { class: "acts" }, message && button("Show in Messages", () => showMessage(message.id), { class: "primary" })));
+      this.#panel.replaceChildren(top, shows, el("div", { class: "acts" }, message && button("Show in Messages", () => showMessage(message.id), { class: "primary" })));
       return;
     }
     const points = button("Point in chat", () => point(node), { class: "primary", "aria-pressed": "false" });
     const pointed = el("p", { class: "quiet cv-world-pointed", role: "status" });
     Object.assign(this.#parts, { point: points, pointed });
     const acts = el("div", { class: "acts" }, points, shared && button("Ask my Aqua", () => askAqua(node), { class: "cv-world-ask" }), form === "crystal" && button("Open in Studio", () => leave(node)));
-    this.#card.replaceChildren(top, shows, this.slot, acts, pointed);
+    this.#panel.replaceChildren(top, shows, this.slot, acts, pointed);
     this.pickedChanged(this.#picked);
   }
 
-  /** What the card says of a landmark: its heading, and the rest as elements, with the words that tell one saying from another. */
+  /** What the panel says of a landmark: its heading, and the rest as elements, with the words that tell one saying from another. */
   #about(of: Landmark): { heading: string; says: string; shows(): HTMLElement[] } {
     const { store, asks, picture } = this.#to;
     const { message, node } = of;
@@ -543,7 +543,7 @@ export class WorldView {
     if (!view || node === undefined) return { heading: of.title, says: "", shows: () => [] };
     const kinds = ["note", "annotation", "markdown", "button", "slider", "toggle", "inspector"] as const;
     // What says its own name is headed by what it is.
-    const isNamed = kinds.some((kind) => propsOf(view, kind)) || (propsOf(view, "card") ?? propsOf(view, "form") ?? propsOf(view, "chart"))?.title !== undefined;
+    const isNamed = kinds.some((kind) => propsOf(view, kind)) || (propsOf(view, "box") ?? propsOf(view, "form") ?? propsOf(view, "chart"))?.title !== undefined;
     const shape = propsOf(view, "shape");
     const isScene = propsOf(view, "scene") !== undefined;
     const shown = picture(node);
@@ -568,17 +568,17 @@ export class WorldView {
     };
   }
 
-  /** Closes the card. The board takes the node back out of it. */
+  /** Closes the panel. The board takes the node back out of it. */
   #close(): void {
     if (this.#open === undefined) return;
     this.#open = undefined;
-    this.#card.hidden = true;
-    this.#card.replaceChildren();
+    this.#panel.hidden = true;
+    this.#panel.replaceChildren();
     this.#parts = undefined;
     this.#to.opened();
   }
 
-  /** Its person closed the card: the keyboard goes back to the ground. */
+  /** Its person closed the panel: the keyboard goes back to the ground. */
   #shut(): void {
     this.#close();
     focuses(this.#ground, { preventScroll: true });
@@ -681,8 +681,8 @@ export class WorldView {
       } else return;
       event.preventDefault();
     });
-    this.#card.addEventListener("keydown", (event) => {
-      // An Escape that an input method takes is what it is typing given up, and not the card.
+    this.#panel.addEventListener("keydown", (event) => {
+      // An Escape that an input method takes is what it is typing given up, and not the panel.
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();

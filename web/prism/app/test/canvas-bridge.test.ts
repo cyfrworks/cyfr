@@ -179,9 +179,9 @@ test("what was asked before the host named an epoch goes out first, in the order
   // Hearing of its home, the application asks for something at once.
   const kernel = new Kernel(transport, { home: () => void kernel.call("athanor.get", {}).catch(() => {}) });
   void kernel.call("thread.list", {}).catch(() => {});
-  void kernel.call("card.list", {} as never).catch(() => {});
+  void kernel.call("tile.list", {} as never).catch(() => {});
   hear({ t: "home", home: home() });
-  assert.deepEqual(posted.map(({ msg }) => [msg.id, msg.op]), [[1, "thread.list"], [2, "card.list"], [3, "athanor.get"]]);
+  assert.deepEqual(posted.map(({ msg }) => [msg.id, msg.op]), [[1, "thread.list"], [2, "tile.list"], [3, "athanor.get"]]);
 });
 
 test("an asking that is called off while it waits tells the host to cancel it by its number, and is refused here", async () => {

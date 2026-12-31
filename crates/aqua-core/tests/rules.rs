@@ -5,10 +5,10 @@
 //! comes to, and as what holds of every turn whatever happens to it.
 
 use aqua_core::{
-    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, CardEdit, CardOf, CardsSpec,
-    Decision, Delta, EndReason, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage,
-    OwnThreadKind, PUT_CARDS, PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote,
-    Settlement, StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
+    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, Decision, Delta, EndReason,
+    Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PUT_TILES,
+    PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord,
+    StopReason, TileEdit, TileOf, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
     TurnBudget, TurnEvent, TurnState, WaitFor, Widening, step,
 };
 use prima::canvas::{PartName, Pick, Pointing};
@@ -24,7 +24,7 @@ use proptest::prelude::*;
 const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
 const STOP: TurnEvent = TurnEvent::Stop(StopReason::Person);
 const SAID: &str = r#"{"body":"Hello, all."}"#;
-const PLACED: &str = r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#;
+const PLACED: &str = r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}],"beside":true}"#;
 
 fn person(body: &str) -> Message {
     Message::Person {
@@ -132,7 +132,7 @@ fn fired() -> TurnEvent {
 }
 
 fn idle() -> TurnState {
-    let offered = ["run.start", CANVAS_READ, CANVAS_APPLY, SAY_ALOUD, PUT_CARDS];
+    let offered = ["run.start", CANVAS_READ, CANVAS_APPLY, SAY_ALOUD, PUT_TILES];
     TurnState {
         phase: Phase::Idle,
         thread: thread(),
@@ -212,7 +212,7 @@ fn did(decision: &Decision) -> Did {
         Decision::CallTool(_) => Did::CallTool,
         Decision::PostMessage(_) => Did::Post,
         Decision::SayAloud { .. } => Did::Say,
-        Decision::PutCards(_) => Did::Place,
+        Decision::PutTiles(_) => Did::Place,
         Decision::RequestScopeCard(_) => Did::AskScope,
         Decision::Wait(_) => Did::Wait,
         Decision::EndTurn(why) => Did::End(why.clone()),
@@ -259,12 +259,12 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
             vec![Did::Say],
         ),
         (
-            "a card to place",
+            "a tile to place",
             asked(),
             TurnEvent::BrainToolCall(asks(
                 "c1",
-                PUT_CARDS,
-                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#,
+                PUT_TILES,
+                r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}]}"#,
             )),
             Phase::AwaitTool,
             vec![Did::Place],
@@ -577,8 +577,8 @@ fn a_turn_asked_beside_no_thread_says_nothing_aloud() {
     };
     let place = asks(
         "c2",
-        PUT_CARDS,
-        r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#,
+        PUT_TILES,
+        r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}],"beside":true}"#,
     );
     let events = [says("c1"), place].map(TurnEvent::BrainToolCall);
     let (state, decided) = after(alone.clone(), events);
@@ -586,11 +586,11 @@ fn a_turn_asked_beside_no_thread_says_nothing_aloud() {
     // In its own thread it places what it likes.
     let own = asks(
         "c3",
-        PUT_CARDS,
-        r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#,
+        PUT_TILES,
+        r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}]}"#,
     );
     let (_, decided) = step(&alone, TurnEvent::BrainToolCall(own));
-    let [Decision::PutCards(CardsSpec { place, .. })] = &decided[..] else {
+    let [Decision::PutTiles(TilesSpec { place, .. })] = &decided[..] else {
         panic!("{decided:?}")
     };
     assert_eq!(*place, Place::Own);
@@ -705,12 +705,12 @@ fn files_are_offered_in_the_thread_beside_and_nowhere_else() {
     }
 }
 
-/// The cards beside, and the files offered there, are listed by a brain that was
+/// The tiles beside, and the files offered there, are listed by a brain that was
 /// told no id: it says so. What names no thread goes to the owner as it is.
 #[test]
 fn what_is_beside_is_listed_without_its_thread_s_id() {
     let mut asked = asked();
-    let lists = ["card.list", "file.offers"];
+    let lists = ["tile.list", "file.offers"];
     asked.offered.0.extend(lists.map(str::to_owned));
     let there = beside().to_string();
     let alone = TurnState {
@@ -767,14 +767,14 @@ fn what_is_said_aloud_goes_where_the_turn_was_asked_beside_and_nowhere_else() {
         line,
     };
     assert_eq!(decided, [aloud]);
-    let puts = asks("c2", PUT_CARDS, PLACED);
+    let puts = asks("c2", PUT_TILES, PLACED);
     let (_, decided) = step(&asked(), TurnEvent::BrainToolCall(puts));
-    let [Decision::PutCards(spec)] = &decided[..] else {
+    let [Decision::PutTiles(spec)] = &decided[..] else {
         panic!("{decided:?}")
     };
     let place = Place::Beside(beside());
     assert_eq!((&spec.call, spec.place), (&id("c2"), place));
-    assert_eq!(spec.cards[0].title.as_deref(), Some("Tea?"));
+    assert_eq!(spec.tiles[0].title.as_deref(), Some("Tea?"));
 }
 
 /// A turn has read what a card was raised from before it waits at it, or
@@ -1275,11 +1275,11 @@ fn nothing_a_brain_wrote_is_printed() {
             thread: beside(),
             line: NewMessage { body: text() },
         },
-        Decision::PutCards(CardsSpec {
+        Decision::PutTiles(TilesSpec {
             call: named(),
             place: Place::Own,
-            cards: vec![CardEdit {
-                of: CardOf::New { name: Some(text()) },
+            tiles: vec![TileEdit {
+                of: TileOf::New { name: Some(text()) },
                 kind: Some(text()),
                 title: Some(text()),
                 text: Some(text()),
@@ -1316,10 +1316,10 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             Just(("nothing", "{}")),
             Just((SAY_ALOUD, SAID)),
             Just((SAY_ALOUD, "{}")),
-            Just((PUT_CARDS, PLACED)),
+            Just((PUT_TILES, PLACED)),
             Just((
-                PUT_CARDS,
-                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#
+                PUT_TILES,
+                r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}]}"#
             )),
             Just((CANVAS_READ, "{}")),
             Just((CANVAS_APPLY, r#"{"base":0,"beside":true}"#)),

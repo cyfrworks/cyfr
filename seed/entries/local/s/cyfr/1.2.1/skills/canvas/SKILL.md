@@ -1,6 +1,6 @@
 ---
 name: "canvas"
-description: "Read and draw on a thread's canvas: cards, tables, forms, charts and controls, a board of notes and shapes, and 3D scenes with models, all as data that you and the person change together"
+description: "Read and draw on a thread's canvas: boxes, tables, forms, charts and controls, a board of notes and shapes, and 3D scenes with models, all as data that you and the person change together"
 ---
 
 # Canvas
@@ -13,7 +13,8 @@ does anything by being pressed. You write no page for it.
 
 Two tools are all of it: `canvas.read` is how you see it, and `canvas.apply`
 is how you draw. You get no screenshot: what you read is what the person
-sees, with every rectangle where their screen has it.
+sees, with every rectangle where their screen has it. What stands on a
+canvas is an item, to the person too; `node` in a call is its ID.
 
 ### The rules
 
@@ -34,13 +35,13 @@ Begin with the outline, and then read what you need whole:
 
 | `of` | Answers |
 |---|---|
-| `{"outline": {}}` | every node without what it holds: its ID, kind, name, rectangle, and what it is inside |
-| `{"nodes": ["sales", "trend"]}` | those nodes and all inside them, whole |
+| `{"outline": {}}` | every item without what it holds: its ID, kind, name, rectangle, and what it is inside |
+| `{"nodes": ["sales", "trend"]}` | those items and all inside them, whole |
 | `{"pointed": …}` | what of something the person picked out still holds: see Pointing |
 | `{"acts": "more"}` | everyone who used that control, and what each did |
 | `{"parts": "sha256:…"}` | the parts and the movements of a model's file, by name |
 
-A node says who drew it last (`by`), the revision that made it (`made`) and
+An item says who drew it last (`by`), the revision that made it (`made`) and
 the one that changed it last (`changed`). A control has a `face`, a model
 made from a recipe has its `source` and is `stale` while its result is of an
 older one, and a measure has its `length`.
@@ -52,16 +53,16 @@ all. Each is one of six:
 
 | Op | Does |
 |---|---|
-| `{"add": {"node", "is", "at"?, "name"?, "rect"?, "align_to"?}}` | adds a node under an ID you choose: lower-case letters, digits, `-` and `_`, up to 64 |
-| `{"set": {"node", "to"?, "name"?, "rect"?, "align_to"?, "locked"?, "hidden"?, "without"?}}` | changes what it names and leaves the rest. `to` is the node's kind with only the properties to change |
+| `{"add": {"node", "is", "at"?, "name"?, "rect"?, "align_to"?}}` | adds an item under an ID you choose: lower-case letters, digits, `-` and `_`, up to 64 |
+| `{"set": {"node", "to"?, "name"?, "rect"?, "align_to"?, "locked"?, "hidden"?, "without"?}}` | changes what it names and leaves the rest. `to` is the item's kind with only the properties to change |
 | `{"place": {"node", "at"}}` | moves it into another container, or to another place in the order |
 | `{"remove": "sales"}` | removes it, all inside it, and all that holds on to it |
 | `{"bring": {"asset", "file", "seen"}}` | brings one of the person's files in as an asset: see 3D |
 | `{"undo": 41}` | takes back the batch that made that revision, alone in its batch, and only a batch you drew yourself |
 
 `at` is `{"inside": "week", "after": "sales"}`: the board itself without
-`inside`, and first there without `after`. A `card`, a `group` and a `scene`
-hold other nodes.
+`inside`, and first there without `after`. A `box`, a `group` and a `scene`
+hold other items.
 
 Lists whose entries have a `key` merge by it: rows, columns, fields, series,
 params and blocks. A `set` with one row changes that row and keeps the
@@ -73,14 +74,14 @@ It answers one of three:
 | Answer | Means |
 |---|---|
 | `applied` | it is drawn, at the `revision` it names |
-| `changed` | nothing was drawn: something you touch is newer than your `base`, gone, locked or of another kind. `newer` says which. Read those nodes again and decide again |
+| `changed` | nothing was drawn: something you touch is newer than your `base`, gone, locked or of another kind. `newer` says which. Read those items again and decide again |
 | `asked` | in a shared thread, CYFR is asking the person whether everyone there may see it. Wait for their answer, and make the call again once they said yes |
 
 A whole example, with `base` 0 on a canvas that has nothing:
 
 ```
 [
-  {"add": {"node": "week", "is": {"card": {"title": "This week", "layout": {"flow": "stack"}}}}},
+  {"add": {"node": "week", "is": {"box": {"title": "This week", "layout": {"flow": "stack"}}}}},
   {"add": {"node": "sales", "at": {"inside": "week"}, "is": {"table": {
     "columns": [{"key": "day", "label": "Day"}, {"key": "sold", "label": "Sold", "holds": "figure"}],
     "rows": [{"key": "mon", "cells": ["Monday", "12"]}, {"key": "tue", "cells": ["Tuesday", "19"]}]}}}},
@@ -93,15 +94,15 @@ A whole example, with `base` 0 on a canvas that has nothing:
 
 ### The kinds
 
-Every property may be left out of a `set`. A new node needs what is marked.
+Every property may be left out of a `set`. A new item needs what is marked.
 
 | Kind | Holds | Needs |
 |---|---|---|
-| `card` | `title`, `text`, `tone`, `shows` (a card of the thread), `layout` | `title` or `shows` |
+| `box` | `title`, `text`, `tone`, `shows` (a tile of the thread, by its ID), `layout` | `title` or `shows` |
 | `table` | `columns` (each `key`, `label`, and `holds`: `words`, `figure` or `date`), `rows` (each `key`, its `cells` in the columns' order, and `about`), `"sort_by"`, `falling` | `columns` |
 | `form` | `title`, `fields` (each `key`, `label`, `asks`, `choices`, `needed`), `send` | `fields`, `send` |
 | `chart` | `title`, `"drawn_as"` (`line`, `bar`, `area`, `scatter`, `pie`), `along`, `series` (each `key`, `label`, `values`), `decimals`, `unit` | `"drawn_as"`, `series` |
-| `inspector` | `of` (a node), `shows` (its properties) | `of` |
+| `inspector` | `of` (an item), `shows` (its properties) | `of` |
 | `slider` | `label`, `moves` (a model's parameter) or `value` with `least`, `most`, `step`, `decimals`, `unit`; `tells` | `label`, and `moves` or the range |
 | `toggle` | `label`, `moves` or `"is_on"`; `tells` | `label` |
 | `button` | `label`, `tone` | `label` |
@@ -124,8 +125,8 @@ Every property may be left out of a `set`. A new node needs what is marked.
 - A `tone` is `plain`, `accent`, `good`, `warn` or `bad`.
 - A colour is `#rrggbb` in lower case, or a colour of the theme by its name, which stays legible in light and dark: `accent`, `blue`, `gray`, `green`, `ground`, `ink`, `line`, `orange`, `pink`, `purple`, `quiet`, `raised`, `red`, `teal`, `yellow`.
 - A field `asks` for `words`, a `figure`, a `date`, `one` or `many` of its `choices`, or `"yes_or_no"`.
-- `from`, `to` and `about` each name a place on a node: `{"node": "bracket"}`, with a `side` on the board, or a part and a `point` in a scene.
-- A scene, and a group inside one, hold `solid`, `voxels`, `model`, `light`, `camera`, `measure`, `annotation` and `group`. Everything else stands on the board, in a card, or in a group there. Nothing moves between the two.
+- `from`, `to` and `about` each name a place on an item: `{"node": "bracket"}`, with a `side` on the board, or a part and a `point` in a scene.
+- A scene, and a group inside one, hold `solid`, `voxels`, `model`, `light`, `camera`, `measure`, `annotation` and `group`. Everything else stands on the board, in a box, or in a group there. Nothing moves between the two.
 
 ### Where things stand
 
@@ -136,10 +137,10 @@ figure is `value` with `decimals` of its digits behind the point: 1250 with
 2 reads 12.50.
 
 - A container's `layout` has `flow`: `free`, `stack`, `row` or `grid`, with `columns`, `gap`, `pad` and `"line_up"`.
-- In a `free` container, `"align_to"` stands one node beside another: `{"node": "sales", "side": "below", "gap": 16}`, where `side` is `above`, `below`, `"left_of"`, `"right_of"` or `over`.
-- A size nobody wrote follows what the node says. Leave it out unless it matters.
+- In a `free` container, `"align_to"` stands one item beside another: `{"node": "sales", "side": "below", "gap": 16}`, where `side` is `above`, `below`, `"left_of"`, `"right_of"` or `over`.
+- A size nobody wrote follows what the item says. Leave it out unless it matters.
 
-What you read back has each node's `rect` as CYFR worked it out, in the
+What you read back has each item's `rect` as CYFR worked it out, in the
 space of what it is inside.
 
 ### What the person does with it
@@ -153,18 +154,18 @@ says. None of them runs anything.
 
 ### Pointing
 
-What the person picked out on the canvas comes with their words: the nodes,
+What the person picked out on the canvas comes with their words: the items,
 the last picked first, perhaps a row of a table, a place on the board, or a
 part and a face of a model with where they touched it.
 
 Give it to `canvas.read` as `of` `{"pointed": …}`, just as it came. The
-answer says how the first node stands now, and `still` has what of the pick
+answer says how the first item stands now, and `still` has what of the pick
 holds:
 
 | `first` | Then |
 |---|---|
 | `same` | all of it holds |
-| `changed` | the node changed and its shape did not: the part, the face and the place in the node's own space hold |
+| `changed` | the item changed and its shape did not: the part, the face and the place in the item's own space hold |
 | `remade` | its shape is another: go by the part where one is answered and by the recipe, or ask the person to point again. Never guess a face |
 | `gone` | it was removed: say so |
 
@@ -192,7 +193,7 @@ it in: `bring` names the asset's ID, the file's path, and as `seen` the
 revision of the file you mean. It takes a model as one binary glTF file,
 an avatar's among them, and a picture as PNG, JPEG or WebP: what the file
 holds decides, never its name. An asset never changes: a newer file is
-another asset, under another ID, and a `set` of the node that shows it.
+another asset, under another ID, and a `set` of the item that shows it.
 
 A measured part, a character and anything else that takes computing is made
 by a generator: a reagent the person has, which you find with `entry.search`
@@ -200,13 +201,13 @@ and run with `run.start`. Its function `generator#make` takes `source`,
 `params` and a `folder` under the person's files, and answers the model's
 file, a preview picture, and its measures and checks.
 
-1. Keep what the model is made from on its node: `recipe` with the generator's name and the script, and `params` for the figures the script reads. The node then says its `source`
+1. Keep what the model is made from on its item: `recipe` with the generator's name and the script, and `params` for the figures the script reads. The item then says its `source`
 2. Run the generator with that recipe and those figures
 3. Look at the preview with `file.look`. When it is wrong, mend the recipe and run again: nobody else has seen anything yet
 4. In one batch, `bring` the file and `set` the model's `asset` with `"made_from"` as the `source` you ran it from
 
 When the answer is `changed`, somebody moved a slider or you edited the
-recipe while the generator ran: read the node's `source` again, and run it
+recipe while the generator ran: read the item's `source` again, and run it
 from that. Files for other programs, such as STEP and STL, stay among the
 person's files.
 
@@ -222,5 +223,5 @@ at a time.
 
 ### Verify
 
-- Read the nodes you drew again: each has its `rect`, and what you set
+- Read the items you drew again: each has its `rect`, and what you set
 - Tell the person what you drew and where it stands, in their words, and ask them to look

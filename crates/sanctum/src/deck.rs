@@ -16,7 +16,7 @@ use prima::entry::EntryKind;
 use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Members, Value};
-use prima::op::{Fresh, Reduces, Resource, TurnApproval};
+use prima::op::{Fresh, Reduces, Resource, TurnCard};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
 use prima::words::{self, is_unseen};
@@ -475,12 +475,12 @@ const ELSEWHERE: &str = "elsewhere";
 fn asked_on(catalog: &Catalog, line: &str) -> authority::Card {
     let what = line.split(':').nth(1).unwrap_or_default();
     let decl = OpName::parse(what).and_then(|name| catalog.operation(&name));
-    let approval = decl.and_then(|decl| decl.turn_approval);
+    let turn_card = decl.and_then(|decl| decl.turn_card);
     let entry = entry_of(line).and_then(|it| EntryRef::parse(it).ok());
     let kind = entry.map(|it| it.kind);
     let done = authority::Done {
         what,
-        approval,
+        turn_card,
         entry: kind,
         elsewhere: line.split(':').nth(2) == Some(ELSEWHERE),
     };
@@ -1891,10 +1891,7 @@ fn storing(action: StorageAction, path: &str, declared: &str) -> Result<(String,
 /// The declaration of a home's operation that a turn's person is asked about.
 fn asked_about(catalog: &Catalog, operation: &OpName) -> Option<&'static OpDecl> {
     let decl = catalog.operation(operation)?;
-    let asks = matches!(
-        decl.turn_approval,
-        Some(TurnApproval::Scoped | TurnApproval::OnceOnly)
-    );
+    let asks = matches!(decl.turn_card, Some(TurnCard::Scoped | TurnCard::OnceOnly));
     asks.then_some(decl)
 }
 

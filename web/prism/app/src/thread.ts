@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// One thread: what was said in it, the cards placed there, what its Aqua
+// One thread: what was said in it, the tiles placed there, what its Aqua
 // is doing, and what a person does there. All of it is the home's: a page
 // that opens reads it from the home, and one that fell behind reads it anew.
 
@@ -9,7 +9,7 @@ import { fromBase64, joined } from "./blobs.ts";
 import type { Draft, Outcome } from "./drafts.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
-import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
+import type { Attached, Author, PlacedTile, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { zone } from "./starting.ts";
@@ -27,8 +27,8 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. A turn that was `stopped` stands where that was, under what it was asked. */
-export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard } | { stopped: true });
+/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a tile that is that it was put there: the tile itself is read of the home by whoever draws it. A turn that was `stopped` stands where that was, under what it was asked. */
+export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { tile: PlacedTile } | { stopped: true });
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -81,7 +81,7 @@ const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
 
 /** Whether it is something an Aqua said. */
 const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
-const madeAt = (item: Item & ({ said: Said } | { card: PlacedCard })): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
+const madeAt = (item: Item & ({ said: Said } | { tile: PlacedTile })): number => ("said" in item ? (item.said.at ?? 0) : item.tile.at);
 
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
@@ -210,7 +210,7 @@ export class Thread {
     // What the home sends of it is its word that the person may read it, whatever it said before.
     if (this.state.isOver || this.state.isUnopened) this.#set({ isOver: undefined, isUnopened: undefined, trouble: undefined });
     if ("turn" in event) return this.#turns(event.turn, place);
-    if ("card" in event) return this.#hear({ place, ...this.#whose({ place, card: event.card }), card: event.card });
+    if ("tile" in event) return this.#hear({ place, ...this.#whose({ place, tile: event.tile }), tile: event.tile });
     const { id, author, body, at, attachments } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
     const said = { id, mine, body, author, at, ...(attachments ? { attachments } : {}) };
@@ -238,7 +238,7 @@ export class Thread {
     this.#changes = [...this.#changes.filter((change) => change.turn.id !== turn.id), { place, turn, begun }].sort((one, other) => one.place - other.place);
     const items = this.state.items.map((item) => {
       // What was there before the turn is none of its.
-      if ("stopped" in item || madeAt(item) < begun || !("card" in item || isWord(item))) return item;
+      if ("stopped" in item || madeAt(item) < begun || !("tile" in item || isWord(item))) return item;
       const { member, unsigned, ...is } = item;
       const of = this.#whose(item);
       // What was signed rightly is the thing it was, and is not drawn anew.

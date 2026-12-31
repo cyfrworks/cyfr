@@ -7,8 +7,8 @@
 import * as athanor from "./gen/athanor.ts";
 import * as build from "./gen/build.ts";
 import * as canvas from "./gen/canvas.ts";
-import * as card from "./gen/card.ts";
-import type * as cards from "./gen/cards.ts";
+import * as tile from "./gen/tile.ts";
+import type * as tiles from "./gen/tiles.ts";
 import * as channel from "./gen/channel.ts";
 import * as crew from "./gen/crew.ts";
 import * as decision from "./gen/decision.ts";
@@ -41,7 +41,7 @@ import * as webhook from "./gen/webhook.ts";
 export type Operations = athanor.Operations &
   build.Operations &
   canvas.Operations &
-  card.Operations &
+  tile.Operations &
   channel.Operations &
   crew.Operations &
   decision.Operations &
@@ -70,7 +70,7 @@ export type Operations = athanor.Operations &
   vault.Operations &
   webhook.Operations;
 
-export type Streams = canvas.Streams & cards.Streams & feed.Streams & program.Streams & run.Streams & runs.Streams & thread.Streams;
+export type Streams = canvas.Streams & tiles.Streams & feed.Streams & program.Streams & run.Streams & runs.Streams & thread.Streams;
 
 export type Operation = Exclude<keyof Operations, "canvas.asset">;
 export type Args<Name extends Operation> = Operations[Name]["args"];
@@ -90,7 +90,7 @@ export const families = {
   athanor,
   build,
   canvas,
-  card,
+  tile,
   channel,
   crew,
   decision,
