@@ -784,6 +784,9 @@ func (e *Transfers) claim(ctx context.Context, row store.Transfer, least int64) 
 // claim says too that it was handed over, and this node's witness how far the home
 // had come by the other's. Both are here before the home may be opened: one that
 // comes with older files than the other node had is not.
+//
+// handed is what the other node said as it handed the home over. It is nil where that one gave up
+// before it said so (leaves): what it sent says the same.
 func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, handed *said) error {
 	sealed, err := e.hears(ctx, row, bundle)
 	if err != nil {
@@ -791,6 +794,10 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	}
 	if sealed == nil {
 		return errors.New("the home was handed over, and what its teller keeps is not there")
+	}
+	said := handed != nil
+	if !said {
+		handed = sealed
 	}
 	if sealed.KID != row.KID || handed.KID != row.KID {
 		// It was handed over before this node had told its other key, or as it was ended (fences).
@@ -813,7 +820,7 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 		return fmt.Errorf("how far the home had come is not written down here: %w", err)
 	}
 	// What the home keeps at other nodes is this one's to have deleted from here on.
-	if err := e.Book.Takes(ctx, row.Home, row.From, handed.Generation, true); err != nil {
+	if err := e.Book.Takes(ctx, row.Home, row.From, handed.Generation, said); err != nil {
 		return err
 	}
 	next := row
@@ -823,13 +830,22 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 
 // leaves takes away what was made here of a home that does not come after all, as the other
 // node says, which has seen to it that none of its offers can be done any more. Nothing is
-// where the home's claim says that it was handed over: the teller's key is here alone then.
+// where the home's claim says that it was handed over: the teller's key is here alone then. Where
+// that one has nothing of the home any more, as one that was put back, its operator had it be done
+// with the home without that: the home comes by what was sent.
 func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer, over *said) error {
 	claim, _, err := e.Group.Claim(ctx, row.Home)
 	if err != nil {
 		return err
 	}
 	if claim != nil && (claim.Owner == e.self || claim.OfferedTo == e.self) {
+		sealed, err := e.hears(ctx, row, bundle)
+		if err != nil {
+			return err
+		}
+		if row.State == store.TransferPreparing && claim.Owner == row.From && sealed != nil && sealed.KID == row.KID {
+			return e.imports(ctx, t, row, nil)
+		}
 		return errors.New("the other node says that the home does not come, and the home's claim that it does")
 	}
 	if err := e.withdraws(ctx, t, row, over); err != nil {

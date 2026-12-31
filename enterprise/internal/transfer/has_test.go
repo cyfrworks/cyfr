@@ -508,6 +508,34 @@ func TestAHomeOnItsWayIsNotGivenBackToANodeThatHasNothing(t *testing.T) {
 	}
 }
 
+// The node that sent the home was put back to before it was made, and has not said yet that it was
+// handed over. Its operator has it be done with the home, of which nothing is there. The claim offers
+// the home here, and what was sent opens by the key that is here: it comes all the same.
+func TestAHomeComesFromANodeThatIsDoneWithItBeforeItSaidSo(t *testing.T) {
+	t.Parallel()
+	bucket, a, b := none(t)
+	back := a.backup()
+	home := a.makes(host)
+	was := a.is(host)
+	free := holds(bucket, puts(handedOff))
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferHandedOff)
+	eventually(t, "it is signed over", func() bool { return a.signed(home).To == b.key.ID() }, a)
+	back()
+	a.says(id, "Nothing of the home is here", "transfer abandon "+id)
+	if told, err := a.Abandon(t.Context(), id, true); err != nil || told != Nowhere {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	if bucket.Get("group/transfers/"+id+"/"+handedOff) != nil {
+		t.Fatal("it is said")
+	}
+	free()
+	b.comes(id, store.TransferDone)
+	if is := b.is(host); is.Home != home || is.Teller.Keyring != was.Teller.Keyring {
+		t.Errorf("it is another home: %+v", is.Teller)
+	}
+}
+
 // The node that sent the home says nothing. Its operator is told what is given up, and nothing is done
 // before they mean it: the home comes if they do not. If they do it is barred here, and the key and what
 // was sent stay.
