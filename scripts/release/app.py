@@ -4,15 +4,20 @@
 """What a release has of the desktop app (apps/prism/), and the key by which
 the app knows an update of it.
 
-    python3 -I scripts/release/app.py released
-        Prints the systems this tree's release has the app for, or refuses one.
+    python3 -I scripts/release/app.py systems
+        Prints the systems it is made for here, as lists of processors that
+        desktop.yml reads: macos=[...], windows=[...], linux=[...].
+    python3 -I scripts/release/app.py names SYSTEM
+        Prints what each file of a system is called, a line each.
     python3 -I scripts/release/app.py trusts
         Prints the public key that an app compiled here trusts.
-    python3 -I scripts/release/app.py set-out PACKAGES FOLDER
-        Makes FOLDER of the packages in PACKAGES/cyfr-SYSTEM/: each by the name
-        a release gives it, and latest.json, by which the app updates.
+    python3 -I scripts/release/app.py packed FOLDER
+        Refuses a folder that has not exactly the packages of those systems.
+    python3 -I scripts/release/app.py sign FOLDER
+        Signs what an update is, and writes latest.json, by which the app
+        updates.
     python3 -I scripts/release/app.py held FOLDER
-        Refuses a folder that is not what set-out makes here, by no secret.
+        Refuses a folder that `sign` has not made so here, by no secret.
     python3 -I scripts/release/app.py note FOLDER
         Prints what the release's note says of it.
     python3 -I scripts/release/app.py new-key FILE
@@ -25,10 +30,12 @@ release's note says so too. A release has it for one system at the least.
 
 An app updates to what the key it was compiled with has signed. Where
 FOR_RELEASE is `true` in the environment, that is the release's own key: its
-public half is apps/prism/package/updates.pub, its secret one is UPDATES_KEY
-for set-out, and FOLDER has the systems that released.json lets in. Anywhere
-else it is the test key, which anybody can make from the words below, and
-FOLDER has every system. The test key is never taken for the release's own.
+public half is apps/prism/package/updates.pub, and `sign` has its secret one
+from UPDATES_KEY, which is a secret of the GitHub environment `signing` and is
+never one of the repository's, whose every branch could read it. The systems
+are those that released.json lets in. Anywhere else it is the test key, which
+anybody can make from the words below, every system is made, and each file says
+in its name that it is a test's. The test key is never taken for the release's.
 
 What each file is called, for the app that looks for it too, is said in
 contracts/vectors/app_packages.json, for one version.
@@ -38,7 +45,7 @@ makes and verifies what is in them.
 
 Exit 0, 1 when something is not as it has to be, 64 on usage.
 """
-import base64, hashlib, json, os, shutil, struct, subprocess, sys, tempfile
+import base64, hashlib, json, os, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -128,7 +135,9 @@ def verify(public, path, version, signature):
 
 
 def version():
-    return subprocess.run([ROOT / "scripts/release/version.sh"], check=True, capture_output=True, text=True).stdout.strip()
+    """The version in the names, which a test's is not a release's in."""
+    of = subprocess.run([ROOT / "scripts/release/version.sh"], check=True, capture_output=True, text=True).stdout.strip()
+    return of if for_release() else f"{of}-test"
 
 
 def for_release():
@@ -175,8 +184,11 @@ def carried():
 def windows_signature(path):
     """The signature in a program for Windows, empty where it has none."""
     data = path.read_bytes()
-    start = struct.unpack_from("<I", data, 0x3C)[0] + 24
-    where, size = struct.unpack_from("<II", data, start + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", data, start)[0]] + 4 * 8)
+    try:
+        start = struct.unpack_from("<I", data, 0x3C)[0] + 24
+        where, size = struct.unpack_from("<II", data, start + {0x10B: 96, 0x20B: 112}[struct.unpack_from("<H", data, start)[0]] + 4 * 8)
+    except (struct.error, KeyError):
+        raise Refused(f"{path.name} is no program for Windows")
     return data[where:where + size]
 
 
@@ -200,34 +212,30 @@ def latest(of, signatures):
     return json.dumps({"version": of, "platforms": platforms}, indent=2) + "\n"
 
 
-def set_out(packages, folder):
-    of, key = version(), os.environ.get("UPDATES_KEY", "").encode() if for_release() else TEST
+def packed(folder, *more):
+    """Refuses what is not the packages of this version, and those alone."""
+    want = {*more, *(name for system in carried() for name in every(system, version()))}
+    apart = want ^ {it.name for it in folder.iterdir()}
+    if apart:
+        raise Refused(f"{', '.join(sorted(apart))}: in the folder, or in what a release is to have, and not in both")
+    for name in want:
+        if name.endswith(".exe") and TRIAL in windows_signature(folder / name) and for_release():
+            raise Refused(f"{name} is signed by the certificate of the trial")
+
+
+def sign_updates(folder):
+    key = os.environ.get("UPDATES_KEY", "").encode() if for_release() else TEST
     if public_half(key) != trusted():
         raise Refused("UPDATES_KEY is not the other half of apps/prism/package/updates.pub")
-    folder.mkdir()
-    signatures = {}
-    for system in carried():
-        there = sorted(it.name for it in (packages / f"cyfr-{system}").iterdir())
-        for name in every(system, of):
-            ending = name.partition(system)[2]
-            found = [it for it in there if it.endswith(ending)]
-            if len(found) != 1:
-                raise Refused(f"cyfr-{system} has {len(found)} files that end in {ending}, not one")
-            there.remove(found[0])
-            shutil.copyfile(packages / f"cyfr-{system}" / found[0], folder / name)
-            if name in named(system, of)[1].values():
-                signatures[name] = sign(key, folder / name, of)
-        if there:
-            raise Refused(f"cyfr-{system} has {', '.join(there)}, which is no package of it")
-    (folder / "latest.json").write_text(latest(of, signatures))
+    packed(folder)
+    of = version()
+    updates = [name for system in carried() for name in named(system, of)[1].values()]
+    (folder / "latest.json").write_text(latest(of, {name: sign(key, folder / name, of) for name in updates}))
 
 
 def held(folder):
     of, signatures = version(), {}
-    want = {"latest.json", *(name for system in carried() for name in every(system, of))}
-    apart = want ^ {it.name for it in folder.iterdir()}
-    if apart:
-        raise Refused(f"{', '.join(sorted(apart))}: in the folder, or in what a release is to have, and not in both")
+    packed(folder, "latest.json")
     said = (folder / "latest.json").read_text()
     for system in carried():
         for target, name in named(system, of)[1].items():
@@ -236,8 +244,6 @@ def held(folder):
             except (KeyError, TypeError, ValueError):
                 raise Refused(f"latest.json has no signature of {name}")
             verify(trusted(), folder / name, of, signatures[name])
-            if for_release() and name.endswith(".exe") and TRIAL in windows_signature(folder / name):
-                raise Refused(f"{name} is signed by the certificate of the trial")
     if said != latest(of, signatures):
         raise Refused(f"latest.json is not of {of} and these packages")
 
@@ -263,17 +269,26 @@ def new_key(file):
     file.touch(0o600)
     file.write_bytes(said.stdout)
     (PACKAGE / "updates.pub").write_text(public_half(said.stdout) + "\n")
+    print(f"""{file} is the secret half. Keep a copy that is on no computer: an app that is out
+trusts no other key. At GitHub it is a secret of the environment signing alone:
+  gh secret set UPDATES_KEY --env signing <{file}
+apps/prism/package/updates.pub is the public half, and goes to main.""")
 
 
 def main(argv):
     match argv:
-        case ["released"]:
+        case ["systems"]:
             trusted()
-            print("\n".join(carried()))
+            for kind in dict.fromkeys(system.partition("-")[0] for system in SYSTEMS):
+                print(f"{kind}={json.dumps([system.partition('-')[2] for system in carried() if system.startswith(f'{kind}-')])}")
+        case ["names", system] if system in SYSTEMS:
+            print("\n".join(every(system, version())))
         case ["trusts"]:
             print(trusted())
-        case ["set-out", packages, folder]:
-            set_out(Path(packages), Path(folder))
+        case ["packed", folder]:
+            packed(Path(folder))
+        case ["sign", folder]:
+            sign_updates(Path(folder))
         case ["held", folder]:
             held(Path(folder))
         case ["note", folder]:
