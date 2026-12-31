@@ -283,6 +283,7 @@ impl Shell {
             Act::ToSystem { instance, told } => {
                 self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
+            Act::Unread(unread) => windows::marks(&self.app, unread),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
@@ -437,7 +438,7 @@ impl Shell {
 
     pub(crate) fn bridge_listen(&self, generation: u64, channel: Channel) -> Result<(), Fault> {
         let mut taken = Ok(());
-        self.with(|homes, _| match homes.bridge_listen(generation) {
+        self.with(|homes, now| match homes.bridge_listen(generation, now) {
             Ok(acts) => {
                 held(&self.channels).insert(MAIN, (generation, channel));
                 acts
