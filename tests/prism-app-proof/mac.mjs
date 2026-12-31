@@ -64,7 +64,8 @@ async function served(accounts, scratch, tls, begins, relay) {
     if (request.url === "/proof/asks") {
       let body = "";
       for await (const piece of request) body += piece;
-      relay.asks(body);
+      relay.handed.push(`${body.length} letters by ${agent}`);
+      if (body !== "") relay.asks(body);
       return response.writeHead(200, { "content-type": "text/plain" }).end(await relay.link);
     }
     const on = ask({ host: "127.0.0.1", port: behind, servername: accounts, method: request.method, path: request.url, headers: request.headers, rejectUnauthorized: false }, (answer) => {
@@ -82,7 +83,7 @@ async function served(accounts, scratch, tls, begins, relay) {
 export async function begin({ accounts, packages, pictures, keeps }) {
   if (!process.env.CI) throw new Error("this proof changes the Mac it runs on: it begins on a machine that is thrown away");
   const scratch = await mkdtemp(join(tmpdir(), "cyfr-mac-"));
-  const relay = {};
+  const relay = { handed: [] };
   relay.asked = new Promise((resolve) => (relay.asks = resolve));
   relay.link = new Promise((resolve) => (relay.answers = resolve));
   let pages;
@@ -231,7 +232,12 @@ async function seated({ homes, scratch, relay, accounts, packages, pictures }) {
       relay.answers(await page.call(where, () => document.getElementById("return").getAttribute("href")));
     },
     /** What the app itself said, for whoever looks into a failure. */
-    log: async () => (await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND subsystem == "run.cyfr.app"'], { check: false }))).split("\n").slice(-40).join("\n"),
+    async log() {
+      const said = [`handed on: ${relay.handed.join(", ") || "nothing"}`];
+      for (const page of pagesOpen) said.push(`the browser shows: ${await page.call(/./, () => document.body.innerText).catch(String)}`);
+      said.push((await text(run("log", ["show", "--last", "4m", "--style", "compact", "--predicate", 'process == "prism" AND subsystem == "run.cyfr.app"'], { check: false }))).split("\n").slice(-40).join("\n"));
+      return said.join("\n");
+    },
     async leaves() {
       hands.stdin.end();
       browser.kill();
