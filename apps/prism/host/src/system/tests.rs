@@ -4,6 +4,7 @@
 use serde_json::{Value as Json, json};
 
 use super::page::{HomeRow, SignInPage};
+use super::port::AccountFace;
 use super::*;
 use crate::keys::{HolderError, Presence as _};
 use crate::lock::DeviceState;
@@ -25,7 +26,10 @@ fn place(name: &str) -> Place {
         face: HomeFace {
             name: name.to_owned(),
             origin: format!("https://{name}.example"),
-            account: "alice".to_owned(),
+            account: AccountFace {
+                id: "per_1".to_owned(),
+                name: "alice".to_owned(),
+            },
         },
     }
 }
@@ -572,17 +576,28 @@ fn a_card_is_signed_for_the_home_that_asks_alone() {
     assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
     assert!(desk.prompts.is_empty());
     assert_eq!(desk.verdict("cancel"), ["settle Cancel"]);
-    // One with nothing to sign, and a kind that is not signed.
-    let signing = confirm_signing(&home("alice"), "Store", 1);
-    for change in [
-        json!({"kind": "fresh_confirmation", "verdicts": ["sign"]}),
-        json!({"kind": "fresh_confirmation", "verdicts": ["sign"], "signing": "eyJhIjoxfQ"}),
-        json!({"kind": "ask", "verdicts": ["sign"], "signing": signing}),
-    ] {
-        let mut desk = Desk::showing(card_of(1, change));
-        desk.arm();
-        assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
-    }
+    // One that names something to sign that is no record. One that names
+    // nothing, and a kind that is not signed, are no cards (`card`).
+    let change =
+        json!({"kind": "fresh_confirmation", "verdicts": ["sign"], "signing": "eyJhIjoxfQ"});
+    let mut desk = Desk::showing(card_of(1, change));
+    desk.arm();
+    assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
+}
+
+#[test]
+fn a_card_that_offers_no_answer_here_is_not_asked() {
+    let mut desk = Desk::new();
+    let unanswerable = |nth| card_of(nth, json!({"kind": "restore_checklist", "verdicts": []}));
+    assert!(desk.card("alice", unanswerable(1)).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    // Nor any longer, once it offers none.
+    let mut desk = Desk::showing(line(1));
+    let answerless = card_of(1, json!({"verdicts": [], "revision": 1}));
+    assert_eq!(
+        desk.card("alice", answerless),
+        ["closed withdrawn", "destroyed"]
+    );
 }
 
 #[test]
@@ -972,7 +987,7 @@ fn the_document_is_told_what_the_port_says() {
     let told: Json = serde_json::from_str(&told.write()).unwrap();
     let token = told["showing"]["token"].as_str().unwrap();
     assert_eq!(prima::b64::decode_url(token).unwrap().len(), 32);
-    let face = json!({"name": "alice", "origin": "https://alice.example", "account": "alice"});
+    let face = json!({"name": "alice", "origin": "https://alice.example", "account": {"id": "per_1", "name": "alice"}});
     let showing = json!({"token": token, "seq": told["showing"]["seq"], "home": face});
     assert_eq!(
         told,

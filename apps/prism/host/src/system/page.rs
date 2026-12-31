@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use super::form;
 use crate::sync::State;
+use crate::system::port::AccountFace;
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
 
 /// The most homes the switcher lists.
@@ -53,7 +54,7 @@ pub struct HomeRow {
 pub enum SignInPage {
     Start,
     Waiting { name: String, code: String },
-    ConfirmAccount { account: String },
+    ConfirmAccount { account: AccountFace },
     Failed { why: String },
 }
 

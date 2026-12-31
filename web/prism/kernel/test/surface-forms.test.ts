@@ -12,10 +12,10 @@ import { test } from "node:test";
 
 import { fixtureId } from "../../test/fixture-names.ts";
 import { GUARD_MS } from "../src/guard.ts";
-import { type FakeElement, type Json, settle, until } from "./fakes.ts";
+import { type FakeElement, type Json, until } from "./fakes.ts";
 import { ANSWERS, HELD } from "./held.ts";
 import { reads } from "./stub-roster.ts";
-import { alice, surfaced, vectors } from "./surfaced.ts";
+import { alice, settle, surfaced, vectors } from "./surfaced.ts";
 
 const ACCOUNTS = "accounts.example";
 const { intake } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8"));
@@ -141,7 +141,7 @@ test("there is a way for every form of the table, and a form for every way", () 
 });
 
 test("a secret is sealed in this window: the host is handed what is sealed and never what was typed, and nothing is left of it", async () => {
-  const { types, press, calls, answered, form, token } = await opened("secret");
+  const { types, press, says, calls, answered, form, token } = await opened("secret");
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
   const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
   await press("Continue");
@@ -150,8 +150,10 @@ test("a secret is sealed in this window: the host is handed what is sealed and n
   const { args, id } = calls.at(-1)!;
   assert.deepEqual([args.name, args.kind, args.sealed.kid, id > calls[0]!.id], ["OpenAI", "api_key", intake.kid, true]);
   assert.equal(JSON.stringify(answered).includes(KEY), false);
-  // It was stored, so the form is over, which the host is told once.
-  assert.deepEqual([field.value, form().open, answered.filter(({ t }) => t === "closed")], ["", false, [{ t: "closed", token }]]);
+  // It was stored, so the form is over, which the host is told once. It stands until the host has it go.
+  assert.deepEqual([field.value, form().open, answered.filter(({ t }) => t === "closed")], ["", true, [{ t: "closed", token }]]);
+  says({ t: "close", token, why: "answered" });
+  assert.equal(form().open, false);
 });
 
 test("an account is connected by a page that brings its person back to the app, whose address the host alone has", async () => {
@@ -210,7 +212,7 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
   const reading = await opened("share", { answers: { "vault.list": () => undefined } });
   assert.match(reading.form().textContent, /Share.*Reading…/);
   await reading.press("Cancel");
-  assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, false]);
+  assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
   assert.match(none.form().textContent, /Your CYFR could not be read\./);
 });

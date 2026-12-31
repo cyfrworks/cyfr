@@ -26,7 +26,9 @@ fn page_of(step: Step) -> SignInPage {
     match step {
         Step::Start => SignInPage::Start,
         Step::Waiting { name, code } => SignInPage::Waiting { name, code },
-        Step::ConfirmAccount { handle } => SignInPage::ConfirmAccount { account: handle },
+        Step::ConfirmAccount(account) => SignInPage::ConfirmAccount {
+            account: (&account).into(),
+        },
         Step::Failed(why) => SignInPage::Failed {
             why: match why {
                 Failure::NotAnswered => "not_answered",

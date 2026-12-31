@@ -5,7 +5,7 @@
 // the order they came, and what its person chose goes back to the home. A
 // card that is not of what they are at can be set aside, and waits.
 
-import { type Card, CardDialog, type Verdict, readCard } from "./card.ts";
+import { type Card, CardDialog, type Verdict, readCard, runsOut } from "./card.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
 
@@ -112,7 +112,7 @@ export class SystemLayer {
     this.#asked.passes();
     // What was set aside is counted while it is known to wait: over a gap in the stream it is kept, and counted again as its card is told again.
     const aside = [...this.#aside].flatMap((card) => this.#waiting.get(card) ?? []);
-    const until = aside.flatMap(({ deadline }) => deadline ?? []);
+    const until = aside.flatMap((card) => runsOut(card) ?? []);
     this.#answers.later(aside.length, until.length > 0 ? Math.min(...until) : undefined);
   }
 

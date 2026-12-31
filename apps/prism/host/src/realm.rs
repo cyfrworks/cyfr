@@ -278,20 +278,6 @@ struct Enrolled {
     held: BTreeMap<CardId, Held>,
 }
 
-impl Enrolled {
-    fn place(&self) -> Place {
-        Place {
-            home: self.home.clone(),
-            epoch: self.epoch,
-            face: HomeFace {
-                name: self.name.clone(),
-                origin: self.home.as_str().to_owned(),
-                account: self.account.clone(),
-            },
-        }
-    }
-}
-
 /// The host's side of one generation.
 struct Realm {
     generation: u64,
@@ -512,6 +498,24 @@ impl Homes {
 
     fn at(&self, home: &Home) -> Option<usize> {
         self.homes.iter().position(|it| it.home == *home)
+    }
+
+    /// Where something the home at `at` asks is of, for the one account of
+    /// this app. Nothing is asked for nobody.
+    fn place(&self, at: usize) -> Option<Place> {
+        let account = self.sign_in.account()?.into();
+        let Enrolled {
+            home, name, epoch, ..
+        } = &self.homes[at];
+        Some(Place {
+            home: home.clone(),
+            epoch: *epoch,
+            face: HomeFace {
+                name: name.clone(),
+                origin: home.as_str().to_owned(),
+                account,
+            },
+        })
     }
 
     /// How a home stands, as its person is told it.
@@ -802,9 +806,11 @@ impl Homes {
                 let (Some(at), Ok(card)) = (self.at(home), Card::read(&data.value())) else {
                     return;
                 };
+                let Some(place) = self.place(at) else {
+                    return;
+                };
                 let (id, state, verdict) = (card.id, card.state, card.verdict);
                 let title = card.title.clone();
-                let place = self.homes[at].place();
                 let shown = self.surface.card(place, card, now.steady);
                 self.surfaced(shown, now, acts);
                 match state {
@@ -1073,7 +1079,7 @@ impl Homes {
     /// Has the page of a form's call that is at work presented, and answers
     /// its number.
     fn works(&mut self, home: &Home, form: Form, page: Page, now: Now, acts: &mut Vec<Act>) -> u64 {
-        let place = self.at(home).map(|at| self.homes[at].place());
+        let place = self.at(home).and_then(|at| self.place(at));
         let (number, shown) = self.surface.queue_page(place, page, now.steady);
         let open = Opened::Form(Open::of(home, None, form));
         self.opened.insert(number, open);
@@ -1851,10 +1857,9 @@ impl Homes {
     /// Opens a page of `home` that the application asked for, unless something
     /// is presented already.
     fn open(&mut self, home: &Home, page: Page, opened: Opened, now: Now, acts: &mut Vec<Act>) {
-        let Some(at) = self.at(home) else {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
             return;
         };
-        let place = self.homes[at].place();
         match self.surface.open_page(place, page, now.steady) {
             Ok((number, shown)) => {
                 let follows = match &opened {
@@ -1963,10 +1968,9 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
             return;
         };
-        let place = self.homes[at].place();
         match self.surface.ask(place, asks, facts, now.steady) {
             Ok((number, shown)) => {
                 let opened = Opened::Question { asker, link };

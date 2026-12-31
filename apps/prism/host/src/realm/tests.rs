@@ -1623,7 +1623,10 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let acts = app.homes.account_read(&directory, now);
     app.done(acts);
     assert_eq!(app.did(), ["forget", "remember false"]);
-    assert_eq!(app.shown["page"]["account"], "alice");
+    assert_eq!(
+        app.shown["page"]["account"],
+        json!({"id": account.to_string(), "name": "alice"})
+    );
     // The account lists the key, and still nothing is dialed.
     assert_eq!(
         app.homes.connect(&origin("alice"), None, now).err(),
@@ -2088,10 +2091,8 @@ fn a_program_that_can_show_nothing_ends() {
         app.homes.show(&origin("alice"), now);
         // A card has the surface asked for beside the window.
         let card = Card::read(&prima::json::read(line(1).to_string().as_bytes()).unwrap());
-        let shown = app
-            .homes
-            .surface
-            .card(app.homes.homes[1].place(), card.unwrap(), now.steady);
+        let place = app.homes.place(1).unwrap();
+        let shown = app.homes.surface.card(place, card.unwrap(), now.steady);
         assert!(matches!(shown[..], [system::Act::Create(_)]));
         let mut last = Vec::new();
         for main in [main_first, !main_first] {
