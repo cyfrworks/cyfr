@@ -42,7 +42,7 @@ use crate::keys::{Attended, CardFace, ConfirmRecord, PresenceError, Standing};
 use crate::lock::Keys;
 use crate::outside::{Draw, Millis, Steady, Tries};
 use crate::refusals::{Fault, refused};
-use card::{Card, CardState, Kind, Verdict};
+use card::{Card, CardState, Verdict};
 use page::{Fact, Page, Submit};
 use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 
@@ -918,10 +918,8 @@ impl Surface {
             shown.stage = Stage::Settling(verdict);
             return vec![Act::Settle(settle)];
         }
-        let signing = card
-            .signing
-            .as_ref()
-            .filter(|_| card.kind == Kind::FreshConfirmation);
+        // Only a kind that is signed offers it.
+        let signing = card.signing.as_ref();
         let Some(record) = signing.and_then(|it| ConfirmRecord::read(it, &place.home)) else {
             return self.say(None, unsignable()).into_iter().collect();
         };
@@ -1053,8 +1051,9 @@ fn prompt_of(stage: &Stage) -> Option<Act> {
 fn ended(card: &Card, stage: &Stage) -> Why {
     match card.state {
         CardState::Expired => Why::Expired,
-        CardState::Withdrawn => Why::Withdrawn,
-        CardState::Open | CardState::Left | CardState::Settled => match stage {
+        // One that waits still and offers no answer here any more is not asked.
+        CardState::Withdrawn | CardState::Open | CardState::Left => Why::Withdrawn,
+        CardState::Settled => match stage {
             Stage::Settling(verdict) if card.verdict == Some(*verdict) => Why::Answered,
             Stage::Settling(_)
             | Stage::Guarded { .. }

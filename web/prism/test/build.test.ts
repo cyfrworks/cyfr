@@ -64,6 +64,27 @@ test("only the application's native adapter reaches the desktop app's host", asy
   await assert.rejects(planted("kernel/src/dom.ts", 'export { native } from "../../shared/src/native.ts";'), /kernel\/src\/dom\.ts imports /);
 });
 
+test("nothing of ours reads text as markup, in whichever ring", async () => {
+  for (const [file, code, name] of [
+    ["kernel/src/card.ts", 'document.body.innerHTML = "<b>x</b>";', "innerHTML"],
+    ["app/src/markdown.ts", 'void new DOMParser().parseFromString("<b>x</b>", "text/html");', "DOMParser"],
+    ["kernel/src/card.ts", 'document.execCommand("insertHTML", false, "<b>x</b>");', "insertHTML"],
+    ["shared/src/names.ts", 'export const put = (into: Element, text: string) => into.insertAdjacentHTML("beforeend", text);', "insertAdjacentHTML"],
+  ] as const) await assert.rejects(planted(file, code), new RegExp(`${file.replaceAll(".", "\\.")} names ${name}`));
+});
+
+test("the desktop app's system document is one page and one script beside it, and the script holds nothing of a browser's host", async () => {
+  const { system } = await import(at("../build.mjs"));
+  const out = join(copy.root, "native");
+  await system(out, copy.root);
+  assert.deepEqual((await readdir(out)).sort(), ["system.html", "system.js"]);
+  const [page, script] = await Promise.all(["system.html", "system.js"].map((name) => readFile(join(out, name), "utf8"))) as [string, string];
+  assert.match(page, /<script src="system\.js" defer><\/script>/);
+  // The stricter of the two policies it is under says what it may load and whom it may ask.
+  assert.match(page, /content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http:\/\/ipc\.localhost; require-trusted-types-for 'script'"/);
+  for (const name of ["sessionStorage", "localStorage", "WebSocket", "fetch(", "location."]) assert.equal(script.includes(name), false, name);
+});
+
 const files = { kernel: "kernel/src/dom.ts", app: "app/src/kernel.ts", shared: "shared/src/lists.ts" } as const;
 const imports: [ring: keyof typeof files, code: string, says: RegExp][] = [
   ["kernel", 'import { quiet } from "quiet-dep"; (globalThis as any).a = quiet;', /kernel\/ bundles node_modules\/quiet-dep/],

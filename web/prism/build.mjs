@@ -10,6 +10,11 @@
 //                               for, and its inventory
 //   dist/manifest.json          which is which, and what each weighs
 //
+// and beside it into native/, for the desktop app and no home:
+//
+//   native/system.html          its system document
+//   native/system.js            that document's script
+//
 // The kernel document names its account directory as the one token
 // {{account_directory}}, which a home writes its own into, HTML-escaped.
 // The application is held to its budgets here, and each ring to what it
@@ -110,10 +115,12 @@ const makers = (root, found) => ({
 const inventoried = (file) => (file.endsWith(".wasm") ? "wasm" : /\.worker\.[cm]?[jt]s$/.test(file) ? "workers" : undefined);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** What reaches the desktop app's host, and the one file of the application that may read from it. What the framework puts in a page is named there and nowhere else. */
+/** What reaches the desktop app's host, and the one file of each ring that may read from it. What the framework puts in a page is named there and nowhere else. */
 const NATIVE = "shared/src/native.ts";
-const ADAPTER = "app/src/host/tauri.ts";
+const ADAPTERS = ["app/src/host/tauri.ts", "kernel/src/system.ts"];
 const INTERNALS = "__TAURI";
+/** What reads text as markup, by each name a source could call it by. No engine the app runs on stops all of them, so none is written. */
+const MARKUP = /\b(?:(?:inner|outer)HTML|insertAdjacentHTML|insertHTML|setHTML(?:Unsafe)?|parseHTMLUnsafe|createContextualFragment|DOMParser|srcdoc|document\.write(?:ln)?)\b/;
 
 /** An import as it is written: at the start of a line, for its types alone or not, or in the midst of one. */
 const IMPORTED = /(?:^\s*(?:import|export)\b(?:[^"'`;]*?\bfrom)?\s*|\bimport\s*\(\s*)["'\x60]([^"'\x60\n]+)["'\x60]/gm;
@@ -127,6 +134,9 @@ const BUNDLED = { bundle: true, minify: true, target: "es2023", legalComments: "
 
 /** What both rings read from. It reads from nothing itself. */
 const SHARED = "shared/src/";
+
+/** What of `text`, the source `from`, reads text as markup. */
+const markup = (from, text) => (MARKUP.exec(text) ?? []).map((name) => `${from} names ${name}`);
 
 /**
  * What a ring holds that it may not. A ring is made of its own files and of
@@ -143,28 +153,30 @@ async function strays(root, ring, metafile) {
     .filter((file) => !mayHold(file))
     .map((file) => `${ring}/ bundles ${file}`);
   for (const [from, { imports }] of Object.entries(metafile.inputs)) {
-    if (from !== ADAPTER && imports.some(({ path }) => path === NATIVE)) wrong.push(`${from} imports ${NATIVE}`);
+    if (!ADAPTERS.includes(from) && imports.some(({ path }) => path === NATIVE)) wrong.push(`${from} imports ${NATIVE}`);
   }
   const language = isApp ? /\.[cm]?[jt]sx?$/ : /\.ts$/;
   for (const { path, text } of await sources(root, `${ring}/src/`, language)) {
     const from = relative(root, path);
     if (text.includes(INTERNALS)) wrong.push(`${from} names ${INTERNALS}`);
+    wrong.push(...markup(from, text));
     for (const [, named] of text.matchAll(IMPORTED)) {
       const file = named.startsWith(".") ? relative(root, resolve(dirname(path), named)) : undefined;
-      if ((file === NATIVE && from !== ADAPTER) || (file === undefined ? !isApp && !named.startsWith("gathered:") : !isIts(file))) wrong.push(`${from} imports ${named}`);
+      if ((file === NATIVE && !ADAPTERS.includes(from)) || (file === undefined ? !isApp && !named.startsWith("gathered:") : !isIts(file))) wrong.push(`${from} imports ${named}`);
     }
   }
   for (const { path, text } of await sources(root, SHARED)) {
     const from = relative(root, path);
     if (from !== NATIVE && text.includes(INTERNALS)) wrong.push(`${from} names ${INTERNALS}`);
+    wrong.push(...markup(from, text));
     for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${from} imports ${named}`);
   }
   return wrong;
 }
 
-/** The kernel's script, one file read whole. */
-async function kernelScript(root) {
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: ["kernel/src/main.ts"], format: "iife", plugins: [styleText, gathered], define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
+/** A script of the kernel's from its `entry`, one file read whole: the document a home serves (`main.ts`), or the desktop app's system document (`system.ts`). */
+async function kernelScript(root, entry) {
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: [`kernel/src/${entry}`], format: "iife", plugins: [styleText, gathered], define: { CYFR_RELEASE: JSON.stringify(RELEASE) } });
   const wrong = await strays(root, "kernel", metafile);
   if (wrong.length > 0) throw new Error(`out of its ring:\n${[...new Set(wrong)].join("\n")}`);
   return outputFiles[0].contents;
@@ -235,7 +247,7 @@ async function sources(root, directory, language = /\.ts$/) {
 export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   const at = (path) => join(root, path);
   const [kernel, app, appStyle, appPage, nunito, nunitoLicense, kernelPage] = await Promise.all([
-    kernelScript(root),
+    kernelScript(root, "main.ts"),
     application(root),
     readFile(at("app/static/app.css"), "utf8").then((css) => transform(css, { loader: "css", minify: true })),
     readFile(at("app/static/index.html")),
@@ -280,11 +292,21 @@ export async function build(out = join(ROOT, "dist/"), root = ROOT) {
   return manifest;
 }
 
+/** Builds the desktop app's system document under `root` into `out`, and resolves to its script. */
+export async function system(out = join(ROOT, "native/"), root = ROOT) {
+  const [script, page] = await Promise.all([kernelScript(root, "system.ts"), readFile(join(root, "kernel/static/system.html"))]);
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  await Promise.all([writeFile(join(out, "system.html"), page), writeFile(join(out, "system.js"), script)]);
+  return script;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const started = performance.now();
-  const { kernel, app } = await build();
+  const [{ kernel, app }, script] = await Promise.all([build(), system()]);
   const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
   console.log(`kernel  ${kernel.script}  ${kB(kernel.gzip_bytes)} gzip`);
   console.log(`app     ${app.root}  ${kB(app.gzip_bytes)} gzip of ${kB(APP_GZIP_BYTES)} at the start, ${kB(app.waiting_gzip_bytes)} gzip of ${kB(APP_LAZY_GZIP_BYTES)} waiting in ${app.waiting.length}`);
+  console.log(`system  native/system.js  ${kB(gzipped(script))} gzip`);
   console.log(`built in ${Math.round(performance.now() - started)} ms`);
 }

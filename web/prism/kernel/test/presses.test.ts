@@ -47,7 +47,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     // An answer of a card's own: a safe one says no, and waits as a no does.
     ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
     // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
-    ["form.ts", 'submit ? "Cancel" : "Close"', 'submit ? "nothing" : "guard"'],
+    ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
     // What there is to do after a form is over: it opens another form or leaves for a provider's page, and sends nothing itself.
     ["form.ts", "...next", '"nothing"'],
     // Changes what is typed in a form, and sends nothing.
@@ -61,8 +61,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["shell.ts", '"Try again"', '"nothing"'],
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
-  // And there are controls that wait for everything: the bar's own key, a form's, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"]]);
+  // And there are controls that wait for everything: the bar's own key, a form's, what opens another CYFR in the desktop app, and no fewer.
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["surface.ts", '"Open"']]);
 });
 
 test("nothing of the kernel's is pressed past its guard, but what signs in, signs out and opens its own page", () => {

@@ -7,17 +7,11 @@
 // of an answer, is for whoever shows it.
 
 import { el, trapFocus } from "./dom.ts";
+import { kinds } from "./gen/cards.ts";
 import type { Guard } from "./guard.ts";
 import { isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 
-/** The four kinds of card, and what this screen may answer each (`sanctum::cards`). A card offers some of these and no other. */
-export const kinds = {
-  line: ["deny", "allow_once", "allow_always"],
-  ask: ["deny", "allow_once", "allow_always"],
-  fresh_confirmation: ["cancel", "sign"],
-  restore_checklist: ["dismiss"],
-} as const;
 export type Kind = keyof typeof kinds;
 export type Verdict = (typeof kinds)[Kind][number];
 
@@ -214,6 +208,11 @@ export class CardDialog {
   says(what: string): void {
     this.#status.textContent = what;
     this.#busy = false;
+  }
+
+  /** Says what the last answer waits for, which stands meanwhile. */
+  waits(what: string): void {
+    this.#status.textContent = what;
   }
 
   /** Shows the card `at` that far down, its approving answers waiting anew and its safe answer under the focus. A browser scrolls a dialog it opens to what has the focus there, at once or a moment after, whatever it is asked: so the dialog is opened empty, the card is put in it then, and it is put where it belongs again once its browser has done that, before it is drawn. */

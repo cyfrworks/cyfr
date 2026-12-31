@@ -425,7 +425,8 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
   assert.deepEqual([...kinds].sort(), ["ask", "fresh_confirmation", "line", "restore_checklist"]);
   assert.deepEqual([...waiting].sort(), [...kinds].sort());
   assert.ok(shared.refused.length > 0);
-  for (const { why, card } of shared.refused) assert.equal(readCard(card), undefined, why);
+  assert.ok(shared.unshown.length > 0);
+  for (const { why, card } of [...shared.refused, ...shared.unshown]) assert.equal(readCard(card), undefined, why);
 });
 
 test("a line that is asked each time offers no answer that would stand, and is answered as any line is", async () => {

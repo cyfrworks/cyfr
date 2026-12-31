@@ -1099,7 +1099,7 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(sections, ["comment", "refused", "shown"].into());
+    assert_eq!(sections, ["comment", "refused", "shown", "unshown"].into());
     let mut kinds = BTreeSet::new();
     for case in vector["shown"].as_array().unwrap() {
         let why = &case["why"];
@@ -1132,5 +1132,12 @@ fn the_cards_a_surface_shows_are_the_catalogs() {
             .map_err(drop)
             .and_then(|card| prima::op::Bounded::check(&card).map_err(drop));
         assert!(within.is_err(), "{}", case["why"]);
+    }
+    // These the schema lets by, which is why a surface looks for itself.
+    for case in vector["unshown"].as_array().unwrap() {
+        let why = &case["why"];
+        let card: Item = serde_json::from_value(case["card"].clone())
+            .unwrap_or_else(|unread| panic!("{why}: {unread}"));
+        prima::op::Bounded::check(&card).unwrap_or_else(|out| panic!("{why}: {out:?}"));
     }
 }
