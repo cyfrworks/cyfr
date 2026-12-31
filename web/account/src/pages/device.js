@@ -4,8 +4,11 @@
 // /account/device#<request>: the CYFR app signed in to the account of the
 // passkey the person picks. The app opens the page with a key it made and
 // shows the key's name and code; the page shows the same two, and does nothing
-// until the person says that they match, since anybody can write a link here. A
-// first assertion names the account, which is the app's own where the request
+// until the person says that they match. Anybody can write a link here, and
+// whoever follows it sees no app: so the page asks whether they see it, and has
+// them cancel where they do not, as where the two differ.
+//
+// A first assertion names the account, which is the app's own where the request
 // names one: no other's is changed. When its log already lists a key of the
 // app's as a device, the page adds nothing; otherwise it composes `add_key`,
 // which a second assertion, restricted to that passkey, signs. The key itself
@@ -13,12 +16,12 @@
 //
 // A person with no account, or no passkey here, goes on from the start to the
 // page that makes one, which carries the request (`new.js`, `recover.js`) and
-// comes back here with it: they compare the codes then, since nothing but
-// "They match" lets a device in. Whoever comes back is named, by what that page left
-// in this tab (`made.js`), and goes on with the passkey they made, that one
-// alone, unless they say that they are somebody else. Nobody else is named: the
-// page does not know who sits there. An app that has an account takes no other,
-// so nobody is offered a new @name for it.
+// comes back here with it: they compare the name and the code then, since
+// nothing but "They match" lets a device in. Whoever comes back is named, by
+// what that page left in this tab (`made.js`), and goes on with the passkey
+// they made, that one alone, unless they say that they are somebody else.
+// Nobody else is named: the page does not know who sits there. An app that has
+// an account takes no other, so nobody is offered a new @name for it.
 //
 // The app takes an answer until the request's time ends. From then on the page
 // asks for nothing and writes nothing (`sign_in_over`). The time is by this
@@ -39,7 +42,7 @@ import {doneLink, grouped, noneLink, readRequest, shortCode} from "../native_sig
 import {parseFragment} from "../sign_in.js"
 import {made} from "../made.js"
 import {appendOnce, deviceAdded, here, namedByPasskey, showAccount, shownName} from "./common.js"
-import {$, attempt, only, say, saidOnWays, showWays, words} from "../view.js"
+import {$, attempt, focusOn, only, say, saidOnWays, showWays, words} from "../view.js"
 
 /** The request the page was opened with: throws `no_request` where there is none, and `bad_link` for one that does not read. */
 export async function readDevice(text) {
@@ -146,7 +149,7 @@ export async function run(doc, env) {
     return
   }
   const code = grouped(shortCode(request.device.kid))
-  $(doc, "device-name").textContent = request.name
+  for (const id of ["device-name", "lets-in"]) $(doc, id).textContent = request.name
   $(doc, "device-code").textContent = code
   for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env.location.hash.slice(1)}`)
   let own = made(env.tab).of(request.attempt)
@@ -156,7 +159,11 @@ export async function run(doc, env) {
     if (own) showAccount(doc, "who", own)
     $(doc, "who").hidden = !own
     other.hidden = !own
-    showWays(doc, own === null && request.account === undefined)
+    const isOpen = own === null && request.account === undefined
+    showWays(doc, isOpen)
+    // Alone it would be the one thing to press for whoever wants to get on, and
+    // it lets a device in: it stands no higher than Cancel beside it then.
+    $(doc, "match").className = isOpen ? "primary" : ""
     $(doc, "recover-way").hidden = own !== null
   }
   shows()
@@ -168,7 +175,8 @@ export async function run(doc, env) {
     own = null
     say(doc, "ask-error", "")
     shows()
-    $(doc, "match").focus()
+    // To what is only read: an Enter that is still held presses what has the focus.
+    focusOn($(doc, "ask-title"))
   })
   /** Ends with nobody signed in: at `section`, or, where the key is on the account or may be, where that is said. */
   const leaves = async (section) => {

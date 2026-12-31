@@ -1114,7 +1114,7 @@
     stale_head: "Your account changed meanwhile. Start again.",
     duplicate_key: "That is already on your account.",
     cancelled: "The passkey was not used. Try again.",
-    none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you have one, try again, or use your recovery code.",
+    none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
     none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
     already_held: "This device or password manager already has your passkey. Make the new one on another.",
@@ -1217,7 +1217,7 @@
     }
   }
   function showWays(doc, forNew) {
-    for (const id of ["new-way", "have-title", "have-words"]) $(doc, id).hidden = !forNew;
+    for (const id of ["new-way", "have-title"]) $(doc, id).hidden = !forNew;
   }
   var saidOnWays = (doc, error) => error.reason === "none_picked" && !$(doc, "new-way").hidden ? new Refusal("none_yet") : error;
   function focusOn(element2) {
@@ -1515,7 +1515,7 @@
       return;
     }
     const code = grouped(shortCode(request.device.kid));
-    $(doc, "device-name").textContent = request.name;
+    for (const id of ["device-name", "lets-in"]) $(doc, id).textContent = request.name;
     $(doc, "device-code").textContent = code;
     for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env2.location.hash.slice(1)}`);
     let own = made(env2.tab).of(request.attempt);
@@ -1524,7 +1524,9 @@
       if (own) showAccount(doc, "who", own);
       $(doc, "who").hidden = !own;
       other.hidden = !own;
-      showWays(doc, own === null && request.account === void 0);
+      const isOpen = own === null && request.account === void 0;
+      showWays(doc, isOpen);
+      $(doc, "match").className = isOpen ? "primary" : "";
       $(doc, "recover-way").hidden = own !== null;
     };
     shows();
@@ -1535,7 +1537,7 @@
       own = null;
       say(doc, "ask-error", "");
       shows();
-      $(doc, "match").focus();
+      focusOn($(doc, "ask-title"));
     });
     const leaves = async (section) => {
       const landed = await add.landed();
@@ -1814,7 +1816,7 @@
         try {
           await goBack(request, env2, () => sign(request, env2));
         } catch (error) {
-          if (error.detail?.request) for (const id of ["ways", "recover-way"]) $(doc, id).hidden = true;
+          if (error.detail?.request) for (const id of ["ways", "recover-way", "what-by"]) $(doc, id).hidden = true;
           throw saidOnWays(doc, error);
         }
       })

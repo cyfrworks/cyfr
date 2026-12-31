@@ -287,7 +287,7 @@ async function accountWithPasskey(net, name = "alice", aaguid = undefined) {
 }
 
 /** What is said where the browser gives no passkey to pick, or its person picks none. */
-const NONE_YET = "No passkey was used. If you are new to CYFR, get your @name first. If you have one, try again, or use your recovery code."
+const NONE_YET = "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code."
 const NONE_PICKED = "No passkey was used. Try again. If yours was removed, use another one, or your recovery code."
 
 describe("/account/sign", () => {
@@ -646,6 +646,8 @@ describe("/account/device and /account/devices", () => {
   const justMade = (attempt = ATTEMPT) => ({identifier, env}) =>
     made(env.tab).keep(attempt, {identifier, called: "@alice", key: {kid: identity.keys.passkey_1.kid, credential_id: identity.keys.passkey_1.credential_id}})
   const offers = (page) => ["who", "other-way", "new-way", "recover-way"].filter((id) => !page.at(id).hidden)
+  /** Which button is drawn as the one to press. */
+  const first = (page) => page.at("match").className === "" ? "none" : "match"
 
   test("whoever comes back with an @name just made is named, and goes on with its passkey and no other", async () => {
     const tab = memoryStorage()
@@ -661,16 +663,50 @@ describe("/account/device and /account/devices", () => {
     assert.equal(tab.length, 0, "the tab says nothing of them once the sign-in is over")
   })
 
-  test("where the other code is, is said before either way, and whoever is new compares the codes when they come back", async () => {
-    const page = await openedByApp(asks(offered))
-    assert.deepEqual(["have-title", "have-words", "match", "new-way", "new-link", "cancel"].filter((id) => page.at(id).hidden), [])
+  test("whoever sees no app is told to cancel, before anything can be pressed, whichever way they came", async () => {
     const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
-    assert.ok(html.indexOf("which may be behind this one") < html.indexOf('id="ways"'), "where the other code is, is said before either")
-    // Coming back, they have nothing but the comparison between them and the app.
+    const [, look] = html.match(/<div id="look">\n([\s\S]*?)<\/div>/)
+    assert.equal(
+      look,
+      `<p><strong>Do you see the CYFR app on this computer, perhaps behind this window, with the same name and code?</strong></p>
+<p>If you cannot find it, or they differ, press Cancel: somebody else may be trying to get into your account.</p>
+`
+    )
+    assert.ok(html.includes("<p>“They match” lets “<bdi id=\"lets-in\"></bdi>” into your account. It asks for your passkey, perhaps twice.</p>\n<div class=\"actions\"><button type=\"button\" class=\"primary\" id=\"match\">They match</button></div>"), "right above the button, what it does")
+    const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
+    assert.ok(section.indexOf(look) < section.search(/<(button|a)\b/), "it is said before anything can be pressed")
     const tab = memoryStorage()
-    const back = await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})})
-    assert.deepEqual([back.shown(), back.at("device-code").textContent, back.env.wire.posts, back.went], [["ask"], page.at("device-code").textContent, [], []])
-    assert.deepEqual(["have-title", "have-words", "new-way"].filter((id) => !back.at(id).hidden), [])
+    const pages = {
+      anybody: await openedByApp(asks(offered)),
+      "just made": await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})}),
+      "an app that has an account": await openedByApp((identifier) => asks(offered, {account: identifier}))
+    }
+    for (const [who, page] of Object.entries(pages)) assert.deepEqual([page.at("look").hidden, page.at("lets-in").textContent, page.at("cancel").hidden, page.env.wire.posts], [false, "Laptop", false, []], who)
+    assert.deepEqual(Object.values(pages).map(first), ["match", "none", "none"], "alone, the button that lets a device in stands no higher than Cancel")
+  })
+
+  test("who the person is, is read from this tab's storage and from no other", async () => {
+    const [ours, theirs] = [memoryStorage(), memoryStorage()]
+    const tell = (storage, name) => made(storage).keep(ATTEMPT, {identifier: `per_${"1".repeat(64)}`, called: name, key: {credential_id: identity.keys.passkey_1.credential_id}})
+    tell(ours, "@this-tab")
+    tell(theirs, "@every-tab")
+    const doc = Object.assign(documentFor("device"), {body: {dataset: {page: "device"}, hidden: false}})
+    globalThis.document = doc
+    globalThis.window = {
+      location: {origin: ORIGIN, hostname: RP_ID, hash: `#${asks(offered, {expires_at: Date.now() + 60_000})}`},
+      sessionStorage: ours,
+      localStorage: theirs,
+      fetch: world().fetch,
+      addEventListener: () => {}
+    }
+    try {
+      await import("../src/main.js?load=whose-storage")
+      await new Promise((resolve) => setTimeout(resolve, 20)) // sleep-ok: the page's read of its configuration
+      assert.match(doc.getElementById("who-name").textContent, /^@this-tab /)
+    } finally {
+      delete globalThis.window
+      delete globalThis.document
+    }
   })
 
   test("nobody is named by another sign-in, another tab, or a tab that keeps nothing", async () => {
@@ -688,7 +724,7 @@ describe("/account/device and /account/devices", () => {
     const tab = memoryStorage()
     const page = await openedByApp(asks(offered), {tab, prepare: (account) => justMade()({...account, env: {tab}})})
     page.at("other").click()
-    assert.deepEqual([offers(page), tab.length, page.doc.activeElement === page.at("match")], [["new-way", "recover-way"], 0, true])
+    assert.deepEqual([offers(page), tab.length, page.doc.activeElement === page.at("ask-title")], [["new-way", "recover-way"], 0, true], "the keyboard is on what is only read, whatever key is held")
     assert.deepEqual((await page.press("match"))[0], ["added"])
     assert.equal(page.prompts[0].assert.allow, undefined, "any passkey may answer")
   })
@@ -2997,7 +3033,7 @@ describe("ways on", () => {
     assert.match(doc.getElementById("ask-error").textContent, /has expired/)
     assert.equal(doc.getElementById("start-again").hidden, false)
     assert.equal(doc.getElementById("start-again").textContent, "Start again at https://alice.example")
-    assert.deepEqual(["ways", "recover-way"].map((id) => doc.getElementById(id).hidden), [true, true], "none of them leads anywhere any more")
+    assert.deepEqual(["ways", "recover-way", "what-by"].map((id) => doc.getElementById(id).hidden), [true, true, true], "none of them leads anywhere any more")
   })
 
   test("offers no @name for a confirmation, refused or not", async () => {
@@ -3007,8 +3043,8 @@ describe("ways on", () => {
     const doc = documentFor("sign")
     const refusing = {assert: async () => { throw refused() }}
     await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${signIn.fragments.requests.confirm}`}, navigate: () => assert.fail("navigated")})
-    const both = ["new-way", "have-title", "have-words"].map((id) => doc.getElementById(id))
-    assert.deepEqual([both.map(({hidden}) => hidden), doc.getElementById("ways").hidden], [[true, true, true], false], "the passkey alone is asked for")
+    const both = ["new-way", "have-title"].map((id) => doc.getElementById(id))
+    assert.deepEqual([both.map(({hidden}) => hidden), doc.getElementById("ways").hidden], [[true, true], false], "the passkey alone is asked for")
     await doc.getElementById("use-passkey").click()
     assert.equal(doc.getElementById("ask-error").textContent, NONE_PICKED)
     assert.equal(doc.getElementById("new-way").hidden, true)
@@ -3371,13 +3407,14 @@ describe("ways on", () => {
   })
 
   test("each page that a person comes to with an @name or without one has both their ways, alike and neither smaller", () => {
-    for (const [page, first, words] of [["sign", "use-passkey", "You then go on to this CYFR, and its administrators decide who comes in."], ["device", "match", "You come back here and compare the codes then."]]) {
+    for (const [page, first, words] of [["sign", "use-passkey", "You go on to this CYFR then, and its administrators decide who comes in."], ["device", "match", "You come back here and compare the name and the code then."]]) {
       const html = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
-      const [, ways] = html.match(/<div class="ways" id="ways">([\s\S]*?)<p class="error"/)
+      const [, ways] = html.match(/<div class="ways" id="ways">([\s\S]*?)\n<\/div>\n<\/div>\n/)
       assert.deepEqual([...ways.matchAll(/<h2[^>]*>([^<]+)</g)].map(([, title]) => title), ["I have an @name", "I am new to CYFR"], page)
       assert.deepEqual([...ways.matchAll(/class="(?:button )?primary" id="([^"]+)"/g)].map(([, id]) => id), [first, "new-link"], page)
-      assert.ok(ways.includes(`<p>Get your @name first. ${words}</p>`), page)
+      assert.ok(ways.includes(`<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>\n<p>Get it first. ${words}</p>`), page)
       assert.ok(html.indexOf(ways) < html.indexOf("No passkey on this device?"), page)
+      assert.ok(html.indexOf('id="ask-error"') < html.indexOf(ways), `${page}: what went wrong is said where both ways are in sight`)
     }
   })
 

@@ -98,7 +98,7 @@ export async function run(doc, env) {
         await goBack(request, env, () => sign(request, env))
       } catch (error) {
         // Nobody goes on with a request past its time, in whatever way.
-        if (error.detail?.request) for (const id of ["ways", "recover-way"]) $(doc, id).hidden = true
+        if (error.detail?.request) for (const id of ["ways", "recover-way", "what-by"]) $(doc, id).hidden = true
         throw saidOnWays(doc, error)
       }
     })

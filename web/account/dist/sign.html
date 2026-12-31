@@ -21,19 +21,22 @@
 <h1 class="account" id="what"></h1>
 <dl class="facts" id="what-facts"></dl>
 <p class="account" id="what-by"></p>
+<p class="error" id="ask-error" role="alert" hidden></p>
 <div class="ways" id="ways">
 <div>
-<h2 id="have-title">I have an @name</h2>
-<p id="have-words">Sign in with its passkey.</p>
+<div id="have-title">
+<h2>I have an @name</h2>
+<p>Sign in with its passkey.</p>
+</div>
 <div class="actions"><button type="button" class="primary" id="use-passkey">Use your passkey</button></div>
 </div>
 <div id="new-way">
 <h2>I am new to CYFR</h2>
-<p>Get your @name first. You then go on to this CYFR, and its administrators decide who comes in.</p>
+<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>
+<p>Get it first. You go on to this CYFR then, and its administrators decide who comes in.</p>
 <div class="actions"><a class="button primary" id="new-link" href="new" data-in-place>Get your @name</a></div>
 </div>
 </div>
-<p class="error" id="ask-error" role="alert" hidden></p>
 <p id="recover-way">No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
 </section>
 <p class="actions"><a class="button primary" id="start-again" data-in-place hidden>Start again</a></p>

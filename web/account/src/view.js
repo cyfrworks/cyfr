@@ -36,7 +36,7 @@ const WORDS = {
   stale_head: "Your account changed meanwhile. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",
-  none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you have one, try again, or use your recovery code.",
+  none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
   none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
@@ -198,7 +198,7 @@ export async function attempt(doc, button, errorId, action, holds = () => [butto
  * with one `forNew`, and else the first alone, which is then the page's own.
  */
 export function showWays(doc, forNew) {
-  for (const id of ["new-way", "have-title", "have-words"]) $(doc, id).hidden = !forNew
+  for (const id of ["new-way", "have-title"]) $(doc, id).hidden = !forNew
 }
 
 /** `error` as such a page says it: whoever has no @name may ask for a passkey first, and is told what comes before it while that way is shown. */
