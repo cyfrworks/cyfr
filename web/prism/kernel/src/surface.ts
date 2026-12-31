@@ -271,7 +271,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
-        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
+        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [` It says: ${quoted(says, says.length)}`] : [])] : [])),
         ...opens,
         guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
         guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep")));

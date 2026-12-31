@@ -19,7 +19,7 @@ use prima::json::{self, Members, Value};
 use prima::op::{Fresh, Reduces, Resource, TurnCard};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
-use prima::words::{self, is_unseen};
+use prima::words::{self, is_unseen, shortened};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, OpDecl,
     OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, SessionId, ShareId, Stage,
@@ -2755,15 +2755,6 @@ pub(crate) fn inert(text: &str) -> String {
         c => Some(c),
     };
     text.chars().filter_map(shown).collect()
-}
-
-/// `text` as far as `most` characters go, and a sign where it goes on.
-pub(crate) fn shortened(text: &str, most: usize) -> String {
-    if text.chars().count() <= most {
-        return text.to_owned();
-    }
-    let kept = text.chars().take(most.saturating_sub(1));
-    kept.chain(['…']).collect()
 }
 
 /// As many of `items`, each without what nobody would see in it, as `room`

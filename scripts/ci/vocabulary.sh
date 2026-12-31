@@ -172,32 +172,51 @@ for p in \
     fail=1
   fi
 done
-# What somebody else wrote is said among the pages' own words by `quoted()`,
-# which leaves nothing in it that reads as a mark: a value between marks typed
-# by hand ends them, and goes on as if the page said it. So no code of the
-# pages has a mark beside a value, in a template or where two texts are
-# joined, but the one line that `quoted()` is. An element of a page's HTML is
-# filled as text and stands by itself, and is not read here.
-quoted_by='web/prism/shared/src/names.ts:  return `“${said.replace(MARKS, '
+# What somebody else wrote is said among our own words by one function, which
+# leaves nothing in it that reads as a mark: a value between marks typed by hand
+# ends them, and goes on as if CYFR said it, to a person and to a model. So no
+# code has a mark beside a value, in a template or where two texts are joined,
+# but the lines below, each whole:
+# - The function itself, for the pages and for everything in Rust.
+# - A pattern of tools on a card, which is spelled exactly as it is signed for.
+# An element of a page's HTML is filled as text and stands by itself, and is not
+# read here.
+by_hand="$(cat <<'EOF'
+web/prism/shared/src/names.ts	return `“${said.replace(MARKS, (run) => (APOSTROPHE.test(run) ? run : "'"))}”`;
+crates/prima/src/words.rs	Some(format!("“{text}”"))
+crates/opus/src/core/tools.rs	format!("“{}”", spelled(pattern))
+EOF
+)"
+marks_hits=''
 for p in \
-  '[“‘]\$\{|\}”' \
+  '[“‘]\$?\{|\}”' \
+  '[“‘]%[a-z]|%[a-z]”' \
   '[“‘]["'"'"'`]|["'"'"'`]”' \
   ; do
   status=0
-  hits="$(LC_ALL=C.UTF-8 git grep -I "$regex" "$p" -- 'web/prism/*.ts' 'web/prism/*.js' 'web/prism/*.mjs' 'web/account/*.js' 'web/account/*.mjs' \
-    ':(exclude)web/prism/*/test/**' ':(exclude)web/prism/test/**' ':(exclude)web/account/test/**' ':(exclude)web/account/dist/**')" || status=$?
+  # A mark alone in Rust, '“', is one that is looked for.
+  hits="$(LC_ALL=C.UTF-8 git grep -In "$regex" "$p" -- 'web/prism/*.ts' 'web/prism/*.js' 'web/prism/*.mjs' 'web/account/*.js' 'web/account/*.mjs' 'crates/*.rs' 'apps/*.rs' 'apps/*.go' \
+    ':(exclude)**/test/**' ':(exclude)**/tests/**' ':(exclude)**/tests.rs' ':(exclude)**/*_test.go' ':(exclude)web/account/dist/**' |
+    LC_ALL=C.UTF-8 grep -vE "'[“”]'")" || status=$?
   if [ "$status" -gt 1 ]; then
     echo "::error::marks typed by hand, $p, could not be searched for (git grep exited $status)"
     fail=1
-    continue
   fi
-  hits="$(printf '%s\n' "$hits" | grep -vF "$quoted_by" || true)"
-  if [ -n "$hits" ]; then
-    echo "::error::marks typed by hand around a value; quoted() of web/prism/shared/src/names.ts puts it between them"
-    echo "$hits"
-    fail=1
-  fi
+  marks_hits+="$hits"$'\n'
 done
+if ! stray="$(printf '%s' "$marks_hits" | STAYS="$by_hand" awk '
+  BEGIN { n = split(ENVIRON["STAYS"], a, "\n"); for (i = 1; i <= n; i++) stays[a[i]] = 1 }
+  $0 == "" { next }
+  { path = $0; sub(/:[0-9]+:.*/, "", path); text = $0; sub(/^[^:]*:[0-9]+:/, "", text); sub(/^[ \t]+/, "", text); key = path "\t" text
+    if (key in stays) left[key] = 1; else if (!($0 in told)) { told[$0] = 1; print } }
+  END { for (key in stays) if (!(key in left)) print "no such line any more, take it out of by_hand: " key }')"; then
+  echo "::error::the marks typed by hand could not be judged"; fail=1
+fi
+if [ -n "$stray" ]; then
+  echo "::error::marks typed by hand around a value; quoted() puts it between them (web/prism/shared/src/names.ts, crates/prima/src/words.rs)"
+  echo "$stray"
+  fail=1
+fi
 # Folders and files that are gone, spelled as one path or in parts, as a
 # program joins them. They are refused in every tracked file but the seed's
 # shipped entries, which never change once a release has them, and this script.

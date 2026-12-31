@@ -324,7 +324,7 @@ test("what is typed of a CYFR stays while the list becomes another one, until th
 test("the list says what there is to know of a home, and what its person can do about it", async () => {
   const { shows, button, form, answered } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
-  const said = [/waits for you to let this computer in\. It says: Let it in under Security\./, /did not let this computer in\. It says: This CYFR lets nobody in\./, /lets this computer in no more/, /is no CYFR/, /account elsewhere/, /This app is older/, /older than this app\. Update it with “cyfr update”/, /do not match/, /cannot let this computer in now, and is asked again\. It says: Your account's keys/, /certificate is none that this computer trusts/, /stopped again and again on this computer/];
+  const said = [/waits for you to let this computer in\. It says: “Let it in under Security\.”/, /did not let this computer in\. It says: “This CYFR lets nobody in\.”/, /lets this computer in no more/, /is no CYFR/, /account elsewhere/, /This app is older/, /older than this app\. Update it with “cyfr update”/, /do not match/, /cannot let this computer in now, and is asked again\. It says: “Your account's keys/, /certificate is none that this computer trusts/, /stopped again and again on this computer/];
   const acts = [undefined, "Ask again", "Ask again", "Ask again", "Ask again", "Open in browser", "Open in browser", "Open in browser", undefined, undefined, "Open again"];
   assert.equal(page.homes.length, said.length);
   for (const [nth, row] of page.homes.entries()) {

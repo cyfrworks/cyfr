@@ -26,6 +26,7 @@ use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
 use prima::task::BoxFuture;
+use prima::words::quoted;
 use zeroize::Zeroizing;
 
 /// How the seed is kept at rest, as a home is told.
@@ -246,7 +247,7 @@ impl Drop for Standing {
 pub struct CardFace {
     /// The pending decision it is asked for.
     pub decision: u64,
-    /// The card's title, for the system's own prompt.
+    /// The card's title, as its home wrote it.
     pub title: String,
     card: CardId,
     revision: u64,
@@ -270,6 +271,11 @@ impl CardFace {
             record,
             stands: standing.seen(),
         }
+    }
+
+    /// What the system's own prompt calls the card, among words of its own.
+    pub fn called(&self) -> String {
+        quoted(&self.title)
     }
 }
 

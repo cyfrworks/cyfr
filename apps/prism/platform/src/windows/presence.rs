@@ -37,16 +37,16 @@ impl Presence for Hello {
         face: &'a CardFace,
     ) -> BoxFuture<'a, std::result::Result<Attended, PresenceError>> {
         Box::pin(async move {
-            asked(&face.title).await?;
+            asked(&face.called()).await?;
             Ok(Attended::granted(face, self.0.now().steady))
         })
     }
 }
 
-/// Has the program's person show that they are there, for what is called
-/// `title`.
-async fn asked(title: &str) -> std::result::Result<(), PresenceError> {
-    let said = format!("Sign “{title}” in CYFR");
+/// Has the program's person show that they are there, for what is
+/// `called` so.
+async fn asked(called: &str) -> std::result::Result<(), PresenceError> {
+    let said = format!("Sign {called} in CYFR");
     // Of somebody who is in another program by now nothing is asked.
     let prompt = over(
         in_front().ok_or(PresenceError::Cancelled)?,
