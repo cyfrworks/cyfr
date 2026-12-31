@@ -54,6 +54,7 @@ type stackEngine interface {
 	Runs(ctx context.Context) (bool, error)
 	Containers(ctx context.Context) ([]access.Container, error)
 	LocusWall(ctx context.Context) (string, error)
+	AwaitLocus(ctx context.Context, limit time.Duration, waiting func()) *access.LocusDown
 	StartImages(ctx context.Context, h access.Head) ([]access.StartImage, error)
 	Preview(ctx context.Context, t access.Target, joinID string) (access.Preview, error)
 	Switch(ctx context.Context, r access.SwitchRequest) (access.Receipt, error)
@@ -139,6 +140,23 @@ const outcomeStartedLocal = "started_local"
 // success: its sentence says what to do, and the process exits 3
 // (ExitStatus), apart from a start that failed.
 type startedLocally struct{ refusalError }
+
+// withoutLocus is a start that left CYFR open with its Locus down, so nothing
+// can run in it: no success, and no start that failed. The process exits 4
+// (ExitStatus).
+type withoutLocus struct{ down *access.LocusDown }
+
+func (w withoutLocus) Error() string {
+	return "Nothing can run in this CYFR yet. " + w.down.Why() + ". Once that is mended, run `cyfr up` again"
+}
+
+// awaitLocus waits for the Locus of the stack a command started
+// (access.Engine.AwaitLocus), saying so on out where that takes long.
+func awaitLocus(ctx context.Context, e stackEngine, out io.Writer) *access.LocusDown {
+	return e.AwaitLocus(ctx, access.LocusDeadline, func() {
+		fmt.Fprintln(out, "Waiting for Locus, the part of CYFR that runs things...")
+	})
+}
 
 // receiptFailure is the failure a receipt answers, nil for a plain
 // success; a start that left the home on this machine alone answers
@@ -1228,6 +1246,11 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 		}
 		if said := linkSays(ctx, e, st.Containers); said != "" {
 			fmt.Fprintln(out, "CYFR's link is not connected; the link service last said: "+said+". It goes on trying by itself, and `cyfr access link off` turns it off.")
+		}
+	}
+	if slices.ContainsFunc(st.Containers, access.Container.Running) {
+		if down := e.AwaitLocus(ctx, 0, nil); down != nil {
+			fmt.Fprintln(out, "Nothing can run in this CYFR now. "+down.Why()+".")
 		}
 	}
 	for _, line := range st.Health {

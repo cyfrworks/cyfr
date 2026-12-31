@@ -641,7 +641,7 @@ func (e *Engine) place(ctx context.Context, h Head, c config) (fresh bool, err e
 		"--security-opt", "no-new-privileges", "--read-only",
 		"--mount", "type=bind,source=" + data + ",target=/place", "--entrypoint", "sh", image}, script...)...)})
 	if err != nil {
-		return false, fmt.Errorf("access: CYFR's folders could not be written: %s", e.callFailed("docker run", err, res.Stderr))
+		return false, fmt.Errorf("access: CYFR's folders could not be written: %s", e.runFailed(err, res.Stderr))
 	}
 	return strings.TrimSpace(string(res.Stdout)) == "fresh", nil
 }
@@ -717,9 +717,10 @@ func (e *Engine) MakeSetupLink(ctx context.Context) (Result, error) {
 // `admin`, of the home of the container it runs in.
 func Ask(what string) []string { return []string{"admin", what, "--description", HomeDescription} }
 
-// The statuses cyfrd ends with that a wait for it reads: exitRefused when it is
-// not to be started again until somebody acts (a description, a database or a
-// bar it refuses), exitFaulted when it failed, which the next start may not.
+// The statuses a program ends with that a wait for it reads: exitRefused,
+// cyfrd's and Locus's, when it is not to be started again until somebody acts (a
+// description, a database or a bar cyfrd refuses, a profile Locus does),
+// exitFaulted when cyfrd failed, which the next start may not.
 const (
 	exitRefused = 78
 	exitFaulted = 70
@@ -770,18 +771,47 @@ func SaysOfItsLocus(line string) bool { return ofItsLocus.MatchString(line) }
 // to ended, as its log has it, without the program's name; "" where the log says
 // nothing of that run. A run that Docker has begun since is another.
 func (e *Engine) lastFault(ctx context.Context, name, began, ended string) string {
-	res, err := e.docker.Run(ctx, Call{Args: []string{"logs", "--since", began, "--until", ended, "--tail", "20", name}, Deadline: probeDeadline})
+	return e.lastSaid(ctx, name, []string{"--since", began, "--until", ended}, func(line string) (string, bool) {
+		why, ok := strings.CutPrefix(line, CyfrService+": ")
+		return why, ok && !SaysOfItsLocus(line)
+	})
+}
+
+// lastSaid is the last of the lines the container name logged within when that
+// fault reads something in, as it reads it; "" where none is.
+func (e *Engine) lastSaid(ctx context.Context, name string, when []string, fault func(line string) (string, bool)) string {
+	res, err := e.docker.Run(ctx, Call{Args: slices.Concat([]string{"logs"}, when, []string{"--tail", "20", name}), Deadline: probeDeadline})
 	if err != nil {
 		return ""
 	}
 	said := ""
 	for line := range strings.Lines(string(res.Stdout) + "\n" + string(res.Stderr)) {
-		line = strings.TrimSpace(line)
-		if why, ok := strings.CutPrefix(line, CyfrService+": "); ok && !SaysOfItsLocus(line) {
+		if why, ok := fault(strings.TrimSpace(line)); ok {
 			said = why
 		}
 	}
 	return said
+}
+
+// containerState is a container as Docker has it: whether it runs, how its last
+// run went, and what its health check says, where it has one.
+type containerState struct {
+	Status                string
+	ExitCode              int
+	StartedAt, FinishedAt string
+	Health                *struct{ Status string }
+}
+
+func (e *Engine) containerState(ctx context.Context, name string) (containerState, error) {
+	var st containerState
+	res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{json .State}}", name}, Deadline: probeDeadline})
+	if err != nil {
+		return st, fmt.Errorf("docker inspect failed (%v)", err)
+	}
+	if json.Unmarshal(res.Stdout, &st) != nil {
+		return st, errors.New("docker inspect answered what is not its JSON")
+	}
+	return st, nil
 }
 
 // waitHealthy waits until cyfrd says it is open (`cyfrd admin roster`),
@@ -813,18 +843,10 @@ func (e *Engine) waitHealthy(ctx context.Context, limit time.Duration) string {
 		if err != nil {
 			last = err.Error()
 		} else if name, ok := containerOf(cs, CyfrService); ok {
-			res, err := e.docker.Run(ctx, Call{Args: []string{"inspect", "--format", "{{json .State}}", name}, Deadline: probeDeadline})
-			var st struct {
-				Status     string
-				ExitCode   int
-				StartedAt  string
-				FinishedAt string
-			}
+			st, err := e.containerState(ctx, name)
 			switch {
 			case err != nil:
-				last = fmt.Sprintf("docker inspect failed (%v)", err)
-			case json.Unmarshal(res.Stdout, &st) != nil:
-				last = "docker inspect answered what is not its JSON"
+				last = err.Error()
 			case st.Status != "running" && st.ExitCode == exitRefused:
 				return CyfrService + " refused to open this CYFR" + stopped(name, ", and was stopped")
 			case st.Status == "exited" || st.Status == "dead":

@@ -167,6 +167,9 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) erro
 	switch o.continueAs {
 	case "":
 		if folderHoldsCYFR() {
+			if err := refuseSELinux(ctx, o.again); err != nil {
+				return err
+			}
 			// Whatever the program step is then refused, it leaves no device
 			// setting the stack refuses to start with, as the home step does.
 			var err error
@@ -3052,9 +3055,10 @@ type stackContainer struct {
 // every service of the stack the start selected (`docker compose config
 // --services` under the head it started) to be up: each of its running
 // containers running, and healthy where it has a health check. A service
-// whose health check failed ends the wait at once; at the deadline, a
-// docker call it cut short included, every service not seen up is named,
-// each with what was last seen of it, with the command that shows why.
+// whose health check failed ends the wait at once, and so does a Locus that
+// refuses to start, by its own words; at the deadline, a docker call it cut
+// short included, every service not seen up is named, each with what was last
+// seen of it, with the command that shows why.
 func (u *updater) waitStack() error {
 	wait, cancel := context.WithTimeout(context.WithoutCancel(u.ctx), stackHealthWindow)
 	defer cancel()
@@ -3077,7 +3081,18 @@ func (u *updater) waitStack() error {
 		for _, svc := range names {
 			states = append(states, fmt.Sprintf("%s (%s)", svc, seen[svc]))
 		}
-		return fmt.Errorf("%s did not come up within %s; see why with 'docker compose logs %s'", strings.Join(states, ", "), stackHealthWindow, strings.Join(names, " "))
+		var locus *access.LocusDown
+		if _, down := seen[readerService]; down {
+			locus = u.engine.AwaitLocus(context.WithoutCancel(u.ctx), 0, nil)
+		}
+		if locus != nil && locus.Refused {
+			return fmt.Errorf("%s did not come up. %s", strings.Join(states, ", "), locus.Why())
+		}
+		why := fmt.Sprintf("%s did not come up within %s; see why with 'docker compose logs %s'", strings.Join(states, ", "), stackHealthWindow, strings.Join(names, " "))
+		if locus != nil {
+			why += ". " + locus.Why()
+		}
+		return errors.New(why)
 	}
 	switch {
 	case err != nil && wait.Err() != nil:
@@ -3111,6 +3126,11 @@ func (u *updater) waitStack() error {
 				switch {
 				case c.State != "running":
 					seen[svc] = c.State
+					// Docker starts a Locus that refuses again and again.
+					if svc == readerService {
+						locus := u.engine.AwaitLocus(wait, 0, nil)
+						failed = failed || locus != nil && locus.Refused
+					}
 				case c.Health == "unhealthy":
 					seen[svc], failed = c.Health, true
 				case c.Health != "" && c.Health != "healthy":

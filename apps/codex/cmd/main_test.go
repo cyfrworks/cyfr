@@ -73,6 +73,7 @@ func testMachine(system string) machineSeams {
 		reachable:      func(context.Context) bool { return true },
 		refusal:        realMachine.refusal, // asks the docker the test puts on PATH
 		dockerHere:     func(context.Context) (bool, error) { return true, nil },
+		selinux:        func(context.Context) (bool, error) { return false, nil },
 		installed:      func(string) bool { return false },
 		there:          func(string) bool { return false },
 		programsFolder: func() (string, error) { return testAccountFolder("Programs") },

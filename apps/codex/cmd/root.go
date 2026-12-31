@@ -32,7 +32,9 @@ reached. What a person does in their CYFR they do in a browser.
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
 restore or access started CYFR on this machine only, because
 the tailnet machine is not ready to serve it (not the one .env names, not
-joined, or HTTPS off; the message says what to do);
+joined, or HTTPS off; the message says what to do); 4 when cyfr up or
+restore started CYFR and its Locus did not come up, so that nothing can run
+in it (the message says why);
 130 when interrupted at a prompt.`,
 	// Commands report failures by returning an error (Execute prints it as
 	// "Error: …" on stderr); a failure is not a usage mistake, so no help
@@ -48,7 +50,9 @@ joined, or HTTPS off; the message says what to do);
 	// asked anything; a command that reaches Docker, in a terminal older
 	// than the account's docker group, runs again through it
 	// (withDockerGroup); that run printed its own outcome, and its status
-	// is this one's.
+	// is this one's. Once Docker is reached, a command that starts the stack
+	// refuses one that CYFR does not run in (refuseSELinux); a first run, an
+	// update and a restore refuse it themselves.
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		if err := enterFolder(cmd, args); err != nil {
 			return err
@@ -67,11 +71,17 @@ joined, or HTTPS off; the message says what to do);
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		continued, err := withDockerGroup(ctx, cmd, args, cmd.OutOrStdout(), cmd.ErrOrStderr())
-		if err == nil && continued {
+		ran, err := withDockerGroup(ctx, cmd, args, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+		if ran {
 			return handedOver{0}
 		}
-		return err
+		if cmd.Annotations[startsAnnotation] != "" && folderHoldsCYFR() {
+			return refuseSELinux(ctx, commandSaid(continued(cmd, args).said))
+		}
+		return nil
 	},
 }
 
@@ -89,6 +99,7 @@ func init() {
 const (
 	exitFailure        = 1
 	exitStartedLocally = 3
+	exitWithoutLocus   = 4
 	exitInterrupted    = 130
 )
 
@@ -97,7 +108,8 @@ const (
 // reserves for it (128+SIGINT), which Execute prints nothing for; 3 for a
 // start that left the home running on this machine only (its tailnet
 // machine is not ready to serve it), which must read neither as a success
-// nor as a start that failed; the status of the updated cyfr a `cyfr
+// nor as a start that failed; 4 for one that left CYFR open with its Locus
+// down (withoutLocus); the status of the updated cyfr a `cyfr
 // update` ran as a child to finish (handedOver), which printed its own
 // outcome; and 1 for every other failure.
 func ExitStatus(err error) int {
@@ -109,6 +121,9 @@ func ExitStatus(err error) int {
 	}
 	if local := (startedLocally{}); errors.As(err, &local) {
 		return exitStartedLocally
+	}
+	if errors.As(err, new(withoutLocus)) {
+		return exitWithoutLocus
 	}
 	return exitFailure
 }
