@@ -1581,7 +1581,7 @@ impl Homes {
             HostAct::OpenLink(page) => {
                 let facts = vec![Fact {
                     label: "Address".to_owned(),
-                    value: page.host().to_owned(),
+                    value: page.site().to_owned(),
                     untrusted: true,
                 }];
                 self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
