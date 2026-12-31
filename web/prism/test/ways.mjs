@@ -129,7 +129,7 @@ await proof(async (keep) => {
   await page.call(APP, () => {
     const asks = globalThis.requestAnimationFrame.bind(globalThis);
     let ms = 0;
-    globalThis.requestAnimationFrame = (run) => asks(() => run((ms += 60)));
+    globalThis.requestAnimationFrame = (run) => asks(() => run((ms += 120)));
     [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === "Voxel").click();
   });
   await page.waitFor(APP, "the world as a still picture", () => document.querySelector(".cv-world-failed").checkVisibility());

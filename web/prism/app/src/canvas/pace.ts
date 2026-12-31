@@ -2,15 +2,17 @@
 // Copyright 2026 CYFR Works Inc.
 
 // How quickly this computer draws what moves in 3D, taken from the time
-// between one frame and the next. Where a second of them is too slow, fewer
-// pixels are drawn, and where the fewest are too slow as well it is drawn no
-// more. Nothing is asked of the graphics card: a slow one and none measure
+// between one frame and the next. Where a second of them is slow, fewer
+// pixels are drawn, and where the fewest are so slow that nobody turns
+// anything by them, it is drawn no more. Nothing is asked of the graphics card: a slow one and none measure
 // the same, and an engine may name one that is not there.
 
 import { pixelRatio } from "./preflight.ts";
 
-/** Half of a second's frames taking longer than this is too slow. A screen that is given thirty a second, as a browser that saves power gives it, takes a little less. */
+/** Where half of a second's frames take longer than this, fewer pixels are drawn. A screen that is given thirty a second, as a browser that saves power gives it, takes a little less. */
 export const SLOW_MS = 34;
+/** Where half of them take longer than this with the fewest pixels, a still picture is more use: slower than ten a second, nothing is turned by hand. */
+export const STILL_MS = 100;
 /** How much drawing is looked at together. */
 export const SPAN_MS = 1000;
 /** Nobody waited this long for a frame: the page was away in between. */
@@ -51,7 +53,7 @@ export class Pace {
     this.#last = undefined;
   }
 
-  /** A frame begins at `ms`. Whether it is too slow with the fewest pixels there are: where there are fewer to draw, that is done first. */
+  /** A frame begins at `ms`. Answers whether what is drawn is to stand still from now on. Where there are fewer pixels to draw, that is done first. */
   frame(ms: number): boolean {
     if (this.#turned) this.#until = ms + TURN_MS;
     this.#turned = false;
@@ -63,10 +65,10 @@ export class Pace {
     const sorted = this.#took.sort((one, other) => one - other);
     this.#took = [];
     // Of two frames that took a second between them, one long one is a pause and no pace.
-    if ((sorted[(sorted.length - 1) >> 1] as number) <= SLOW_MS) return false;
-    const isLeast = this.ratio <= 1;
-    this.#isSparse = true;
-    return isLeast;
+    const median = sorted[(sorted.length - 1) >> 1] as number;
+    if (this.ratio <= 1) return median > STILL_MS;
+    this.#isSparse = median > SLOW_MS;
+    return false;
   }
 
   /** Whether a hand has just turned what is drawn, so that the frame after the one at `ms` is asked for at once. */

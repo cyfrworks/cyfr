@@ -731,7 +731,7 @@ await proof(async (keep) => {
     const [failed, pictures] = [document.querySelector(".cv-world-failed"), [...document.querySelectorAll(".cv-world-ground canvas")]];
     return failed.checkVisibility() && { says: failed.querySelector("p").textContent, keys: [...failed.querySelectorAll("button")].filter((made) => made.checkVisibility()).map((made) => made.textContent), drawn: pictures.map((canvas) => canvas.getContext("webgl2") !== null) };
   };
-  await page.call(APP, () => void (globalThis.took = () => 60));
+  await page.call(APP, () => void (globalThis.took = () => 120));
   const before = await page.call(APP, surface);
   assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is on the board in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
   assert.deepEqual(await page.call(APP, surface), before, "the picture has the place of the world");

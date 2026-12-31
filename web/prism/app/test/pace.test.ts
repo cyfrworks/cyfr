@@ -4,14 +4,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Pace, SLOW_MS, SPAN_MS } from "../src/canvas/pace.ts";
+import { Pace, SLOW_MS, SPAN_MS, STILL_MS } from "../src/canvas/pace.ts";
 
 /** A pace on a screen of `dpr` pixels for each of the page's, and what frames of it say. */
 function paced(dpr: number) {
   (globalThis as { devicePixelRatio?: number }).devicePixelRatio = dpr;
   const pace = new Pace();
   let ms = 0;
-  /** Frames that take as long as each of `took`, and whether any of them is too slow. */
+  /** Frames that take as long as each of `took`, and whether what is drawn is to stand still by any of them. */
   const frames = (...took: number[]) => took.map((each) => pace.frame((ms += each))).some(Boolean);
   /** A span of frames that take `each` ms. */
   const span = (each: number) => frames(...Array<number>(Math.ceil(SPAN_MS / each)).fill(each));
@@ -20,18 +20,22 @@ function paced(dpr: number) {
 }
 const over = () => delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
 
-test("a second that is too slow is drawn with fewer pixels first, and is too slow only where there are none fewer", () => {
+test("what is slow is drawn with fewer pixels, and stands still only where it is slower than ten a second with the fewest", () => {
   for (const [dpr, full] of [[3, 2], [2, 2], [1.5, 1.5]] as const) {
-    const { pace, span } = paced(dpr);
+    const { pace, frames, span } = paced(dpr);
     assert.deepEqual([pace.ratio, span(17), pace.ratio], [full, false, full], "a quick one is left as it is");
     assert.deepEqual([span(50), pace.ratio], [false, 1], `${dpr}`);
     assert.deepEqual([span(17), pace.ratio], [false, 1], "it is not drawn denser again, only to be slow again");
-    assert.deepEqual([span(50), pace.ratio], [true, 1]);
+    assert.deepEqual([span(50), pace.ratio], [false, 1], "twenty a second can be turned");
+    assert.deepEqual([span(STILL_MS), pace.ratio], [false, 1]);
+    assert.deepEqual([span(STILL_MS + 1), pace.ratio], [true, 1]);
     pace.anew();
     assert.equal(pace.ratio, full, "tried again, nothing is held against it");
+    frames(1);
+    assert.deepEqual([span(300), pace.ratio], [false, 1], "fewer pixels first, however slow it is");
   }
   const { pace, span } = paced(1);
-  assert.deepEqual([span(50), pace.ratio], [true, 1], "there is nothing fewer to draw");
+  assert.deepEqual([span(50), span(300), pace.ratio], [false, true, 1], "there is nothing fewer to draw");
   over();
 });
 

@@ -619,7 +619,9 @@ test("a world this computer draws too slowly stands still as a picture, with why
   assert.equal(dense(), 2);
   frame(25, 50);
   assert.deepEqual([dense(), failed.hidden, world.disposed], [1, true, 0], "fewer pixels first");
-  frame(25, 50);
+  frame(60, 50);
+  assert.deepEqual([dense(), failed.hidden, world.disposed], [1, true, 0], "twenty a second is a world to walk");
+  frame(20, 120);
   assert.deepEqual([failed.hidden, failed.tagged("p")[0]?.textContent, world.disposed], [false, `${TOO_SLOW} Everything here is on the board in Studio too.`, 1]);
   assert.deepEqual(seen(), ["Try 3D again", "Open in your browser", "Back to Studio"]);
   const picture = part("cv-world-ground").tagged("canvas");

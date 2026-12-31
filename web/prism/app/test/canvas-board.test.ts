@@ -2443,10 +2443,10 @@ async function twoPaced(plays: boolean, elsewhere?: () => void) {
   let ms = 0;
   const says = (id: string) => opened.node(id).classed("cv-scene-note")[0]!.textContent;
   const keys = () => opened.node("room").classed("cv-views")[0]!.tagged("button").map(({ textContent }) => textContent);
-  /** Three seconds of frames that take `each` ms, and how `room` stood in them, one way after another: how dense it was drawn, or that it was not. */
+  /** Four seconds of frames that take `each` ms, and how `room` stood in them, one way after another: how dense it was drawn, or that it was not. */
   const goes = (each: number, meanwhile = () => {}) => {
     const stood: unknown[] = [];
-    for (const from = ms; ms < from + 3000; ) {
+    for (const from = ms; ms < from + 4000; ) {
       meanwhile();
       ms += each;
       opened.run(ms);
@@ -2462,7 +2462,8 @@ test("a scene that plays is drawn with fewer pixels where it is slow, and stands
   let browsed = 0;
   const { drawing, node, goes, says, keys, root } = await twoPaced(true, () => browsed++);
   assert.deepEqual([goes(17), keys()], [[2], ["Everything"]]);
-  assert.deepEqual(goes(50), [2, 1, TOO_SLOW]);
+  assert.deepEqual(goes(50), [2, 1], "twenty a second is a picture that can be turned");
+  assert.deepEqual(goes(120), [1, TOO_SLOW]);
   assert.doesNotMatch(TOO_SLOW, /graphics|chip|GPU/i);
   assert.deepEqual(keys(), ["Try again", "Open in your browser"]);
   assert.deepEqual([node("room").classed("cv-poster")[0]!.hidden, drawing.live.has("room")], [false, false], "its last picture stands, and nothing of it is on the graphics card");
@@ -2488,7 +2489,7 @@ test("a scene that is turned by hand is held to the same, by the frames while it
   // A hand that turns it now and then, on a computer that is quick, is not a slow computer.
   let nth = 0;
   assert.deepEqual(goes(17, () => nth++ % 20 === 0 && turns()), [2]);
-  assert.deepEqual(goes(50, turns), [2, 1, TOO_SLOW]);
+  assert.deepEqual(goes(120, turns), [2, 1, TOO_SLOW]);
   assert.deepEqual([says("hall"), keys()], ["", ["Try again"]], "who is in a browser is sent to none");
   delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
 
