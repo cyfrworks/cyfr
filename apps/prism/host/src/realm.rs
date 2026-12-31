@@ -28,6 +28,7 @@ use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
 
+use self::account::Trial;
 use self::adding::Adding;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -44,13 +45,13 @@ use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
-use crate::signin::{SignIn, device_name};
+use crate::signin::{SignIn, Step, device_name};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
 use crate::system::menu::Entry;
-use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, SignInPage, Submit};
+use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Line, Net, Post};
@@ -404,7 +405,8 @@ pub struct Homes {
     adding: Option<Adding>,
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
-    step: SignInPage,
+    step: Step,
+    trial: Trial,
     /// Whether the person closed the last page of the host's own that there
     /// was, and did not send anything from it.
     dismissed: bool,
@@ -476,7 +478,8 @@ impl Homes {
             sign_in_page: None,
             kept: Kept::default(),
             adding: None,
-            step: SignInPage::Start,
+            step: Step::Start,
+            trial: Trial::default(),
             dismissed: false,
             device: device_name(device),
             grants: Grants::default(),
@@ -1357,7 +1360,7 @@ impl Homes {
                 acts.push(Act::Visit(home));
                 self.show_rows(now, acts);
             }
-            Submit::SignIn(act) => self.sign_in_step(act, now, acts),
+            Submit::SignIn(act) => self.signs_in(act, now, acts),
         }
     }
 
@@ -1473,10 +1476,12 @@ impl Homes {
 
     /// The device was locked, unlocked, suspended or resumed.
     pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
-        if state == DeviceState::Unlocked && self.keys.is_unlocked() {
-            return self.wake(now);
-        }
         let mut acts = Vec::new();
+        if state == DeviceState::Unlocked && self.keys.is_unlocked() {
+            self.tries_key_anew(now, &mut acts);
+            acts.extend(self.wake(now));
+            return acts;
+        }
         self.rest(now, &mut acts);
         acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
         acts
@@ -2158,11 +2163,15 @@ impl Homes {
             .chain(broker)
             .chain(main)
             .chain(sign_in)
+            .chain(self.trial.again)
             .min()
     }
 
     pub fn tick(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
+        if self.trial.again.is_some_and(|at| now.steady >= at) {
+            self.tries_key(now, &mut acts);
+        }
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
                 channel.tick(device, now.steady)

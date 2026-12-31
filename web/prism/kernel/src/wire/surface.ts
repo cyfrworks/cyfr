@@ -23,7 +23,7 @@ export type Note = { waits: { says: string } } | { later: { says: string } } | {
 export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "unread";
+export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -41,10 +41,11 @@ export type HostPage =
   | { page: "works" }
   | ({ page: "notice" } & Notice)
   | { page: "homes"; homes: HomeRow[] }
-  | { page: "sign_in"; step: "start" }
+  /** `account` is the one this app has, where it has one. */
+  | { page: "sign_in"; step: "start"; account?: AccountFace }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
   | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
-  | { page: "sign_in"; step: "failed"; why: Failure };
+  | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace };
 
 /** What the host asks before it does what the application asked for. */
 export type Question = "open_link" | "download";
@@ -68,7 +69,7 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } }
-  | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } };
+  | { page: "sign_in"; act: { start: object } | { another: object } | { cancel: object } | { confirm: object } };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };

@@ -144,6 +144,9 @@ fn step_json(step: &Step) -> Json {
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
+            Failure::OtherAccount => "other_account",
+            Failure::KeyUnopened => "key_unopened",
+            Failure::Unread => "unread",
         }}),
     }
 }
@@ -231,7 +234,12 @@ fn the_account_pages_are_opened_with_one_request() {
         let directory = Address::parse(text(&case["origin"])).unwrap();
         let mut sign_in = SignIn::new(holder, directory, account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
-        let acts = sign_in.start(text(&request["name"]), &draw, integer(&case["at"]));
+        let (written, at) = (text(&request["name"]), integer(&case["at"]));
+        let acts = if case["another"] == true {
+            sign_in.start_another(written, &draw, at)
+        } else {
+            sign_in.start(written, &draw, at)
+        };
         let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
             panic!("{why}: {acts:?}");
         };
@@ -306,6 +314,8 @@ struct Device {
     draw: Drawn,
     sign_in: SignIn,
     kept: Option<Pending>,
+    /// Whose log is read.
+    asked: Option<Identifier>,
 }
 
 impl Device {
@@ -339,6 +349,7 @@ impl Device {
             sign_in: SignIn::new(holder.clone(), testkit::directory(), account),
             holder,
             kept: None,
+            asked: None,
         }
     }
 
@@ -358,8 +369,9 @@ impl Device {
     }
 }
 
-const HAPPENS: [&str; 8] = [
+const HAPPENS: [&str; 9] = [
     "starts",
+    "starts_another",
     "link",
     "directory",
     "confirms",
@@ -382,8 +394,12 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
             let sign_in = &mut device.sign_in;
             let acts = match happens {
                 "starts" => sign_in.start(text(held), &device.draw, at),
+                "starts_another" => sign_in.start_another(text(held), &device.draw, at),
                 "link" => sign_in.returned(&Return::parse(text(held)).expect(&why), at),
-                "directory" => sign_in.read(&directory(&vectors, held), at),
+                "directory" => {
+                    let of = device.asked.expect(&why);
+                    sign_in.read(&of, &directory(&vectors, held), at)
+                }
                 "confirms" => sign_in.confirm(at),
                 "cancels" => sign_in.cancel(at),
                 "signs_out" => sign_in.sign_out(),
@@ -394,6 +410,7 @@ fn an_app_is_signed_in_by_its_person_and_by_nothing_else() {
                 match act {
                     Act::Keep(pending) => device.kept = Some(pending.clone()),
                     Act::Forget => device.kept = None,
+                    Act::Read(account) => device.asked = Some(*account),
                     _ => {}
                 }
             }

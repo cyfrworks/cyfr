@@ -104,6 +104,25 @@ impl Keys {
         self.key.ok_or(HolderError::SignedOut)
     }
 
+    /// Whether the device's key opens here, whoever is signed in. None while
+    /// nothing can tell.
+    pub(crate) fn opens(&self) -> Option<bool> {
+        if !self.is_unlocked() {
+            return None;
+        }
+        match self.holder.sign_unattended(Unattended::Trial) {
+            Ok(_) => Some(true),
+            Err(HolderError::Absent | HolderError::Unavailable) => Some(false),
+            Err(
+                HolderError::Locked
+                | HolderError::SignedOut
+                | HolderError::OtherRecord
+                | HolderError::PresenceExpired
+                | HolderError::Cancelled,
+            ) => None,
+        }
+    }
+
     pub fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
         self.unlocked()?;
         self.holder.sign_unattended(what)

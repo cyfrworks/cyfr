@@ -100,7 +100,7 @@ impl App {
             log: log.values(),
             handle: handle.to_owned(),
         };
-        acts.extend(self.homes.account_read(&directory, now));
+        acts.extend(self.homes.account_read(&account, &directory, now));
         self.done(acts);
         self.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
         assert!(self.homes.is_signed_in());
@@ -111,6 +111,7 @@ impl App {
     /// once they let it in.
     fn is_there_again(&mut self) {
         let heard = std::mem::take(&mut self.carol().heard);
+        let open = self.carol().open.len();
         assert_eq!(heard, ["hello", "sign_in_answer"]);
         assert!(self.row_of(CAROL)["note"].get("waits").is_some());
         let (admits, now) = (self.carol().admits(), self.now());
@@ -119,13 +120,15 @@ impl App {
         let acts = self.homes.text(&origin("carol"), socket, &admits, now);
         self.done(acts);
         assert_eq!(self.row_of(CAROL).get("note"), None);
-        assert_eq!(self.carol().open.len(), 1, "a session is unlocked there");
+        assert_eq!(self.carol().open.len(), open + 1, "unlocked there");
         assert_eq!(self.keeps(), [("carol.example".to_owned(), true)]);
+        self.finds("carol", ACT, 1);
+        assert_eq!(self.row_of(CAROL)["state"], "live");
         // From the next start on it is known by that key.
         self.carol().heard.clear();
         self.starts_again();
         assert_eq!(self.carol().heard[0], "renew");
-        assert_eq!(self.carol().open.len(), 2);
+        assert_eq!(self.carol().open.len(), open + 2);
     }
 
     /// The row of the home at `origin`, whether or not the list is open.
@@ -555,6 +558,41 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
 }
 
 #[test]
+fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let (mut alices, mut bobs) = (FakeLog::new(1), FakeLog::new(2));
+    let face = json!({"id": alices.account().to_string(), "name": "alice"});
+    assert_eq!(app.shown["page"]["account"], face);
+    // Whoever thinks better of it is where they were.
+    app.submits(&json!({"page": "sign_in", "act": {"another": {}}}));
+    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+    assert_eq!(app.shown["page"]["account"], face);
+    let account = |app: &App| app.kept.as_ref().unwrap().account.clone().unwrap();
+    assert_eq!(account(&app).identifier, alices.account());
+
+    app.signs_in("another", &mut bobs, "bob");
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(account(&app).identifier, bobs.account());
+    assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    let carols = app.carol().texts.len();
+
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["account"]["name"], "bob");
+    assert_eq!(app.carol().texts.len(), carols, "nobody went there");
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    app.signs_in("another", &mut alices, "alice");
+    app.is_there_again();
+}
+
+#[test]
 fn a_home_is_said_hello_to_by_a_key_that_it_has_not_let_in() {
     let mut app = App::asks_to_add(Lets::In);
     app.homes.kept.account = app.homes.sign_in.account().cloned();
@@ -567,6 +605,119 @@ fn a_home_is_said_hello_to_by_a_key_that_it_has_not_let_in() {
     // The account lists the key that this device had no more.
     app.signs_in("start", &mut FakeLog::new(1), "alice");
     app.is_there_again();
+}
+
+/// The app of a person who is signed in, and whose device's key does not
+/// open: they moved to another computer with all they had, or the key store
+/// is late.
+fn moved() -> (App, FakeLog) {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.holder.shuts(true);
+    (app, FakeLog::new(1))
+}
+
+impl App {
+    /// All the tries there are at a key that does not open.
+    fn tries_the_key(&mut self) {
+        for _ in 0..5 {
+            self.pass(1_000);
+        }
+    }
+
+    fn unlocks(&mut self) {
+        self.watch.set(DeviceState::Unlocked);
+        let now = self.now();
+        let acts = self.homes.device(DeviceState::Unlocked, now);
+        self.done(acts);
+    }
+
+    fn is_kept_signed_in(&self) -> bool {
+        let account = self.kept.as_ref().unwrap().account.as_ref();
+        account.unwrap().signed_in
+    }
+}
+
+#[test]
+fn a_key_of_another_computer_has_its_person_sign_in_again() {
+    let (mut app, mut log) = moved();
+    let before = app.holder.key();
+    let says = json!({"page": "sign_in", "step": "failed", "why": "key_unopened",
+        "account": {"id": log.account().to_string(), "name": "alice"}});
+    // It says so at each start.
+    for _ in 0..2 {
+        app.starts_again();
+        app.tries_the_key();
+        assert_eq!(app.shown["page"], says);
+        assert!(!app.homes.is_signed_in() && app.homes.homes.is_empty());
+        let now = app.now();
+        let acts = app.homes.main_gone(app.homes.generation, now);
+        app.done(acts);
+    }
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    app.signs_in("start", &mut log, "alice");
+    assert_ne!(app.holder.key(), before);
+    assert_eq!(app.homes.keys().key(), Some(app.holder.key()));
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    app.is_there_again();
+}
+
+#[test]
+fn a_key_store_that_is_late_signs_nobody_out() {
+    // It is there a moment after the app.
+    let (mut app, _) = moved();
+    app.starts_again();
+    let open = app.carol().open.len();
+    app.holder.shuts(false);
+    app.pass(1_000);
+    assert!(app.homes.is_signed_in());
+    assert_eq!(app.carol().open.len(), open + 1, "and the home at once");
+
+    // It is so late that the person was asked to sign in: they are in again
+    // as they unlock the device, or press the page's button.
+    for presses in [false, true] {
+        let (mut app, _) = moved();
+        app.starts_again();
+        app.tries_the_key();
+        assert_eq!(app.shown["page"]["why"], "key_unopened");
+        assert!(app.is_kept_signed_in(), "nor is it written down");
+        app.holder.shuts(false);
+        app.did();
+        if presses {
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        } else {
+            app.unlocks();
+        }
+        assert!(app.homes.is_signed_in() && app.homes.at(&origin("carol")).is_some());
+        assert!(!app.did().contains(&"open".to_owned()), "no browser");
+        assert!(!app.homes.surface.is_open());
+    }
+    // One that fails while the app runs signs nobody out either.
+    let (mut app, _) = moved();
+    app.holder.shuts(false);
+    app.starts_again();
+    app.holder.shuts(true);
+    app.unlocks();
+    app.tries_the_key();
+    assert!(app.homes.is_signed_in());
+}
+
+#[test]
+fn a_key_is_tried_once_the_device_is_unlocked() {
+    let (mut app, _) = moved();
+    app.watch.set(DeviceState::Locked);
+    app.starts_again();
+    app.tries_the_key();
+    assert!(app.homes.is_signed_in(), "nothing can tell yet");
+    app.unlocks();
+    app.tries_the_key();
+    assert_eq!(app.shown["page"]["why"], "key_unopened");
+    // Whoever begins to sign in is out from then on, also where they do not
+    // go through with it.
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert!(!app.is_kept_signed_in());
 }
 
 #[test]
@@ -582,7 +733,7 @@ fn a_device_that_its_account_lists_no_more_keeps_nothing() {
     let mut acts = Vec::new();
     let now = app.now();
     app.homes.check_account(now, &mut acts);
-    acts.extend(app.homes.account_read(&read, now));
+    acts.extend(app.homes.account_read(&log.account(), &read, now));
     app.done(acts);
     assert_eq!(app.shown["page"]["page"], "sign_in");
     assert_eq!(app.keeps(), []);

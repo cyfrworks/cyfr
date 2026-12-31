@@ -213,13 +213,33 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
   assert.deepEqual(yes, of("confirm_account").get("confirm"));
   assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
-  const [why, , anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
+  const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
+  assert.deepEqual(all, ["Close", "Try again"]);
   assert.deepEqual(anew, of("failed").get("start"));
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
   // Each reason a computer has for it is said, with what to do about it.
   assert.match((await step({ step: "failed", why: "key_locked" }, "Close"))[0], /keyring is locked\. Unlock it, then try again\./);
   assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
+});
+
+test("an app that has an account says which, and begins with another where its person asks for that", async () => {
+  const { shows, button, form, answered, says } = surfaced();
+  for (const [page, begins] of [[{ step: "start" }, "Sign in"], [{ step: "failed", why: "other_account" }, "Try again"]] as const) {
+    const taken = takes((it) => it.page === "sign_in" && it.step === page.step && it.account);
+    for (const [label, act] of [[begins, "start"], ["Use another account", "another"]] as const) {
+      const token = shows({ t: "page", page: { page: "sign_in", ...page, account: alice.account } }, null);
+      assert.ok(form().textContent.includes(ALICE), form().textContent);
+      button(label).click();
+      // One is begun at a time.
+      button("Use another account").click();
+      await settle();
+      assert.deepEqual(answered.splice(0).map((it) => it.submit), [taken.get(act)], label);
+      says({ t: "say", token, refusal });
+      await settle();
+      assert.ok(form().textContent.includes(refusal.message), label);
+    }
+  }
 });
 
 test("what is typed of a CYFR stays while the list becomes another one, until that CYFR is in it", () => {

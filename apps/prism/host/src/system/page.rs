@@ -94,10 +94,23 @@ pub struct HomeRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
-    Start,
-    Waiting { name: String, code: String },
-    ConfirmAccount { account: AccountFace },
-    Failed { why: String },
+    /// `account` is the one this app has, where it has one.
+    Start {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
+    },
+    Waiting {
+        name: String,
+        code: String,
+    },
+    ConfirmAccount {
+        account: AccountFace,
+    },
+    Failed {
+        why: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
+    },
 }
 
 /// What the host says of something that is over. It is only read.
@@ -151,7 +164,10 @@ pub enum HomesAct {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInAct {
+    /// With the account this app has, where it has one.
     Start,
+    /// With another than that.
+    Another,
     Cancel,
     Confirm,
 }
@@ -254,10 +270,16 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
 /// An act the step that is shown offers.
 fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     let (act, held) = case(value)?;
-    let begins = matches!(step, SignInPage::Start | SignInPage::Failed { .. });
+    let (begins, has_one) = match step {
+        SignInPage::Start { account } | SignInPage::Failed { account, .. } => {
+            (true, account.is_some())
+        }
+        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false),
+    };
     let confirms = matches!(step, SignInPage::ConfirmAccount { .. });
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
+        "another" if has_one && is_nothing(held) => SignInAct::Another,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
         "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
         _ => return None,

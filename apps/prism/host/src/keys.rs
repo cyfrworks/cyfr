@@ -120,6 +120,8 @@ pub enum Unattended<'a> {
     Proof(&'a ProofRequest),
     /// To sign in at a home.
     SignIn(&'a SignInRequest),
+    /// To see whether the key opens. Nobody is shown the signature.
+    Trial,
 }
 
 impl Unattended<'_> {
@@ -128,6 +130,7 @@ impl Unattended<'_> {
         match self {
             Self::Proof(request) => request.message(),
             Self::SignIn(request) => request.0.digest().as_bytes().to_vec(),
+            Self::Trial => b"cyfr-device-key-trial".to_vec(),
         }
     }
 }
