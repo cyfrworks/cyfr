@@ -101,5 +101,5 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
     decision,
     "No decisions have been recorded.",
   );
-  page.add(stands.element, part("Decisions", decisions.element));
+  page.add(stands.element, part("Decisions", el("p", { class: "quiet" }, "What was asked of this CYFR as you, and what came of it. Which file, person or page it was about is not kept here."), decisions.element));
 }

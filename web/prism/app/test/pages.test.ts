@@ -629,6 +629,15 @@ test("limits that cannot be read say so where they stand, and not over the page"
   assert.deepEqual([limits, made].map((held) => held.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)), [["Try again in a moment."], ["Try again in a moment."]]);
 });
 
+test("what the page of decisions leaves out, and what a program is held to, is said where each stands", async () => {
+  const { ground: on } = await ground({});
+  const home = await shown(settings(on, "home"));
+  const decisions = home.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Decisions") as Page;
+  assert.ok(decisions.textContent.includes("Which file, person or page it was about is not kept here."));
+  const made = await shown(automation(on));
+  assert.ok(form(made, words("program.create").title).textContent.includes("It is held to a bound of memory, whatever it asks for."));
+});
+
 test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {
   for (const [caps, hidden] of [[{ athanor_bytes: 1000 }, false], [{}, true]] as const) {
     const { ground: on } = await ground({ "settings.get": () => ({ settings: { caps, revision: 1 } }) });
