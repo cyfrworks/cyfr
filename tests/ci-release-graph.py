@@ -850,9 +850,9 @@ OTHERS = {
     "linux-package": (["web", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
     # Each takes the very package its system's check does.
-    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg taken/taken.dmg pictures"]),
-    "windows-proof": (["web", "windows-sign", "homes"], None, FOR_WINDOWS, ["proof.mjs package/*.exe taken/taken.exe pictures"]),
-    "linux-proof": (["web", "linux-package", "linux-compile", "homes"], None, FOR_LINUX, ["proof.mjs package/*.deb taken/taken.deb pictures"]),
+    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg beside pictures"]),
+    "windows-proof": (["web", "windows-sign", "homes"], None, FOR_WINDOWS, ["proof.mjs package/*.exe beside pictures"]),
+    "linux-proof": (["web", "linux-package", "linux-compile", "homes"], None, FOR_LINUX, ["proof.mjs package/*.deb beside pictures"]),
 }
 # What an expression reads of the secrets: any of them, by whatever spelling,
 # since GitHub reads names in any case, and all of them at once.
@@ -3186,7 +3186,7 @@ DESKTOP_MUTANTS = [
             {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(word, "")}))),
         (f"a proof of {system}'s that does nothing", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run="true"))),
         (f"a proof of {system}'s that is passed over", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update({"if": False}))),
-        (f"a proof of {system}'s with one app twice", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("taken/taken", "package/*")))))],
+        (f"a proof of {system}'s with no app beside it", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("beside pictures", "package pictures")))))],
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
     ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),
     *[(f"packages of what {check} was cut off from", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(

@@ -14,14 +14,14 @@
 // and what only one of them has is in `screens.mjs`.
 
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
-import { keeping, run, stack } from "../slice-proof/stack.mjs";
+import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
 import * as screens from "./screens.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -43,10 +43,13 @@ async function built() {
 export async function begin({ accounts, packages, pictures, keeps, screen }) {
   const image = await built();
   const homes = [];
+  /** What GitHub has, for `releases.mjs`, and what it was asked for. */
+  const releases = {};
   let desk;
   /** Ends it all, unless it failed and is to be kept. */
   async function ends(isFailed) {
     await desk?.leaves();
+    if (releases.folder) await rm(releases.folder, { recursive: true, force: true });
     for (const { name, remove } of homes) {
       if (isFailed && keeps) console.error(keeping(name));
       else await remove();
@@ -62,7 +65,14 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
       "--entrypoint", "python3", image, "-I", "/standin.py", "--address", "0.0.0.0", "--port", 443, "--state", "/tmp/state", "--ready-file", "/tmp/ready",
       "--origin", `https://${accounts}`, "--directory", `https://${accounts}`, "--pages", "/pages", "--tls", "/tls/tls.crt", "/tls/tls.key"]);
     await work.joins(pages, accounts);
-    desk = await desktop({ home, work, image, packages, pictures, screen });
+    // GitHub, as far as the app asks it for a newer release.
+    releases.folder = await mkdtemp(join(tmpdir(), "cyfr-releases-"));
+    await chmod(releases.folder, 0o755);
+    const github = `${home.name}-github`;
+    releases.asked = () => text(run("docker", ["logs", github]));
+    await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
+      IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
+    desk = await desktop({ home, work, image, packages, pictures, screen, releases });
     return { home, work, desk, ends };
   } catch (why) {
     await ends(true);
@@ -76,7 +86,7 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
  * name, and a picture of the screen goes to the folder `pictures` whenever one
  * is taken. `screen` says which kind it has.
  */
-async function desktop({ home, work, image, packages, pictures, screen: kind }) {
+async function desktop({ home, work, image, packages, pictures, screen: kind, releases }) {
   const name = `${home.name}-desk`;
   const inside = (file) => `/packages/${basename(file)}`;
   // Its systemd keeps the container's own cgroups, for which it may mount. The
@@ -131,6 +141,19 @@ async function desktop({ home, work, image, packages, pictures, screen: kind }) 
   let desk;
   const screen = await screens[kind]({ name, root, ada, text, hand, desk: () => desk });
   desk = {
+    releases,
+    /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
+    version: async () => (await text(root("dpkg-query --show --showformat '${Version}' cyfr"))).replace("~", "-"),
+    /** The app tells them by which command the system installs what it fetched. They run that very one, and open the app again. */
+    async updates() {
+      await desk.sees("is ready to install");
+      const [, command] = /^paragraph: (sudo apt install \S+)$/m.exec(await desk.shows());
+      await desk.picture("the-command");
+      await desk.presses("button", "Close");
+      await desk.closes();
+      await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", command);
+      await desk.opens();
+    },
     /** Installs a package as the system does, over the one that is there. */
     installs: (file) => root(`dpkg --install ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
     sees: (what, of = "prism") => hand("sees", of, what),

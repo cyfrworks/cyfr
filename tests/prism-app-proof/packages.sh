@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-#   tests/prism-app-proof/packages.sh [--debug] FOLDER ours|taken...
+#   tests/prism-app-proof/packages.sh [--debug] FOLDER ours|taken|older...
 #
 # Makes the packages that proof.mjs takes, of this checkout and for the system
-# it runs on: `ours`, as a person is given it but for the signature, and
-# `taken`, the same with an application that was taken over (`taken/`). Each is
-# FOLDER/<which>.deb, .dmg or .exe. The app holds its documents, so each is a
+# it runs on: `ours`, as a person is given it but for the signature; `taken`, the
+# same with an application that was taken over (`taken/`); and `older`, which says
+# it is of version 0.0.1, and knows an update by the test key whatever the others
+# do. Each is FOLDER/<which>.deb, .dmg or .exe, and `ours` on a Mac also what an
+# update is there. The app holds its documents and its version, so each is a
 # compile of its own.
 #
 # The documents are there already (npm run build --prefix web/prism), and so is
@@ -15,7 +17,7 @@
 # apps/prism/package/linux/package.sh does. A Mac has Bash 3.2, to which an
 # array of nothing is not set.
 set -euo pipefail
-usage() { echo "usage: $0 [--debug] FOLDER ours|taken..." >&2; exit 64; }
+usage() { echo "usage: $0 [--debug] FOLDER ours|taken|older..." >&2; exit 64; }
 kind=release debug=()
 if [ "${1:-}" = --debug ]; then kind=debug debug=(--debug); shift; fi
 [ "$#" -ge 2 ] || usage
@@ -23,19 +25,30 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$1"
 folder=$(cd "$1" && pwd)
 shift
-for which in "$@"; do case "$which" in ours | taken) ;; *) usage ;; esac; done
+for which in "$@"; do case "$which" in ours | taken | older) ;; *) usage ;; esac; done
 
 package=$root/apps/prism/package native=$root/web/prism/native
 made=${CARGO_TARGET_DIR:-$root/apps/prism/target}/$kind
 work=$(mktemp -d)
 cp -R "$native" "$work/native"
-restores() { rm -rf "$native"; cp -R "$work/native" "$native"; rm -rf "$work"; }
-trap restores EXIT
+# What scripts/release/bump.sh writes a version to.
+declares=(Cargo.toml Cargo.lock apps/prism/Cargo.lock crates/prima/fuzz/Cargo.lock crates/teller/fuzz/Cargo.lock)
+tar -cf "$work/declares.tar" -C "$root" "${declares[@]}"
+# As new: what is compiled of them is compiled again.
+restores() { rm -rf "$native"; cp -R "$work/native" "$native"; tar -xmf "$work/declares.tar" -C "$root"; }
+asked=${FOR_RELEASE:-false}
+trap 'restores; rm -rf "$work"' EXIT
 
 for which in "$@"; do
-  rm -rf "$native"
-  cp -R "$work/native" "$native"
-  [ "$which" = ours ] || node "$root/tests/prism-app-proof/taken/build.mjs" "$native"
+  restores
+  export FOR_RELEASE=$asked
+  case "$which" in
+    taken) node "$root/tests/prism-app-proof/taken/build.mjs" "$native" ;;
+    older)
+      FOR_RELEASE=false
+      "$root/scripts/release/bump.sh" 0.0.1
+      ;;
+  esac
   case "$(uname -s)" in
     Linux)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
@@ -47,6 +60,7 @@ for which in "$@"; do
       mkdir "$work/$which"
       ditto "$made/bundle/macos/CYFR.app" "$work/$which/CYFR.app"
       hdiutil create -quiet -volname CYFR -srcfolder "$work/$which" -format UDZO "$folder/$which.dmg"
+      tar --no-mac-metadata --no-xattrs -czf "$folder/$which.app.tar.gz" -C "$work/$which" CYFR.app
       ;;
     *)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
