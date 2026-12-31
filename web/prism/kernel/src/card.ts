@@ -136,8 +136,10 @@ export class CardDialog {
   /** How often the card was shown this moment: what scrolls it now is its browser, on the way to what has the focus. */
   #settling = 0;
   #busy = false;
-  /** What its person filled in to a form goes with the card, and they have not been told so. */
+  /** What its person filled in to a form goes with the card. */
   #filled = false;
+  /** They were told so by the last press, which was the one that says no. */
+  #told = false;
   /** Whether the end of the card has been before its person. Until it has, nothing that approves is taken: the answers stay in sight while the card scrolls, and what is agreed to is read first. */
   #read = true;
   /** Says that there is more to read, in the row of the answers. */
@@ -169,6 +171,7 @@ export class CardDialog {
     this.#card = card;
     this.#busy = false;
     this.#filled = filled;
+    this.#told = false;
     this.#read = false;
     this.dialog.removeAttribute("data-long");
     this.passes();
@@ -283,8 +286,9 @@ export class CardDialog {
       this.#more.textContent = "";
       return void setTimeout(() => this.#reads());
     }
-    if (verdict === "cancel" && this.#filled) {
-      this.#filled = false;
+    const isTold = this.#told;
+    this.#told = verdict === "cancel";
+    if (verdict === "cancel" && this.#filled && !isTold) {
       this.#status.textContent = GOES;
       return this.#asker.guard.arm();
     }

@@ -146,7 +146,7 @@ test("nor does it close what is shown after the system's window, or fill in anyt
     return shows({ t: "page", page }, home);
   };
   const lost = asked({ page: "notice", notice: "lost", title: "Store this credential" });
-  assert.match(form().textContent, /Your CYFR is out of reach.*Nothing was signed\. You are asked again once it is back\.CardStore this credential/);
+  assert.match(form().textContent, /Your CYFR is out of reach.*Nothing was signed\. You are asked again once it is back, if there is still time\.CardStore this credential/);
   assert.equal(document.activeElement, form());
   hand.enter(button("Close"));
   hand.release(button("Close"), "Enter");
@@ -173,7 +173,7 @@ test("nor does it close what is shown after the system's window, or fill in anyt
 });
 
 test("a card that goes with what was filled in to a form is cancelled by a second press, and any other by one", () => {
-  const { shows, wait, card, button, answered } = surfaced();
+  const { shows, says, wait, card, button, answered } = surfaced();
   shows({ t: "card", card: fresh, own: true, filled: true });
   button("Cancel").click();
   assert.deepEqual(answered, []);
@@ -187,6 +187,22 @@ test("a card that goes with what was filled in to a form is cancelled by a secon
   shows({ t: "card", card: fresh, own: true });
   button("Cancel").click();
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["cancel", "cancel"]);
+  // Whoever goes on to sign is told anew where that comes to nothing: what stands there by then is another word.
+  const token = shows({ t: "card", card: fresh, own: true, filled: true });
+  button("Cancel").click();
+  wait(GUARD_MS);
+  button("Sign").click();
+  says({ t: "say", token, refusal });
+  button("Cancel").click();
+  assert.match(card.textContent, /Press Cancel again to throw away what you filled in\./);
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["cancel", "cancel", "sign"]);
+  wait(GUARD_MS);
+  button("Cancel").click();
+  // One that the host did not take is given by the one press it asks for.
+  says({ t: "arm", token });
+  assert.match(card.textContent, /Press it again\./);
+  button("Cancel").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["cancel", "cancel", "sign", "cancel", "cancel"]);
 });
 
 test("a card that is replaced stands until the next is there, which begins its guard anew", () => {

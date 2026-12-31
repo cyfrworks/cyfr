@@ -49,7 +49,7 @@ export class FormDialog {
   /** A form is shown, now. */
   readonly #shown: () => void;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
-  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true; /** What its person closes it by, and what they typed in it. */ closes: string; typed: Set<HTMLInputElement | HTMLTextAreaElement>; /** They were told what goes with it. */ told?: true } | undefined;
+  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true; /** What its person closes it by, and what they typed in it. */ closes: string; typed: Set<HTMLInputElement | HTMLTextAreaElement> } | undefined;
   /** What stands there of something that goes on and that its person closes by nothing, as it is said: it stays until whoever shows it has it go. */
   #stays: [title: string, ...sentences: string[]] | undefined;
 
@@ -97,13 +97,22 @@ export class FormDialog {
     return this.#open !== undefined && (this.guard.lent || (this.#open.says && this.guard.holds));
   }
 
-  /** Tells its person once that what they typed goes with the form they are about to close, and answers whether it told them now: it is closed by the next press then. */
+  /** What is said before a form that is closed by `closes` is closed with what its person typed in it. */
+  readonly #warning = (closes: string) => `Press ${closes} again to throw away what you typed.`;
+
+  /** Tells its person that what they typed goes with the form they are about to close, and answers whether it told them now. It is closed by the next press while those words stand there, and by none that does not have them before it. */
   #tells(): boolean {
     const open = this.#open;
-    if (!open || open.told || ![...open.typed].some((field) => open.form.contains(field) && field.value !== "")) return false;
-    open.told = true;
-    this.status.textContent = `Press ${open.closes} again to throw away what you typed.`;
+    if (!open || ![...open.typed].some((field) => open.form.contains(field) && field.value !== "")) return false;
+    const warning = this.#warning(open.closes);
+    if (this.status.textContent === warning) return false;
+    this.status.textContent = warning;
     return true;
+  }
+
+  /** Its person goes on with the form: that the next press closes it is so no more, and is said no more. Whatever else is said there stands. */
+  #goesOn(): void {
+    if (this.#open && this.status.textContent === this.#warning(this.#open.closes)) this.status.textContent = "";
   }
 
   /** Whether the dialog that a browser closed is opened again: over what an Escape came to that was held back, once, or a word that only just came. */
@@ -172,8 +181,7 @@ export class FormDialog {
       const field = target as HTMLInputElement | HTMLTextAreaElement;
       if (field.tagName.toLowerCase() === "select" || field.getAttribute("type") === "checkbox") return;
       typed.add(field);
-      // There is more to throw away than they were told of.
-      if (this.#open?.form === form) delete this.#open.told;
+      if (live()) this.#goesOn();
     });
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
@@ -181,6 +189,7 @@ export class FormDialog {
     this.guard.on(send, (event) => {
       event.preventDefault();
       if (!submit || send.disabled || !form.reportValidity()) return;
+      this.#goesOn();
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;

@@ -85,7 +85,7 @@ const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, 
   withdrawn: ["No longer asked", ""],
 };
 /** What is said where a card went because its CYFR did, while the system asked for it. */
-const LOST = ["Your CYFR is out of reach", "It went out of reach while your computer asked whether it is you. Nothing was signed. You are asked again once it is back."] as const;
+const LOST = ["Your CYFR is out of reach", "It went out of reach while your computer asked whether it is you. Nothing was signed. You are asked again once it is back, if there is still time."] as const;
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */

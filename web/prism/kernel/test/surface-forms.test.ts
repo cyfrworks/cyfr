@@ -75,7 +75,9 @@ async function opened(form: string, { more = {}, answers = {} }: { more?: Json; 
     await settle();
     surface.wait(GUARD_MS);
   };
-  return { ...surface, token, calls, fields, choose, types, press, silence: () => void (silent = true) };
+  /** What stands beside the keys of the form. */
+  const status = () => surface.form().all.find((made) => made.getAttribute("class") === "status")?.textContent;
+  return { ...surface, token, calls, fields, choose, types, press, status, silence: () => void (silent = true) };
 }
 const listing = { "vault.list": (args: Json) => ({ ok: LISTS(args) }) };
 
@@ -330,6 +332,39 @@ test("a form that holds what its person typed says so before it is closed, by it
   empty.types({ Name: "" });
   await empty.press("Cancel");
   assert.equal(closed(empty.answered), 1);
+});
+
+test("whoever goes on with a form that they were about to close is told so no more, and told anew before the next press closes it", async () => {
+  const warning = "Press Cancel again to throw away what you typed.";
+  const busy = { class: "unavailable", reason: "busy", message: "Your CYFR is busy.", stage: "handler" };
+  const came: Json = { refusal: busy };
+  const { form, status, types, press, button, answered, calls } = await opened("secret", { answers: { "vault.put": () => came } });
+  const isClosed = () => answered.some(({ t }) => t === "closed");
+  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  await press("Cancel");
+  assert.equal(status(), warning);
+  types({ Name: "OpenAI 2" });
+  assert.equal(status(), "", "the words go as they type on");
+  await press("Cancel");
+  assert.deepEqual([status(), isClosed()], [warning, false]);
+  // They send it after all, and it is refused: that is said, and stays as they mend what they typed.
+  button("Continue").click();
+  assert.equal(status(), "", "and as they send it");
+  await until(() => calls.some(({ op }) => op === "vault.put"));
+  await until(() => status() !== "");
+  types({ Name: "OpenAI 3" });
+  assert.equal(status(), busy.message);
+  // The words of the home are no warning: the next press gives one.
+  await press("Cancel");
+  assert.deepEqual([status(), isClosed(), form().open], [warning, false, true]);
+  // With everything taken out again there is nothing to be told of.
+  for (const field of form().querySelectorAll("input, textarea")) {
+    field.value = "";
+    field.dispatch("input");
+  }
+  assert.equal(status(), "");
+  await press("Cancel");
+  assert.equal(isClosed(), true);
 });
 
 test("a card takes the place of the form whose call it is for, and what was signed for is at work until it is said how it ended", async () => {
