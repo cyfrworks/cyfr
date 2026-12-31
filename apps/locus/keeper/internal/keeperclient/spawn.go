@@ -514,6 +514,7 @@ func (s *Spawn) Resize(rows, cols uint64) error {
 // spawned is the keeper's `spawned`: the owner hears it, and a release
 // asked before it is sent now.
 func (s *Spawn) spawned(r protocol.Spawned) {
+	time.Sleep(300 * time.Millisecond)
 	s.c.follow(s, r.SpawnID)
 	s.mu.Lock()
 	s.spawnID = r.SpawnID
