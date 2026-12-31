@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 
 import { until } from "../../web/prism/test/browser.mjs";
 
+/** What a credential is called whose storing the lock comes between. */
+const KEPT = "Kept over the lock";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long nothing is to come of a locked computer. An app that is let to is back at its home in one or two of these. */
 const STILL = 5000;
@@ -31,8 +33,8 @@ export async function lock(desk, host, said) {
   // A change waits for its person's word when the computer is locked.
   await desk.presses("button", "Settings");
   await desk.presses("button", "Add a credential");
-  await desk.types("entry", "Name", "Never stored");
-  await desk.types("password text", "Secret", "sk-proj-never-stored-by-a-locked-computer-0123456789");
+  await desk.types("entry", "Name", KEPT);
+  await desk.types("password text", "Secret", "sk-proj-kept-over-the-lock-0123456789012345678901234");
   await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
   await desk.keys("Return");
   await desk.sees("Store this credential");
@@ -47,14 +49,17 @@ export async function lock(desk, host, said) {
   said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
   await desk.unlocks();
   const back = await isBack();
-  // What was not signed is asked again, and is not done.
+  // What was asked for is asked again, and is done once it is signed.
   await desk.sees("Store this credential");
+  assert.doesNotMatch(await desk.shows(), new RegExp(`${KEPT}.* sent to`), "it is stored, and nobody signed");
   await desk.picture("unlocked");
   await desk.scrolls();
-  await desk.presses("button", "Cancel");
-  await until("the card's end", async () => !(await desk.shows()).includes("Store this credential"));
-  assert.doesNotMatch(await desk.shows(), /Never stored/, "what was not signed is not stored");
-  said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and nothing of it is done`);
+  await desk.presses("button", "Sign");
+  await desk.isThere();
+  await desk.presses("button", "Close");
+  await desk.sees(KEPT);
+  await desk.picture("signed-after-it");
+  said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and once its person has signed, what they asked for is done`);
 
   if (desk.sleeps) {
     await desk.sleeps();
