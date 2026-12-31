@@ -5833,18 +5833,28 @@ test("what comes of a press is brought into sight, and what a page reads by itse
   assert.deepEqual(seen, ["It can be built as r:local.mine:0.1.0. The version is what cyfr-manifest.json says."]);
 });
 
-test("a form that closes takes the focus only where the page has it", async () => {
-  const { ground: on } = await ground(versioned("r:local.http", "0.1.1"));
-  const made = await shown(entry(on, "r:local.http"));
-  const off = form(made, "Switch this off");
-  for (const has of [false, true]) {
-    off.open = true;
-    const [summary, send] = [off.tagged("summary")[0], off.button("Cancel")] as [Page, Page];
-    send.focus();
-    // A card of the kernel's comes over the page, which has the focus no more.
-    comesToFront(has);
-    send.click();
-    assert.deepEqual([off.open, document.activeElement === (summary as unknown as Element)], [false, has]);
+test("what opens once an answer has come takes the keyboard from no card that came meanwhile", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const signed = {
+    "entry.inspect": ({ entry: named, release: looks }: Json) => (looks ? { release: { entry: named, registry: "https://registry.cyfr.run", digest: fixtureDigest(1), to_sign: true } } : { entry: { entry: "r:alice.weather", active: "1.0.0", versions: [{ version: "1.0.0", digest: fixtureDigest(1), origin: "built", stored_at: 1 }] } }),
+  };
+  // The file that is to be changed, and the place for a signature.
+  for (const [answers, named, label] of [[home.answers, "r:local.mine", "Edit"], [signed, "r:alice.weather", "Publish this"]] as [Record<string, unknown>, string, string][]) {
+    const { ground: on } = await ground(answers);
+    const view = entry(on, named);
+    const made = await shown(view);
+    const pressed = made.button(label);
+    pressed.focus();
+    pressed.click();
+    comesToFront(false);
+    await turns();
+    const field = areaOf(made);
+    assert.ok(field, label);
+    assert.equal(document.activeElement, pressed, label);
+    comesToFront(true);
+    assert.equal(document.activeElement, field, label);
+    view.end?.();
   }
 });
 
@@ -6625,6 +6635,24 @@ test("a form announces its own error and Cancel or Escape returns focus to its s
   let stopped = false;
   folded.dispatch("keydown", { key: "Escape", stopPropagation: () => void (stopped = true) });
   assert.deepEqual([folded.getAttribute("open"), stopped, document.activeElement], [null, true, summary]);
+});
+
+test("a form that closes under a card of the kernel's, or behind another window, takes the keyboard from neither: its summary has it once the page does, unless something else there got it first", async () => {
+  const { ground: on } = await ground();
+  const made = await shown(entries(on));
+  const folded = form(made, "Get an entry from a registry");
+  const [summary, field] = [folded.tagged("summary")[0], folded.tagged("input")[0]] as [Page, Page];
+  for (const isElsewhere of [false, true]) {
+    folded.setAttribute("open", "");
+    field.focus();
+    comesToFront(false);
+    folded.button("Cancel").click();
+    assert.deepEqual([folded.getAttribute("open"), document.activeElement], [null, field]);
+    const other = made.tagged("select", "button")[0] as Page;
+    if (isElsewhere) other.focus();
+    comesToFront(true);
+    assert.equal(document.activeElement, isElsewhere ? other : summary);
+  }
 });
 
 const details: [string, string, (on: Ground) => View, string][] = [

@@ -29,11 +29,6 @@ export function button(label: string, run: () => unknown, attributes: Record<str
   return made;
 }
 
-/** Gives `element` the focus where the page has it. Under a card of its CYFR's it has not, and a page that takes it from there is closed. */
-export function focuses(element: HTMLElement): void {
-  if (document.hasFocus()) element.focus();
-}
-
 /** A button that is a picture: what it does is its name, and no text of the page's. */
 export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
   const made = button("", run, { class: "icon", "aria-label": name, title: name });
@@ -44,6 +39,31 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 /** A copy affordance whose icon is drawn by the application stylesheet. */
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
+
+/** What gets the focus once the page has it, and what had it on the page as that was asked for. */
+let next: { element: HTMLElement; from: Element | null } | undefined;
+
+function gets(): void {
+  if (!next) return;
+  const { element, from } = next;
+  next = undefined;
+  const at = document.activeElement;
+  // The page may have the focus by a press, which is for what is under it now: nothing is scrolled.
+  if (element.isConnected && (at === from || at === document.body)) element.focus({ preventScroll: true });
+}
+
+/**
+ * Moves the focus to `element` where the page has it. Under a card of the kernel's, or behind another window, it has not, and to take it there is to take
+ * the keyboard from what its person is at: `element` gets it once the page has it again, unless something else on the page got it first.
+ */
+export function focuses(element: HTMLElement, options?: FocusOptions): void {
+  if (document.hasFocus()) return element.focus(options);
+  next = { element, from: document.activeElement };
+  addEventListener("focus", gets, { once: true });
+}
+
+/** What on the page has the focus, or gets it once the page has it again. */
+export const focused = (): Element | null => next?.element ?? document.activeElement;
 
 /** How wide a note may be, to be read well, and what it keeps clear of the edges and of its button. */
 const NOTE = { widest: 480, clear: 8, gap: 4 };

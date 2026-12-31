@@ -5,7 +5,7 @@
 // one they are at, and what it is built into.
 
 import { textOf } from "./blobs.ts";
-import { button, el } from "./dom.ts";
+import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, part, row } from "./parts.ts";
@@ -197,7 +197,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
     const { area } = opens({ path, called, text, revision: file.revision });
     open.scrollIntoView({ block: "nearest" });
-    area.focus({ preventScroll: true });
+    focuses(area, { preventScroll: true });
   }
 
   /** Has the form stand open that changes a file, as it was `opened`. */
