@@ -13,15 +13,21 @@ mod key;
 #[cfg(target_os = "linux")]
 mod lock;
 #[cfg(target_os = "linux")]
+mod locker;
+#[cfg(target_os = "linux")]
 mod person;
 
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        if std::env::args().nth(1).as_deref() == Some(bare::NOTHING) {
+        let told = std::env::args().nth(1);
+        if told.as_deref() == Some(bare::NOTHING) {
             return bare::holds();
         }
         let computer = person::Computer::new();
+        if told.as_deref() == Some(person::ELSEWHERE) {
+            return println!("{:?}", computer.starts().platform.watch.state());
+        }
         key::proof(&computer);
         lock::proof(&computer);
         bare::proof();
