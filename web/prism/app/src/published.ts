@@ -7,8 +7,20 @@
 // is an outsider's, and is shown as text.
 
 import { button, el } from "./dom.ts";
+import type { EntryPullAnswer } from "./gen/entry.ts";
 import type { Published } from "./gen/registry.ts";
 import { type Page, empty, metadata, part, pill, row } from "./parts.ts";
+
+/** What an entry is called without a version, as its page is. */
+export const unversioned = (entry: string) => entry.split(":").slice(0, 2).join(":");
+
+/** Says at the top of `page` what was got, in sight, with the way to its page. A look at the registry's answer says the version, also where none was asked for. */
+export function got(page: Page, done: EntryPullAnswer): void {
+  if (!("pulled" in done)) return;
+  const { entry } = done.pulled;
+  const [name, version] = [unversioned(entry), entry.split(":")[2]];
+  page.arrived(`You have ${name}${version === undefined ? "" : ` ${version}`} now. To use it, choose that version on its page.`, button(`Open ${name}`, () => page.ground.go({ page: "entries", entry: name }), { class: "link" }));
+}
 
 /** What the registries of this person and of this CYFR have, as a part of `page`. `then` follows once an entry was got. */
 export function published(page: Page, then: () => unknown): HTMLElement {
@@ -34,7 +46,7 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     });
     look("");
     shown.replaceChildren(
-      el("p", { class: "quiet" }, "The registry named here is asked when you open this page and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
+      el("p", { class: "quiet" }, "The registry named here is asked when this page is read and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
       el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search what you can get" }, where, text, button("Search", search)),
       found,
     );
@@ -58,8 +70,8 @@ function list(page: Page, registry: string, text: string, then: () => unknown): 
           deprecated !== undefined && deprecated !== "" && el("span", {}, deprecated),
           description !== "" && el("span", { class: "metadata-detail" }, description),
         ),
-        page.act("entry.pull", { entry, registry }, () => {
-          page.feedback(`You have ${entry} now. Choose it under Details to use it.`);
+        page.act("entry.pull", { entry, registry }, (done) => {
+          got(page, done);
           then();
         }, "Get"),
       ),

@@ -44,10 +44,17 @@
 </section>
 <section id="made" hidden>
 <h1>Copy it now</h1>
-<p>It is shown this once. In your CYFR, store it as a registry login, then choose it in Settings, under Registries.</p>
+<p>It is shown this once. It is for <strong class="account" id="for-host"></strong> and nowhere else.</p>
 <p class="code account" id="key"></p>
 <div class="actions">
 <button type="button" id="copy">Copy</button>
+</div>
+<h2>Where it goes</h2>
+<ol class="steps">
+<li>In your CYFR, open Settings, Credentials, and press Add a credential. Choose Registry login, tick “It is a publishing key”, and name the host <strong id="to-host"></strong>.</li>
+<li>Open Settings, Registries, and press Use a registry. Give it the address <strong id="to-address"></strong>, and choose this key as its credential.</li>
+</ol>
+<div class="actions">
 <button type="button" class="primary" id="saved">I saved it</button>
 </div>
 </section>

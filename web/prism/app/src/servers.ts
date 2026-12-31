@@ -251,8 +251,4 @@ export function servers(ground: Ground, page: Page): void {
   }
   for (const op of ["toolserver.create", "toolserver.update"] as const) page.hands(op, ({ server }) => server, reopens);
   page.add(part("Your servers", list.element, connecting), detail.element);
-  page.returns(() => {
-    void list.again();
-    void offers?.list.again();
-  });
 }

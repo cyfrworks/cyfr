@@ -9,6 +9,7 @@ import { type Ground, type Page, empty, part } from "../parts.ts";
 const DAY_MS = 86_400_000;
 
 export function usage(ground: Ground, page: Page): void {
+  page.shows = true;
   const { kernel, people } = ground;
   const day = (at: number) => new Date(at * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
   const format = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });

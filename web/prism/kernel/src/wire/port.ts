@@ -52,7 +52,10 @@ export type ToHost =
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
 
 /** The application's pages, each by its name. A host holds the one its person is on, and never anything of what the page shows. */
-export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;
+export const PAGES = [
+  "thread", "entries", "automation", "files",
+  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
+] as const;
 export type Page = (typeof PAGES)[number];
 
 /** What a person saves: a file of their own, or one attached to a message. */
@@ -74,7 +77,7 @@ export type Refused = { op: string; args: Record<string, unknown>; why: string }
 export type FromHost =
   | { epoch: number; msg: ToApp }
   /** Whenever anything of the home changes. A draft it held comes with the first alone, and so does the page its person was on. */
-  | { t: "home"; home: Home; draft?: string; page?: Page; refused?: Refused }
+  | { t: "home"; home: Home; draft?: string; page?: Page; entry?: string; signed?: true; refused?: Refused }
   /** That the host is asking, and how many cards wait: never what one says. */
   | { t: "sys_state"; open: boolean; waiting: number };
 

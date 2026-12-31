@@ -150,24 +150,41 @@ export async function identifier(genesisEntry) {
 /**
  * Walk a log from its genesis. Resolves to `{state}`, the state its head
  * reaches, or `{error: {index, reason}}` naming the first entry refused,
- * with the field or kind the refusal names.
+ * with the field or kind the refusal names. A log that a device's key spoiled
+ * is refused at the last entry that did.
  */
 export async function walk(entries) {
+  const {error, state, spoiled} = await follow(entries)
+  if (error) return {error}
+  return spoiled === undefined ? {state} : {error: {index: spoiled, reason: "wrong_signer"}}
+}
+
+/**
+ * The same for who may mend a log. An entry that a listed device's key signed
+ * spoils it until a later `recover`, which replaces every key: `spoiled` is
+ * then the last such entry's index beside the `state`, on which nothing but a
+ * `recover` may be made.
+ */
+export async function follow(entries) {
   if (!Array.isArray(entries) || entries.length === 0) return {error: {index: 0, reason: "empty"}}
   let state
+  let spoiled
   for (const [index, entry] of entries.entries()) {
     try {
+      const by = index > 0 && listed(state, entry?.signer)?.kind
       state = index === 0 ? await begin(entry) : await extend(state, entry)
+      if (entry.kind === "recover") spoiled = undefined
+      else if (by === "device") spoiled = index
     } catch (error) {
       if (error instanceof Refusal) return {error: {index, ...error.toJSON()}}
       throw error
     }
   }
-  return {state}
+  return {state, spoiled}
 }
 
 /** One more entry on a walked state: throws its `Refusal`. */
-export async function extend(state, map) {
+async function extend(state, map) {
   const entry = await read(map)
   if (entry.kind === "genesis") refuse("unexpected_genesis")
   if (map.prev !== state.head || map.seq !== state.seq + 1) refuse("broken_link")
@@ -192,7 +209,8 @@ async function begin(map) {
   }
 }
 
-// A code alone recovers or adds a code, and a key never removes itself.
+// A code alone recovers or adds a code, and a key never removes itself. What a
+// device's key adds or removes is followed, and spoils the log (`follow`).
 async function authorized(map, state) {
   const {kind, signer} = map
   if (signer.startsWith("recovery:")) {

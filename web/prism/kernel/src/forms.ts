@@ -8,7 +8,7 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
+import { AT_WORK, type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
@@ -57,6 +57,9 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
   }
 }
 
+/** What every key begins with that the page of an account service made to publish with. */
+const PUBLISHING = "cyfr_pt_";
+
 const NO_PROVIDER = "This CYFR has no client at any provider yet. An administrator adds one first.";
 
 /** The most secrets one bundle is made of. */
@@ -71,6 +74,9 @@ const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
+/** What is said while the home is out of reach. */
+export const RECONNECTS = "Reconnecting…";
+
 /** What an answer says became of what was signed for, by the answer's own name. */
 const BECAME: Record<string, string> = {
   created: "It is there now.",
@@ -82,6 +88,8 @@ const BECAME: Record<string, string> = {
   reenabled: "It is in use again.",
   shared: "Who it is shared with was changed.",
   erasing: "Erasing has begun.",
+  registries: "It is used from now on.",
+  defaults: "Everyone here can use it from now on.",
 };
 
 /**
@@ -109,7 +117,7 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   if (title) return [title, said];
   const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
   const unknown: Record<string, string> = {
-    call_in_progress: `Your CYFR is still publishing it. ${look}`,
+    [AT_WORK]: `Your CYFR is still publishing it. ${look}`,
     answer_lost: look,
     release_unknown: `The registry was handed it and gave no clear answer. ${look}`,
     send_uncertain: `No answer came from the registry. ${look}`,
@@ -199,15 +207,18 @@ export class Forms {
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
+  /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
+  #works: { publishes: boolean; lost: boolean } | undefined;
 
   readonly #host: Host;
 
   constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
     [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
-    this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
+    // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
+    this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.end())));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
-    this.dialog.addEventListener("cancel", () => this.end());
+    this.dialog.addEventListener("cancel", (event) => void (this.#works ? event.preventDefault() : this.end()));
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
@@ -236,6 +247,10 @@ export class Forms {
     const seen = el("input", { type: "checkbox" });
     /** Whether a registry's is a publishing key: it is sent to put something there, and not to read alone. */
     const publishes = el("input", { type: "checkbox" });
+    /** Which registry a publishing key is for, or that this form cannot say it. */
+    const knows = el("p", { role: "status", hidden: "" });
+    /** The host of the registry that goes with this home's accounts, once the home has said its registries: nothing where it has none, and null before. */
+    let theirs: string | undefined | null = null;
     const reads = KINDS.registry[1] ?? "";
     const puts = `${reads}, POST, PUT`;
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
@@ -243,7 +258,7 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [told("Hosts it may be sent to", hosts, TELLS.hosts), told("Paths, one on each line", paths, TELLS.paths), told("Methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
+    const goes = (...under: HTMLElement[]) => [told("Hosts it may be sent to", hosts, TELLS.hosts), ...under, told("Paths, one on each line", paths, TELLS.paths), told("Methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
     const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -273,6 +288,17 @@ export class Forms {
       const fits = placeAt(chosen(), destinationOf(hosts.value, "", "").hosts);
       [placement.value, place.textContent] = [fits.placement, fits.says];
     };
+    /** Fills in the host of a publishing key where it is known and its person said none, and says which that is or where to find it. */
+    const goesHome = () => {
+      if (chosen() !== "registry" || held || theirs === null) return;
+      const isPublishing = publishes.checked || secret.value.trim().startsWith(PUBLISHING);
+      if (isPublishing && theirs !== undefined && hosts.value.trim() === "") {
+        hosts.value = theirs;
+        offer();
+      }
+      knows.hidden = !isPublishing;
+      knows.textContent = !isPublishing ? "" : theirs === undefined ? "This CYFR does not know which registry the key is for. The page it was made on names the host." : `Keys made at ${this.#confirmations.accounts} are for ${theirs}.`;
+    };
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
@@ -281,6 +307,7 @@ export class Forms {
       ticks();
       offer();
       provider.required = of === "oauth_client";
+      [knows.textContent, knows.hidden, theirs] = ["", true, null];
       this.status.textContent = "";
       says();
       const fields: Record<typeof of, () => HTMLElement[]> = {
@@ -288,13 +315,18 @@ export class Forms {
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
-        registry: () => [field("Secret", secret), ...goes(), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
+        registry: () => [field("Secret", secret), ...goes(knows), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
         oauth: () => [field("Provider", at), ...goes(), told("What to ask it for (scopes, with a space between)", scopes, TELLS.scopes)],
         oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told("Its sign-in page", page, TELLS.page), told("Where it trades a code for tokens", exchange, TELLS.exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
       if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
+      if (of === "registry" && !held)
+        void this.#registry().then((host) => {
+          theirs = host;
+          goesHome();
+        });
     };
     /** The tick says what the methods say, whoever wrote them: a publishing key is one that is sent with POST and PUT. */
     const ticks = () => {
@@ -314,8 +346,15 @@ export class Forms {
       says();
     };
     seen.addEventListener("change", says);
-    publishes.addEventListener("change", () => void (methods.value = publishes.checked ? puts : reads));
-    methods.addEventListener("input", ticks);
+    publishes.addEventListener("change", () => {
+      methods.value = publishes.checked ? puts : reads;
+      goesHome();
+    });
+    secret.addEventListener("input", goesHome);
+    methods.addEventListener("input", () => {
+      ticks();
+      goesHome();
+    });
     kind.addEventListener("change", asks);
     hosts.addEventListener("input", offer);
     placement.addEventListener("input", () => {
@@ -384,6 +423,17 @@ export class Forms {
     if (this.#open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
+  }
+
+  /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
+  async #registry(): Promise<string | undefined> {
+    const answer = await this.#confirmations.call("registry.inspect", {});
+    const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.registries) ? answer.ok.registries : {};
+    const own = Array.isArray(said.registries) ? said.registries.map((one) => (isObject(one) ? one.address : undefined)) : [];
+    const everyones = isObject(said.defaults) && Array.isArray(said.defaults.registries) ? said.defaults.registries : [];
+    const hosts = [...own, ...everyones].flatMap((address) => (typeof address === "string" && URL.canParse(address) ? [new URL(address).hostname] : []));
+    const [host, ...others] = new Set(hosts.filter((one) => one.endsWith(`.${this.#confirmations.accounts}`)));
+    return others.length === 0 ? host : undefined;
   }
 
   /** What can be shared, who is here and which threads its person sits in, each by what it is called now, or nothing where not all of it was read. */
@@ -511,6 +561,26 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
+  /**
+   * Says that what was signed for is being done, until it is said how it ended or it is at rest (`rests`). Its person
+   * closes it by nothing: what they went on to meanwhile would be in the way of how it ended, or have a card over it.
+   * While the home is out of reach it says that, as the bar does, and not that anything is done.
+   */
+  works(is: { publishes: boolean; lost: boolean }): void {
+    this.end("closed", false);
+    this.#works = is;
+    this.dialog.setAttribute("aria-busy", "true");
+    const title = is.lost ? RECONNECTS : "Your CYFR is doing what you signed for";
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes && !is.lost ? [el("p", {}, "Publishing can take a few minutes. You can go on in another tab.")] : []), this.notice);
+    if (!this.dialog.open) this.dialog.showModal();
+    this.#host.shown();
+  }
+
+  /** What was signed for is at work no longer, and nothing is said of how it ended. */
+  rests(): void {
+    if (this.#works) this.end();
+  }
+
   /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
@@ -525,6 +595,8 @@ export class Forms {
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
+      // Nor is one that is still at work: whoever does it again would have it twice.
+      if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again.", []);
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
@@ -627,6 +699,8 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
+    this.#works = undefined;
+    this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();

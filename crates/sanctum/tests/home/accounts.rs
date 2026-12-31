@@ -121,6 +121,45 @@ async fn a_recovered_account_ends_all_it_had_opened_whichever_keys_it_lists() {
     assert!(!is_let_in(&home, &alice()).await);
 }
 
+/// An account that a device's key changed lets nobody in, whether or not the
+/// home knows it, and whoever is of it reads that their recovery code mends it.
+/// Once it did they come in again, and all that was open before has ended. A
+/// log that is broken otherwise is told as that, with no word of a code.
+#[tokio::test]
+async fn an_account_that_a_device_changed_is_told_what_mends_it_and_comes_in_once_it_did() {
+    let refused = async |home: &Home, log: Vec<String>| {
+        home.directory.serve(&alice().identifier, log);
+        home.signs_in(&alice()).await.map(drop).unwrap_err()
+    };
+    let mut broken = alice().changed_by_its_device();
+    let last = broken.last_mut().unwrap();
+    *last = last.replace("\"seq\":3", "\"seq\":4");
+    for is_known in [false, true] {
+        let home = home();
+        let me = if is_known {
+            Some(home.alice().await)
+        } else {
+            None
+        };
+        let why = refused(&home, alice().changed_by_its_device()).await;
+        assert_eq!(why.reason.as_str(), "account_spoiled", "{is_known}");
+        assert!(why.message.contains("Use your recovery code"), "{is_known}");
+        let why = refused(&home, broken.clone()).await;
+        assert_eq!(why.reason.as_str(), "account_unfollowed", "{is_known}");
+        assert!(!why.message.contains("recovery code"), "{is_known}");
+        if let Some(me) = &me {
+            goes_on(&home, me, "what the home had read stands").await;
+        }
+
+        home.directory.serve(&alice().identifier, alice().mended());
+        let again = home.alice().await;
+        goes_on(&home, &again, "the session after").await;
+        if let Some(me) = &me {
+            ended(&home, me, "the session before").await;
+        }
+    }
+}
+
 /// Two sign-ins of an account the home has not met may each read the whole of
 /// its log. The one that read further ends what the other's key had opened,
 /// where the key was taken away between them.

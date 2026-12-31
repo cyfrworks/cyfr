@@ -275,17 +275,26 @@
     return "per_" + hex(await sha256(utf8(jcs(genesisEntry))));
   }
   async function walk(entries) {
+    const { error, state, spoiled } = await follow(entries);
+    if (error) return { error };
+    return spoiled === void 0 ? { state } : { error: { index: spoiled, reason: "wrong_signer" } };
+  }
+  async function follow(entries) {
     if (!Array.isArray(entries) || entries.length === 0) return { error: { index: 0, reason: "empty" } };
     let state;
+    let spoiled;
     for (const [index, entry] of entries.entries()) {
       try {
+        const by = index > 0 && listed(state, entry?.signer)?.kind;
         state = index === 0 ? await begin(entry) : await extend(state, entry);
+        if (entry.kind === "recover") spoiled = void 0;
+        else if (by === "device") spoiled = index;
       } catch (error) {
         if (error instanceof Refusal) return { error: { index, ...error.toJSON() } };
         throw error;
       }
     }
-    return { state };
+    return { state, spoiled };
   }
   async function extend(state, map) {
     const entry = await read(map);
@@ -865,10 +874,12 @@
       /**
        * The account's log read from its genesis, page by page, and walked:
        * `{state, entries}`. Throws `gone` for a tombstoned account,
-       * `not_found` for one the directory does not hold, and the walk's
-       * refusal for a log that does not verify or does not reach its head.
+       * `not_found` for one the directory does not hold, `spoiled` for one that
+       * a device's key changed, which who is `mending` it is given with
+       * `spoiled`, and the walk's refusal for a log that does not verify or does
+       * not reach its head.
        */
-      async read(identifier2) {
+      async read(identifier2, { mending = false } = {}) {
         const entries = [];
         let after = -1;
         for (let pages = 0; pages < MAX_PAGES; pages++) {
@@ -879,11 +890,11 @@
           if (status !== 200 || !isObject(json) || json.identifier !== identifier2 || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page");
           entries.push(...json.entries);
           if (json.next === null) {
-            const walked = await walk(entries);
-            if (walked.error) refuse("unverified", walked.error);
-            const { state } = walked;
+            const { error, state, spoiled } = await follow(entries);
+            if (error) refuse("unverified", error);
+            if (spoiled !== void 0 && !mending) refuse("spoiled");
             if (state.identifier !== identifier2 || state.head !== json.head || state.seq + 1 !== json.length) refuse("invalid_page");
-            return { state, entries };
+            return { state, entries, spoiled: spoiled !== void 0 };
           }
           if (json.next !== after + json.entries.length || json.entries.length === 0) refuse("invalid_page");
           after = json.next;
@@ -905,6 +916,11 @@
     };
     return {
       host,
+      /** The host entries are published to and got from, which is not this one's: the registry says it in its discovery. Undefined where it does not say. */
+      async publishes() {
+        const { status, json } = await call(fetchFn, `${origin}/.well-known/cyfr-registry.json`).catch(() => ({}));
+        return status === 200 && isObject(json) && isHost(json.registry) ? json.registry : void 0;
+      },
       /** Who holds `name`: `{answer}`, or `{error}` (`handle_not_found` for a free name). */
       handle: (name) => asked(`/v1/handles/${encodeURIComponent(name)}`, (text) => handleAnswer(text, name, host)),
       /** The name `identifier` holds: `{answer}`, or `{error}` (`handle_not_found` for an account with none). */
@@ -1073,6 +1089,8 @@
     gone: "This account no longer exists.",
     not_found: "This account is not known here.",
     no_account: "That passkey does not belong to an account here.",
+    unverified: "This account cannot be used here: its list of keys does not check out.",
+    spoiled: "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
     unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
     not_proven: "That passkey could not be checked. Try again.",
     name_taken: "That name is taken. Choose another.",
@@ -2091,6 +2109,10 @@
       return;
     }
     only(doc, "ask");
+    const { registry: registry2 } = keys2.place;
+    const placed = (said) => Object.entries(said).forEach(([id, text]) => $(doc, id).textContent = text);
+    placed({ "for-host": `the registry of ${registry2.host}`, "to-host": "of that registry", "to-address": "of that registry" });
+    registry2.publishes().then((host) => host && placed({ "for-host": host, "to-host": host, "to-address": `https://${host}` }));
     const label = $(doc, "label");
     const namespace = $(doc, "namespace");
     const look = $(doc, "look");
@@ -2169,15 +2191,15 @@
     static async open(env2, place, text) {
       const { identifier: identifier2, key } = await readCode(text);
       const recovery2 = new _Recovery(env2, place, identifier2, key);
-      await recovery2.reread();
+      await recovery2.reread({ mending: true });
       return recovery2;
     }
     constructor(env2, place, identifier2, key) {
-      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, pending: null, landed: null, called: null });
+      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, spoiled: false, pending: null, landed: null, called: null });
     }
-    /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
-    async reread() {
-      const read2 = await this.place.directory.read(this.identifier);
+    /** The log as it is now, which must still list this code's key: throws `code_replaced`, and `spoiled` unless it is read to be mended. */
+    async reread(mending) {
+      const read2 = await this.place.directory.read(this.identifier, mending);
       if (!read2.state.recovery.includes(this.key.pubText)) refuse("code_replaced");
       Object.assign(this, read2);
     }
@@ -2222,7 +2244,7 @@
     }
     /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
     async replace(key) {
-      await this.reread();
+      await this.reread({ mending: true });
       return this.submit(await this.sign("recover", { keys: [], recovery: [key.pubText] }), key);
     }
     sign(kind, own) {
@@ -2269,8 +2291,11 @@
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
       say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added." : "");
+      for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
+      say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");
     };
+    const goAhead = () => request && !recovery2.spoiled ? welcome() : draw();
     const retryFirst = () => {
       if (retry.hidden) return false;
       if (!stillWaits(doc, retry, "account-error")) say(doc, "account-error", "Press Try again first.");
@@ -2285,7 +2310,7 @@
         try {
           await action();
         } catch (error) {
-          if (error.reason === "stale_head") await recovery2.reread().then(draw, () => {
+          if (error.reason === "stale_head") await recovery2.reread({ mending: true }).then(draw, () => {
           });
           const unsent = unfinished && (error instanceof Unreachable || error.reason === "rate_limited");
           retry.hidden = !recovery2.pending && !unsent;
@@ -2297,7 +2322,7 @@
         }
         unfinished = null;
         say(doc, "code-note", "");
-        draw();
+        await goAhead();
       },
       () => retry.hidden ? [button] : [retry, button]
     );
@@ -2307,8 +2332,7 @@
       "click",
       () => attempt(doc, enter, "enter-error", async () => {
         recovery2 = await Recovery.open(env2, place, $(doc, "code-input").value);
-        if (request) await welcome();
-        else draw();
+        await goAhead();
         $(doc, "code-input").value = "";
       })
     );
