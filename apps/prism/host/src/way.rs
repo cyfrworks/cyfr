@@ -44,7 +44,11 @@ impl Way {
         let (authority, page) = rest.split_at(end);
         let authority = authority.to_ascii_lowercase();
         let host = authority.split(':').next().unwrap_or_default();
-        let usual = if is_this_computer(host) { "http" } else { "https" };
+        let usual = if is_this_computer(host) {
+            "http"
+        } else {
+            "https"
+        };
         let scheme = scheme.unwrap_or_else(|| usual.to_owned());
         let port = if scheme == "http" { ":80" } else { ":443" };
         let authority = authority.strip_suffix(port).unwrap_or(&authority);

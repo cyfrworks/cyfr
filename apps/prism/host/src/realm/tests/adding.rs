@@ -9,7 +9,9 @@ use prima::identity::grammar::Address;
 
 use super::*;
 use crate::channel::Door;
-use crate::kept::KeptHome;
+use crate::kept::{Client, KeptHome};
+use crate::keys::Holder as _;
+use crate::signin::Attempt;
 use crate::testkit::Lets;
 
 const CAROL: &str = "https://carol.example";
@@ -75,6 +77,64 @@ impl App {
         self.done(acts);
     }
 
+    /// The person begins on the page by `act`, and signs in to the account of
+    /// `log` in their browser, which puts the key there that is offered.
+    fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+        self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
+        let id = self.homes.sign_in.attempt().unwrap();
+        let attempt = Attempt { id, expires_at: 0 };
+        let key = self.holder.create_pending(&attempt).unwrap();
+        log.add(key);
+        // Whatever home reads that log knows both by it.
+        for home in self.doors.values_mut() {
+            home.meets(key);
+        }
+        let (account, now) = (log.account(), self.now());
+        let link = format!(
+            "run.cyfr.app:/account/done?attempt={}&account={account}&kid={}",
+            id.encoded(),
+            key.kid()
+        );
+        let mut acts = self.homes.returned(&link, now);
+        let directory = Directory::Answered {
+            log: log.values(),
+            handle: handle.to_owned(),
+        };
+        acts.extend(self.homes.account_read(&directory, now));
+        self.done(acts);
+        self.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
+        assert!(self.homes.is_signed_in());
+    }
+
+    /// Carol's home is found again by a new key of the device's: it says
+    /// hello, waits for its person as any other device of theirs, and is there
+    /// once they let it in.
+    fn is_there_again(&mut self) {
+        let heard = std::mem::take(&mut self.carol().heard);
+        assert_eq!(heard, ["hello", "sign_in_answer"]);
+        assert!(self.row_of(CAROL)["note"].get("waits").is_some());
+        let (admits, now) = (self.carol().admits(), self.now());
+        let at = self.homes.at(&origin("carol")).unwrap();
+        let socket = self.homes.homes[at].socket(Line::Device);
+        let acts = self.homes.text(&origin("carol"), socket, &admits, now);
+        self.done(acts);
+        assert_eq!(self.row_of(CAROL).get("note"), None);
+        assert_eq!(self.carol().open.len(), 1, "a session is unlocked there");
+        assert_eq!(self.keeps(), [("carol.example".to_owned(), true)]);
+        // From the next start on it is known by that key.
+        self.carol().heard.clear();
+        self.starts_again();
+        assert_eq!(self.carol().heard[0], "renew");
+        assert_eq!(self.carol().open.len(), 2);
+    }
+
+    /// The row of the home at `origin`, whether or not the list is open.
+    fn row_of(&self, origin: &str) -> Json {
+        let list = serde_json::to_value(self.homes.switcher()).unwrap();
+        let mut rows = list["homes"].as_array().unwrap().iter();
+        rows.find(|it| it["origin"] == origin).unwrap().clone()
+    }
+
     /// The process ends, and another starts with what was kept.
     fn starts_again(&mut self) {
         let kept = self.kept.clone().unwrap();
@@ -109,7 +169,11 @@ fn a_home_is_added_by_its_address_and_is_shown() {
     // proves anything is.
     let client = app.carol().client();
     let kept = app.kept.clone().unwrap();
-    assert_eq!(kept.client(&account(), &origin("carol")), Some(&client));
+    let alice = account();
+    let mut homes = kept.homes_of(&alice);
+    let carol = homes.find(|it| it.home == origin("carol")).unwrap();
+    let key = Some(app.holder.key().kid());
+    assert_eq!(carol.client_by(key), Some(&client));
     assert_eq!(kept.shown, Some(origin("carol")));
     assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
     // One that is here already is only shown.
@@ -118,6 +182,10 @@ fn a_home_is_added_by_its_address_and_is_shown() {
     let acts = app.homes.open_switcher(now);
     app.done(acts);
     let heard = app.doors[origin("bob").as_str()].heard.len();
+    let client = Client {
+        id: client,
+        key: app.holder.key().kid(),
+    };
     app.homes
         .kept
         .put(account(), &origin("bob"), "bob", Some(client));
@@ -342,7 +410,10 @@ fn the_next_start_goes_to_every_home_and_shows_the_last() {
     let bobs = FakeLog::new(2).account();
     let kept = app.kept.as_mut().unwrap();
     kept.account = app.homes.sign_in.account().cloned();
-    let client = app.doors[origin("bob").as_str()].client();
+    let client = Client {
+        id: app.doors[origin("bob").as_str()].client(),
+        key: app.holder.key().kid(),
+    };
     kept.put(account(), &origin("bob"), "Bob’s", Some(client.clone()));
     // Somebody else's, who was signed in here before.
     kept.put(bobs, &origin("alice"), "alice", Some(client));
@@ -376,6 +447,21 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     app.homes.come_back(now, &mut acts);
     app.done(acts);
     assert!(app.homes.at(&origin("carol")).is_some());
+}
+
+#[test]
+fn a_home_is_said_hello_to_by_a_key_that_it_has_not_let_in() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    // The account lists the key that this device had no more.
+    app.signs_in("start", &mut FakeLog::new(1), "alice");
+    app.is_there_again();
 }
 
 #[test]

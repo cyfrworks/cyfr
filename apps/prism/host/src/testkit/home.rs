@@ -43,7 +43,11 @@ pub enum Lets {
 
 pub struct FakeHome {
     home: Home,
+    /// The device's key, by which it says hello.
     key: PublicKey,
+    /// The keys it had before. Its account lists them still, and the home
+    /// lets each in that says it is there.
+    before: Vec<PublicKey>,
     installation: SigningKey,
     pub lets: Lets,
     account: Option<Identifier>,
@@ -74,12 +78,18 @@ fn id(text: &str) -> Id {
     Id::parse(text).expect("an id")
 }
 
+/// A home makes what it calls a device of that device's key.
+fn client_of(key: &PublicKey) -> Id {
+    id(&format!("pcl_{}", key.kid().hex()))
+}
+
 impl FakeHome {
     /// The home at `home`, for the device of `key`.
     pub fn new(home: Home, key: PublicKey) -> Self {
         Self {
             home,
             key,
+            before: Vec::new(),
             installation: SigningKey::from_bytes(&[9; 32]),
             lets: Lets::In,
             account: None,
@@ -97,7 +107,13 @@ impl FakeHome {
 
     /// What the home calls the device.
     pub fn client(&self) -> Id {
-        id(&format!("pcl_{}", self.key.kid().hex()))
+        client_of(&self.key)
+    }
+
+    /// The device has another key from here on, which its account lists too.
+    pub fn meets(&mut self, key: PublicKey) {
+        let before = std::mem::replace(&mut self.key, key);
+        self.before.push(before);
     }
 
     fn draws(&mut self) -> [u8; 32] {
@@ -106,11 +122,15 @@ impl FakeHome {
     }
 
     fn binding(&self) -> Binding {
+        self.binding_of(self.key)
+    }
+
+    fn binding_of(&self, key: PublicKey) -> Binding {
         Binding {
             home: self.home.clone(),
             athanor: id("ath_1"),
-            client_id: self.client(),
-            device_key: self.key.0,
+            client_id: client_of(&key),
+            device_key: key.0,
         }
     }
 
@@ -191,9 +211,16 @@ impl FakeHome {
                 }
             }
             FromDevice::Renew { client_id, .. } => {
-                assert_eq!(client_id, self.client());
+                // It asks for the key that the name is of, whoever says it.
+                let is_its = |key: &&PublicKey| client_of(key) == client_id;
+                let key = *[self.key]
+                    .iter()
+                    .chain(&self.before)
+                    .find(is_its)
+                    .expect("a device that is let in");
+                let binding = self.binding_of(key);
                 let nonce = self.draws();
-                let challenge = Challenge::issue(self.binding(), Purpose::Renew, nonce, NOW);
+                let challenge = Challenge::issue(binding, Purpose::Renew, nonce, NOW);
                 self.renewing = Some(challenge.clone());
                 vec![FromHome::Challenge(Box::new(challenge))]
             }

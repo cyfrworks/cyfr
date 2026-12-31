@@ -18,6 +18,7 @@
 //! No home is told of another one.
 
 use prima::Class;
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::object;
 use prima::words::titled;
@@ -25,7 +26,7 @@ use prima::words::titled;
 use super::{Act, Homes, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::channel::Door;
-use crate::kept::Kept;
+use crate::kept::{Client, Kept};
 use crate::links::is_here;
 use crate::outside::Now;
 use crate::refusals::refused;
@@ -74,16 +75,24 @@ impl Homes {
         acts.push(Act::Keep(Box::new(self.kept.clone())));
     }
 
+    /// The ID of the device's key, for a person who is signed in.
+    fn key(&self) -> Option<Digest> {
+        self.keys.key().map(|key| key.kid())
+    }
+
     /// The person is signed in: the homes that were kept for their account
     /// are gone to, and the one they were at last is shown.
     pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
+        let key = self.key();
         let kept: Vec<_> = self.kept.homes_of(&account).cloned().collect();
         for it in kept {
-            // Each is kept once, and no more of them than there may be.
-            if self.enroll(it.home.clone(), &it.name, it.client).is_ok() {
+            // Each is kept once, and no more of them than there may be. One
+            // that knows the device by another key is said hello to.
+            let client = it.client_by(key).cloned();
+            if self.enroll(it.home.clone(), &it.name, client).is_ok() {
                 acts.extend(self.connect(&it.home, None, now).unwrap_or_default());
             }
         }
@@ -107,7 +116,7 @@ impl Homes {
                 "locked",
                 "This computer counts as locked, so nothing can be added. Unlock it and try again.",
             ),
-            Ok(way) if self.kept.client(&account, &way.home).is_some() => {
+            Ok(way) if self.kept.is_in(&account, &way.home, self.key()) => {
                 self.close_page(page, FormEnd::Done, now, acts);
                 return self.switch(&way.home, now, acts);
             }
@@ -173,7 +182,8 @@ impl Homes {
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
-                self.keeps(|kept| kept.put(account, home, &name, Some(client)), acts);
+                let client = self.key().map(|key| Client { id: client, key });
+                self.keeps(|kept| kept.put(account, home, &name, client), acts);
                 let is_first = self.shown().is_none();
                 if let Some(adding) = adding {
                     self.close_page(adding.page, FormEnd::Done, now, acts);
