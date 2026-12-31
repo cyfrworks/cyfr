@@ -54,8 +54,10 @@ const STANDS: Record<HomeRow["state"], string> = {
 const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
   settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
   expired: ["Too late to answer", "Nothing was allowed."],
-  withdrawn: ["No longer asked", "Nothing was allowed."],
+  withdrawn: ["No longer asked", ""],
 };
+/** What stands over the home's own words for an answer that came to a card that was over. */
+const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */
 const NOT_FINISHED = ["That account was not connected", "Connect it again from its credential."] as const;
 
@@ -216,7 +218,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
-    const [title, sentence] = ENDED[notice.why];
+    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
