@@ -83,14 +83,14 @@ async function homes(unheard) {
   return { cyfrd: join(release, "cyfrd"), "cyfr-teller": join(release, "cyfr-teller") };
 }
 
-/** An authority of the proof's own, and one certificate of its for every name. */
-async function certificates(folder) {
+/** An authority of the proof's own, and one certificate of its for every name, of which `directory` is one. */
+async function certificates(folder, directory) {
   await mkdir(folder);
   const openssl = (...args) => run("openssl", args, { cwd: folder });
   const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
   await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
   await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", "/CN=home.test");
-  await writeFile(join(folder, "names"), `subjectAltName=${["home.test", ...OUTSIDE].map((name) => `DNS:${name}`).join(",")}\n`);
+  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set(["home.test", directory, ...OUTSIDE])].map((name) => `DNS:${name}`).join(",")}\n`);
   await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
   const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
   return {
@@ -100,8 +100,8 @@ async function certificates(folder) {
   };
 }
 
-/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. */
-export async function stack({ kept = false } = {}) {
+/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. The home asks the account directory at the name `directory`: the world's, or one that whoever asks for another starts beside. */
+export async function stack({ kept = false, directory = "dir.test" } = {}) {
   const built = await build();
   const name = `cyfr-slice-${process.pid}`;
   const label = ["--label", `cyfr-slice=${name}`];
@@ -145,7 +145,7 @@ export async function stack({ kept = false } = {}) {
       // The seed as a release lays it out.
       for (const laid of ["entries", "aqua"]) await cp(join(ROOT, "seed", laid), join(scratch, "seed", laid), { recursive: true });
     }
-    const { root, spki } = await certificates(join(scratch, "tls"));
+    const { root, spki } = await certificates(join(scratch, "tls"), directory);
     await run("chmod", ["-R", "a+rX", scratch]);
     const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);
     const volume = (role, at) => ["-v", `${name}-${role}:${at}`];
@@ -167,7 +167,7 @@ export async function stack({ kept = false } = {}) {
       home_id: HOME,
       folder: "/home/cyfr",
       teller: "/run/teller/teller.sock",
-      directory: "https://dir.test",
+      directory: `https://${directory}`,
       directory_roots: [root],
       listeners: { home: { socket: "/run/home/http.sock", hosts: ["home.test"] } },
       prism: "/prism",
@@ -244,6 +244,8 @@ export async function stack({ kept = false } = {}) {
     const whole = {
       name,
       setup,
+      /** What `docker run` is given to start another beside them: it is removed with them, reaches them by their names, and reads the authority and the certificate at `/tls`. */
+      beside: [...label, "--network", `${name}-net`, ...given("tls")],
       flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
       remove,
       /** How a part stands, how much it wrote and which of `wanted`, by name: never what it wrote. */
