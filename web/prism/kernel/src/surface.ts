@@ -7,7 +7,7 @@
 // answer counts, by its own guard, and which calls a form may make: nothing
 // here is more than a wish.
 
-import { KEYRING_LOCKED, account, idEnd, quoted } from "../../shared/src/names.ts";
+import { KEYRING_LOCKED, account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
@@ -17,8 +17,9 @@ import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
 import { type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
+import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
-import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
+import type { FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
@@ -30,23 +31,6 @@ const NOT_TAKEN = "Something moved as you pressed. Press it again.";
 const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 /** What a call comes to whose form is gone: nobody is there to be told. */
 const GONE = () => refused("cancelled", "form_closed", "");
-
-/** How long a sign-in may take, as the host counts it (`native_sign_in.json`, `attempt_ms`). */
-const SIGN_IN_LASTS = "ten minutes";
-/** Why a sign-in came to nothing, and what to do about it. */
-const FAILED: Record<Failure, string> = {
-  not_answered: "You did not sign in in your browser. Try again when you are ready.",
-  expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
-  not_listed: "Your account does not list this computer. Try again, and confirm in your browser that both show the same code.",
-  not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
-  unreachable: "Your account’s record could not be read. This app goes on trying.",
-  no_key: "This computer has no keyring that this app can keep your key in, so nobody can sign in here. Use CYFR in your browser.",
-  key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
-  lock_unwatched: "This app cannot tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
-  other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
-  key_unopened: "This app’s key does not open on this computer, as after you moved to a new one. Sign in again, and it gets a new key.",
-  unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
-};
 
 /** How a home stands, in words. */
 const STANDS: Record<HomeRow["state"], string> = {
@@ -72,18 +56,10 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]>
   unlike: ["It and this app do not match. Update both.", "browser"],
   stopped: ["It stopped again and again on this computer.", "open"],
 };
-/** What the waiting page says beside the check: how long there is, and what to do where the sign-in was called off in the browser, of which nothing tells the app. */
-const CALLED_OFF = `Finish there within ${SIGN_IN_LASTS}. Called it off in the browser? Press Cancel here too.`;
-/** What the first window says to whoever has no account: it is got where one signs in. */
-const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
-/** What the letters behind an account's name are, where its person is asked whether it is theirs: so it is "this" account, which the account's pages call "your" to whoever has just made it. Of an account that holds no name, nothing is said of one. */
-const idSaid = ({ id, name }: AccountFace): string => `${quoted(idEnd(id))} is the end of this account’s ID.${name === undefined ? "" : " Its @name can change, the ID never does."}`;
 /** What a list with no CYFR in it says: what one is and that this app needs one, and the two ways to one. */
 const NO_CYFR_YET = "A CYFR is a workspace for working with AI. It runs on your own computer, or on the computer of someone who invites you. This app only opens CYFRs, so you need one first.";
 const INVITED = "Were you invited to one? Paste the link you were given.";
 const OWN = "Do you want one of your own? On the computer where it is to live, install the “cyfr” command and run “cyfr up”. Paste the link it prints. The button opens the guide in your browser.";
-/** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
-const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 /** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
 const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
   settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
@@ -249,38 +225,8 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     });
   }
 
-  function signIn(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "sign_in" }>): void {
-    const act = (act: Extract<Submission, { page: "sign_in" }>["act"]) => sends(mine, { page: "sign_in", act });
-    // Whoever leaves a sign-in that is under way calls it off.
-    if (page.step === "waiting" || page.step === "confirm_account") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
-    const again = () => signIn(mine, form, page);
-    /** The account this app has, what begins with another, and what has any of them forgotten here. */
-    const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
-      const forget = its && `Forget ${account(its.id, its.name)} on this computer?`;
-      return [
-        ...(forget ? [
-          el("p", { class: "account" }, account(its.id, its.name)),
-          el("div", { class: "beside" },
-            goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
-            guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. They and your account list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
-        ] : []),
-        ...(others ? [
-          el("p", {}, "The CYFRs of another account are kept on this computer too."),
-          guard.button("Forget them", () => aside(mine, form, again, "Forget the other accounts on this computer?", "This app forgets their CYFRs. Nothing in them changes.", [], () => ({ page: "sign_in", act: { forget_others: {} } }), "Forget", "Keep")),
-        ] : []),
-      ];
-    };
-    switch (page.step) {
-      case "start":
-        return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
-      case "failed":
-        return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
-      case "waiting":
-        return void form.ask("Go on in your browser", `The page is in your browser, at ${page.accounts}, perhaps in front of this window. If the name or the code is not the same there, press Cancel.`, [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code)), el("p", {}, CALLED_OFF)], undefined, { closes: "Cancel" });
-      case "confirm_account":
-        return void form.ask("Is this you?", "This computer is on the account below. If that is yours, this app uses it from now on.", [el("p", { class: "account" }, account(page.account.id, page.account.name)), el("p", {}, idSaid(page.account))], () => act({ confirm: {} }), { sends: "This is me", callsOff: true });
-    }
-  }
+  /** What a page of the surface's own is drawn with. */
+  const draws: Draws<Presented> = { guard, sends, goes, aside };
 
   function homes(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "homes" }>): void {
     type Act = Extract<Submission, { page: "homes" }>["act"];
@@ -420,7 +366,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       return shownForm(mine, forms, page);
     }
     const [mine, form] = begins(showing, plain, told);
-    if (page.page === "sign_in") signIn(mine, form, page);
+    if (page.page === "sign_in") signIn(draws, mine, form, page);
     else if (page.page === "homes") homes(mine, form, page);
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
