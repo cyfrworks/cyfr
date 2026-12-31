@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
-import { type View, button, el, focuses, uncovers } from "./dom.ts";
+import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
@@ -64,6 +64,8 @@ export function workspace(transport: Transport): void {
   let hasBar = true;
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
+  /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
+  let pressed: HTMLElement | undefined;
   let shown: View | undefined;
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
@@ -126,9 +128,15 @@ export function workspace(transport: Transport): void {
       }
     },
     sysState(isOpen, waiting) {
+      const isDone = !isOpen && !asking.hidden;
       asking.hidden = !isOpen;
       cardsWait = waiting;
       ways();
+      // A browser forgets what had the keyboard on this page while the host asks. Whoever came there from the strip is back at what they pressed, or on the page where that is gone.
+      if (isDone && pressed) {
+        if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
+        pressed = undefined;
+      }
       const notice = waiting === 0 ? "A CYFR panel is open." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
@@ -176,9 +184,13 @@ export function workspace(transport: Transport): void {
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
   // The ways to what is the host's own, where that has no bar to show them itself: the cards that wait, over the pages, so that none of those moves as one comes or goes, and at the foot what is always there.
-  const waits = button("", () => void kernel.cards().catch(says), { class: "waits", hidden: "" });
+  const opens = (way: HTMLElement, asked: Promise<unknown>) => {
+    pressed = way;
+    asked.catch(says);
+  };
+  const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
   const hosts = ([["Security", "security"], ["Your CYFRs", "homes"]] as const).map(([label, act]) => {
-    const element = button(label, () => void kernel.form(act).catch(says), { title: label });
+    const element: HTMLElement = button(label, () => opens(element, kernel.form(act)), { title: label });
     element.replaceChildren(symbol(act), label);
     return element;
   });

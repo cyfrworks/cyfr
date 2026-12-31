@@ -17,6 +17,8 @@ mod computer;
 mod links;
 mod menu;
 mod rest;
+#[cfg(target_os = "linux")]
+mod sandbox;
 mod shell;
 mod store;
 mod update;
@@ -33,6 +35,8 @@ use store::Store;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
+    #[cfg(target_os = "linux")]
+    sandbox::begin();
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.
     #[cfg(not(target_os = "macos"))]
@@ -49,6 +53,8 @@ pub fn run() {
             commands::system_call,
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            app.manage(sandbox::Sandbox::watched());
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
