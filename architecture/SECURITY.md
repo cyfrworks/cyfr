@@ -415,7 +415,7 @@ Prism is one application and canvas renderer run by one of two trusted hosts. Cl
 | Kernel document (browser) | Home origin | `default-src 'none'`; own scripts, styles, and connections; `frame-src 'self'`; `frame-ancestors 'none'`; no form action or base override; Trusted Types enforced |
 | Application (browser frame) | Opaque | `<iframe sandbox="allow-scripts">` with an empty `allow`; scripts from its own `/_app/<hash>/` path and `'wasm-unsafe-eval'`; `img-src blob: data:`; `worker-src blob:`; `connect-src 'none'`; no child frames, forms, or base override |
 | Application (native `main` WebView) | The app's embedded origin | The same, with `connect-src` naming Tauri's IPC endpoint alone *(embedding the app bundle is Not built yet)* |
-| System document (native) | The app's embedded origin | `default-src 'none'`; own scripts and styles; `connect-src` its IPC endpoint alone; Trusted Types enforced *(system document is Not built yet)* |
+| System document (native) | The app's embedded origin | `default-src 'none'`; own scripts and styles; `connect-src` its IPC endpoint alone; Trusted Types where the engine knows them, and no source that reads text as markup on any *(embedding it is Not built yet)* |
 
 Kernel scripts load under `script-src 'self'` from content-addressed paths (`/_k/<hash>.js`) so nothing else can be served there and the header requires no inline script hashes.
 
@@ -445,7 +445,7 @@ Where an engine exempts peer connections from policy, a compromised application 
 
 **The system surface:**
 
-- It is a different top layer, window, or view from the application's: the browser's `<dialog>` opened with `showModal()` over an `inert` application frame, a second window modal to a disabled main window on a desktop *(system document is Not built yet)*, and a full-screen host view on a handheld *(Not built yet)*. The application holds no command that moves, resizes, raises, hides, or closes it.
+- It is a different top layer, window, or view from the application's: the browser's `<dialog>` opened with `showModal()` over an `inert` application frame, a second window modal to a disabled main window on a desktop *(embedding the system document is Not built yet)*, and a full-screen host view on a handheld *(Not built yet)*. The application holds no command that moves, resizes, raises, hides, or closes it.
 - Every presentation shows the home's name, origin, and account from the host's own record. Card copy is the stored record, written as text; the system document composes no prose and accepts no HTML.
 - A verdict needs a fresh activation after the guard (§6 rule 7). Android overlay hiding and obscured-touch filtering are *(Not built yet)*.
 - **Residual risk:** The application or a canvas can still *draw* a fake dialog visually resembling CYFR. CYFR never prompts inside the application's surface, and fake dialogs authorize nothing.

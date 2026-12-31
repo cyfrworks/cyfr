@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The desktop app's system surface against a host that says what a test
+// scripts, and against every exchange of the vectors the real host is held
+// to (contracts/vectors/system_port.json).
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { GUARD_MS, Guard } from "../src/guard.ts";
+import { surface } from "../src/surface.ts";
+import type { HomeFace, HostPage, ToSurface } from "../src/wire/surface.ts";
+import { type FakeElement, type Json, fakeDocument, hand, settle, watchedBy } from "./fakes.ts";
+
+const vectors: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_port.json", import.meta.url), "utf8"));
+const [alice, bob] = vectors.homes as [HomeFace, HomeFace];
+const line: Json = vectors.exchanges[0].steps[0].card;
+const fresh: Json = vectors.exchanges.flatMap(({ steps }: Json) => steps).find(({ card }: Json) => card?.kind === "fresh_confirmation").card;
+
+/** The surface over a host that hears what is answered and says what a test has it say, `ms` apart. */
+function surfaced() {
+  const document = fakeDocument();
+  let now = 0;
+  const guard = new Guard(() => now);
+  const page = document.createElement("window");
+  const window = watchedBy(page);
+  guard.watch(window, () => window.away);
+  const answered: Json[] = [];
+  const { tell, looks } = surface(guard, (token, answer) => void answered.push({ ...answer, token }));
+  const [form, card] = document.body.elements as [FakeElement, FakeElement];
+  let last = 0;
+  const showing = (home: HomeFace | null) => ({ token: `t${++last}`, seq: last, home });
+  const wait = (ms: number) => void (now += ms);
+  const dialogs = [card, form];
+  return {
+    document, answered, form, card, guard, window, wait, looks,
+    says: (message: Json) => tell(message as ToSurface),
+    /** Presents something, and has the host's guard and the page's own be over. */
+    shows(message: Json, home: HomeFace | null = alice): string {
+      const its = showing(home);
+      tell({ ...message, showing: its } as ToSurface);
+      wait(GUARD_MS);
+      tell({ t: "arm", token: its.token });
+      return its.token;
+    },
+    hand: hand(page),
+    button: (label: string) => dialogs.flatMap((dialog) => dialog.querySelectorAll("button")).find((made) => made.textContent === label) as FakeElement,
+    labels: () => dialogs.filter(({ open }) => open).flatMap((dialog) => dialog.querySelectorAll("button")).map((made) => made.textContent),
+  };
+}
+const refusal = { class: "unavailable", reason: "busy", message: "Your CYFR is busy.", stage: "handler" };
+
+test("a card is asked under its home's own line, and an answer goes back by the token it was shown with", () => {
+  const { shows, says, card, form, button, answered, labels } = surfaced();
+  const token = shows({ t: "card", card: line });
+  assert.equal(card.open, true);
+  assert.equal((card.elements[0] as FakeElement).textContent, `${alice.name} ${alice.origin} ${alice.account}`);
+  assert.deepEqual(labels(), ["Deny", "Allow once"]);
+  button("Allow once").click();
+  assert.deepEqual(answered, [{ t: "verdict", verdict: "allow_once", token }]);
+  // One answer is on its way: no other is given.
+  button("Deny").click();
+  assert.equal(answered.length, 1);
+  says({ t: "close", token, why: "answered" });
+  assert.deepEqual([card.open, form.open], [false, false]);
+});
+
+test("nothing is answered before the host says that its guard is over, however long that takes", () => {
+  const { says, button, answered, wait } = surfaced();
+  says({ t: "card", showing: { token: "t", seq: 1, home: alice }, card: line });
+  wait(10 * GUARD_MS);
+  button("Allow once").click();
+  button("Deny").click();
+  assert.deepEqual(answered, []);
+  says({ t: "arm", token: "another's" });
+  button("Deny").click();
+  assert.deepEqual(answered, []);
+  says({ t: "arm", token: "t" });
+  button("Deny").click();
+  assert.deepEqual(answered, [{ t: "verdict", verdict: "deny", token: "t" }]);
+});
+
+test("an answer the host held back is given anew once it takes one again", () => {
+  const { shows, says, button, answered } = surfaced();
+  const token = shows({ t: "card", card: line });
+  button("Allow once").click();
+  // The window moved as it was pressed, which the page is not told of. The host's guard began anew and is over.
+  says({ t: "arm", token });
+  button("Allow once").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["allow_once", "allow_once"]);
+});
+
+test("a sign says what it waits for and takes nothing else, and a refusal is said and the card answered again", () => {
+  const { shows, says, card, button, answered } = surfaced();
+  const token = shows({ t: "card", card: fresh });
+  button("Sign").click();
+  says({ t: "wait", token });
+  assert.match(card.textContent, /Your computer asks whether it is you\./);
+  button("Cancel").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign"]);
+  says({ t: "say", token, refusal });
+  assert.match(card.textContent, /Your CYFR is busy\./);
+  button("Cancel").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign", "cancel"]);
+});
+
+test("a card that is replaced stands until the next is there, which begins its guard anew", () => {
+  const { shows, says, card, button, answered } = surfaced();
+  const first = shows({ t: "card", card: line });
+  says({ t: "close", token: first, why: "replaced" });
+  assert.equal(card.open, true);
+  says({ t: "card", showing: { token: "next", seq: 9, home: bob }, card: { ...line, title: "Another" } });
+  assert.match(card.textContent, /Bob https:\/\/bob\.example.*Another/);
+  button("Allow once").click();
+  assert.deepEqual(answered, []);
+});
+
+test("a question is answered yes by its key, and no by whatever closes it", async () => {
+  const { shows, button, form, answered, labels } = surfaced();
+  const facts = [{ label: "Address", value: "example.com", untrusted: true }];
+  const first = shows({ t: "ask", ask: "open_link", facts });
+  assert.deepEqual([labels(), form.textContent.includes("example.com")], [["Cancel", "Open"], true]);
+  button("Open").click();
+  const second = shows({ t: "ask", ask: "download", facts });
+  button("Cancel").click();
+  await settle();
+  const third = shows({ t: "ask", ask: "download", facts });
+  form.dispatch("cancel");
+  await settle();
+  assert.deepEqual(answered, [{ t: "answer", yes: true, token: first }, { t: "answer", yes: false, token: second }, { t: "answer", yes: false, token: third }]);
+});
+
+/** What the vectors have the host take from the page that is `is`, by the name of its act. */
+const takes = (is: (page: Json) => boolean) => new Map<string, Json>(vectors.pages.find(({ page }: Json) => is(page)).taken.map(({ submit }: Json) => [Object.keys(submit.act)[0], submit]));
+
+test("each step of a sign-in says what to do and sends what the host takes of it", async () => {
+  const { shows, button, form, answered, labels } = surfaced();
+  const step = async (page: Json, label: string) => {
+    shows({ t: "page", page: { page: "sign_in", ...page } }, null);
+    const [said, keys] = [form.textContent, labels()];
+    button(label).click();
+    await settle();
+    return [said, keys, answered.at(-1)?.submit ?? answered.at(-1)?.t];
+  };
+  const of = (step: string) => takes((page) => page.page === "sign_in" && page.step === step);
+  const [said, keys, sent] = await step({ step: "start" }, "Sign in");
+  assert.match(said, /Your browser opens on your account’s page/);
+  assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
+  // A page of no home has no home's line.
+  assert.equal((form.elements[0] as FakeElement).hidden, true);
+  const [waits, only, off] = await step({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
+  assert.match(waits, /Laptop.*96aa d24e a69f 89ca/);
+  assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
+  const [who, , yes] = await step({ step: "confirm_account", account: "alice" }, "This is me");
+  assert.match(who, /Is this you\?.*alice/);
+  assert.deepEqual(yes, of("confirm_account").get("confirm"));
+  assert.deepEqual((await step({ step: "confirm_account", account: "alice" }, "Cancel"))[2], of("confirm_account").get("cancel"));
+  const [why, , anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
+  assert.match(why, /does not list this computer/);
+  assert.deepEqual(anew, of("failed").get("start"));
+  assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
+});
+
+test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {
+  const { shows, says, button, form, answered, wait } = surfaced();
+  const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: HostPage };
+  const taken = takes((page) => page.page === "homes");
+  const first = shows({ t: "page", page }, null);
+  assert.match(form.textContent, /Alice https:\/\/alice\.example, connected, 2 waiting for youOpen now/);
+  assert.match(form.textContent, /Bob https:\/\/bob\.example, signed out/);
+  button("Open").click();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: taken.get("show"), token: first });
+
+  const token = shows({ t: "page", page: { page: "homes", homes: [] } }, null);
+  const address = form.querySelectorAll("input")[0] as FakeElement;
+  address.value = " https://carol.example ";
+  button("Add").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { add: { address: "https://carol.example" } } }, token });
+  // The host says why not on the same page, told anew.
+  says({ t: "close", token, why: "replaced" });
+  says({ t: "page", showing: { token: "again", seq: 9, home: null }, page: { page: "homes", homes: [] } });
+  says({ t: "say", token: "again", refusal });
+  await settle();
+  assert.deepEqual([form.querySelectorAll("input")[0], address.value, address.disabled], [address, " https://carol.example ", false]);
+  assert.match(form.textContent, /Your CYFR is busy\./);
+  button("Add").click();
+  assert.equal(answered.at(-1)?.token, token, "all waits anew");
+  wait(GUARD_MS);
+  says({ t: "arm", token: "again" });
+  button("Add").click();
+  assert.equal(answered.at(-1)?.token, "again");
+  says({ t: "close", token: "again", why: "answered" });
+  await settle();
+  assert.deepEqual([form.open, answered.filter(({ t }) => t === "closed")], [false, []]);
+});
+
+test("what the page sent and the host held back is said to be pressed again", async () => {
+  const { shows, says, button, form, answered } = surfaced();
+  const token = shows({ t: "page", page: { page: "sign_in", step: "start" } }, null);
+  button("Sign in").click();
+  says({ t: "arm", token });
+  await settle();
+  assert.match(form.textContent, /Press it again\./);
+  button("Sign in").click();
+  assert.equal(answered.length, 2);
+});
+
+test("a page there is nothing to show of is closed as it comes", () => {
+  const { says, answered, form, card } = surfaced();
+  says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "none" } });
+  assert.deepEqual([answered, form.open, card.open], [[{ t: "closed", token: "t" }], false, false]);
+});
+
+test("whatever a host says in any exchange of the vectors is shown, and nothing stands once the last of it closed", async () => {
+  for (const { why, steps } of vectors.exchanges) {
+    const { says, form, card, answered } = surfaced();
+    let stands = false;
+    for (const { gives } of steps) {
+      for (const { tell } of gives) {
+        if (!tell) continue;
+        says(tell.showing ? { ...tell, showing: { seq: 1, ...tell.showing } } : tell);
+        await settle();
+        if (tell.showing) stands = !answered.some(({ t, token }) => t === "closed" && token === tell.showing.token);
+        else if (tell.t === "close" && tell.why !== "replaced") stands = false;
+        assert.equal(form.open || card.open, stands, `${why}: ${JSON.stringify(tell).slice(0, 80)}`);
+      }
+    }
+  }
+});

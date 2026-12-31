@@ -72,6 +72,8 @@ export class Guard {
   #pressing: HTMLElement | undefined;
   /** Whether the kernel's line says who is signed in. */
   #sure = false;
+  /** Whether a host behind this page has a guard of its own that is not over yet. */
+  #awaits = false;
   /** Where Enter is down for something of the field's own, as it takes a word of a way of writing or opens a list to choose from: what a browser makes of that key there is no press. */
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
@@ -98,8 +100,14 @@ export class Guard {
     this.shows();
   }
 
+  /** A host behind this page takes no answer yet by its own guard, or takes one from now on. */
+  awaits(is: boolean): void {
+    this.#awaits = is;
+    this.shows();
+  }
+
   get holds(): boolean {
-    return this.#now() < this.#until;
+    return this.#awaits || this.#now() < this.#until;
   }
 
   /** What is held back now, by what it waits for: a press of it does nothing yet. */

@@ -214,6 +214,11 @@ export class CardDialog {
     this.#busy = false;
   }
 
+  /** Says what the last answer waits for, which stands meanwhile. */
+  waits(what: string): void {
+    this.#status.textContent = what;
+  }
+
   /** Shows the card `at` that far down, its approving answers waiting anew and its safe answer under the focus. A browser scrolls a dialog it opens to what has the focus there, at once or a moment after, whatever it is asked: so the dialog is opened empty, the card is put in it then, and it is put where it belongs again once its browser has done that, before it is drawn. */
   #show(at: number): void {
     if (!this.dialog.open) {

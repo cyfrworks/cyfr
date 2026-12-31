@@ -106,16 +106,21 @@ export class FormDialog {
     return this.#open?.form;
   }
 
-  /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. `next` is what there is to do after it. Where whoever asked for it calls it off (`called`), it closes. */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined } = {}): Promise<Filled> {
+  /**
+   * Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and
+   * resolves to how it ended. `next` is what there is to do after it, and `sends` and `closes` what its two keys are
+   * called where that is said better than *Continue*, *Cancel* and *Close*. Where whoever asked for it calls it off
+   * (`called`), it closes.
+   */
+  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string } = {}): Promise<Filled> {
     this.end("closed", false);
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
     // A page with nothing to send is only read, and its one key has the focus as it comes: a key that was pressed at what stood there before closes it no more than Escape does.
-    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
-    const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit && fields.length > 0 ? [send] : [];
+    const close = this.guard.button(closes, () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
+    const send = el("button", { type: "submit", class: "approve" }, sends);
+    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
@@ -142,8 +147,8 @@ export class FormDialog {
     this.#shown();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this. It is not scrolled to: the form is read from its beginning.
     if (!submit) close.focus({ preventScroll: true });
-    // A dialog that stood open gives the focus to nothing as what was in it goes: what is asked now has it, as where it opens.
-    else if (!form.contains(document.activeElement)) (form.querySelectorAll<Control>("input, select, textarea")[0] ?? close).focus({ preventScroll: true });
+    // The first field has it, also in a dialog that stood open, and also where a key stands before that field, which a browser would give it to.
+    else (form.querySelectorAll<Control>("input, select, textarea")[0] ?? close).focus({ preventScroll: true });
     return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit }));
   }
 
