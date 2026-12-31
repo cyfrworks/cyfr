@@ -82,13 +82,14 @@ mkdir "$work/shown"
 app=$work/shown/CYFR.app
 tar -xf "$packed" -C "$work/shown"
 xattr -cr "$app"
-# Whoever installs it reads it, not its maker alone.
-chmod -R u=rwX,go=rX "$work/shown"
-ln -s /Applications "$work/shown/Applications"
 
 sign --options runtime "$app"
 ditto -c -k --keepParent "$app" "$work/CYFR.zip"
 notarise "$work/CYFR.zip" "$app"
+# Every person of the Mac reads it, its signature and its ticket too, which were
+# written for their maker alone.
+chmod -R u=rwX,go=rX "$work/shown"
+ln -s /Applications "$work/shown/Applications"
 
 mkdir -p "$(dirname "$image")"
 # Without what macOS alone keeps of a file, which the updater would unpack as
