@@ -6,7 +6,7 @@
 // of a document as the kernel touches.
 
 import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
-import type { Guard } from "../src/cards.ts";
+import type { Guard } from "../src/guard.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 import { checkedCall } from "../../test/checked-calls.ts";

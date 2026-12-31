@@ -7,7 +7,7 @@
 import families from "gathered:gen/allow";
 
 import { gather } from "./allow.ts";
-import { Guard } from "./cards.ts";
+import { Guard } from "./guard.ts";
 import { pagesOf } from "./confirm.ts";
 import { el } from "./dom.ts";
 import style from "./kernel.css";

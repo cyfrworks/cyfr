@@ -4,7 +4,7 @@
 import { Bridge } from "../src/app.ts";
 import { Assets } from "../src/assets.ts";
 import { Bar } from "../src/bar.ts";
-import { Guard } from "../src/cards.ts";
+import { Guard } from "../src/guard.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import type { Posted } from "../src/sync.ts";

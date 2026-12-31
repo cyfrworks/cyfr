@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { GUARD_MS } from "../src/cards.ts";
+import { GUARD_MS } from "../src/guard.ts";
 import { bridged } from "./bridged.ts";
 import { type FakeElement, type Json, settle } from "./fakes.ts";
 

@@ -14,7 +14,8 @@ import { el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
-import { type Outcome, type Seq, type Sync, unreadable } from "./sync.ts";
+import { type Outcome, unreadable } from "./outcome.ts";
+import type { Seq, Sync } from "./sync.ts";
 import { type Fault, type FromHost, LIMITS, type Page, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 

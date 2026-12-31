@@ -11,8 +11,9 @@
 
 import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
-import { CHATS, type Filled, type Forms } from "./forms.ts";
-import type { Outcome } from "./sync.ts";
+import type { Filled } from "./form.ts";
+import { CHATS, type Forms } from "./forms.ts";
+import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
 import { apart, titled } from "../../shared/src/names.ts";
 
@@ -190,7 +191,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
     ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
-  ], undefined, called);
+  ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled.finally(() => {
