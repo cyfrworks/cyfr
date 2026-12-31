@@ -172,6 +172,12 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
       "-append", `console=${isArm ? "ttyAMA0" : "ttyS0"} quiet panic=-1`,
       "-netdev", ["user,id=out", ...begun.flatMap(({ ways }) => ways)].join(","), "-device", "virtio-net-pci,netdev=out");
     for (const home of begun) {
+      /** What each end of the teller's was with. */
+      const ends = async () => [...(await says()).matchAll(new RegExp(`^${home.nth} teller: ended with (\\d+)`, "gm"))].map(([, code]) => Number(code));
+      home.rested = async () => {
+        if ((await ends()).some((code) => code !== 0)) throw new Error(`the teller ended with ${(await ends()).join(", ")}, and was to end with 0 alone`);
+      };
+      home.report = async (role) => `${role} of ${home.host}: ended with ${(await ends()).join(", ") || "nothing yet"}`;
       home.setup = (await says.until(new RegExp(`${home.nth} setup: (https://${home.host.replace(".", "\\.")}/setup#[0-9a-f]{64})`), BEGIN_MS))[1];
       await says.until(new RegExp(`${home.nth} cyfrd: .*"t":"ready"`), BEGIN_MS);
     }

@@ -33,9 +33,10 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
+use crate::links::Early;
 use crate::rest::{copy, grants, open, pick, save};
 use crate::store::Store;
-use crate::{computer, links, menu, windows};
+use crate::{computer, menu, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -132,6 +133,9 @@ impl Shell {
             told.tell(Box::new(|homes, now| homes.device(state, now)));
         });
         let keys = Keys::new(holder.clone(), watch, on);
+        if let Some(why) = keys.fault() {
+            eprintln!("{why}");
+        }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);
@@ -205,8 +209,12 @@ impl Shell {
                 shell.with(Homes::tick);
             }
         });
-        let link = links::first();
-        self.with(|homes, now| homes.begin(kept, link.as_deref(), now));
+        let mut early = self.app.state::<Early>().begin().into_iter();
+        let first = early.next();
+        self.with(|homes, now| homes.begin(kept, first.as_deref(), now));
+        for link in early {
+            self.with(|homes, now| homes.returned(&link, now));
+        }
     }
 
     /// How long the ticking sleeps, which is told to the alarm while nothing
@@ -259,6 +267,10 @@ impl Shell {
     /// The person quits, or there is no window to be had.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        if code == 0 {
+            self.app.state::<crate::sandbox::Sandbox>().is_well();
+        }
         self.app.exit(code);
     }
 
@@ -328,9 +340,12 @@ impl Shell {
                 }
             }
             Act::Redeem(code) => self.network.hand_in(code),
-            Act::Keep(kept) => self.store.keep(*kept),
+            Act::Keep(kept) => {
+                let is_kept = self.store.keep(*kept);
+                self.with(|homes, now| homes.was_kept(is_kept, now));
+            }
             Act::Open(address) => open::address(self, &address.0),
-            Act::Visit(home) => open::home(&home),
+            Act::Visit(home) => open::home(self, &home),
             Act::Read(account) => self.network.read(&account),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
@@ -402,12 +417,20 @@ impl Shell {
         changed
     }
 
-    /// The platform took the window of `label` away, and its label is free.
+    /// The platform took the window of `label` away, and its label is free once
+    /// this has returned: only then does the framework let go of the window. On
+    /// a Mac it keeps its WebViews by their labels, and would strike off with
+    /// this one another that had been made meanwhile, whose page then never
+    /// comes. So the host is told from another thread, and what it has made is
+    /// made after this.
     pub(crate) fn destroyed(&self, label: &str) {
         let made = self.tell_made(|made| made.remove_entry(label));
         windows::arrange(&self.app);
         if let Some((label, generation)) = made {
-            self.gone(label, generation);
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<Self>().gone(label, generation);
+            });
         }
     }
 

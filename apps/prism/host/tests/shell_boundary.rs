@@ -335,7 +335,15 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "platform",
             "dependencies",
             LINUX,
-            &["zbus +blocking-api +tokio"],
+            &[
+                "aes +zeroize",
+                "cbc +block-padding +zeroize",
+                "crypto-bigint",
+                "hkdf",
+                "rustix +process +std",
+                "sha2",
+                "zbus +blocking-api +tokio",
+            ],
         ),
         (
             "platform",
@@ -370,7 +378,12 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "zeroize +alloc",
             ],
         ),
-        ("shell", "dependencies", LINUX, &["gtk"]),
+        (
+            "shell",
+            "dependencies",
+            LINUX,
+            &["gtk", "tauri-runtime-wry"],
+        ),
         (
             "shell",
             "build-dependencies",

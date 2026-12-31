@@ -18,12 +18,14 @@ use prism_host::catalog::Catalog;
 use prism_host::channel::STEP_MS;
 use prism_host::kept::Kept;
 use prism_host::keys::PublicKey;
+use prism_host::links::GrantState;
 use prism_host::lock::DeviceState;
 use prism_host::outside::{Clock as _, SystemClock, SystemDraw};
 use prism_host::prima::device::Id;
 use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
-use prism_host::prima::{CardId, GateRejection};
+use prism_host::prima::{CardId, EntryId, GateRejection, Secret};
+use prism_host::signin::Called;
 use prism_host::sync::SILENCE_MS;
 use prism_host::system::page::Note;
 use prism_host::testkit::{
@@ -359,6 +361,8 @@ struct App {
     watch: Arc<FakeLockWatch>,
     /// What the next start would find.
     kept: Mutex<Kept>,
+    /// What there was to do that is nobody's here, each in a word.
+    did: Mutex<Vec<String>>,
 }
 
 /// It carries out what the host says while it holds it, so that nothing is
@@ -366,10 +370,23 @@ struct App {
 impl Program for App {
     fn tell(&self, then: Telling<'_>) {
         let mut homes = held(&self.homes);
-        for act in then(&mut homes, self.clock.now()) {
+        let now = self.clock.now();
+        let mut acts = VecDeque::from(then(&mut homes, now));
+        while let Some(act) = acts.pop_front() {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
                 Act::Keep(kept) => *held(&self.kept) = *kept,
+                Act::CreateSystem { instance } => {
+                    acts.extend(homes.system_listen(instance, now));
+                }
+                // Its person reads it, and closes the window.
+                Act::ToSystem { instance, told } if told.write().contains("not_finished") => {
+                    held(&self.did).push("not finished".to_owned());
+                    acts.extend(homes.system_gone(instance, now));
+                }
+                Act::ToMain { payload, .. } if payload.json.contains(r#""signed":true"#) => {
+                    held(&self.did).push("signed".to_owned());
+                }
                 _ => {}
             }
         }
@@ -403,6 +420,7 @@ impl App {
             clock: SystemClock::start(),
             watch,
             kept: Mutex::default(),
+            did: Mutex::default(),
         });
         let network = Network::by(trust, app.clone(), directory(), Handle::current());
         assert!(app.network.set(network).is_ok());
@@ -688,6 +706,64 @@ async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
         .until("it is called anew", |it| by(it).len() == 3)
         .await;
     assert_ne!(by(&house)[1], by(&house)[2]);
+}
+
+/// A provider's code goes to the home that asked, under its session. Whether
+/// the home took it is told either way: the application reads its accounts
+/// again, or its person hears that the connection was not finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
+    let (house, app) = (House::opens(key(), None).await, App::opens());
+    let client = held(&house.device).client();
+    app.goes_to(&house.home, Some(client));
+    house.until("the two agree", |it| it.agreed(1)).await;
+    app.tell(Box::new(|homes, now| {
+        let mut acts = homes.show(&house.home, now);
+        let made = acts.iter().find_map(|it| match it {
+            Act::CreateMain { generation, .. } => Some(*generation),
+            _ => None,
+        });
+        acts.extend(homes.bridge_listen(made.unwrap(), now).unwrap());
+        acts
+    }));
+    let state = format!("n.{}", "A".repeat(43));
+    let network = app.network.get().unwrap();
+    let comes_to = async |home: &Home, says: Option<Says>| {
+        held(&app.did).clear();
+        held(&house.says).extend(says);
+        network.hand_in(Redeem {
+            home: home.clone(),
+            epoch: 1,
+            entry: EntryId::mint(1, [1; 10]),
+            state: GrantState::parse(&state).unwrap(),
+            code: Secret::new("a code".to_owned()),
+        });
+        let came = async {
+            while held(&app.did).is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+            held(&app.did).clone()
+        };
+        timeout(WITHIN, came).await.unwrap()
+    };
+    assert_eq!(comes_to(&house.home, None).await, ["signed"]);
+    let asked = house.asked().pop().unwrap();
+    assert_eq!(asked.line, "POST /auth/oauth/callback");
+    let body: Json = serde_json::from_str(&asked.body).unwrap();
+    assert_eq!(body, json!({"state": state, "code": "a code"}));
+    assert_eq!(asked.header("cookie"), Some(&*held(&house.session).0));
+    assert_eq!(asked.header("origin"), Some(house.home.as_str()));
+    let refused = Says::Bytes(answer("409 Conflict", "", "{}"));
+    assert_eq!(comes_to(&house.home, Some(refused)).await, ["not finished"]);
+    assert_eq!(
+        comes_to(&house.home, Some(Says::Nothing)).await,
+        ["not finished"]
+    );
+    // There is no way to one that was left meanwhile.
+    let before = house.asked().len();
+    let gone = Home::parse("https://alice.example").unwrap();
+    assert_eq!(comes_to(&gone, None).await, ["not finished"]);
+    assert_eq!(house.asked().len(), before);
 }
 
 /// What becomes of a ticket is waited for whatever else is asked of its home
@@ -1091,26 +1167,31 @@ async fn an_accounts_log_is_read_whole_with_its_name() {
         page(1, &entries[1..], Json::Null),
     );
     let whole = page(0, &entries, Json::Null);
-    let read = |handle: &str| Some((entries.clone(), handle.to_owned()));
+    let read = |handle| Some((entries.clone(), handle));
+    let alice = Called::Held("alice".to_owned());
     let name = ("200 OK", named.to_string());
     let gone = r#"{"error":"gone"}"#.to_owned();
     for (answers, came) in [
-        (vec![one.clone(), two, name.clone()], read("alice")),
+        (vec![one.clone(), two, name.clone()], read(alice)),
         (
             vec![whole.clone(), ("404 Not Found", nameless.to_string())],
-            read(""),
+            read(Called::Nothing),
         ),
         // Nobody's word that there is no such account ends anything.
         (vec![("404 Not Found", "{}".to_owned())], None),
-        // A page of another place, one after it that is lost, and what is no
-        // registry's word.
+        // What is no registry's word is none of its name, and the log is there.
+        (
+            vec![whole.clone(), ("404 Not Found", "<html>".to_owned())],
+            read(Called::Unread),
+        ),
+        (
+            vec![whole.clone(), ("503 Service Unavailable", String::new())],
+            read(Called::Unread),
+        ),
+        // A page of another place, and one after it that is lost.
         (vec![page(1, &entries, Json::Null)], None),
         (
             vec![one, ("500 Internal Server Error", String::new())],
-            None,
-        ),
-        (
-            vec![whole.clone(), ("404 Not Found", "<html>".to_owned())],
             None,
         ),
         (vec![("302 Found", String::new())], None),

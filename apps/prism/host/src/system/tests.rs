@@ -6,7 +6,7 @@ use serde_json::{Value as Json, json};
 use super::page::{HomeRow, SignInPage};
 use super::port::AccountFace;
 use super::*;
-use crate::keys::{HolderError, Presence as _};
+use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::lock::DeviceState;
 use crate::outside::Clock as _;
 use crate::sync::State;
@@ -28,7 +28,7 @@ fn place(name: &str) -> Place {
             origin: format!("https://{name}.example"),
             account: AccountFace {
                 id: "per_1".to_owned(),
-                name: "alice".to_owned(),
+                name: Some("alice".to_owned()),
             },
         },
     }
@@ -67,6 +67,7 @@ struct Desk {
     surface: Surface,
     clock: Arc<FakeClock>,
     watch: Arc<FakeLockWatch>,
+    holder: Arc<FakeHolder>,
     presence: FakePresence,
     keys: Keys,
     instance: u64,
@@ -89,6 +90,7 @@ impl Desk {
             presence: FakePresence::new(clock.clone()),
             clock,
             watch,
+            holder,
             keys,
             instance: 0,
             token: String::new(),
@@ -473,25 +475,35 @@ fn a_sign_is_made_once_with_its_person_there() {
 }
 
 #[test]
-fn a_prompt_that_fails_shows_the_card_anew() {
-    for error in [
-        PresenceError::Cancelled,
-        PresenceError::Failed,
-        PresenceError::LockedOut,
-        PresenceError::Unavailable,
+fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
+    for (error, says) in [
+        (PresenceError::Cancelled, None),
+        (PresenceError::Failed, Some("say: not_recognized")),
+        (PresenceError::LockedOut, Some("say: locked_out")),
+        (PresenceError::Unavailable, Some("say: no_presence")),
     ] {
         let mut desk = Desk::showing(confirmation(1));
         desk.arm();
         desk.verdict("sign");
         let spent = desk.token.clone();
         desk.presence.fails(error);
-        assert_eq!(desk.attends(), ["shown"], "{error:?}");
+        let shown = ["shown"].into_iter().chain(says).collect::<Vec<_>>();
+        assert_eq!(desk.attends(), shown, "{error:?}");
         assert_ne!(desk.token, spent);
         assert!(desk.verdict("sign").is_empty(), "it is guarded again");
         desk.arm();
         assert_eq!(desk.verdict("sign"), ["wait", "prompt"]);
         assert_eq!(desk.attends(), ["settle Sign signed"]);
     }
+}
+
+#[test]
+fn a_key_that_does_not_open_shows_the_card_anew_and_says_so() {
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.holder.destroy_device().unwrap();
+    assert_eq!(desk.attends(), ["shown", "say: key_not_opened"]);
 }
 
 /// Whatever ends a decision, a presence that comes after signs nothing.
@@ -537,7 +549,7 @@ fn a_decision_that_is_over_never_signs() {
             &over,
             &["end prompt", "closed revoked", "destroyed"],
         ),
-        ("the surface is gone", &gone, &["end prompt", "shown"]),
+        ("the surface is gone", &gone, &["end prompt"]),
         ("locked", &Desk::locks, &["end prompt", "shown"]),
         (
             "its deadline",
@@ -755,7 +767,12 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::SignIn(SignInPage::Start { account: None });
+    let page = || {
+        Page::SignIn(SignInPage::Start {
+            account: None,
+            others: false,
+        })
+    };
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -776,6 +793,28 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
     assert!(matches!(surface.gone(first, 60_000)[..], [Act::Create(it)] if it != first));
     // It is told once, and a second time is nobody's.
     assert!(surface.gone(first, 60_000).is_empty());
+}
+
+/// One that ends each time its document has spoken is given up as well. What
+/// says that it may work now is not believed for a while, since its own end
+/// brings that about.
+#[test]
+fn a_surface_that_ends_each_time_is_given_up() {
+    let mut surface = Surface::new(Arc::new(FakeDraw::default()));
+    let mut acts = surface.card(place("alice"), line(1), 0);
+    let (mut now, mut made) = (0, 0);
+    while let [Act::Create(instance)] = acts[..] {
+        made += 1;
+        assert!(made < 50, "it is made again for ever");
+        surface.listen(instance, now);
+        surface.gone(instance, now);
+        assert!(surface.wake(now).is_empty());
+        now = surface.due().unwrap_or(now);
+        acts = surface.tick(now);
+    }
+    assert_eq!((made, surface.waiting(&home("alice"))), (5, 1));
+    assert!(surface.wake(now + 59_999).is_empty());
+    assert!(matches!(surface.wake(now + 60_000)[..], [Act::Create(_)]));
 }
 
 /// Whether the platform refuses the window or takes it away before its
@@ -830,7 +869,8 @@ fn a_surface_that_is_gone_answers_nothing() {
     let (instance, token) = (desk.instance, desk.token.clone());
     let now = desk.now();
     let acts = desk.surface.gone(instance, now);
-    assert_eq!(desk.heard(acts), ["shown"]);
+    assert!(desk.heard(acts).is_empty());
+    assert_eq!(desk.pass(250), ["shown"]);
     let verdict = json!({"t": "verdict", "token": token, "verdict": "deny"}).to_string();
     assert!(
         desk.surface
@@ -848,7 +888,10 @@ fn a_surface_that_is_gone_answers_nothing() {
 #[test]
 fn a_page_that_is_closed_is_over() {
     let mut desk = Desk::new();
-    desk.page(Page::SignIn(SignInPage::Start { account: None }));
+    desk.page(Page::SignIn(SignInPage::Start {
+        account: None,
+        others: false,
+    }));
     let heard = desk.closed();
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
 }
@@ -1263,7 +1306,10 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
 #[test]
 fn a_page_that_says_something_else_is_presented_anew() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
+    let number = desk.page(Page::SignIn(SignInPage::Start {
+        account: None,
+        others: false,
+    }));
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     let before = desk.token.clone();
@@ -1419,7 +1465,10 @@ fn what_is_at_work_gives_way_to_whatever_comes() {
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
+    let number = desk.page(Page::SignIn(SignInPage::Start {
+        account: None,
+        others: false,
+    }));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1454,7 +1503,10 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::SignIn(SignInPage::Start { account: None }));
+    let number = desk.page(Page::SignIn(SignInPage::Start {
+        account: None,
+        others: false,
+    }));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
     desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));

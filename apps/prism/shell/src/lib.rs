@@ -14,9 +14,15 @@ compile_error!("on a handheld the system surface is a view of the platform's own
 
 mod commands;
 mod computer;
+#[cfg(target_os = "linux")]
+mod contexts;
 mod links;
 mod menu;
+#[cfg(target_os = "linux")]
+mod press;
 mod rest;
+#[cfg(target_os = "linux")]
+mod sandbox;
 mod shell;
 mod store;
 mod update;
@@ -33,7 +39,19 @@ use store::Store;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    let app = tauri::Builder::default()
+    #[cfg(target_os = "linux")]
+    {
+        // The witness is started as this program is, and goes no further.
+        sandbox::begin();
+        press::begin();
+    }
+    let app = tauri::Builder::default().manage(links::Early::new());
+    // A Mac starts a program once by itself.
+    #[cfg(not(target_os = "macos"))]
+    let app = app.plugin(links::one_program());
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|webview| windows::ended(&webview.window()));
+    let app = app
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
             commands::bridge_listen,
@@ -46,6 +64,11 @@ pub fn run() {
         ])
         .on_menu_event(|app, event| menu::pressed(app, &event))
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            {
+                app.wry_plugin(contexts::Contexts);
+                app.manage(sandbox::Sandbox::watched());
+            }
             app.manage(menu::Waiting::default());
             #[cfg(target_os = "macos")]
             app.set_menu(menu::bar(app.handle())?)?;
@@ -72,6 +95,12 @@ pub fn run() {
         // between one surface and the next, and ends when it is quit.
         RunEvent::ExitRequested { api, .. } if !app.state::<Shell>().is_quit() => {
             api.prevent_exit();
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                links::came(app, Some(url.into()), None);
+            }
         }
         // By now the window's label is free for the next.
         RunEvent::WindowEvent {

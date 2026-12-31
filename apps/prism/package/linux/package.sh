@@ -28,7 +28,10 @@ summary='A workspace for working with AI'
 description='CYFR is a workspace for working with AI, on a machine of your own.
 This app opens the CYFRs you belong to.'
 # What the program does not ask for by being linked with it: what the engine
-# makes its sandbox with, and what tells the system which links the app opens.
+# makes its sandbox with, what tells the system which links the app opens, and
+# polkit, which asks whether the person is there and by which the login manager
+# lets the app put off a sleep until its key is shut. Debian has another name
+# for that one than Fedora.
 beside=(bubblewrap desktop-file-utils xdg-dbus-proxy)
 
 umask 022
@@ -41,7 +44,45 @@ install -D -m 755 "$program" "$tree/usr/bin/prism"
 install -D -m 644 "$here/run.cyfr.app.desktop" "$tree/usr/share/applications/run.cyfr.app.desktop"
 jq -r '"MimeType=" + (.plugins["deep-link"].desktop.schemes | map("x-scheme-handler/" + . + ";") | add)' \
   "$here/../links.json" >>"$tree/usr/share/applications/run.cyfr.app.desktop"
-install -D -m 644 "$prism/shell/icons/icon.png" "$tree/usr/share/icons/hicolor/512x512/apps/run.cyfr.app.png"
+for size in 16 32 48 64 128 256 512; do
+  icon=$tree/usr/share/icons/hicolor/${size}x$size/apps/run.cyfr.app.png
+  mkdir -p "$(dirname "$icon")"
+  gdk-pixbuf-thumbnailer --size "$size" "$prism/shell/icons/icon.png" "$icon"
+done
+install -D -m 644 "$prism/platform/src/linux/run.cyfr.app.policy" "$tree/usr/share/polkit-1/actions/run.cyfr.app.policy"
+
+# What a software centre says of the app once it is installed. These lines alone
+# are under CC0: whoever gathers them for a centre copies them.
+[ "$ordered" = "$version" ] && kind=stable || kind=development
+mkdir -p "$tree/usr/share/metainfo"
+cat >"$tree/usr/share/metainfo/run.cyfr.app.metainfo.xml" <<METAINFO
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>run.cyfr.app</id>
+  <name>CYFR</name>
+  <summary>$summary</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="run.cyfr">
+    <name>CYFR Works Inc.</name>
+  </developer>
+  <description>
+    <p>$description</p>
+  </description>
+  <categories>
+$(sed -n 's/^Categories=//p' "$here/run.cyfr.app.desktop" | tr ';' '\n' | sed '/^$/d; s|.*|    <category>&</category>|')
+  </categories>
+  <launchable type="desktop-id">run.cyfr.app.desktop</launchable>
+  <icon type="stock">run.cyfr.app</icon>
+  <url type="homepage">https://cyfr.run</url>
+  <url type="bugtracker">https://github.com/cyfrworks/cyfr/issues</url>
+  <url type="vcs-browser">https://github.com/cyfrworks/cyfr</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="$ordered" date="$(date -u +%F)" type="$kind"/>
+  </releases>
+</component>
+METAINFO
 
 cat >"$work/cyfr.spec" <<SPEC
 Name: cyfr
@@ -51,7 +92,7 @@ Summary: $summary
 License: Apache-2.0
 URL: https://cyfr.run
 Vendor: CYFR Works Inc.
-$(printf 'Requires: %s\n' "${beside[@]}")
+$(printf 'Requires: %s\n' "${beside[@]}" polkit)
 
 %description
 $description
@@ -80,7 +121,7 @@ Section: net
 Priority: optional
 Homepage: https://cyfr.run
 Installed-Size: $(du --apparent-size -sk --exclude DEBIAN "$tree" | cut -f 1)
-Depends: ${links#shlibs:Depends=}$(printf ', %s' "${beside[@]}")
+Depends: ${links#shlibs:Depends=}$(printf ', %s' "${beside[@]}" polkitd)
 Description: $summary
 $(sed 's/^/ /' <<<"$description")
 CONTROL

@@ -86,12 +86,20 @@ fn a_change_of_the_homes() {
 fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let alice = AccountFace {
         id: "per_1".into(),
-        name: "alice".into(),
+        name: Some("alice".into()),
     };
-    let start = |account| SignInPage::Start { account };
+    let start = |account| SignInPage::Start {
+        account,
+        others: false,
+    };
+    let beside = SignInPage::Start {
+        account: None,
+        others: true,
+    };
     let failed = |account| SignInPage::Failed {
         why: "expired".into(),
         account,
+        others: false,
     };
     let waiting = SignInPage::Waiting {
         name: "Laptop".into(),
@@ -103,21 +111,29 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let acts = [
         json!({"start": {}}),
         json!({"another": {}}),
+        json!({"forget": {}}),
+        json!({"forget_others": {}}),
         json!({"cancel": {}}),
         json!({"confirm": {}}),
     ];
     for (step, offers) in [
-        (start(None), [true, false, false, false]),
-        (start(Some(alice.clone())), [true, true, false, false]),
-        (failed(None), [true, false, false, false]),
-        (failed(Some(alice)), [true, true, false, false]),
-        (waiting, [false, false, true, false]),
-        (confirm, [false, false, true, true]),
+        (start(None), &["start"][..]),
+        (start(Some(alice.clone())), &["start", "another", "forget"]),
+        (beside, &["start", "forget_others"]),
+        (failed(None), &["start"]),
+        (failed(Some(alice)), &["start", "another", "forget"]),
+        (waiting, &["cancel"]),
+        (confirm, &["cancel", "confirm"]),
     ] {
         let page = Page::SignIn(step.clone());
-        for (act, offered) in acts.iter().zip(offers) {
+        for act in &acts {
+            let name = act.as_object().unwrap().keys().next().unwrap();
             let taken = submit(&page, &json!({"page": "sign_in", "act": act}));
-            assert_eq!(taken.is_ok(), offered, "{step:?}: {act}");
+            assert_eq!(
+                taken.is_ok(),
+                offers.contains(&name.as_str()),
+                "{step:?}: {act}"
+            );
         }
     }
     let written = serde_json::to_value(Page::SignIn(start(None))).unwrap();

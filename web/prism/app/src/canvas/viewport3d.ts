@@ -22,8 +22,9 @@ import type { Model } from "./gltf3d.ts";
 import type { BlockBytes } from "./ktx2.ts";
 import type { Laid } from "./laid3d.ts";
 import { type Hit, pickOf } from "./pick.ts";
+import { Pace } from "./pace.ts";
 import { assetInterrupted } from "./port.ts";
-import { type CanvasFit, Ledger, budgetOf, drawLimit, pixelRatio, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
+import { type CanvasFit, Ledger, budgetOf, drawLimit, preflightCanvas, preflightScene, surfaced, unsurfaced } from "./preflight.ts";
 import type { SceneInput } from "./scene3d.ts";
 import { surfacesOf } from "./sculta.ts";
 import type { CanvasStore, Told } from "./store.ts";
@@ -101,6 +102,8 @@ export interface Viewing {
   posture(): "desk" | "hand";
   /** A press in a scene met something of `node`, at the revision that was on the screen when it was made. */
   picked(scene: NodeId, node: NodeId, pick: Pick, revision: number): void;
+  /** Opens this home in its person's browser, where that is not where they are. */
+  elsewhere?: (() => (() => void) | undefined) | undefined;
   clock?: Clock;
   /** What a host's build adds to what is drawn. */
   extensions?: Extensions;
@@ -122,8 +125,9 @@ export const POSTER_MS = 1000;
 export const POSTER_EDGE = 2048;
 /** How large a scene's last picture is of what it would be, the first of these there is room for. */
 const POSTER_PARTS = [1, 1 / 2, 1 / 4, 1 / 8];
-/** A frame longer than this, in a hand, is drawn with fewer pixels. */
-const SLOW_MS = 24;
+
+/** What is said of what is drawn too slowly, over its last picture: of this computer as it is, and nothing of what it has. */
+export const TOO_SLOW = "This computer draws it too slowly, so this is a still picture.";
 
 const loadStage: StageLoad = async (canvas, extensions, isWanted) => {
   const { Stage } = await import("./stage3d.ts");
@@ -201,8 +205,12 @@ export class Viewports {
   #loading: Promise<Staging | undefined> | undefined;
   #posture: "desk" | "hand";
   #asked = false;
+  /** Something is drawn anew by the next frame, which may be asked for to see how long the last one took, and for nothing else. */
+  #wants = false;
   #last = 0;
-  #slow = false;
+  readonly #pace = new Pace();
+  /** The scene a hand turned last. */
+  #turning: NodeId | undefined;
   #sized = "";
   /** When the context was lost, each time. */
   #losses: number[] = [];
@@ -282,6 +290,7 @@ export class Viewports {
     slot.setAttribute("tabindex", "0");
     slot.append(shown.poster, shown.words, shown.note, shown.views);
     this.#shown.set(scene, shown);
+    this.#pace.anew();
     this.#stands(shown);
     this.#hands(scene, shown);
     void this.#make(scene);
@@ -292,6 +301,7 @@ export class Viewports {
     const shown = this.#shown.get(scene);
     if (!shown) return;
     this.#shown.delete(scene);
+    this.#pace.anew();
     this.#release(scene, shown);
     unsurfaced(this.ledger, shown.poster);
     for (const part of [shown.poster, shown.words, shown.note, shown.views]) part.remove();
@@ -557,6 +567,22 @@ export class Viewports {
   #uncharge(scene: NodeId, shown: Shown, what: string): void {
     this.ledger.free(scene, shown.charges.get(what) ?? 0);
     shown.charges.delete(what);
+  }
+
+  /** A scene that moves is more than this computer draws: its last picture stands, with why, and what there is to do about it. */
+  #tooSlow(scene: NodeId): void {
+    const shown = this.#shown.get(scene) as Shown;
+    shown.evicted = true;
+    shown.why = TOO_SLOW;
+    this.#rests(scene, shown);
+    const browses = this.#to.elsewhere?.();
+    shown.views.replaceChildren(
+      button("Try again", () => {
+        this.#pace.anew();
+        void this.#make(scene);
+      }),
+      ...(browses ? [button("Open in your browser", browses)] : []),
+    );
   }
 
   #within(node: NodeId, scene: NodeId): boolean {
@@ -855,6 +881,11 @@ export class Viewports {
 
   /** Asks for one frame: a scene is drawn when something of it changed, moves, or is being turned. */
   #ask(): void {
+    this.#wants = true;
+    this.#next();
+  }
+
+  #next(): void {
     if (this.#asked || this.#ended) return;
     this.#asked = true;
     (this.#to.nextFrame ?? requestAnimationFrame)((ms) => {
@@ -891,14 +922,16 @@ export class Viewports {
 
   #draw(ms: number): void {
     if (this.#ended) return;
+    const isSlow = this.#pace.frame(ms);
+    // Nothing is there to be drawn: a hand has just turned something, and may go on.
+    if (!this.#wants) return this.#pace.isTurned(ms) ? this.#next() : this.#pace.pauses();
+    this.#wants = false;
     const over = onScreen(this.#to.host);
     const regions = this.#looked(over);
     const stage = this.#stage;
-    if (!stage || this.#lost || this.#hidden) return;
+    if (!stage || this.#lost || this.#hidden) return this.#pace.pauses();
     const elapsed = this.#last === 0 ? 0 : ms - this.#last;
-    const hand = this.#to.posture() === "hand";
-    if (hand && elapsed > 0) this.#slow = elapsed > SLOW_MS;
-    const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1) * (hand && this.#slow ? 0.75 : 1);
+    const { ratio } = this.#pace;
     const sized = `${over.w}x${over.h}@${ratio}`;
     if (sized !== this.#sized) stage.resize(over.w, over.h, ratio);
     this.#sized = sized;
@@ -935,7 +968,12 @@ export class Viewports {
     }
     if (failed !== undefined) return this.#fails(failed);
     this.#last = moves ? ms : 0;
+    const isTurned = this.#pace.isTurned(ms);
+    if (isSlow) for (const { scene } of regions) if (this.#shown.get(scene)?.seen?.moves || (isTurned && scene === this.#turning)) this.#tooSlow(scene);
     if (moves) this.#ask();
+    else if (isTurned) this.#next();
+    // What is being made takes this computer's time as well, which says nothing of how quickly it draws.
+    if (!(moves || isTurned) || [...this.#shown.values()].some(({ reading, pending }) => reading || pending.size > 0)) this.#pace.pauses();
   }
 
   /** A scene takes gestures once a tap has given it the focus: one pointer turns it, two move nearer and across, and a press that did not move picks. */
@@ -950,6 +988,8 @@ export class Viewports {
     const looks = (change: (look: Look) => Look) => {
       if (!shown.look) return;
       shown.look = change(shown.look);
+      this.#pace.turns();
+      this.#turning = scene;
       this.#ask();
     };
     // A finger turns a scene only once a tap has given it the focus: until then it moves the board.

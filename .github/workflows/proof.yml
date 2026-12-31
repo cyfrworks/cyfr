@@ -4,24 +4,18 @@ permissions: { contents: read, actions: read }
 concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 env: { CARGO_INCREMENTAL: 0, CARGO_TERM_COLOR: never }
 jobs:
-  proof:
-
-    runs-on: macos-26
-    timeout-minutes: 20
+  homes:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 26 }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: machine, path: machine, run-id: "53010154516", github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: cyfr-macos-arm64, path: packages, run-id: 53011866342, github-token: "${{ github.token }}" }
+      - uses: ./.github/actions/rust
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with: { go-version-file: apps/locus/keeper/go.mod, cache: false }
       - run: |
-          shasum -a 256 packages/*.dmg; mv packages/*.dmg packages/ours.dmg; cp packages/ours.dmg packages/taken.dmg
-          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund & a=$!
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -1 & b=$!
+          docker build -q -t cyfr:ci . & a=$!
+          scripts/locus-bins.sh build & b=$!
           wait $a; wait $b
-      - run: PROOF_MACHINE=$PWD/machine perl -e 'alarm 780; exec @ARGV' node tests/prism-app-proof/proof.mjs packages/ours.dmg packages/taken.dmg pictures
+          RELEASE_BOOT_IMAGE=cyfr:ci tests/prism-app-proof/machine/build.sh machine
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with: { name: pictures, path: pictures, retention-days: 1 }
+        with: { name: machine, path: machine, compression-level: 0, retention-days: 1 }

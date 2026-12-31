@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Windows, for proof.mjs, beside what it has in common with a Mac
+// (`beside.mjs`). The session is locked by Windows, and opened by its person's
+// password at Windows' own lock.
+//
+// This machine has no Windows Hello and no PIN, by which the app asks whether
+// its person is there. So nothing is signed for here (there is no `isThere`),
+// and what that shows is a person's to press.
+
+import { randomBytes } from "node:crypto";
+import { appendFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { until } from "../../web/prism/test/browser.mjs";
+import { run } from "../slice-proof/stack.mjs";
+import * as beside from "./beside.mjs";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const text = async (done) => (await done).stdout.toString().trim();
+/** One line of Windows' own shell. */
+const shell = (line) => text(run("pwsh", ["-NoProfile", "-NonInteractive", "-Command", line]));
+
+const WINDOWS = {
+  python: "python",
+  chrome: join(process.env.ProgramFiles ?? "", "Google/Chrome/Application/chrome.exe"),
+  isSystems: (agent) => agent.includes("Edg/"),
+  async believes(root, names) {
+    await run("certutil", ["-addstore", "-f", "Root", root]);
+    await appendFile(join(process.env.SystemRoot, "System32/drivers/etc/hosts"), `\r\n127.0.0.1 ${names.join(" ")}\r\n`);
+    await run("ipconfig", ["/flushdns"]);
+  },
+  async makes(scratch) {
+    const out = join(scratch, "hand");
+    const compiled = await run("dotnet", ["build", join(HERE, "hand"), "--configuration", "Release", "--output", out, "--nologo"], { check: false });
+    if (compiled.code !== 0) throw new Error(`hand.cs does not compile:\n${compiled.stdout}`);
+    return [join(out, "hand.exe")];
+  },
+  pictured: (hand, file) => hand("picture", file),
+  /** The system's browser asks whether to open the app, and they say yes. */
+  handsOver: (desk) => desk.presses("button", "Open", "msedge"),
+  said: () => shell("Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction Ignore | Where-Object Message -Match 'prism|WebView2' | Select-Object -First 5 | Format-List TimeCreated, Message | Out-String").catch(String),
+
+  async desk({ desk, hand, scratch, packages }) {
+    // A password they know, and a lock that asks for it at once, as Windows has
+    // it on a person's computer: a server first wants three keys pressed that no
+    // program can press.
+    const own = join(scratch, "own");
+    const password = `Ada-${randomBytes(9).toString("hex")}!`;
+    await writeFile(own, password);
+    await run("net", ["user", process.env.USERNAME, password]);
+    await shell("Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System DisableCAD 1 -Type DWord");
+    const session = await shell("(Get-Process -Id $PID).SessionId");
+    const program = join(scratch, "hand", "hand.exe");
+    const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
+    const isRunning = async () => (await text(run("tasklist", ["/fi", "imagename eq prism.exe", "/nh"]))).includes("prism.exe");
+    return {
+      /** Installs the app by its installer, over the one that is there. */
+      async installs(file) {
+        if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
+        await run(file, ["/S"]);
+      },
+      opens: () => run("cmd", ["/c", "start", "", app]),
+      async closes() {
+        await hand("goes", "prism");
+        await wait(500);
+        await desk.keys("alt+F4");
+        await until("the app's end", async () => !(await isRunning()));
+      },
+      /** Windows locks the session, as by the key for it. */
+      async locks() {
+        await hand("locks");
+        await until("the system's lock", () => hand("locked"));
+        await wait(2000);
+      },
+      /** They open it by their password, which the lock's own desktop takes from the system alone. */
+      async unlocks() {
+        await run("schtasks", ["/create", "/f", "/tn", "cyfr-proof", "/sc", "once", "/st", "00:00", "/ru", "SYSTEM", "/rl", "highest", "/tr", `"${program}" into ${session} "${own}"`]);
+        await run("schtasks", ["/run", "/tn", "cyfr-proof"]);
+        await until("the end of the system's lock", async () => !(await hand("locked")), 40_000);
+      },
+      /** The files its person has, by name. */
+      files: async () => (await readdir(join(process.env.USERPROFILE, "Downloads")).catch(() => [])).filter((name) => name.startsWith("taken")).join("\n"),
+    };
+  },
+};
+
+export const begin = (of) => beside.begin(WINDOWS, of);

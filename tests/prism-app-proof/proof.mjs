@@ -40,10 +40,12 @@ await mkdir(pictures, { recursive: true });
 const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
 
-const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs" }[process.platform]);
+const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs", win32: "./windows.mjs" }[process.platform]);
 const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken], pictures, keeps: process.argv.includes("--keep") });
 said("the desktop is there, with its homes and the account pages");
 
+/** The account page at `path`, and no other whose path begins so. */
+const at = (path) => ({ test: (url) => new URL(url).pathname === path, toString: () => path });
 /** In a page: presses what has this id, once it can be seen. */
 async function pressed(page, where, id) {
   await page.waitFor(where, `#${id}`, (id) => document.getElementById(id)?.checkVisibility(), id);
@@ -60,7 +62,7 @@ async function goes(host) {
 async function slice() {
   // ── somebody with an account ────────────────────────────────
   await desk.browses(`https://${ACCOUNTS}/account/new`);
-  const NEW = /\/account\/new/;
+  const NEW = at("/account/new");
   const { page: begins, passkeys } = await desk.tab(NEW);
   await begins.waitFor(NEW, "the name's field", () => document.getElementById("name")?.checkVisibility());
   await begins.call(NEW, (name) => {
@@ -84,7 +86,7 @@ async function slice() {
   said("the app opens and asks its person to sign in");
   await desk.presses("button", "Sign in");
   await desk.sees("Go on in your browser");
-  const DEVICE = /\/account\/device(#|$)/;
+  const DEVICE = at("/account/device");
   const { page: signs } = await desk.signsIn(DEVICE, held);
   await signs.waitFor(DEVICE, "the question", () => document.getElementById("match")?.checkVisibility());
   const [called, code] = await signs.call(DEVICE, () => ["device-name", "device-code"].map((id) => document.getElementById(id).textContent.trim()));
@@ -111,6 +113,8 @@ async function slice() {
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
+  if (!desk.isThere) return said("what its person signs for is not shown here: this machine cannot ask whether they are there");
+
   // ── what its Aqua thinks with ───────────────────────────────
   await desk.presses("button", "Add a credential");
   await desk.types("entry", "Name", "OpenAI");
@@ -118,8 +122,7 @@ async function slice() {
   await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
   await desk.keys("Return");
   await desk.sees("Store this credential");
-  await desk.scrolls();
-  await desk.presses("button", "Sign");
+  await desk.answers("Sign");
   await desk.isThere();
   await desk.sees("Stored");
   await desk.presses("button", "Close");
@@ -131,7 +134,7 @@ async function slice() {
   await desk.sees("Use a credential");
   await desk.picture("a-card");
   said("a message begins a turn, whose card stands on the system surface");
-  await desk.presses("button", "Allow once");
+  await desk.answers("Allow once");
   await desk.sees("You said: Hello there");
   await desk.picture("the-run-goes-on");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
@@ -156,7 +159,7 @@ async function slice() {
   // asks for something.
   await desk.presses("button", "Send");
   await desk.sees("Use a credential");
-  await desk.presses("button", "Always allow");
+  await desk.answers("Always allow");
   await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
   await goes("work.test");
   await home.release();
@@ -164,7 +167,7 @@ async function slice() {
   assert.match(await desk.shows(), /Live · work\.test/);
   await desk.sees("https://home.test");
   await desk.picture("a-card-of-the-other-home");
-  await desk.presses("button", "Allow once");
+  await desk.answers("Allow once");
   await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
@@ -179,22 +182,27 @@ async function slice() {
   said("neither home holds a word of the other");
 
   // ── closed, and opened again ────────────────────────────────
+  // At the home that is not the first of its list, where it opens by itself.
+  await goes("work.test");
   await desk.closes();
   await desk.opens();
-  await desk.sees("Live · home.test");
-  await desk.sees("You said: Hello there");
+  await desk.sees("Live · work.test");
   await desk.picture("opened-again");
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
+  await goes("home.test");
+
+  for (const each of [home, work]) await each.rested();
+  said("each home's teller ended by nothing but its own rest");
 }
 
 try {
   await desk.installs(packaged);
   await slice();
-  await lock(desk, "home.test", said);
+  await lock(desk, desk.isThere ? ["home.test", "work.test"] : ["home.test"], said);
   await desk.closes();
   await desk.installs(taken);
   await desk.opens();
-  await wall(desk, home, "home.test", said);
+  await wall(desk, home, "home.test", said, work && desk.isThere ? "work.test" : undefined);
   said("done");
 } catch (why) {
   process.exitCode = 1;
@@ -202,6 +210,7 @@ try {
   await desk.picture("failed").catch(() => {});
   console.error(await desk.shows().catch(String));
   console.error(await desk.log());
+  for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
 } finally {
   await ends(process.exitCode);
 }

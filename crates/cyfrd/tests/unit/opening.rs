@@ -309,6 +309,40 @@ async fn an_opening_waits_so_long_for_its_teller_whatever_it_does_in_between() {
     }
 }
 
+/// Whoever reads why a home ended learns which it was and for how long: the
+/// one is mended by a machine that does less, the other by its disk.
+#[test]
+fn a_home_that_lost_its_lease_says_how() {
+    let held = Duration::from_millis(16_900);
+    let unrenewed = |why| LeaseLost::Unrenewed { held, why };
+    for (lost, says) in [
+        (LeaseLost::Taken, "another opening's"),
+        (
+            LeaseLost::StoodStill { held },
+            "did nothing for 16 s, and a home is given up after 14: it was paused",
+        ),
+        (
+            unrenewed(None),
+            "not written for 16 s, and a home is given up after 14: the disk, or a change before this one, came to no end",
+        ),
+        (
+            unrenewed(Some(StoreError::Unavailable)),
+            "after 14: the store could not be written",
+        ),
+        (LeaseLost::GaveUp, "panicked, and once more"),
+        (
+            LeaseLost::Unreleased {
+                why: StoreError::Unavailable,
+            },
+            "was closed, and its file could not be told so: the store could not be written",
+        ),
+    ] {
+        let stop = Stop::from(lost);
+        assert_eq!(stop.code(), 70);
+        assert!(stop.to_string().contains(says), "{stop}");
+    }
+}
+
 /// Every way a home ends by itself, by the name `host_control.json` gives it.
 /// One that ends cleanly is in `tests/cyfrd/ends.rs` with the others.
 fn stop(end: &str) -> Option<Stop> {
@@ -317,12 +351,14 @@ fn stop(end: &str) -> Option<Stop> {
     let refusal = |class| Refusal::new(class, prima::Reason::new("why"), "No.");
     let because = String::new;
     Some(match end {
-        "lease_lost" | "stalled" | "panicked" => Stop::Faulted(because()),
+        "lease_lost" => LeaseLost::Taken.into(),
+        "stalled" | "panicked" => Stop::Faulted(because()),
         "corrupt" => OpenError::Failed(arca::StoreError::Corrupt {
             statement: "leases",
         })
         .into(),
         "held" => OpenError::Held.into(),
+        "late" => OpenError::Late.into(),
         "teller_absent" => teller(refusal(Class::Unavailable)),
         "teller_silent" => teller(refusal(Class::Timeout)),
         "listener_taken" => Stop::Unavailable(because()),

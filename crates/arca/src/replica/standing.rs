@@ -20,7 +20,7 @@ pub(crate) const DEADLINE_MS: u64 = 15_000;
 
 pub(crate) struct Standing(Mutex<Clocks>);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Clocks {
     /// When the claim is taken for lost, since the machine started: a time
     /// after the last write of it began that is known to have landed.
@@ -76,7 +76,7 @@ impl Standing {
     pub(crate) fn holds(&self, now: u64) -> Result<(), LeaseLost> {
         let mut clocks = self.clocks();
         clocks.look(now);
-        clocks.lost.map_or(Ok(()), Err)
+        clocks.lost.clone().map_or(Ok(()), Err)
     }
 
     pub(crate) fn loses(&self, why: LeaseLost) {

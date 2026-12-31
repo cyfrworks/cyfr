@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arca::{FileStanding, LeaseLost, OpenError, SecurityCap};
 use prima::{Generation, HomeId, Mark, RestoreId};
@@ -15,6 +16,21 @@ use super::*;
 const LEASE_MS: u64 = 15_000;
 /// How long its holder writes and renews: a second less.
 const HELD_MS: u64 = LEASE_MS - 1_000;
+
+/// Nobody asked for the lease in all of `ms`.
+fn stood_still(ms: u64) -> LeaseLost {
+    LeaseLost::StoodStill {
+        held: Duration::from_millis(ms),
+    }
+}
+
+/// It was asked for in time, and not written in all of `ms`.
+fn unrenewed(ms: u64, why: Option<StoreError>) -> LeaseLost {
+    LeaseLost::Unrenewed {
+        held: Duration::from_millis(ms),
+        why,
+    }
+}
 
 fn open(folder: &Folder, floor: Option<u64>, clock: &Clock) -> Result<Opening, OpenError> {
     let floor = floor.map(|floor| Generation::new(floor).unwrap());
@@ -369,8 +385,8 @@ async fn one_that_lost_the_home_cannot_commit_whatever_it_had_begun() {
     // It is not even begun.
     assert_eq!(ran.load(Ordering::Relaxed), 0);
     assert_eq!(count(&stale.store).await, Err(StoreError::NotOwner));
-    assert_eq!(stale.lease.renew().await, Err(LeaseLost::RanOut));
-    assert_eq!(stale.lease.release().await, Err(LeaseLost::RanOut));
+    assert_eq!(stale.lease.renew().await, Err(stood_still(LEASE_MS)));
+    assert_eq!(stale.lease.release().await, Err(stood_still(LEASE_MS)));
 
     // And the one that has it goes on.
     note(&next.store, 3).await.unwrap();
@@ -422,10 +438,19 @@ async fn a_lease_is_renewed_until_the_time_to_take_it_for_lost_and_never_after()
     note(&opening.store, 1).await.unwrap();
     // Nobody else can have it yet, and it is lost all the same.
     clock.pass_ms(HELD_MS);
-    assert_eq!(opening.lease.renew().await, Err(LeaseLost::RanOut));
-    assert_eq!(opening.lease.renew().await, Err(LeaseLost::RanOut));
+    assert_eq!(opening.lease.renew().await, Err(stood_still(HELD_MS)));
+    assert_eq!(opening.lease.renew().await, Err(stood_still(HELD_MS)));
     assert_eq!(note(&opening.store, 2).await, Err(StoreError::NotOwner));
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
+}
+
+/// As where the file was put back under it, or another machine took the home.
+#[tokio::test]
+async fn one_whose_file_is_another_openings_is_told_so() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let mut opening = open(&folder, None, &clock).unwrap();
+    testkit::by_hand(&folder, "UPDATE leases SET generation = 9");
+    assert_eq!(opening.lease.renew().await, Err(LeaseLost::Taken));
 }
 
 /// A transaction that does not return holds up the renewal behind it, and
@@ -441,13 +466,44 @@ async fn a_lease_is_lost_in_time_though_the_writer_is_stuck() {
         clock.pass_ms(HELD_MS);
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
-    assert_eq!(renewed, Err(LeaseLost::RanOut));
+    assert_eq!(renewed, Err(unrenewed(HELD_MS, None)));
     drop(free);
     // It had begun in time and ends too late, though nobody else can have had
     // the home since.
     assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
     // The renewal that was still waiting renews nothing.
     assert_eq!(note(&opening.store, 1).await, Err(StoreError::NotOwner));
+}
+
+/// One that is let go of did not stand still for as long as it waited.
+#[tokio::test]
+async fn a_release_that_was_asked_for_in_time_waited_and_did_not_stand_still() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    let (free, stuck) = held_up(&opening.store).await;
+    let mut releasing = Box::pin(opening.lease.release());
+    let asked =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(releasing.as_mut().poll(cx).is_pending()));
+    assert!(asked.await);
+    clock.pass_ms(HELD_MS);
+    drop(free);
+    assert_eq!(soon(releasing).await, Err(unrenewed(HELD_MS, None)));
+    assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
+}
+
+/// Nor was it given up, where its file cannot be written as it is let go of.
+#[tokio::test]
+async fn a_release_that_cannot_be_written_says_so_and_nothing_of_the_lease() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = open(&folder, None, &clock).unwrap();
+    let in_the_way = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    in_the_way.execute_batch("BEGIN IMMEDIATE").unwrap();
+    clock.pass_ms(3_000);
+    let why = StoreError::Unavailable;
+    assert_eq!(
+        soon(opening.lease.release()).await,
+        Err(LeaseLost::Unreleased { why })
+    );
 }
 
 /// A renewal is good for as long as it says, and not from when its answer
@@ -457,8 +513,8 @@ async fn a_renewal_that_is_collected_too_late_is_none() {
     for (passes, renewed) in [
         (0, Ok(())),
         (HELD_MS - 1, Ok(())),
-        (HELD_MS, Err(LeaseLost::RanOut)),
-        (LEASE_MS + 1, Err(LeaseLost::RanOut)),
+        (HELD_MS, Err(stood_still(HELD_MS))),
+        (LEASE_MS + 1, Err(stood_still(LEASE_MS + 1))),
     ] {
         let (folder, clock) = (Folder::new(), testkit::clock());
         let mut opening = open(&folder, None, &clock).unwrap();
@@ -503,7 +559,7 @@ async fn a_lost_lease_is_told_of_as_its_time_ends() {
         drop(free);
         // What it held up ends too late to be kept.
         assert_eq!(stuck.await.unwrap(), Err(StoreError::NotOwner));
-        assert_eq!(renewed, Err(LeaseLost::RanOut));
+        assert_eq!(renewed, Err(unrenewed(HELD_MS, None)));
         told.push(at.duration_since(over));
         if told.iter().any(|late| *late < Duration::from_millis(120)) {
             return;
@@ -534,7 +590,10 @@ async fn a_lease_is_lost_in_time_though_the_file_cannot_be_written() {
         clock.pass_ms(HELD_MS);
     };
     let (renewed, ()) = soon(async { tokio::join!(opening.lease.renew(), passes) }).await;
-    assert_eq!(renewed, Err(LeaseLost::RanOut));
+    assert_eq!(
+        renewed,
+        Err(unrenewed(HELD_MS, Some(StoreError::Unavailable)))
+    );
 }
 
 /// Whoever writes just now keeps every other from beginning. One that lost the
@@ -572,7 +631,7 @@ async fn one_that_took_over_is_not_taken_for_dead_by_a_third() {
     assert_eq!(next.store.generation().get(), 2);
     // The stale one has the lock it had, which is the home's no more.
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
-    assert_eq!(stale.lease.release().await, Err(LeaseLost::RanOut));
+    assert_eq!(stale.lease.release().await, Err(stood_still(LEASE_MS)));
     assert_eq!(open(&folder, None, &clock).err(), Some(OpenError::Held));
     note(&next.store, 1).await.unwrap();
     next.lease.renew().await.unwrap();

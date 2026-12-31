@@ -7,7 +7,8 @@
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
-//! none. What a home calls this device is kept with the key it was given to:
+//! none. An account goes with all that is kept of it once its log lists the
+//! device no more, or its person says so. What a home calls this device is kept with the key it was given to:
 //! by another key the device is a new one there.
 //!
 //! It is one record, read whole or not at all.
@@ -203,14 +204,38 @@ impl Kept {
     }
 
     pub fn remove(&mut self, account: &Identifier, home: &Home) {
-        self.homes.retain(|it| !it.is_of(account, home));
+        self.retain(|it| !it.is_of(account, home));
     }
 
-    /// The device is on the account no more: nothing of it is kept.
+    /// The app has this account no more: nothing of it is kept.
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
-            self.homes.retain(|it| it.account != account.identifier);
+            self.retain(|it| it.account != account.identifier);
         }
+    }
+
+    fn is_anothers(&self, home: &KeptHome) -> bool {
+        let own = self.account.as_ref().map(|it| it.identifier);
+        own != Some(home.account)
+    }
+
+    /// Whether anything is kept of an account that is not the app's now.
+    pub fn has_others(&self) -> bool {
+        self.homes.iter().any(|it| self.is_anothers(it))
+    }
+
+    /// Nothing is kept of any account but the app's own.
+    pub fn leave_others(&mut self) {
+        let own = self.account.as_ref().map(|it| it.identifier);
+        self.retain(|it| own == Some(it.account));
+    }
+
+    /// The home that was shown last is named no longer than it is kept.
+    fn retain(&mut self, stays: impl FnMut(&KeptHome) -> bool) {
+        self.homes.retain(stays);
+        let homes = &self.homes;
+        self.shown
+            .take_if(|shown| !homes.iter().any(|it| it.home == *shown));
     }
 }
 

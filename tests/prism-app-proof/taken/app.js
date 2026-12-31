@@ -302,6 +302,9 @@ async function asking(is) {
 }
 
 button("Ask to open a link", () => asks({ t: "host", act: "open_link", arg: `${OUT}link` }).then(({ ok }) => says(`the link: ${ok ? JSON.stringify(ok) : "not opened"}`)));
+button("Your CYFRs", () => asks({ t: "host", act: "homes" }));
+// Long enough for no press to count any more.
+button("Ask to open a link later", () => setTimeout(() => asks({ t: "host", act: "open_link", arg: `${OUT}link` }).then(({ ok }) => says(`the link, later: ${ok ? JSON.stringify(ok) : "not opened"}`)), 7000));
 button("Ask for the weather", () => calls("message.send", { body: "Look up the weather in Oslo" }).then(({ ok }) => says(`the weather was ${ok ? "asked for" : "not asked for"}`)));
 
 await invoke("bridge_listen", {

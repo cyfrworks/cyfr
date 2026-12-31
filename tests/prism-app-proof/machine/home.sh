@@ -44,6 +44,12 @@ socat "TCP-LISTEN:$((8100 + nth)),fork,reuseaddr" SYSTEM:"tar -C $at/home -cf - 
 as $cyfrd /built/cyfrd admin setup-link --description /run/home/description.json 2>&1 | says setup
 # Its standard input is its keeper's, and stays open.
 sleep infinity | as $locus env -i $(cat "$told/locus") /built/role role runtime --runner /built/runner --locus /locus 2>&1 | says locus &
-group=$teller as $teller /built/cyfr-teller --dir /teller --socket /run/teller/teller.sock --home-uid $cyfrd --locus-identities /run/cyfr-locus/locus.json 2>&1 | says teller &
+# It ends by itself for want of anything asked of it, and is started again, as it
+# is whatever it ended by.
+while :; do
+  code=0
+  group=$teller as $teller /built/cyfr-teller --dir /teller --socket /run/teller/teller.sock --home-uid $cyfrd --locus-identities /run/cyfr-locus/locus.json || code=$?
+  echo "ended with $code"
+done 2>&1 | says teller &
 # What it writes its state to is the home's own user's, as it asks.
 as $cyfrd sh -c '/built/cyfrd serve --description /run/home/description.json 5>&1 2>&1 | cat' | says cyfrd

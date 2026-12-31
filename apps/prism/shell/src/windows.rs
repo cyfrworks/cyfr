@@ -81,8 +81,11 @@ pub(crate) fn make<R: Resource>(
     let window = window.build()?;
     window.resources_table().add(made);
     #[cfg(target_os = "linux")]
-    if label == SYSTEM {
-        covering(app, &window)?;
+    {
+        dying(&window)?;
+        if label == SYSTEM {
+            covering(app, &window)?;
+        }
     }
     let app = app.clone();
     window.on_window_event(move |event| {
@@ -111,6 +114,28 @@ pub(crate) fn make<R: Resource>(
         }
     });
     Ok(())
+}
+
+/// The process of a page ended by itself, or never began. Its window goes: it
+/// would stand there empty, and the host would not know.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn ended(window: &tauri::Window) {
+    eprintln!("the page of the {} window ended by itself", window.label());
+    let _ = window.destroy();
+}
+
+/// Hears of that where the framework does not tell it.
+#[cfg(target_os = "linux")]
+fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use gtk::prelude::ObjectExt as _;
+    let its = window.as_ref().window();
+    window.with_webview(move |webview| {
+        let webview = webview.inner();
+        webview.connect_local("web-process-terminated", false, move |_| {
+            ended(&its);
+            None
+        });
+    })
 }
 
 fn disturbed(shell: &Shell) {
@@ -146,6 +171,32 @@ pub(crate) fn marks(app: &AppHandle, unread: bool) {
     if let Some(main) = app.get_webview_window(MAIN) {
         let _ = main.set_title(if unread { UNREAD } else { TITLE });
     }
+}
+
+/// Brings the app before its person, who pressed for it elsewhere: what the
+/// host asks, where it asks, and the application otherwise. No system is made
+/// to where nobody did.
+pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let mut windows = [SYSTEM, MAIN].into_iter();
+        let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
+            return;
+        };
+        let _ = window.unminimize();
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = window.gtk_window() {
+            crate::press::front(&window, press.as_deref());
+        }
+        // The start that was pressed for handed on its right to the front.
+        #[cfg(windows)]
+        if let Ok(window) = window.hwnd() {
+            prism_platform::front(window);
+        }
+        // A Mac brings a program to the front with the link it tells it of.
+        #[cfg(not(target_os = "linux"))]
+        drop(press);
+    });
 }
 
 /// While the host asks, the application takes no pointer and no key: its
