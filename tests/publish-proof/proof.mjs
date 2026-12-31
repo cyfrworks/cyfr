@@ -302,7 +302,7 @@ async function main(browser) {
   const { bundle } = await ask({ op: "sign", lines });
   await signature.fill(bundle);
   const sealed = await publishes("signed");
-  assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with your signature beside it\./);
+  assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with what you pasted as its signature, which is checked before anything is sent\./);
   assert.ok(sealed.shown.includes("Signed yes"), sealed.shown);
   assert.equal(sealed.ended[0], "Published, signed");
   assert.equal(await released("openai", versionOf(sealed)), /as (sha256:[0-9a-f]{64})/.exec(sealed.says)[1]);
