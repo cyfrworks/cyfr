@@ -6,15 +6,31 @@
 //! made with it and goes with it.
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
-use tauri::webview::NewWindowResponse;
+#[cfg(windows)]
+use tauri::webview::PlatformWebview;
+use tauri::webview::{NewWindowResponse, PermissionResponse};
 use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::Shell;
+use crate::{Shell, refuse};
 
 const TITLE: &str = "CYFR";
 /// The title while something is there that the person has not seen. It stands
 /// where others see it, and says no more.
 const UNREAD: &str = "• CYFR";
+
+/// Both WebViews reach no network: the documents and the port to the host are
+/// the program's own schemes. All else of WebKitGTK's goes by a proxy where
+/// nobody listens: at that port only what root starts could. On a Mac
+/// `prism_platform::refuse` says the same.
+#[cfg(target_os = "linux")]
+const NOWHERE: &str = "http://127.0.0.1:9";
+/// What WebView2 is started with: what the framework gives it where it is
+/// given nothing else, and that it finds no host. It sends the request of a
+/// navigation before it asks whether there may be one, and a request that is
+/// sent has said what its address says.
+#[cfg(windows)]
+const ENGINE: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --host-resolver-rules=\"MAP * ~NOTFOUND\"";
 
 /// Where each WebView is told that its data is, one folder for each
 /// generation. On Windows that is its own store and browser process, which a
@@ -39,7 +55,7 @@ pub(crate) fn clear(app: &AppHandle) {
 
 /// Makes the window of `label`, and tells its WebView which it is: `made` is
 /// kept in that instance alone.
-pub(crate) fn make<R: Resource>(
+pub fn make<R: Resource>(
     app: &AppHandle,
     label: &'static str,
     generation: u64,
@@ -55,7 +71,10 @@ pub(crate) fn make<R: Resource>(
         .initialization_script_for_all_frames(DOCUMENT_START)
         .on_navigation(move |url| is_embedded(label, url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_download(|_, _| false);
+        .on_download(|_, _| false)
+        // Else WebView2 asks the person itself, beside the system surface, and
+        // WebKit on a Mac asks nobody and grants.
+        .on_permission_request(|_, _| PermissionResponse::Deny);
     // The framework gives the program's scheme to one context for each folder
     // it is told, and on Linux a private WebView has a context of its own. So
     // with one folder for them all only the first would load.
@@ -66,6 +85,14 @@ pub(crate) fn make<R: Resource>(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = generation;
+    #[cfg(windows)]
+    {
+        window = window.additional_browser_args(ENGINE).visible(false);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        window = window.proxy_url(NOWHERE.parse().expect("it is an address"));
+    }
     // A Mac has the program's menu whatever window there is. Elsewhere a
     // menu is a window's, and the application's has it.
     #[cfg(not(target_os = "macos"))]
@@ -73,44 +100,98 @@ pub(crate) fn make<R: Resource>(
         window = window.menu(crate::menu::bar(app)?);
     }
     if label == SYSTEM {
-        window = window.inner_size(520.0, 640.0).resizable(false).center();
+        window = window.inner_size(520.0, 640.0).resizable(false);
         if let Some(main) = app.get_webview_window(MAIN) {
             window = window.parent(&main)?;
         }
+    } else {
+        // At first all of the application side by side, the bar over the board
+        // in one line, or as much of that as there is room for. And never so
+        // little that anything of its strip is cut off.
+        window = window
+            .inner_size(1280.0, 800.0)
+            .min_inner_size(400.0, 640.0)
+            .prevent_overflow();
     }
-    let window = window.build()?;
+    let window = window.center().build()?;
     window.resources_table().add(made);
+    let is_told = refuse::every_window(&window);
     #[cfg(target_os = "linux")]
-    if label == SYSTEM {
-        covering(app, &window)?;
-    }
-    let app = app.clone();
-    window.on_window_event(move |event| {
-        let shell = app.state::<Shell>();
-        match event {
-            // Closing the application's window quits. So does closing the
-            // host's where there is no other; over the application it only
-            // puts off what is asked.
-            WindowEvent::CloseRequested { .. }
-                if label == MAIN || app.get_webview_window(MAIN).is_none() =>
-            {
-                shell.quit(0);
-            }
-            WindowEvent::Focused(true) if label == MAIN => {
-                shell.with(|homes, now| homes.wake(now));
-            }
-            WindowEvent::Focused(_)
-            | WindowEvent::Moved(_)
-            | WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-                if label == SYSTEM =>
-            {
-                disturbed(&shell);
-            }
-            _ => {}
-        }
+    let is_told = is_told.and_then(|()| match label {
+        SYSTEM => covering(app, &window),
+        _ => Ok(()),
     });
-    Ok(())
+    // WebView2 alone can refuse, and is seen once it has not.
+    #[cfg(windows)]
+    let is_told = is_told
+        .and_then(|()| dying(&window))
+        .and_then(|()| window.show());
+    if is_told.is_err() {
+        // None stays open whose engine does as a page says.
+        let _ = window.destroy();
+    }
+    is_told
+}
+
+/// What happened to the window of `label`, from the moment it is there: its
+/// person may close it before its page is.
+pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
+    let shell = app.state::<Shell>();
+    match event {
+        // By now the window's label is free for the next.
+        WindowEvent::Destroyed => shell.destroyed(label),
+        // Closing the application's window quits. So does closing the host's
+        // where there is no other; over the application it only puts off what
+        // is asked.
+        WindowEvent::CloseRequested { .. }
+            if label == MAIN || app.get_webview_window(MAIN).is_none() =>
+        {
+            shell.quit(0);
+        }
+        WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
+            shell.with(|homes, now| homes.wake(now));
+        }
+        WindowEvent::Focused(_)
+        | WindowEvent::Moved(_)
+        | WindowEvent::Resized(_)
+        | WindowEvent::ScaleFactorChanged { .. }
+            if label == SYSTEM =>
+        {
+            disturbed(&shell);
+        }
+        _ => {}
+    }
+}
+
+/// The process of a page ended by itself, or never began. Its window goes: it
+/// would stand there empty, and the host would not know.
+#[cfg(windows)]
+fn ended(window: &tauri::Window) {
+    eprintln!("the page of the {} window ended by itself", window.label());
+    let _ = window.destroy();
+}
+
+/// Hears of that where the framework does not tell it.
+#[cfg(windows)]
+fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let its = window.as_ref().window();
+    tell(window, move |webview| {
+        prism_platform::page_ends(&webview.controller(), move || ended(&its))
+    })
+}
+
+/// Has `does` done to the engine of a window, and says how it went. Here, on
+/// the thread that made it, that is before this returns.
+#[cfg(windows)]
+pub(crate) fn tell(
+    window: &tauri::WebviewWindow,
+    does: impl FnOnce(PlatformWebview) -> std::io::Result<()> + Send + 'static,
+) -> tauri::Result<()> {
+    let (tells, told) = std::sync::mpsc::channel();
+    window.with_webview(move |webview| {
+        let _ = tells.send(does(webview));
+    })?;
+    Ok(told.try_recv().map_err(std::io::Error::other)??)
 }
 
 fn disturbed(shell: &Shell) {
@@ -174,14 +255,27 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
     });
 }
 
-/// While the host asks, the application takes no pointer and no key: its
-/// window is disabled for just as long as there is a system window, whichever
-/// of the two was made first.
-pub(crate) fn arrange(app: &AppHandle) {
+/// While the host asks, the application takes no pointer and no key, for just as
+/// long as there is a system window, whichever of the two was made first.
+///
+/// Each system has its own way. Windows disables a window. On Linux the system
+/// window is modal to the program: GTK ends the program where a window is
+/// disabled while its page has one open to choose a day in. On macOS the
+/// framework disables a window by a sheet, which lies over the system window
+/// too and takes its presses, so every window but the system's is held.
+pub fn arrange(app: &AppHandle) {
+    let system = app.get_webview_window(SYSTEM);
+    #[cfg(target_os = "macos")]
+    prism_platform::hold(system.as_ref().and_then(|it| it.ns_window().ok()));
+    #[cfg(target_os = "linux")]
+    if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
+        use gtk::prelude::GtkWindowExt as _;
+        asking.set_modal(true);
+    }
     let Some(main) = app.get_webview_window(MAIN) else {
         return;
     };
-    let system = app.get_webview_window(SYSTEM);
+    #[cfg(windows)]
     let _ = main.set_enabled(system.is_none());
     let _ = match system {
         Some(system) => system.set_focus(),
