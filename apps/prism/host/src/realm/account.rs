@@ -59,10 +59,10 @@ fn page_of(step: Step, account: Option<&Account>, others: bool) -> SignInPage {
 /// Why an account is not forgotten: a key of it is here still.
 fn not_forgotten(why: HolderError) -> GateRejection {
     let message = if why == HolderError::Locked {
-        "Nothing was forgotten: this app’s key is locked away on this computer. Unlock the \
-         computer or its keyring, then try again."
+        "This computer’s keyring is locked, so nothing was forgotten. Unlock it and try again."
     } else {
-        "Nothing was forgotten: this app’s key could not be deleted from this computer. Try again."
+        "This app’s key could not be deleted here, so nothing was forgotten. In your browser, \
+         remove this computer from your account’s devices, then try again."
     };
     refused(Class::Unavailable, "key_not_deleted", message)
 }
@@ -241,6 +241,10 @@ impl Homes {
                         let shown = self.surface.finish(page, why, now.steady);
                         self.surfaced(shown, now, acts);
                     }
+                    if why != HolderError::Locked {
+                        let done = self.sign_in.check_anyway();
+                        self.signed(done, now, acts);
+                    }
                     return;
                 }
                 let done = self.sign_in.removed();
@@ -333,16 +337,17 @@ impl Homes {
     }
 
     /// An account's log came, or it did not. One that lists this device no
-    /// more signs its person out.
+    /// more signs its person out, and is forgotten here.
     pub fn account_read(
         &mut self,
         account: &Identifier,
         directory: &Directory,
         now: Now,
     ) -> Vec<Act> {
-        let was_in = self.is_signed_in();
+        let (was_in, had_one) = (self.is_signed_in(), self.sign_in.account().is_some());
         let done = self.sign_in.read(account, directory, now.wall);
-        if was_in && !self.is_signed_in() {
+        let is_forgotten = had_one && self.sign_in.account().is_none();
+        if is_forgotten || (was_in && !self.is_signed_in()) {
             return self.signed_out(done, now);
         }
         let mut acts = Vec::new();

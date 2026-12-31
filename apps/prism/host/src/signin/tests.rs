@@ -733,6 +733,38 @@ fn a_log_that_lists_the_device_no_more_signs_its_person_out() {
     assert!(device.sign_in.check().is_empty());
 }
 
+/// Whoever has their account forgotten is out, by their own word or since the
+/// key does not open, and it is asked after for them.
+#[test]
+fn a_log_is_read_for_whoever_presses_for_it_and_holds_up_no_sign_in() {
+    let shut = || {
+        let mut device = Device::signed_out();
+        device.sign_in.account.as_mut().unwrap().signed_in = true;
+        device.sign_in.shut();
+        device
+    };
+    for mut device in [Device::signed_out(), shut()] {
+        let known = device.holder.key().kid();
+        let reads = [Act::Read(device.log.account())];
+        assert_eq!(device.sign_in.check_anyway(), reads);
+        assert!(device.read(1).is_empty() && !device.sign_in.is_signed_in());
+        device.log.remove(known);
+        assert_eq!(device.sign_in.check_anyway(), reads);
+        assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
+        assert_eq!(device.sign_in.account(), None);
+    }
+    // One that does not answer is asked again, and a sign-in goes before it.
+    for begins in [SignIn::start, SignIn::start_another] {
+        let mut device = Device::signed_out();
+        device.sign_in.check_anyway();
+        let (account, nothing) = (device.log.account(), Directory::Unreachable);
+        assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
+        assert!(device.sign_in.due().is_some());
+        begins(&mut device.sign_in, "Laptop", &device.draw, 2);
+        assert!(device.sign_in.is_under_way());
+    }
+}
+
 /// That an account is closed is signed by nobody, and it may be open again: it
 /// signs its person out, and what the device has stays.
 #[test]

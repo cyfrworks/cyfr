@@ -831,11 +831,44 @@ fn an_account_whose_key_stays_is_not_forgotten() {
     assert_eq!(app.says_why(), "say \"key_not_deleted\"");
     assert_eq!((written(&app), &app.shown["page"]), (kept, &page));
     assert_eq!(app.holder.holds(), Holds::Own);
-    // The same press again, once the key can be deleted.
-    app.holder.lock(false);
+    // The press had its person asked, who opened it: the same press again.
+    assert_eq!(app.holder.asked(), 1);
     app.submits(&forget);
     assert_eq!(app.holder.holds(), Holds::Nothing);
     assert!(!written(&app).contains("bob"));
+    assert_eq!(app.holder.asked(), 1);
+}
+
+/// What kept the key is there no more. The app says what its person can do,
+/// and once they did the press that failed does what it is for.
+#[test]
+fn an_account_whose_key_cannot_be_deleted_is_forgotten_once_it_lists_that_no_more() {
+    let mut app = after_two();
+    let mut log = FakeLog::new(2);
+    log.add(app.holder.key());
+    let presses = |app: &mut App, log: &FakeLog| {
+        app.did();
+        app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+        assert_eq!(app.did(), ["say \"key_not_deleted\"", "read"]);
+        let directory = Directory::Answered {
+            log: log.values(),
+            handle: Called::Held("bob".to_owned()),
+        };
+        let now = app.now();
+        let acts = app.homes.account_read(&log.account(), &directory, now);
+        app.done(acts);
+    };
+    app.holder.goes_away();
+    let page = app.shown["page"].clone();
+    presses(&mut app, &log);
+    assert_eq!((app.holder.asked(), &app.shown["page"]), (0, &page));
+    assert!(written(&app).contains("https://bob.example"));
+    log.remove(app.holder.key().kid());
+    presses(&mut app, &log);
+    let start = json!({"page": "sign_in", "step": "start", "others": true});
+    assert_eq!(app.shown["page"], start);
+    let kept = written(&app);
+    assert!(!kept.contains("bob") && kept.contains(CAROL), "{kept}");
 }
 
 /// Whoever leaves from a page that stands there would never read what waits

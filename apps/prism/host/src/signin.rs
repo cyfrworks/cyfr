@@ -448,8 +448,8 @@ impl SignIn {
     pub fn start(&mut self, name: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let is_in = self.is_signed_in();
         match &mut self.phase {
-            Phase::Idle if is_in => return Vec::new(),
-            Phase::Idle => {}
+            Phase::Idle | Phase::Checking { .. } if is_in => return Vec::new(),
+            Phase::Idle | Phase::Checking { .. } => {}
             // The key of the attempt before waits for a directory that does
             // not answer. It is asked now, since nobody can be signed in
             // without it.
@@ -457,10 +457,7 @@ impl SignIn {
                 *again = Some(now);
                 return vec![Act::Show(Step::Failed(Failure::Unreachable))];
             }
-            Phase::Reading { .. }
-            | Phase::Waiting(_)
-            | Phase::Confirming { .. }
-            | Phase::Checking { .. } => {
+            Phase::Reading { .. } | Phase::Waiting(_) | Phase::Confirming { .. } => {
                 return Vec::new();
             }
         }
@@ -474,7 +471,7 @@ impl SignIn {
     pub fn start_another(&mut self, name: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let mut acts = Vec::new();
         match &self.phase {
-            Phase::Idle if !self.is_signed_in() => {}
+            Phase::Idle | Phase::Checking { .. } if !self.is_signed_in() => {}
             // The key of an attempt before is asked after no more.
             Phase::Reading { .. } => acts = self.destroys(),
             Phase::Idle | Phase::Waiting(_) | Phase::Confirming { .. } | Phase::Checking { .. } => {
@@ -654,10 +651,20 @@ impl SignIn {
     }
 
     /// Has the log read for whether it still lists this device: as the app
-    /// starts, and where a home lets the device in no more.
+    /// starts, and where a home lets the device in no more. Nobody who is
+    /// signed out is asked after.
     pub fn check(&mut self) -> Vec<Act> {
-        let account = self.account.as_ref().filter(|_| self.is_signed_in());
-        match (&self.phase, account) {
+        if self.is_signed_in() {
+            self.check_anyway()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The same for whoever pressed for it, signed in or not: they have the
+    /// account forgotten here, and its key cannot be deleted.
+    pub fn check_anyway(&mut self) -> Vec<Act> {
+        match (&self.phase, &self.account) {
             (Phase::Idle | Phase::Checking { again: Some(_), .. }, Some(account)) => {
                 self.phase = Phase::Checking {
                     again: None,
@@ -669,12 +676,13 @@ impl SignIn {
         }
     }
 
-    /// What the log says of the device of a person who is signed in. One that
-    /// lists its key no more ends that. One that does not follow says nothing
-    /// that is believed.
+    /// What the log says of the device. One that lists its key no more ends
+    /// what the app has of the account, whether or not that key opens. One
+    /// that does not follow says nothing that is believed.
     fn checked(&mut self, directory: &Directory, wait: Millis, now: Wall) -> Vec<Act> {
         self.phase = Phase::Idle;
-        let (Some(known), Some(account)) = (self.known_kid(), &mut self.account) else {
+        let known = self.holder.key().map(|key| key.kid());
+        let (Some(known), Some(account)) = (known, &mut self.account) else {
             return Vec::new();
         };
         let seen = Some((account.seq, account.head));
@@ -910,12 +918,16 @@ impl SignIn {
     }
 
     /// Destroys every key there is, for a person who has the account forgotten
-    /// here. Where one stays the account does too, to be forgotten again.
+    /// here. Where one stays the account does too, to be forgotten again, and
+    /// where it is locked away this press has its person asked to open that.
     pub fn drops_keys(&self) -> Result<(), HolderError> {
         for gone in [self.holder.destroy_device(), self.holder.destroy_pending()] {
             if let Err(why) = gone
                 && why != HolderError::Absent
             {
+                if why == HolderError::Locked {
+                    self.holder.asks_to_open();
+                }
                 return Err(why);
             }
         }
