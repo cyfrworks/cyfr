@@ -47,7 +47,7 @@ case $package in
     version=$(dpkg-deb --field "$package" Version)
     ;;
   *.rpm)
-    quietly dnf install -y --setopt=install_weak_deps=False dbus-x11 glib2 procps-ng python3 which xorg-x11-server-Xvfb xauth xwininfo
+    quietly dnf install -y --setopt=install_weak_deps=False dbus-x11 diffutils glib2 procps-ng python3 which xorg-x11-server-Xvfb xauth xwininfo
     install() { quietly dnf install -y --setopt=install_weak_deps=False "$package"; }
     remove() { quietly dnf remove -y cyfr; }
     files() { rpm --query --list cyfr; }
@@ -87,7 +87,7 @@ exec sleep 120
 SESSION
 chmod 755 "$work" "$work/session"
 # The program does not ask the engine for its sandbox yet.
-runuser -u "$person" -- env -u XDG_RUNTIME_DIR -u SUDO_USER HOME="/home/$person" WEBKIT_FORCE_SANDBOX=1 \
+runuser -u "$person" -- env -i HOME="/home/$person" USER="$person" PATH=/usr/bin:/bin WEBKIT_FORCE_SANDBOX=1 \
   xvfb-run --auto-servernum --server-args='-screen 0 1280x800x24' dbus-run-session -- "$work/session" >"$work/app" 2>&1 &
 running=$!
 
