@@ -113,6 +113,13 @@ async function goes(host) {
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
+/** Where something of the app is on the screen, and how wide and high it is. */
+const measures = async (role, name) => (await text(hand("prism", "measures", role, name))).split(" ").map(Number);
+/** Sees the picture that its person sends, 320 by 200, drawn in the width of a message: one that is not drawn has a name too, and not its shape. */
+async function seesPicture() {
+  const [, , wide, high] = await measures("image", "cat.png");
+  assert.ok(wide > 160 && Math.abs(wide / high - 1.6) < 0.05, `the picture is drawn ${wide} by ${high}`);
+}
 /** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
 async function opens() {
   const pressed = await text(run("docker", ["exec", desk, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
@@ -283,15 +290,21 @@ async function slice() {
   // as it is typed, and nothing but its name says what it is.
   await run("docker", ["exec", "--user", "ada", desk, "convert", "-size", "320x200", "gradient:red-blue", "/home/ada/cat.png"]);
   await presses("button", "Attach files");
-  await sees("Open");
+  await sees("Open File");
   await ada("--pipe", "--wait", "xdotool", "key", "ctrl+l");
   await ada("--pipe", "--wait", "xdotool", "type", "--delay", "20", "/home/ada/cat.png");
   await picture("a-picture-is-picked");
   await ada("--pipe", "--wait", "xdotool", "key", "Return");
   await sees("Take cat.png off");
   await presses("button", "Send");
-  await sees("cat.png,");
-  said("a picture is picked in the desktop's own window, and sent");
+  await seesPicture();
+  await sees('You said: Attached file: "cat.png".');
+  // It has its height after the thread went to its end, and is not left half behind the box that is written in, nor is what is said to it.
+  const [[, above, , high], [, foot]] = [await measures("image", "cat.png"), await measures("entry", "Message")];
+  await picture("the-picture-that-is-sent");
+  assert.ok(above + high < foot, `the picture ends at ${above + high}, and the box begins at ${foot}`);
+  assert.doesNotMatch(await shows(), /New messages further down/);
+  said("a picture is picked in the desktop's own window, sent, and shown at once, with what is said to it");
 
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.
@@ -305,8 +318,8 @@ async function slice() {
   await goes("home.test");
   await sees("cat.png,");
   await presses("button", "Show");
-  await until("the picture", async () => /^image: cat\.png$/m.test(await shows()));
-  await picture("the-picture-that-was-sent");
+  await seesPicture();
+  await picture("the-picture-read-again");
   said("the picture that was sent is shown as one in the thread, read from the home");
 
   for (const each of [home, work]) await each.rested();

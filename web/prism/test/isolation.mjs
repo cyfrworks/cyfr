@@ -520,6 +520,9 @@ async function hostile() {
   );
   await page.call(KERNEL, () => clearInterval(busy));
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
+  await page.waitFor(KERNEL, "that what was typed goes with it", () => document.querySelector("dialog.form .status").textContent === "Press Cancel again to throw away what you typed.");
+  await sleep(GUARD_MS + 100);
+  await page.call(KERNEL, click, "dialog.form button", "Cancel");
   await page.waitFor(APP, "the application loaded anew, on the page its person was on", () => document.body.getAttribute("data-page") === "settings");
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form").open), false);
   step(`the form for a secret is typed in from the moment it is there, with the kernel busy and the application taking the focus all the while: all ${LETTERS.length} letters are the kernel's, and the application comes back on the page its person was on`);
@@ -565,7 +568,7 @@ await proof(async (keep) => {
     throw why;
   };
   await isolated().catch(said);
-  const copy = keep(await planting({ "hostile-dep": HOSTILE_PACKAGE }));
+  const copy = keep(await planting({ "hostile-dep": HOSTILE_PACKAGE }, page.folder));
   await copy.build("app/src/main.ts", 'import "hostile-dep";', true);
   home = keep(await stubHome({ dist: copy.dist }));
   await hostile().catch(said);

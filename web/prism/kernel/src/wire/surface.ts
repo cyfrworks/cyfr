@@ -13,8 +13,8 @@ import type { Rejection } from "./rejection.ts";
 export type AccountFace = { id: string; name?: string };
 /** Which home asks, by the host's own record of it. */
 export type HomeFace = { name: string; origin: string; account: AccountFace };
-/** One presentation, answered by its token once. It is of no home where it is the app's own. */
-export type Showing = { token: string; seq: number; home: HomeFace | null };
+/** One presentation, answered by its token once. It is of no home where it is the app's own. `rests` where its person may be typing for a prompt of the system's that is gone. */
+export type Showing = { token: string; seq: number; home: HomeFace | null; rests?: true };
 
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
 export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
@@ -31,11 +31,13 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that what was signed for was not done, that what came back from a provider's page is of no connection that is open here, or that a sign-in came back which this app did not ask for. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that one went with its home, that what was signed for was not done, that what came back from a provider's page is of no connection that is open here, or that a sign-in came back which this app did not ask for. */
 export type Notice =
   | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
   | { notice: "late"; title: string; says: string }
+  /** The home of the card went out of reach while the system asked whether its person is there. `again` where the card is asked again once it is back. */
+  | { notice: "lost"; title: string; again: boolean }
   /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
@@ -65,14 +67,18 @@ export type HostPage =
 export type Question = "open_link" | "download";
 
 export type ToSurface =
-  /** `own` where a call made in this app waits for the card: such a card is not set aside. `again` where it is asked in the place of one its person signed. */
-  | { t: "card"; showing: Showing; card: Card; own?: true; again?: true }
+  /** `own` where a call made in this app waits for the card: such a card is not set aside. `again` where it is asked in the place of one its person signed, and `filled` where what they filled in to a form goes with it. */
+  | { t: "card"; showing: Showing; card: Card; own?: true; again?: true; filled?: true }
   | { t: "page"; showing: Showing; page: HostPage }
   | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
   /** Nothing changed for the guard's time: it is answered from now on. */
   | { t: "arm"; token: string }
   /** A sign was taken, and the system asks whether its person is there. */
   | { t: "wait"; token: string }
+  /** They were, and the card is signed: its home is told. */
+  | { t: "signed"; token: string }
+  /** Its person is about to close the window itself, and it stays for what is typed in it. */
+  | { t: "leaves"; token: string }
   | { t: "say"; token: string; field?: string; refusal: Rejection }
   /** What a form's call came to, by the number it was made under. */
   | ({ t: "ret"; token: string; id: number } & Outcome)
@@ -92,7 +98,9 @@ export type Submission =
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
 /** What a form asks while it stands, all by `system_call` and each answered by its number: a call to its home, text for the clipboard, the provider's page the last answer named, or to sign out of the account on this computer. */
 export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit"; id: number } | { t: "sign_out"; id: number };
-export type FromSurface = Response | Request;
+/** Whether something is typed that goes with what is presented, of which its person was not told. It comes by `system_call` too, and nothing answers it. */
+export type Typed = { t: "typed"; is: boolean };
+export type FromSurface = Response | Request | Typed;
 
 /** The command `message` goes by. */
 export const commandOf = ({ t }: FromSurface): string => (t === "verdict" || t === "submit" || t === "answer" || t === "closed" ? `system_${t}` : "system_call");

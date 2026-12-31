@@ -704,6 +704,41 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
     assert!(told[1..].iter().all(|it| it.get("page").is_none()));
 }
 
+/// A home that lets this computer in no more leaves nothing of what was
+/// being written at the host. The application cannot have the host let go of
+/// it then: nothing but what is the host's own is taken once the session is
+/// over.
+#[test]
+fn a_draft_is_let_go_of_as_the_home_lets_nobody_in() {
+    let mut app = App::live();
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    let (home, now) = (origin("alice"), app.now());
+    let at = app.homes.at(&home).unwrap();
+    let socket = app.homes.homes[at].socket(Line::Device);
+    let why = Closed {
+        code: Close::StandingEnded.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "signed_out");
+    let (generation, epoch) = (
+        app.homes.generation,
+        app.homes.realm().unwrap().bridge.epoch(),
+    );
+    let lets_go = json!({"t": "draft", "draft": ""});
+    assert_eq!(
+        app.posts_as(generation, epoch, &lets_go),
+        Err(Fault::EpochOver)
+    );
+    app.listens();
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert!(told[0].get("draft").is_none(), "{}", told[0]);
+}
+
 #[test]
 fn a_document_listens_before_it_posts() {
     let mut app = App::live();
@@ -1312,6 +1347,9 @@ fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
             // The second stands for the first, which was signed, and says so.
             assert_eq!(app.shown["own"], true);
             assert_eq!(app.shown.get("again").is_some(), signed == 2);
+            // What was filled in to CYFR's own form goes with either.
+            let filled = app.shown.get("filled").is_some();
+            assert_eq!(filled, op_name == "vault.put");
             app.verdict("sign");
             app.attends();
             app.answers("alice", "system.settle", &json!({"ok": {}}));
@@ -1957,6 +1995,25 @@ fn the_list_says_who_is_signed_in_and_signs_them_out() {
     assert_eq!(page["account"]["name"], "alice");
 }
 
+/// A list that is opened while nobody is signed in names nobody, though the
+/// app has an account still, and signs nobody out.
+#[test]
+fn a_list_names_nobody_who_is_signed_out() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    assert!(app.homes.sign_in.account().is_some());
+    app.closes();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    app.did.clear();
+    app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    assert_eq!(app.did(), ["say \"malformed\""]);
+}
+
 /// The device is open, and its keyring is not: a home says so by a word of its
 /// own, and its person can be asked once more.
 #[test]
@@ -1993,7 +2050,9 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
     app.watch.enter(DeviceState::Suspended);
     let acts = app.homes.device(DeviceState::Suspended, now);
     app.done(acts);
-    assert_eq!(app.did(), ["end prompt"]);
+    // It went for the lock: nothing says that a home is out of reach.
+    assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
+    assert!(!app.homes.surface.is_open());
     app.attends();
     assert!(!app.sent["alice"].iter().any(|it| it["op"] == SETTLE));
     // Every home is left, and what was unlocked there is locked.
@@ -2022,6 +2081,89 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
     );
 }
 
+/// The lock ends the prompt, and with it every session. The card that is asked
+/// again after it says that nobody answered, and comes back by itself.
+#[test]
+fn a_card_whose_prompt_a_lock_took_away_says_so_after_it() {
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
+    app.verdict("sign");
+    for state in [DeviceState::Suspended, DeviceState::Unlocked] {
+        app.watch.enter(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+    }
+    app.connects("alice", ACT, 2);
+    app.did();
+    app.card("alice", &confirmation("alice", 1));
+    assert_eq!(app.shown["card"]["title"], "Store this credential");
+    assert_eq!(app.did(), ["say \"not_answered\""]);
+}
+
+/// The home ends the session, or starts again and is there with another. What
+/// is typed for the prompt is typed for no page of the application's: the
+/// window that asked has the keyboard still.
+#[test]
+fn a_session_that_ends_during_a_prompt_leaves_its_window_there() {
+    let ends: [fn(&mut App); 2] = [
+        |app| app.says("alice", &json!({"t": "revoke", "reason": "expired"})),
+        |app| app.loses("alice"),
+    ];
+    for ends in ends {
+        let mut app = App::live();
+        app.card("alice", &confirmation("alice", 1));
+        app.takes_up();
+        app.verdict("sign");
+        app.did();
+        ends(&mut app);
+        assert_eq!(app.did(), ["end prompt"]);
+        let lost = |again: bool| {
+            json!({"page": "notice", "notice": "lost",
+                "title": "Store this credential", "again": again})
+        };
+        assert_eq!(app.shown["page"], lost(true));
+        // The next session is there, and the page of the last stands.
+        app.pass(250);
+        app.connects("alice", ACT, 2);
+        assert!(app.homes.surface.is_open());
+        assert_eq!(app.shown["page"], lost(true));
+        app.card("alice", &confirmation("alice", 1));
+        app.closes();
+        assert_eq!(app.shown["card"]["title"], "Store this credential");
+        // Of a home that is let go of nobody is asked again.
+        app.verdict("sign");
+        let now = app.now();
+        let acts = app.homes.remove(&origin("alice"), now);
+        app.done(acts);
+        assert_eq!(app.shown["page"], lost(false));
+    }
+}
+
+/// Something that is typed in a window is said before that is closed itself.
+#[test]
+fn a_window_with_something_typed_in_it_stays_once() {
+    let mut app = App::live();
+    opens(&mut app, "secret_form");
+    let instance = app.homes.surface.instance().unwrap();
+    let now = app.now();
+    assert!(app.homes.system_leaves(instance, now).is_none());
+    app.responds(Command::SystemCall, json!({"t": "typed", "is": true}));
+    let now = app.now();
+    let acts = app.homes.system_leaves(instance, now).unwrap();
+    assert!(matches!(
+        &acts[..],
+        [Act::ToSystem {
+            told: ToSystem::Leaves { .. },
+            ..
+        }]
+    ));
+    app.pass(GUARD_MS);
+    let now = app.now();
+    assert!(app.homes.system_leaves(instance, now).is_none());
+}
+
 /// A platform that says nothing of a change is asked all the same, and one
 /// that stays as it was is acted on once.
 #[test]
@@ -2032,7 +2174,7 @@ fn a_lock_and_an_unlock_that_nobody_told_are_seen() {
     app.verdict("sign");
     app.watch.set(DeviceState::Locked);
     app.pass(1);
-    assert_eq!(app.did(), ["end prompt"]);
+    assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
     assert_eq!(std::mem::take(&mut app.left), ["alice", "bob"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();

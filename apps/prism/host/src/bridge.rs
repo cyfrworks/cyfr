@@ -225,8 +225,8 @@ pub struct Picked {
     pub bytes: Vec<u8>,
 }
 
-/// What a file is by the ending of its name, for each ending that Chrome knows
-/// by itself on every system. It is a hint, as a browser's is: whoever shows a
+/// What a file is by the ending of its name: those of the endings that Chrome
+/// knows by itself on every system that a person is likely to pick a file of. It is a hint, as a browser's is: whoever shows a
 /// file goes by what is in it.
 const TYPES: &[(&str, &str)] = &[
     ("apng", "image/apng"),
@@ -268,6 +268,8 @@ const TYPES: &[(&str, &str)] = &[
     ("ogv", "video/ogg"),
     ("opus", "audio/ogg"),
     ("pdf", "application/pdf"),
+    ("pjp", "image/jpeg"),
+    ("pjpeg", "image/jpeg"),
     ("png", "image/png"),
     ("ppt", "application/vnd.ms-powerpoint"),
     (
