@@ -21,6 +21,7 @@
 <h1>Use your recovery code</h1>
 <label for="code-input">Recovery code</label>
 <textarea id="code-input" rows="3" autocomplete="off" autocapitalize="characters" spellcheck="false"></textarea>
+<p class="hint">With it you can add a passkey or remove one you lost, and it keeps working. Replace everything ends it, with every passkey, device and publishing key. If you lose the code and every passkey, nobody can bring your account back.</p>
 <div class="actions"><button type="button" class="primary" id="enter-code">Continue</button></div>
 <p class="error" id="enter-error" role="alert" hidden></p>
 </section>
@@ -35,6 +36,7 @@
 </section>
 <section id="added" hidden>
 <h1>Your passkey is added</h1>
+<p>Your recovery code still works.</p>
 <p>Use it to go on with this:</p>
 <p><strong class="account" id="added-what"></strong></p>
 <dl class="facts" id="added-what-facts"></dl>
@@ -60,7 +62,7 @@
 <p class="hint">The one you have keeps working.</p>
 <div class="actions"><button type="button" id="add-code">Add another recovery code</button></div>
 </div>
-<p class="hint">Removes every passkey, device and recovery code, and gives you one new code.</p>
+<p class="hint">Removes every passkey, device and recovery code, ends every publishing key, and gives you one new code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
 <p class="error" id="account-error" role="alert" hidden></p>
 <p id="code-note" role="status" hidden></p>

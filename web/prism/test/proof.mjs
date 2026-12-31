@@ -125,7 +125,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…92bb8701)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
-  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
+  await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram takes a Chat bot token for api.telegram.org. Store what is missing first: in Settings, under Credentials.");
   assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("an API key is no bot: with no chat credential stored, there is nothing to pair");
@@ -237,7 +237,7 @@ async function slice() {
   assert.equal(await page.call(APP, () => document.querySelector(".asking").hidden), false);
   await page.call(APP, click, "button", "Stop");
   await page.waitFor(KERNEL, "the withdrawn card to close", () => !document.querySelector("dialog.system").open);
-  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "");
+  await page.waitFor(APP, "the turn over", () => document.querySelector(".turn").textContent === "" && document.querySelector(".said > li:last-child").textContent === "Your Aqua was stopped before it answered.");
   step("a turn waiting at a card is stopped from the thread, and its card is withdrawn");
 
   // A card that moves is not answered where it lands: its guard starts anew.

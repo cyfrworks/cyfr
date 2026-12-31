@@ -38,7 +38,9 @@ fn answer(answer: &Answer) -> String {
     }
 }
 
-/// Who did it, with what, who drew that, and what they said by it.
+/// What their person did, with what, who drew that, and what they said by it.
+/// It is told of an own thread alone, where nobody draws but its person and
+/// their Aqua.
 pub(super) fn said(told: &Told) -> String {
     let control = format!("the {} {}", told.kind, quoted(&told.label));
     let did = match &told.said {
@@ -53,15 +55,12 @@ pub(super) fn said(told: &Told) -> String {
         }
         Said::Sent(_) => format!("sent {control}"),
     };
-    let drew = match (told.drawn_by == told.person, told.drawn_by_hand) {
-        (true, true) => "They drew it themselves".to_owned(),
-        (true, false) => "You drew it".to_owned(),
-        (false, true) => format!("{} drew it", told.drawn_by),
-        (false, false) => format!("{}'s Aqua drew it", told.drawn_by),
+    let drew = match told.drawn_by_hand {
+        true => "They drew it themselves",
+        false => "You drew it",
     };
     let mut said = format!(
-        "Your person, {}, {did} on this thread's canvas. {drew}, as the node {}.",
-        told.person,
+        "Your person {did} on this thread's canvas. {drew}, as the node {}.",
         quoted(told.node.as_str())
     );
     if let Said::Sent(answers) = &told.said {

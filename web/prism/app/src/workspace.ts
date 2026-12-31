@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
-import { type View, button, el, uncovers } from "./dom.ts";
+import { type View, button, el, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
@@ -71,6 +71,10 @@ export function workspace(transport: Transport): void {
   /** The page that is shown, and whether its person typed, chose or pressed anything there. */
   let at: Place | undefined;
   let isUsed = false;
+  /** The thread that was open last, where that was not today's. */
+  let last: string | undefined;
+  /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
+  const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
     home(home, { draft, page, entry, signed, refused, restarted }) {
       if (draft) drafts.restore(draft);
@@ -152,7 +156,7 @@ export function workspace(transport: Transport): void {
   listed.replaceChildren(symbol("list"), "All threads");
   threads.marks(listed);
   const pages = PAGES.map(([label, picture, place]) => {
-    const element = button(label, () => go(place, true), { title: label });
+    const element = button(label, () => go(place.page === "thread" ? back() : place, true), { title: label });
     element.replaceChildren(symbol(picture), label);
     if (place.page === "thread") threads.marks(element);
     return { place, element };
@@ -175,6 +179,7 @@ export function workspace(transport: Transport): void {
     document.body.setAttribute("data-page", place.page);
     kernel.page(place.page === "settings" ? `settings.${place.section}` : place.page);
     [at, isUsed] = [place, false];
+    if (place.page === "thread") last = place.thread;
     shown = view(place);
     main.replaceChildren(shown.element);
     // What the page that was left said of anyone is let go of, with the page.
@@ -182,7 +187,7 @@ export function workspace(transport: Transport): void {
     for (const { place: { page }, element } of pages) mark(element, page === place.page);
     threads.show(place);
     main.scrollTop = 0;
-    if (focus) main.focus({ preventScroll: true });
+    if (focus) focuses(main, { preventScroll: true });
   }
 
   /**
@@ -252,7 +257,13 @@ export function workspace(transport: Transport): void {
           await threads.change(named, change);
           if (change.archived) leaves(named);
         },
-        changed({ gone }) {
+        changed({ gone, over }) {
+          if (over && named) return threads.over(named);
+          if (over === false && named) {
+            threads.sitsAgain(named);
+            if (threadHere === named) go({ page: "thread", thread: named }, main.contains(document.activeElement));
+            return;
+          }
           if (!gone || !named) return void threads.read();
           // Nothing of it is kept from then on, whether or not a list ever said who sits there.
           drafts.keeps((thread) => thread !== named);
@@ -325,8 +336,8 @@ export function workspace(transport: Transport): void {
     listed.setAttribute("aria-expanded", String(open));
     outside.hidden = !open;
     main.inert = open;
-    if (open && focus) threads.focus();
-    else if (wasOpen && focus) listed.focus();
+    if (open && focus) threads.focuses();
+    else if (wasOpen && focus) focuses(listed);
     if (wasOpen && !open) uncovers();
   }
 

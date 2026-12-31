@@ -89,9 +89,8 @@ async fn an_aqua_draws_and_is_told_what_its_person_presses_there() {
     page.until(2, is_ended).await;
     let told = world.script.lock().unwrap().told.clone();
     assert_eq!(told.len(), 2, "{told:?}");
-    let said = format!("Your person, {}, pressed the button", alice.person);
     assert!(
-        told[1].contains(&said) && told[1].contains("You drew it"),
+        told[1].contains("Your person pressed the button") && told[1].contains("You drew it"),
         "{told:?}"
     );
 

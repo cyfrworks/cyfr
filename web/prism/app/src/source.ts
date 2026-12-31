@@ -5,7 +5,7 @@
 // one they are at, and what it is built into.
 
 import { textOf } from "./blobs.ts";
-import { button, el } from "./dom.ts";
+import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, part, row } from "./parts.ts";
@@ -27,6 +27,8 @@ const ENDED: Partial<Record<Build["state"], string>> = { queued: "The build is w
 const STATES: Record<Build["state"], string> = { queued: "Waiting for the builder", running: "Building", built: "Built", refused: BUILT_NOTHING.other };
 const stands = ({ state, reason }: Build) => (state === "refused" && reason ? BUILT_NOTHING[reason] : STATES[state]);
 
+/** What a file is saved for, said to whoever writes it. */
+const SAVED = "Nothing runs by this until you build it and use that version.";
 /** What became of what was typed where a file is another by now. */
 const KEPT = "Nothing was written, and what you wrote is still here.";
 
@@ -166,7 +168,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   async function edit(path: string, called: string): Promise<void> {
     if (edited && isUnsaved()) {
       page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
-      return edited.area.focus();
+      return focuses(edited.area);
     }
     const mine = ++editing;
     // Until another file is asked for, or the page is left: then it is read no further, and nothing is said of it.
@@ -184,7 +186,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
         return isBuiltNext ? undefined : again();
       },
       `Edit ${called}`,
-      undefined,
+      SAVED,
       {
         of: () => fileOf(own, path),
         send: "Save",
@@ -205,7 +207,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     form.setAttribute("open", "");
     open.replaceChildren(form);
     open.scrollIntoView({ block: "nearest" });
-    area.focus({ preventScroll: true });
+    focuses(area, { preventScroll: true });
   }
 
   /** What is at `path` in the source, and else the revision that has nothing there. */
@@ -227,7 +229,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     ({ path, content }, over = 0) => ({ entry: own, path, at: (added = over), content: { text: content } }),
     (done) => (moves(added, done), again()),
     "New file",
-    undefined,
+    SAVED,
     {
       of: ({ path }) => fileOf(own, path ?? ""),
       over: { there: ({ path }) => stoodAt(path, (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`), looksFirst: true },

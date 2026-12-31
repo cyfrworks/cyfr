@@ -12,7 +12,7 @@ import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
-import { stopped } from "./stopped.ts";
+import { UNOPENED, stopped } from "./stopped.ts";
 import { givenAt } from "../../shared/src/names.ts";
 
 /** Something said. */
@@ -26,8 +26,8 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
-export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard });
+/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. A turn that was `stopped` stands where that was, under what it was asked. */
+export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard } | { stopped: true });
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -38,8 +38,10 @@ export interface State {
   turn?: TurnChange;
   /** Why the last thing asked was not done. */
   trouble?: string;
-  /** The person may read it no more. */
+  /** The home said that the person may read it no more. */
   isOver?: true;
+  /** It did not open, for whatever reason. */
+  isUnopened?: true;
 }
 
 /** What was not done, in a sentence for a person. */
@@ -78,7 +80,7 @@ const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
 
 /** Whether it is something an Aqua said. */
 const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
-const madeAt = (item: Item): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
+const madeAt = (item: Item & ({ said: Said } | { card: PlacedCard })): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
 
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
@@ -193,7 +195,8 @@ export class Thread {
         end: (reason, message) => {
           this.#stop = undefined;
           if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#clear({ trouble: undefined });
-          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
+          if (reason === "refused") return this.#set({ trouble: message ?? UNOPENED, isUnopened: true });
+          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" ? { isOver: true } : {}) });
         },
       },
       { retryActivation: false },
@@ -202,6 +205,8 @@ export class Thread {
 
   #apply(event: ThreadEvent, place: number): void {
     this.last = Math.max(this.last, place);
+    // What the home sends of it is its word that the person may read it, whatever it said before.
+    if (this.state.isOver || this.state.isUnopened) this.#set({ isOver: undefined, isUnopened: undefined, trouble: undefined });
     if ("turn" in event) return this.#turns(event.turn, place);
     if ("card" in event) return this.#hear({ place, ...this.#whose({ place, card: event.card }), card: event.card });
     const { id, author, body, at, attachments } = event.message;
@@ -215,7 +220,7 @@ export class Thread {
    * does not say which turn it came of: it may be any that was begun by then and changed since, or goes on, as one that waits
    * while another is answered. Where those are not all of one, it is nobody's.
    */
-  #whose(item: Item): { member?: string; unsigned?: true } {
+  #whose(item: Parameters<typeof madeAt>[0]): { member?: string; unsigned?: true } {
     const { place } = item;
     const next = this.#changes.find((change) => change.place > place);
     const between = () => this.state.items.filter((one) => one.place > place && one.place < (next?.place ?? 0) && isWord(one)).length;
@@ -231,13 +236,14 @@ export class Thread {
     this.#changes = [...this.#changes.filter((change) => change.turn.id !== turn.id), { place, turn, begun }].sort((one, other) => one.place - other.place);
     const items = this.state.items.map((item) => {
       // What was there before the turn is none of its.
-      if (madeAt(item) < begun || !("card" in item || isWord(item))) return item;
+      if ("stopped" in item || madeAt(item) < begun || !("card" in item || isWord(item))) return item;
       const { member, unsigned, ...is } = item;
       const of = this.#whose(item);
       // What was signed rightly is the thing it was, and is not drawn anew.
       return of.unsigned !== unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
     });
     this.#set({ turn: this.#changes.at(-1)?.turn ?? turn, items });
+    if (turn.state === "stopped") this.#hear({ place, stopped: true, ...(turn.member !== undefined && { member: turn.member }) });
   }
 
   /** Nothing is held of it any more: it is read from its start. */
@@ -257,7 +263,7 @@ export class Thread {
   #set(change: { [Key in keyof State]?: State[Key] | undefined }): void {
     if (this.#ended) return;
     const next = { ...this.state, ...change };
-    for (const name of ["thread", "turn", "trouble"] as const) if (next[name] === undefined) delete next[name];
+    for (const name of ["thread", "turn", "trouble", "isOver", "isUnopened"] as const) if (next[name] === undefined) delete next[name];
     this.state = next as State;
     this.#changed(this.state);
   }

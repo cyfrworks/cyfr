@@ -84,7 +84,7 @@ try {
   const { share } = (await admin.confirmed("share.create", { subject: key, audience: everyone, caps })).shared;
   const mine = { share, subject: key, audience: everyone, caps, state: "live", used_today: 0 };
   assert.deepEqual(await shares(admin), { yours: [mine], offered: [], more: false });
-  const offered = [{ share, subject: key, name: "Shared key", owner: adminId }];
+  const offered = [{ share, name: "Shared key", kind: "api_key", hosts: MODELS.hosts, owner: adminId }];
   for (const { session } of [ana, bea]) {
     assert.deepEqual(await shares(session), { yours: [], offered, more: false });
     assert.deepEqual((await session.call("vault.list", {})).entries.entries, []);

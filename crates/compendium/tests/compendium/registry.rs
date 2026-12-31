@@ -431,6 +431,41 @@ pub async fn pull_as(
     EntryHandlers::pull(&*home.compendium, call).await
 }
 
+/// What the page of `named` says of where its one version is from: the digest
+/// its maker published it under, and whether that was signed.
+async fn from_a_registry(home: &Home, named: &str) -> Option<(String, bool)> {
+    let args = EntryInspectArgs {
+        entry: entry(named),
+        after: None,
+        digest: None,
+        file: None,
+        from: None,
+        functions: None,
+        log: None,
+        release: None,
+        webhook: None,
+    };
+    let call = home.admit::<EntryInspect>(args).await;
+    let read = EntryHandlers::inspect(&*home.compendium, call).await;
+    let EntryInspectAnswer::Entry {
+        described,
+        versions,
+        ..
+    } = read.unwrap()
+    else {
+        panic!("an entry")
+    };
+    let [version] = &versions[..] else {
+        panic!("one version")
+    };
+    // The version that is looked at says it itself, wherever it stands among
+    // the others and whether or not the list has it.
+    assert!(described.unwrap().pulled == version.pulled);
+    let pulled = version.pulled.as_ref()?;
+    assert_ne!(pulled.digest, version.digest);
+    Some((pulled.digest.clone(), pulled.signed))
+}
+
 /// Answers a push of `parts` new blobs and the manifest under its tag.
 pub fn takes(custody: FakeCustody, parts: usize) -> FakeCustody {
     let blobs = (0..parts).fold(custody, |custody, _| {
@@ -588,6 +623,10 @@ async fn what_was_published_is_pulled_into_another_home_whole() {
         signed: false,
     };
     assert!(pulled == expected);
+    // It is found by the digest its maker published, which is not that of what
+    // is stored here.
+    let kept = from_a_registry(&home, "r:alice.weather:1.0.0").await;
+    assert!(kept == Some((digest.clone(), false)));
     let read = home.read(athanor_of(me()), |compendium, rows| {
         let entries = compendium.entries();
         assert!(entries.runnable(rows, &entry("r:alice.weather")).is_err());
@@ -1584,10 +1623,14 @@ async fn a_namespace_that_signs_is_let_in_signed_and_in_no_other_way() {
         let home = Home::with(FakeBuilds::default(), &custody);
         settle(&home, signed_by(seed)).await;
         let pulled = pull(&home, "r:alice.weather:1.0.0").await;
-        pulled.map(|answer| match answer {
+        let signed = pulled.map(|answer| match answer {
             EntryPullAnswer::Pulled { signed, .. } => signed,
             EntryPullAnswer::Asked { card } => panic!("{card} is asked"),
-        })
+        })?;
+        // It is said of what is kept, for as long as it is.
+        let kept = from_a_registry(&home, "r:alice.weather:1.0.0").await;
+        assert_eq!(kept, Some((digest.to_string(), signed)));
+        Ok(signed)
     };
     assert_eq!(pulls(7, Some(&list)).await, Ok(true));
     let reason = |refused: Result<bool, Refusal>| refused.unwrap_err().reason.as_str().to_owned();
@@ -1660,6 +1703,9 @@ async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
     };
     let call = other.admit::<compendium::ops::EntryFork>(args).await;
     done(other.compendium.entries().fork(call).await.unwrap());
+    // The fork is its person's own, and nobody published that.
+    assert!(from_a_registry(&other, "t:alice.sky:0.5.0").await.is_some());
+    assert_eq!(from_a_registry(&other, "t:local.mine:0.5.0").await, None);
     let args = EntryInspectArgs {
         entry: entry("t:local.mine"),
         after: None,
@@ -1774,6 +1820,35 @@ async fn a_run_is_handed_no_registrys_credential() {
     let refused = home.sanctum.gate().admit::<EntryPull>(&caller, raw).await;
     assert_eq!(refused.map(drop).unwrap_err().class(), Class::NotFound);
     assert!(custody.asked().is_empty());
+}
+
+/// An offer that is made again under its key, as by whoever was not answered,
+/// is answered as it was, and offers nothing anew.
+#[tokio::test]
+async fn an_offer_that_is_made_again_is_answered_again() {
+    let home = Home::new();
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let offers = async || {
+        let args = RegistryOfferArgs {
+            address: "https://cyfr.example".to_owned(),
+        };
+        let raw = sanctum::RawCall {
+            idem: Some("once".to_owned()),
+            ..sanctum::RawCall::of(&args).unwrap()
+        };
+        let (first, again) = (home.compendium.clone(), home.compendium.clone());
+        let answered = home.sanctum.gate().answer::<RegistryOffer>(
+            &administrator,
+            raw,
+            |call| Box::pin(async move { RegistryHandlers::offer(&*first, call).await }),
+            |call| Box::pin(async move { RegistryHandlers::offer_repeat(&*again, call).await }),
+        );
+        let answered = answered.await.map_err(|why| why.refusal().clone());
+        answered.map(|it| (it.is_repeat, it.answer.get().to_owned()))
+    };
+    let (is_repeat, first) = offers().await.unwrap();
+    assert!(!is_repeat && first.contains("cyfr.example"), "{first}");
+    assert_eq!(offers().await, Ok((true, first)));
 }
 
 #[tokio::test]

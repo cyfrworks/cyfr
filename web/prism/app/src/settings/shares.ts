@@ -11,6 +11,9 @@ import { sharedChoices } from "../threads.ts";
 
 const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? "use" : "uses"} today`;
 
+/** What kind of credential somebody else shares. */
+const KINDS: Record<Offered["kind"], string> = { api_key: "API key" };
+
 /** How often a share may be used in a day, by each person and by all of them. */
 function limits({ each_person: each, everyone: all }: Share["caps"]): string {
   if (each === undefined && all === undefined) return "No daily limit";
@@ -73,7 +76,7 @@ export function shares(ground: Ground, page: Page): void {
       await read();
       const { yours, others } = await all();
       const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
-      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner }) => row(theirs.get(share), people.shows(owner, (called) => `of ${called}`))));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner, kind, hosts }) => row(theirs.get(share), el("span", { class: "setting-meta" }, people.shows(owner, (called) => `of ${called}`), ` · ${KINDS[kind]} · sent to ${hosts.join(", ")}`))));
       return { items: yours };
     },
     ({ share, subject, audience, caps, state, used_today }, again, made) =>

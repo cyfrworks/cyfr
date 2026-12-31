@@ -369,11 +369,12 @@ $defs:
   # says that it cannot; it does not take its credential, or there is none to
   # send; CYFR sends nothing to its address; it sends whoever asks to another;
   # what it answers is not read; it has more tools than are kept of those it may
-  # offer; its list of them all is longer than is read, whichever those are; or
-  # the program it is did not run.
+  # offer; its list of them all is longer than is read, whichever those are; the
+  # program it is has not started yet, and is asked again by itself; or that
+  # program did not run, or gave no answer.
   FailingFor:
     type: string
-    enum: [unreachable, troubled, credential, address, moved, unreadable, too_many, too_long, program]
+    enum: [unreachable, troubled, credential, address, moved, unreadable, too_many, too_long, starting, program]
   Offered:
     type: object
     additionalProperties: false

@@ -5,12 +5,12 @@
 // what each button asks the home for, and what is never on a screen.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
 import { automation } from "../src/automation.ts";
-import { words } from "../src/catalog.ts";
+import { type Operation, families, words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
@@ -32,7 +32,8 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, happens, page, settle } from "./page.ts";
+import { later } from "./canvas.ts";
+import { Page, comesToFront, happens, page, settle } from "./page.ts";
 
 /** What a thread's page asks of the list above it, where nothing is asked. */
 const update = async () => {};
@@ -141,9 +142,11 @@ async function rowsOf(made: Page, legend: string, adds: string, filled: Record<s
   return field.classed("filled-row");
 }
 /** Presses a button that asks to be pressed again. */
-async function twice(on: Page, label: string): Promise<void> {
+async function twice(on: Page, label: string, asks?: string): Promise<void> {
   on.button(label).click();
-  on.button(`${label}: press again`).click();
+  // One that asks something else than its label looks first.
+  if (asks !== undefined) await settle();
+  on.button(`${asks ?? label}: press again`).click();
   await settle();
 }
 
@@ -3185,7 +3188,7 @@ test("a folder that cannot be counted says so at the button that was pressed", a
   const press = async () => (made.button("Delete this").click(), await shown(view), [made.classed("asks").map(({ textContent }) => textContent), made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)]);
   assert.deepEqual(await press(), [["Try again in a moment."], []]);
   isAway = false;
-  assert.deepEqual(await press(), [["Delete 2 files in notes/: press again"], []]);
+  assert.deepEqual(await press(), [["Delete 2 files in notes/: press againWhat is deleted is gone for good."], []]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -3199,6 +3202,7 @@ test("deleting a folder says how many files go with it, and only those that were
   const press = async (label: string) => (made.button(label).click(), shown(view));
   await press("Delete this");
   const asked = "Delete 14 files in notes/: press again";
+  assert.equal(made.classed("asks")[0]?.textContent, `${asked}What is deleted is gone for good.`);
   assert.deepEqual([kernel.asked("file.list").at(-1), kernel.asked("file.delete"), made.button(asked) !== undefined], [{ folder: "data/notes/", whole: true }, [], true]);
 
   // Whoever turns away while it is counted, or after, is asked anew.
@@ -3440,6 +3444,39 @@ test("a thread is said in, its cards read and answered where they were put, its 
   assert.equal(kernel.reading.size, 0);
 });
 
+test("the panel of a thread closes once it was renamed, and stays open where that was refused or its person closed it and went on", async () => {
+  const { ground: on } = await ground();
+  let answer = later<Error | undefined>();
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, async update() {
+    const refused = await answer.promise;
+    if (refused) throw refused;
+  } }, THREAD));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const [summary, name, body] = [manage.tagged("summary")[0], manage.tagged("input")[0], made.tagged("textarea")[0]] as [Page, Page, Page];
+  const renames = () => {
+    answer = later();
+    manage.open = true;
+    name.value = "Garden";
+    name.focus();
+    manage.button("Rename").click();
+  };
+  renames();
+  answer.resolve(refusal("unavailable", "Your CYFR is out of reach."));
+  await settle();
+  assert.deepEqual([manage.open, manage.classed("trouble")[0]?.textContent], [true, "Your CYFR is out of reach."]);
+  renames();
+  assert.equal(manage.open, true);
+  answer.resolve(undefined);
+  await settle();
+  assert.deepEqual([manage.open, document.activeElement], [false, summary]);
+  renames();
+  manage.open = false;
+  body.focus();
+  answer.resolve(undefined);
+  await settle();
+  assert.deepEqual([manage.open, document.activeElement], [false, body]);
+});
+
 test("files that were attached and not sent are attached still when their person comes back, and are sent with the words", async () => {
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m9", seq: 9, thread: THREAD } } });
   const desk = new Drafts(kernel.as).at(THREAD);
@@ -3511,7 +3548,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.match(manage.textContent, /Whoever leaves or is removed: They read nothing said there after this, and what they share with this thread ends for good\. What they said stays\./);
+  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays."));
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -3549,7 +3586,11 @@ test("someone is added to a group by what they are called, of those who are not 
   everyone.people[2] = { person: EVE, name: "eve" };
   await on.people.refresh();
   assert.deepEqual([words(), who.value], [["Choose one", "@eve"], EVE]);
+  // What it comes to is asked first, at the button, with who it is.
   manage.button("Add someone").click();
+  await settle();
+  assert.deepEqual([manage.classed("asks")[0]?.textContent, kernel.asked("shared_thread.add")], ["Add @eve: press againThey read everything in this thread, also what was said before they came.", []]);
+  manage.button("Add @eve: press again").click();
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.deepEqual([kernel.asked("shared_thread.add"), changes, words(), who.value], [[{ thread: SHARED, person: EVE }], [{}], ["Nobody is left to add."], ""]);
 
@@ -3569,7 +3610,7 @@ test("what is shared is said by the names of the credential, the people and the 
     "shared_thread.everyone": () => ({ everyone }),
     "vault.list": { entries: { more: false, entries: [{ entry: KEY, name: "OpenAI" }] } },
     "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: "pair", others: [OTHER_PERSON], seated: 2, archived: true }] } },
-    "share.list": { shares: { more: false, offered: [{ share: fixtureId("shr", 5), subject: fixtureId("ent", 5), name: "Team\u202e  key", owner: OTHER_PERSON }], yours: [share(1, KEY, { person: OTHER_PERSON }), share(2, KEY, { thread: SHARED }), share(3, GONE, { thread: fixtureId("sth", 9) }), share(4, KEY, { everyone: {} })] } },
+    "share.list": { shares: { more: false, offered: [{ share: fixtureId("shr", 5), name: "Team\u202e  key", kind: "api_key", hosts: ["api.example.com", "*.example.org"], owner: OTHER_PERSON }], yours: [share(1, KEY, { person: OTHER_PERSON }), share(2, KEY, { thread: SHARED }), share(3, GONE, { thread: fixtureId("sth", 9) }), share(4, KEY, { everyone: {} })] } },
   });
   const [made, own] = [await shown(settings(on, "shares")), await shown(settings(on, "home"))];
   assert.match(own.textContent, /This CYFR has no name for you yet\./);
@@ -3581,10 +3622,9 @@ test("what is shared is said by the names of the credential, the people and the 
     ["OpenAI", "LiveWith @bob alone · No daily limit (2 of 4) 0 uses today"],
     ["A credential you do not have any more", "Livea thread you are not in · No daily limit (3 of 4) 0 uses today"],
     ["OpenAI", "Liveeveryone here · No daily limit (4 of 4) 0 uses today"],
-    // What somebody else shares is called as they call it.
-    ["Team key", undefined],
+    // What somebody else shares is called as they call it, and said with its kind and where it goes.
+    ["Team key", "of @bob · API key · sent to api.example.com, *.example.org"],
   ]);
-  assert.match(made.classed("row").at(-1)?.textContent ?? "", /of @bob/);
   assert.match(own.textContent, /Others here see you as @me\./);
   assert.equal(made.button("Read again").parentElement?.hidden, true);
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
@@ -3862,8 +3902,7 @@ test("whoever was chosen and cannot be any more is not added, and is asked for a
   assert.deepEqual([trouble(), kernel.asked("shared_thread.add")], ["Whoever you chose cannot be chosen any more. Choose again.", []]);
   everyone.people = here;
   await on.people.refresh();
-  add.click();
-  await settle();
+  await twice(manage, "Add someone", "Add @eve");
   assert.deepEqual(kernel.asked("shared_thread.add"), [{ thread: SHARED, person: EVE }]);
 });
 
@@ -3922,9 +3961,11 @@ test("nobody is added while who sits in a thread is read again, and who was chos
   const [who, add] = [manage.tagged("select")[0] as Page, manage.button("Add someone")];
   const words = () => who.tagged("option").map((option) => option.textContent);
   const presses = async () => {
-    // A press that a browser would not let through comes to nothing either.
-    add.dispatch("click");
-    await rests();
+    // A press that a browser would not let through comes to nothing either, and nor does the one after it.
+    for (let times = 0; times < 2; times++) {
+      add.dispatch("click");
+      await rests();
+    }
   };
   const opens = () => ((manage.open = true), manage.dispatch("toggle"));
   opens();
@@ -4097,9 +4138,9 @@ test("who is here to choose from is read again where it could not be", async () 
 test("an open group that is titled as a pair is called never looks like the pair", async () => {
   const { ground: on } = await ground();
   const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {}, update }, SHARED));
-  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {}, update }, SHARED.replace(/.$/, "1")));
+  const group = await shown(threadView(on, { kind: "group", title: "@bob", others: [OTHER_PERSON], seated: 3, known() {}, changed() {}, update }, SHARED.replace(/.$/, "1")));
   const says = (made: Page) => [made.tagged("h1")[0]?.textContent, made.classed("with")[0]?.textContent];
-  assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group"]]);
+  assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group with @bob and 1 more"]]);
 });
 
 test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
@@ -4108,7 +4149,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^Your Aqua could not answer\. There was no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -4121,8 +4162,37 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua could not answer.");
   ends("provider_silent", 3);
   assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
-  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 4);
+  ends("key_elsewhere", 4);
+  assert.match(told(), /at the address you set for it\. If somebody shared a key with you, they may have ended that\./);
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
   assert.equal(told(), "Your Aqua is working…");
+});
+
+test("a question whose turn was stopped says so where it stands, whatever is asked after it and however often the thread is read", async () => {
+  const { ground: on, kernel } = await ground();
+  const asks = (nth: number, body: string) => ({ message: { id: `m${nth}`, at: nth, author: { person: ME }, body } });
+  const lines = (made: Page) => (made.classed("said")[0] as Page).children.map((line) => (line as Page).textContent.replace(/Copy$/, ""));
+  const [ONE, SCOUT] = ["Your Aqua was stopped before it answered.", "scout was stopped before it answered."];
+  const reads = () => {
+    kernel.says(THREAD, asks(1, "What is due?"), 1);
+    kernel.says(THREAD, { turn: { id: "t", state: "stopped" } }, 3);
+    kernel.says(THREAD, asks(2, "And tomorrow?"), 4);
+  };
+  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  kernel.says(THREAD, asks(1, "What is due?"), 1);
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  assert.deepEqual(lines(made), ["What is due?"]);
+  reads();
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
+  assert.deepEqual([lines(made), made.classed("turn")[0]?.textContent], [["What is due?", ONE, "And tomorrow?"], "Your Aqua is working…"]);
+  kernel.says(THREAD, { turn: { id: "u", state: "stopped", member: "scout" } }, 6);
+  assert.deepEqual([lines(made), made.classed("turn")[0]?.textContent], [["What is due?", ONE, "And tomorrow?", SCOUT], ""]);
+  view.end?.();
+  // Its person comes back: the home says of each turn how it changed last, at its place.
+  const again = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  reads();
+  assert.deepEqual(lines(again), ["What is due?", ONE, "And tomorrow?"]);
 });
 
 test("who answers next in the thread of one of the crew is said by how they stand now, and an old answer only says who gave it", async () => {
@@ -5454,10 +5524,159 @@ test("what is shown of a server and of its tools is read anew where it stands", 
   Object.assign(stands, { state: "failing", reason: "program" });
   assert.equal(says().pill, "Connected");
   assert.equal(await comes(), "Failing");
-  assert.match(says().notice ?? "", /Its program did not start, or ended/);
+  assert.match(says().notice ?? "", /Its program did not start, ended, or gave no answer\. Look under Automation/);
   Object.assign(stands, { state: "connected", reason: undefined });
   assert.equal(await comes(), "Connected");
   assert.equal(says().retry, false);
+});
+
+test("a server that is still to answer is followed until it has, and nothing else on the page moves meanwhile", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stands, view, kernel, says, presses } = await offering({ state: "unasked" });
+  const asked = () => kernel.asked("toolserver.list").filter(({ server }) => server === undefined).length;
+  const waits = async () => {
+    at.mock.timers.tick(3000);
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  await presses("Its tools");
+  const made = view.element as unknown as Page;
+  // A press that waits for its second is let be, and so is what is read of its tools while it stands as it did.
+  made.button("Disconnect this server").click();
+  const [before, tools] = [asked(), kernel.asked("toolserver.list").length];
+  await waits();
+  assert.deepEqual([asked() - before, kernel.asked("toolserver.list").length - tools, says().pill], [1, 1, "Connecting"]);
+  assert.ok(made.button("Disconnect this server: press again"));
+  // One whose program takes its time is no server that fails.
+  Object.assign(stands, { state: "failing", reason: "starting" });
+  await waits();
+  assert.equal(says().pill, "Connecting");
+  for (const said of [says().summary, says().notice]) assert.match(said ?? "", /Its program is still starting\. The first start of one can take minutes, and it is asked again by itself\./);
+  // A home that does not answer for a moment ends nothing.
+  const list = kernel.answers["toolserver.list"];
+  kernel.answers["toolserver.list"] = refusal("busy", "Your CYFR is busy. Try again.");
+  await waits();
+  kernel.answers["toolserver.list"] = list;
+  Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+  await waits();
+  const { pill, rows, notice, retry, summary } = says();
+  assert.deepEqual([pill, rows, notice, retry], ["Connected", 1, "", false]);
+  assert.match(summary, /1 tool$/);
+  assert.ok(made.button("Disconnect this server: press again"));
+  // Nothing is asked once each has answered.
+  const last = kernel.calls.length;
+  await waits();
+  assert.equal(kernel.calls.length, last);
+});
+
+test("a server that Retry finds starting is followed from there", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stands, kernel, says, presses } = await offering({ state: "failing", reason: "program" }, { "toolserver.check": () => (Object.assign(stands, { reason: "starting" }), { checked: { server: "search", state: "failing", reason: "starting" } }) });
+  const waits = async () => {
+    at.mock.timers.tick(3000);
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  await presses("Its tools");
+  assert.equal(says().pill, "Failing");
+  const before = kernel.calls.length;
+  await waits();
+  assert.equal(kernel.calls.length, before, "one that fails is asked about by its person alone");
+  assert.equal((await presses("Retry")).pill, "Connecting");
+  // It is given up, which ends the following as well.
+  Object.assign(stands, { reason: "program" });
+  await waits();
+  assert.deepEqual([says().pill, says().rows], ["Failing", 0]);
+  const last = kernel.calls.length;
+  await waits();
+  assert.equal(kernel.calls.length, last);
+  await presses("Retry");
+  Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+  await waits();
+  assert.deepEqual([says().pill, says().rows, says().notice], ["Connected", 1, ""]);
+});
+
+test("what an earlier reading of the servers says late changes nothing of a later one", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { stands, view, kernel, says, presses } = await offering({ state: "failing", reason: "program" });
+  const turns = async () => {
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  const list = kernel.answers["toolserver.list"] as (args: Json) => Json;
+  const late: (() => void)[] = [];
+  /** Has what is asked for next be answered as it is now, once that is let go. */
+  const holds = (args: Json) => {
+    const answer = list(args);
+    kernel.answers["toolserver.list"] = list;
+    return new Promise((resolve) => late.push(() => resolve(answer)));
+  };
+  kernel.answers["toolserver.list"] = holds;
+  view.anew?.();
+  Object.assign(stands, { reason: "starting" });
+  view.anew?.();
+  await turns();
+  assert.equal(says().pill, "Connecting");
+  late.shift()?.();
+  await turns();
+  assert.equal(says().pill, "Connecting");
+  // Its tools were asked for as it was starting, and are told of after the list said otherwise.
+  Object.assign(stands, { state: "failing", reason: "starting", names: [] });
+  kernel.answers["toolserver.list"] = holds;
+  await presses("Its tools");
+  Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+  at.mock.timers.tick(3000);
+  await turns();
+  assert.equal(says().pill, "Connected");
+  late.shift()?.();
+  await turns();
+  assert.deepEqual([says().pill, says().rows, says().notice], ["Connected", 1, ""]);
+});
+
+test("whoever leaves the page of tool servers has it ask nothing more", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { view, kernel } = await offering({ state: "unasked" });
+  const before = kernel.calls.length;
+  view.end?.();
+  at.mock.timers.tick(9000);
+  await settle();
+  assert.equal(kernel.calls.length, before);
+});
+
+test("what stood open of a tool server goes with it, and what stood open of another stays", async () => {
+  const there = ["search", "weather"];
+  const { ground: on } = await ground({
+    "toolserver.list": ({ server }: Json) => (server ? { tools: { state: "connected", count: 0, of: "", tools: [] } } : { servers: { servers: there.map((server) => ({ server, reached: { url: MCP }, state: "connected", tools: 0, revision: 1 })) } }),
+    "toolserver.delete": ({ server }: Json) => (there.splice(there.indexOf(server), 1), { deleted: { server } }),
+  });
+  const made = await shown(settings(on, "servers"));
+  const offers = () => made.tagged("h2").map(({ textContent }) => textContent).filter((title) => title.startsWith("What "));
+  rowOf(made, "search").button("Its tools").click();
+  await settle();
+  await twice(rowOf(made, "weather"), "Disconnect this server");
+  assert.deepEqual(offers(), ["What search offers"]);
+  await twice(rowOf(made, "search"), "Disconnect this server");
+  assert.deepEqual(offers(), []);
+});
+
+test("whatever is asked for twice says at the first press what it comes to", async () => {
+  const { ground: on } = await ground();
+  // What is asked for once goes out at that press, and nothing is made of it here.
+  const kernel = Object.assign(Object.create(on.kernel), { call: async () => undefined });
+  const lists = new Lists({ ...on, kernel }, "Everything");
+  const made = lists.element as unknown as Page;
+  const ops = Object.values(families).flatMap(({ operations }) => Object.keys(operations)) as Operation[];
+  const says = new Map<string, string>();
+  for (const op of ops) {
+    const pressed = lists.act(op, {} as never) as unknown as Page;
+    made.append(pressed);
+    pressed.click();
+    await settle();
+    const [asks] = made.classed("asks");
+    if (asks) says.set(op, asks.textContent.replace(/^.*?: press again/, ""));
+    pressed.dispatch("blur");
+    pressed.remove();
+  }
+  assert.deepEqual([...says].filter(([, comes]) => comes === ""), []);
+  assert.equal(says.get("vault.revoke"), "What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.");
+  assert.match(says.get("door.demote") ?? "", /^They let nobody in and remove nobody any more/);
 });
 
 test("a chat that is active and silent says why, and what brings it back", async () => {
@@ -6048,6 +6267,8 @@ test("a source is built as the version its manifest names, and the page says how
 
   rowOf(made, "src/lib.rs").button("Edit").click();
   await turns();
+  // Whoever writes it themselves is told what is still to do, and not what the person of a turn is asked to look at.
+  for (const title of ["Edit src/lib.rs", "New file"]) assert.equal(form(made, title)?.classed("quiet")[0]?.textContent, "Nothing runs by this until you build it and use that version.", title);
   areaOf(made).value = "what I wrote";
   const last = () => made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Last build") as Page;
   const wait = async () => {
@@ -6321,6 +6542,30 @@ test("a form announces its own error and Cancel or Escape returns focus to its s
   let stopped = false;
   folded.dispatch("keydown", { key: "Escape", stopPropagation: () => void (stopped = true) });
   assert.deepEqual([folded.getAttribute("open"), stopped, document.activeElement], [null, true, summary]);
+});
+
+test("a form that closes under a card of the kernel's, or behind another window, takes the keyboard from neither: its summary has it once the page does, unless something else there got it first", async () => {
+  const { ground: on } = await ground();
+  const made = await shown(entries(on));
+  const folded = form(made, "Get an entry from a registry");
+  const [summary, field] = [folded.tagged("summary")[0], folded.tagged("input")[0]] as [Page, Page];
+  for (const isElsewhere of [false, true]) {
+    folded.setAttribute("open", "");
+    field.focus();
+    comesToFront(false);
+    folded.button("Cancel").click();
+    assert.deepEqual([folded.getAttribute("open"), document.activeElement], [null, field]);
+    const other = made.tagged("select", "button")[0] as Page;
+    if (isElsewhere) other.focus();
+    comesToFront(true);
+    assert.equal(document.activeElement, isElsewhere ? other : summary);
+  }
+});
+
+test("nothing of the application moves the focus but by the one way that leaves it with whoever has it", () => {
+  const src = new URL("../src/", import.meta.url);
+  const moves = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && /\.focus\(/.test(readFileSync(new URL(file, src), "utf8")));
+  assert.deepEqual(moves, ["dom.ts"]);
 });
 
 const details: [string, string, (on: Ground) => View, string][] = [
