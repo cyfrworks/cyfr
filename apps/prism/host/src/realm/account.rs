@@ -158,6 +158,17 @@ impl Homes {
         acts
     }
 
+    /// The window that the system had open for a page of the host's own was
+    /// closed by its person: a sign-in that waits for it is cancelled.
+    pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        if self.sign_in.is_under_way() {
+            let done = self.sign_in.cancel(now.wall);
+            self.signed(done, now, &mut acts);
+        }
+        acts
+    }
+
     /// The account's log came, or it did not.
     pub fn account_read(&mut self, directory: &Directory, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();

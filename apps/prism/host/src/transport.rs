@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What carries one home's traffic: its `/sync` socket and its HTTP door,
-//! both under the home's session and its exact `Origin`. Whoever implements
-//! it tells `Homes` what comes back.
+//! What carries one home's traffic: its `/sync` socket, its HTTP door and
+//! the proofs of the device's key, all under the home's session and its exact
+//! `Origin`. Whoever implements it tells the `Program` what comes back.
 
 use prima::CardId;
 use prima::identity::grammar::Home;
 use prima::op::IdempotencyKey;
 
+use crate::outside::Now;
+use crate::realm::{Act, Homes};
 use crate::wire::{Raw, Text};
 
 /// What a post is of, so that its answer finds it.
@@ -40,6 +42,17 @@ pub trait Transport: Send + Sync {
     fn post(&self, home: &Home, post: &Post);
     /// Gives a post up: its answer is not waited for.
     fn abort(&self, home: &Home, errand: Errand);
+    /// Proves the device's key to the home once more, with nobody there.
+    fn renew(&self, home: &Home);
+}
+
+/// What the host is told, and what it says is to be done.
+pub type Telling<'a> = Box<dyn FnOnce(&mut Homes, Now) -> Vec<Act> + 'a>;
+
+/// The program around the host, as what brings the host something has it.
+pub trait Program: Send + Sync {
+    /// Tells the host, and does what it says, in order.
+    fn tell(&self, then: Telling<'_>);
 }
 
 /// What is to be done over the network, for one home.
@@ -50,6 +63,7 @@ pub enum Net {
     Close,
     Post(Post),
     Abort(Errand),
+    Renew,
 }
 
 impl Net {
@@ -60,6 +74,7 @@ impl Net {
             Self::Close => by.close(home),
             Self::Post(post) => by.post(home, post),
             Self::Abort(errand) => by.abort(home, *errand),
+            Self::Renew => by.renew(home),
         }
     }
 }

@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, PageName, Payload,
-    Refused, Reply,
+    Refused, Reply, Saved,
 };
 use crate::catalog::Catalog;
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -50,7 +50,7 @@ use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Busy, Place, Settle, Surface, Unopened};
 use crate::teller::{Entered, Intake, Put, fresh_key};
 use crate::transport::{Errand, Net, Post};
-use crate::wire::Raw;
+use crate::wire::{Raw, Text};
 
 const CARDS: &str = "system.cards";
 const SETTLE: &str = "system.settle";
@@ -127,15 +127,27 @@ pub enum Act {
         home: Home,
         form: Form,
     },
-    /// Copies, reads a file to save, or picks files. `Homes::replied` is
-    /// told what came of it.
-    Do {
+    /// Puts the text on the clipboard. `Homes::replied` is told what came of
+    /// this, and of the two below.
+    Copy {
         asker: Asker,
-        act: HostAct,
+        text: Text,
     },
-    /// The person said yes to the question that was asked for this.
+    /// Reads the file from the home, and has its person asked by
+    /// `Homes::ask_download` before it is saved.
+    Save {
+        asker: Asker,
+        saved: Saved,
+    },
+    /// The person said yes to that question.
     Agreed {
         asker: Asker,
+    },
+    /// Has the person pick files of theirs.
+    Pick {
+        asker: Asker,
+        accept: Vec<String>,
+        many: bool,
     },
     /// Opens the page in the system's browser, and says so by
     /// `Homes::replied`.
@@ -167,8 +179,6 @@ pub enum Act {
         home: Home,
         reason: String,
     },
-    /// A proof is due for the home, with nobody there.
-    Renew(Home),
 }
 
 /// Who asked the host for something: a request of one page of one generation's.
@@ -1617,9 +1627,13 @@ impl Homes {
                 }];
                 self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
             }
-            act @ (HostAct::Copy(_) | HostAct::Download(_) | HostAct::Pick { .. }) => {
-                acts.push(Act::Do { asker, act });
-            }
+            HostAct::Copy(text) => acts.push(Act::Copy { asker, text }),
+            HostAct::Download(saved) => acts.push(Act::Save { asker, saved }),
+            HostAct::Pick { accept, many } => acts.push(Act::Pick {
+                asker,
+                accept,
+                many,
+            }),
         }
     }
 
@@ -1822,7 +1836,12 @@ impl Homes {
         }
         let done = self.sign_in.tick(now.wall);
         self.signed(done, now, &mut acts);
-        acts.extend(self.keys.due(now.steady).into_iter().map(Act::Renew));
+        // A proof is due, with nobody there.
+        let due = self.keys.due(now.steady).into_iter();
+        acts.extend(due.map(|home| Act::Net {
+            home,
+            net: Net::Renew,
+        }));
         acts
     }
 }
