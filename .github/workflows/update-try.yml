@@ -1,0 +1,23 @@
+name: Update trial
+on:
+  push:
+    branches: [na/update-try]
+permissions:
+  contents: read
+concurrency: { group: update-try, cancel-in-progress: true }
+env: { CARGO_INCREMENTAL: 0, CARGO_TERM_COLOR: never }
+jobs:
+  lint:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, windows-2025, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/rust
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
+      - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
