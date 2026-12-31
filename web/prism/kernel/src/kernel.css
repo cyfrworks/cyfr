@@ -56,7 +56,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.55); }
   border-bottom: 1px solid var(--line); background: light-dark(#ffffff, #212327); color: var(--quiet); font-size: 0.85rem; line-height: 1.45;
 }
 /* The account has room for two lines from the first, so that nothing under it moves as a long name comes. */
-.whose span { display: block; }
 .whose .who { min-height: 2.9em; }
 .whose button { font-size: inherit; padding: 0 8px; margin: -1px 0; }
 h2 { margin: 0 0 8px; font-size: 1.15rem; }
