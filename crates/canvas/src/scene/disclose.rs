@@ -214,6 +214,7 @@ pub(crate) fn facts(lines: &[String]) -> Vec<Fact> {
         label: LABEL.to_owned(),
         value,
         untrusted: true,
+        private: false,
     };
     values.into_iter().map(fact).collect()
 }

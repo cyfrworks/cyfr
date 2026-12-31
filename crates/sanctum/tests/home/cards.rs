@@ -449,6 +449,184 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
     }
 }
 
+/// The card of a run says when the run is stopped, and waits no longer: whoever
+/// answers it then is told that it has expired. Left for its person it has no
+/// time, and a turn's has none.
+#[tokio::test]
+async fn a_card_of_a_run_waits_until_the_run_is_stopped() {
+    let (home, me) = home_that_asks().await;
+    let until = home.sanctum.store().now().0 + MINUTE_MS;
+    let line = |number| Line {
+        until: Some(until),
+        ..asks(&me, number, "code", drops())
+    };
+    let [first, second, left] = [1, 2, 3].map(line);
+    let first = asked_card(home.checks(first).await);
+    let second = asked_card(home.checks(second).await);
+    let left = asked_card(home.checks(left).await);
+    let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+    let leaves = store.write(Lane::Normal, move |tx| cards.leave(tx, left));
+    leaves.await.unwrap();
+    let turns = step(asks(&me, 4, "aqua", fetches("r:local.http")));
+    let turns = asked_card(home.checks(turns).await);
+    for (card, deadline) in [(first, Some(until)), (left, None), (turns, None)] {
+        assert_eq!(home.card(&me, card).await.deadline, deadline);
+    }
+
+    home.clock.advance_ms(MINUTE_MS - 1);
+    answer(home.says(&me, first, "allow_once").await);
+    home.clock.advance_ms(1);
+    let args = json!({ "card": second, "revision": 0, "verdict": "allow_once" });
+    let late = why(home.settle(&me, raw(args)).await);
+    assert_eq!(late.1, "card_settled");
+    let waiting = home.waiting(&me).await;
+    let waiting: BTreeSet<_> = waiting.iter().map(|it| it.card).collect();
+    assert_eq!(waiting, BTreeSet::from([left, turns]));
+}
+
+/// What is for its person alone stands on the card in CYFR. A chat that asked
+/// is told all the rest, and may allow what it could: how long that is changes
+/// nothing there.
+#[tokio::test]
+async fn a_chat_is_not_told_what_a_card_keeps_to_the_homes_own_page() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    home.begins_by(BegunBy::Standing(standing));
+    let mut line = http(run(), person_of(&me), 1, "code");
+    let page = Fact::whole("Page", &format!("/{}", "a".repeat(6_000)));
+    line.facts
+        .extend(page.into_iter().map(Fact::kept_from_chats));
+    let card = asked_card(home.checks(line).await);
+    let shown = home.card(&me, card).await;
+    assert!(said(&shown, "Page").is_some_and(|it| it.starts_with("/aaa")));
+    let told = home.card(&chat, card).await;
+    assert_eq!(said(&told, "Address"), Some("example.com"));
+    let of_page = |it: &sanctum::ops::system::Fact| it.label.starts_with("Page");
+    assert!(!told.facts.iter().any(of_page));
+    assert_eq!(said(&told, "More"), None);
+    assert!(told.verdicts.contains(&Verdict::AllowOnce));
+}
+
+impl Home {
+    /// The card of `line`, left for its person.
+    async fn leaves(&self, line: Line) -> CardId {
+        let card = asked_card(self.checks(line).await);
+        let (cards, store) = (self.sanctum.cards(), self.sanctum.store());
+        let left = store.write(Lane::Normal, move |tx| cards.leave(tx, card));
+        left.await.unwrap();
+        card
+    }
+
+    /// Which of `cards` wait for `me` still, by their place among them.
+    async fn still(&self, me: &Caller, cards: &[CardId]) -> Vec<usize> {
+        let waiting = self.waiting(me).await;
+        let waits = |card: &CardId| waiting.iter().any(|it| it.card == *card);
+        let at = cards.iter().enumerate();
+        at.filter(|(_, card)| waits(card))
+            .map(|(at, _)| at)
+            .collect()
+    }
+}
+
+/// An answer for good is to every card like it that a run left: they are
+/// withdrawn as it is given. What is still waited for stays, and so does all
+/// that it does not answer. A no, and a yes to one use, answer their own card
+/// alone.
+#[tokio::test]
+async fn an_answer_for_good_withdraws_the_cards_of_runs_that_it_answers() {
+    let (home, me) = home_that_asks().await;
+    let line = |number, by: &str| asks(&me, number, by, drops());
+    let other = ask("drop_index", "drop the table users", "DROP TABLE users;");
+    let cards = [
+        home.leaves(line(1, "code")).await,
+        home.leaves(line(2, "code")).await,
+        // The same action with something else to do: the answer is for that too.
+        home.leaves(asks(
+            &me,
+            3,
+            "code",
+            ask("drop_table", "drop more", "DROP b;"),
+        ))
+        .await,
+        // Its run may be told apart: it waits.
+        asked_card(home.checks(line(4, "code")).await),
+        home.leaves(line(5, "other code")).await,
+        // It reads the same, and is another action.
+        home.leaves(asks(&me, 6, "code", other)).await,
+        home.leaves(line(7, "code")).await,
+    ];
+    answer(home.says(&me, cards[6], "deny").await);
+    assert_eq!(home.still(&me, &cards).await, [0, 1, 2, 3, 4, 5]);
+    answer(home.says(&me, cards[0], "allow_always").await);
+    assert_eq!(home.still(&me, &cards).await, [3, 4, 5]);
+    assert_eq!(home.stands(&me).await.len(), 1);
+    let args = json!({ "card": cards[1], "revision": 1, "verdict": "allow_always" });
+    assert_eq!(why(home.settle(&me, raw(args)).await).1, "card_settled");
+
+    // A turn goes on by what is said of its own card, though it was left.
+    let step = |number| step(asks(&me, number, "aqua", fetches("r:local.http")));
+    let of_another = |number, id: u8| {
+        let (id, person) = (TurnId::mint(1, [id; 10]), person_of(&me));
+        let by = Actor::Turn { id, person };
+        Line { by, ..step(number) }
+    };
+    let turns = [
+        home.leaves(of_another(1, 8)).await,
+        home.leaves(of_another(1, 9)).await,
+    ];
+    answer(home.says(&me, turns[0], "allow_always").await);
+    assert_eq!(home.still(&me, &turns).await, [1]);
+}
+
+/// What is allowed below a folder answers what was asked of less there, and
+/// nothing of more, of another folder or of something else to do.
+#[tokio::test]
+async fn an_answer_for_a_folder_withdraws_what_was_asked_below_it() {
+    let (home, me) = home_that_asks().await;
+    let write = |path: &str, declared: &str| storage(StorageAction::Write, path, declared);
+    let mut cards = Vec::new();
+    for (number, kind) in (1..).zip([
+        write("data/a/one", "data/a/"),
+        write("data/two", "data/"),
+        write("data/a/b/three", "data/a/b/"),
+        storage(StorageAction::Read, "data/a/one", "data/a/"),
+        write("data/ab/four", "data/ab/"),
+        write("data/a/five", "data/a/five"),
+    ]) {
+        cards.push(home.leaves(asks(&me, number, "code", kind)).await);
+    }
+    answer(home.says(&me, cards[0], "allow_always").await);
+    assert_eq!(home.still(&me, &cards).await, [1, 3, 4]);
+    answer(home.says(&me, cards[1], "allow_always").await);
+    assert_eq!(home.still(&me, &cards).await, [3]);
+}
+
+/// An answer is of the credential as its card showed it: a card that showed it
+/// as it was before is not answered by one that shows it as it is, nor the other
+/// way round.
+#[tokio::test]
+async fn an_answer_for_good_withdraws_no_card_of_a_credential_that_was_replaced() {
+    let home = home();
+    let me = home.alice().await;
+    let line = |number| asks(&me, number, "code", credential("openai"));
+    home.stores(&me, a_key("Key", "api_key", KEY, 1)).await;
+    let mut cards = vec![home.leaves(line(1)).await, home.leaves(line(2)).await];
+    home.stores(&me, a_key("Key", "api_key", KEY, 2)).await;
+    for number in [3, 4, 5] {
+        cards.push(home.leaves(line(number)).await);
+    }
+    // It names what is there no more, and so lets nothing on.
+    answer(home.says(&me, cards[0], "allow_always").await);
+    assert_eq!(home.still(&me, &cards).await, [1, 2, 3, 4]);
+    answer(home.says(&me, cards[2], "allow_always").await);
+    assert_eq!(home.still(&me, &cards).await, [1]);
+    assert!(is_allowed(&home.checks(line(6)).await));
+}
+
 /// What a schedule, a webhook or a feed began is asked about by what that is
 /// called, and when: its person was not there. Its title is what somebody wrote,
 /// and no chat is told it.
@@ -1227,6 +1405,95 @@ async fn a_card_offers_the_credential_that_fits_best() {
     assert_eq!(said(&card, "Not used, and would fit"), None);
 }
 
+/// Whoever has one credential used first is asked about that one, though they
+/// always allowed another that fits: nothing goes out with either until they
+/// say so. What they allowed stands beside it, and is used again once the first
+/// is first no more.
+#[tokio::test]
+async fn one_that_is_used_first_is_asked_about_before_one_that_is_always_allowed() {
+    let home = home();
+    let me = home.alice().await;
+    let person = person_of(&me);
+    let mut number = 0;
+    let mut line = || {
+        number += 1;
+        asks(&me, number, "code", credential("openai"))
+    };
+    let key = CredentialKind::ApiKey;
+    home.stores(&me, a_key("Allowed", "api_key", KEY, 1)).await;
+    home.asked_and(&me, line(), "allow_always").await;
+    home.stores(&me, a_key("First", "api_key", OTHER, 1)).await;
+    // One that the manifest names comes before both, and is not asked about.
+    home.stores(&me, a_key("Named", "api_key", THIRD, 1)).await;
+    makes(&home.sanctum, id(THIRD), key, Some("openai"), false).await;
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+
+    let first = |is_first| json!({ "entry": OTHER, "default": is_first });
+    answer(home.update(&me, first(true)).await);
+    let asked = line();
+    let card = asked_card(home.checks(asked.clone()).await);
+    let shown = home.card(&me, card).await;
+    assert_eq!(said(&shown, "Credential"), Some("First"));
+    let others = Some("“Named”, “Allowed”");
+    assert_eq!(said(&shown, "Not used, and would fit"), others);
+    // No is no to the call, and not a yes to the other one.
+    answer(home.says(&me, card, "deny").await);
+    assert_eq!(refused(home.checks(asked).await), "line_denied");
+    // Allowed once it goes out with that one, and the next is asked about.
+    let asked = line();
+    home.asked_and(&me, asked.clone(), "allow_once").await;
+    let permission = allowed(home.checks(asked).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
+    asked_card(home.checks(line()).await);
+    assert_eq!(answers_kept(&home.sanctum, person).await, 1);
+
+    answer(home.update(&me, first(false)).await);
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    // Always allowed too, it is the one that is used.
+    answer(home.update(&me, first(true)).await);
+    home.asked_and(&me, line(), "allow_always").await;
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
+    assert_eq!(answers_kept(&home.sanctum, person).await, 2);
+
+    // A no for good to the first is a no to the call, whatever else is allowed.
+    let stands = home.stands(&me).await;
+    let of_first = stands.iter().find(|it| {
+        let about = it["about"].as_str().unwrap();
+        about.contains("First")
+    });
+    denies(&home.sanctum, id_of(of_first.unwrap()), None).await;
+    assert_eq!(refused(home.checks(line()).await), "line_denied");
+}
+
+/// Somebody else's word for what they share is not its reader's: what they
+/// always allowed of their own goes on.
+#[tokio::test]
+async fn what_another_uses_first_and_shares_is_asked_about_no_sooner() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let line = |number| asks(&him, number, "code", credential("openai"));
+    let his = a_key("His", "api_key", OTHER, 1);
+    let card = asked(home.put(&him, raw(his.clone())).await);
+    answer(home.signs(&him, &bob(), card).await);
+    home.seals();
+    answer(home.put(&him, with(card, his)).await);
+    home.asked_and(&him, line(1), "allow_always").await;
+    let mut hers = a_key("Hers", "api_key", KEY, 1);
+    hers["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, hers).await;
+    let kind = CredentialKind::ApiKey;
+    makes(&home.sanctum, id(KEY), kind, Some("openai"), true).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let permission = allowed(home.checks(line(2)).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
+}
+
 /// What was allowed for good is of the credential as it stood: narrowed,
 /// replaced or revoked, it is asked about again, and the answer is gone. An
 /// account whose tokens were renewed is as it was, and one that was authorized
@@ -1267,6 +1534,12 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
         .await;
     let permission = allowed(home.checks(line()).await);
     assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    // Nor does it come first by the provider the manifest names.
+    let key = CredentialKind::ApiKey;
+    makes(&home.sanctum, id(OTHER), key, Some("openai"), false).await;
+    let permission = allowed(home.checks(line()).await);
+    assert_eq!(lets(permission, attempt()).0, Some(id(KEY)));
+    makes(&home.sanctum, id(OTHER), key, None, false).await;
     // Revoked, only the other is asked about.
     revokes(&home.sanctum, id(KEY)).await;
     let card = asked_card(home.checks(line()).await);
@@ -1595,6 +1868,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         label: "Note\n".to_owned(),
         value: "safe\u{1b}[2J\nCredential: none\u{202e}\u{200b} <b>yes</b>".to_owned(),
         untrusted: true,
+        private: false,
     }];
     let card = home.card(&me, asked_card(home.checks(line).await)).await;
     let note = ("Note ", "safe[2J Credential: none <b>yes</b>", true);
@@ -1607,6 +1881,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         label: "Note".to_owned(),
         value,
         untrusted: true,
+        private: false,
     };
     let mut long = asks(&me, 2, "code", drops());
     long.facts = vec![fact("x".repeat(513))];

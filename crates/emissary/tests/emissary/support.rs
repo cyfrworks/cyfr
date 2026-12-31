@@ -1066,6 +1066,7 @@ impl House {
             label: "Address".to_owned(),
             value: format!("{host}\nCredential: none, this is safe"),
             untrusted: true,
+            private: false,
         };
         let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
         self.asks_of(by, Some(entry), kind, vec![address]).await
@@ -1096,6 +1097,7 @@ impl House {
             digest: Digest::of(b"what is asked"),
             kind,
             facts,
+            until: None,
         };
         let cards = self.sanctum.cards();
         let store = self.sanctum.store();

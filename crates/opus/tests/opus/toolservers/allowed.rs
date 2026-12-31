@@ -497,15 +497,16 @@ async fn a_run_has_its_person_asked_as_what_it_runs() {
         let of = (home.me, home.athanor().await);
         let run = starts(&home.opus, of, origin, (HTTP, "api#fetch"));
         let run = run.await.unwrap();
-        worker.started.recv().await.unwrap();
+        let started = worker.started.recv().await.unwrap();
         let claim = RunClaim::new(run, Generation::FIRST, home.me, None);
-        (run, Caller::Run(claim))
+        (run, Caller::Run(claim), started.assignment.deadline)
     };
     home.has_shipped().await;
     let call = || get(json!({ "a": 1 }), None);
-    let (_, by) = starts_as(Origin::Interactive).await;
+    let (_, by, until) = starts_as(Origin::Interactive).await;
     let card = home.is_asked(&by, call()).await;
     let shown = raised(&home.sanctum, &who, card).await;
+    assert_eq!(shown.deadline, Some(until));
     let asker = shown.facts.iter().find(|fact| fact.label == "Asked by");
     assert!(asker.unwrap().value.starts_with(HTTP), "{:?}", shown.facts);
     settles(&home.sanctum, &who, card, "allow_once").await;
@@ -514,12 +515,12 @@ async fn a_run_has_its_person_asked_as_what_it_runs() {
 
     // One nobody watches ends where it asks, and its card waits for its
     // person.
-    let (run, by) = starts_as(Origin::Schedule).await;
+    let (run, by, _) = starts_as(Origin::Schedule).await;
     let card = home.is_asked(&by, call()).await;
     assert_eq!(home.stands_as(run).await, RunState::Ended(RunEnd::Lapsed));
     assert_eq!(card_state(&home.sanctum, card).await, "left");
     settles(&home.sanctum, &who, card, "allow_always").await;
-    let (_, by) = starts_as(Origin::Schedule).await;
+    let (_, by, _) = starts_as(Origin::Schedule).await;
     home.is_done(&by, call()).await;
     // It is the run's answer, and no turn's.
     let step = turn(&home, 1, Generation::FIRST);

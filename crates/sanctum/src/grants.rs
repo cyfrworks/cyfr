@@ -38,7 +38,7 @@ use crate::deck::{self, Stands};
 use crate::entropy;
 use crate::gate::{Basis, Caller};
 use crate::handlers::{BINDING, read, stays_first};
-use crate::instead::{STAYS, instead};
+use crate::instead::connected_instead;
 use crate::live::whose;
 use crate::ops::vault::Returns;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
@@ -575,7 +575,7 @@ fn taken(
         ..held.clone()
     };
     now.preferred = stays_first(rows, held, &now)?;
-    instead(rows, Some(held), &now, STAYS)
+    connected_instead(rows, Some(held), &now)
 }
 
 impl AskedGrant {

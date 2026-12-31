@@ -82,9 +82,12 @@ func (p *trip) opens(when string) bool {
 // kept is whether anything is left that opens the home on a node that is there: what its teller
 // keeps.
 func (p *trip) kept() bool {
-	return slices.ContainsFunc(p.sides, func(s *side) bool {
-		return s.runs && fakehome.Keyring(filepath.Join(s.root, "homes", p.home, "teller")) == p.keyring
-	})
+	return slices.ContainsFunc(p.sides, func(s *side) bool { return s.runs && p.has(s) })
+}
+
+// has is whether what the home's teller keeps on that node opens it.
+func (p *trip) has(s *side) bool {
+	return fakehome.Keyring(filepath.Join(s.root, "homes", p.home, "teller")) == p.keyring
 }
 
 // settles waits until the nodes have nothing more to do by themselves: nothing changes for a while, and
@@ -117,7 +120,7 @@ func (p *trip) settles() {
 }
 
 // types is all that the operators can type, each on their own node, by what `transfer list` and
-// `home list` show there.
+// `home list` show there. A node that has nothing that opens the home does not unbar it.
 func (p *trip) types() {
 	p.Helper()
 	for i, s := range p.sides {
@@ -148,7 +151,7 @@ func (p *trip) types() {
 				err = errors.Join(err, s.Ask(p.home))
 			}
 			p.notes("%s, node unbar: %+v, %v", p.names[i], is, err)
-			if err != nil && !errors.Is(err, homes.ErrNoneHeld) {
+			if keyless := errors.Is(err, homes.ErrKeyless) && !p.has(s); err != nil && !keyless && !errors.Is(err, homes.ErrNoneHeld) {
 				p.Error(err)
 			}
 		}

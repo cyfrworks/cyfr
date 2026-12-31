@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -239,7 +240,7 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	}
 	for _, home := range n.Homes {
 		part := homes.Part{ID: home.ID, Host: home.Host, Home: home.Folder + "/home", Teller: home.Folder + "/teller"}
-		if !slices.Contains(parts, part) {
+		if !slices.ContainsFunc(parts, func(is homes.Part) bool { return reflect.DeepEqual(is, part) }) {
 			t.Errorf("a snapshot is of %+v, and not of %+v", parts, part)
 		}
 	}

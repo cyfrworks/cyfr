@@ -257,6 +257,7 @@ fn facts(groups: &[Group]) -> Vec<ShownFact> {
             label: group.label.to_owned(),
             value,
             untrusted: group.untrusted,
+            private: false,
         }));
     }
     facts

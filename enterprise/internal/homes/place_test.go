@@ -110,6 +110,57 @@ func TestEachFolderIsItsOwnersByNumber(t *testing.T) {
 	}
 }
 
+// A home had other users here as the backup was made than it has now. Once what is on the disk is
+// deleted, and what a snapshot has of the home is put back, nothing is left of the later ones: it
+// is started as it was then.
+func TestAHomeThatIsPutBackIsAsItWasByItsUsersThen(t *testing.T) {
+	h, was := here(t)
+	h.OneUser = os.Geteuid() != 0 // Only root has users to give.
+	now := was
+	now.ID, now.Folder = "abcdefghijklmnop", filepath.Join(filepath.Dir(was.Folder), "abcdefghijklmnop")
+	was.ID, was.Folder = now.ID, now.Folder
+	now.UIDCyfrd, now.UIDTeller = 50002, 50003
+	if err := h.Make(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	at := place(now.Folder)
+	// What this user alone can have be another's is the mode.
+	if err := errors.Join(os.Chmod(at.run(), 0o700), os.Mkdir(at.incoming(), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := OnDisk(filepath.Dir(filepath.Dir(now.Folder)), func(store.Home) (string, error) { return "", nil })
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("there is %+v, %v", parts, err)
+	}
+	for _, path := range append(parts[0].Rest, parts[0].Home, parts[0].Teller) {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What a snapshot has are the home's and its teller's.
+	by := h.owners(was)
+	for _, one := range at.folders(by) {
+		if one.path == at.run() || one.path == now.Folder {
+			continue
+		}
+		if err := os.MkdirAll(one.path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := one.give(by.machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := at.check(by); err != nil {
+		t.Error(err)
+	}
+	if left, err := os.ReadDir(now.Folder); err != nil || len(left) != 3 {
+		t.Errorf("there is %v, %v", left, err)
+	}
+	if about, err := os.Lstat(now.Folder); err != nil || about.Mode().Perm() != 0o711 {
+		t.Errorf("the folder that they are in is %v, %v", about, err)
+	}
+}
+
 func TestAHomeWhoseFoldersAreNotAsTheyWereMadeIsNotStarted(t *testing.T) {
 	for what, change := range map[string]func(place) error{
 		"open to another user":     func(p place) error { return os.Chmod(p.home(), 0o750) },
