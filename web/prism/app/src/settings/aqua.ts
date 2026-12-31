@@ -6,7 +6,7 @@
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
-import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, when } from "../parts.ts";
+import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilClosed, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
 import { reagentAt } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
@@ -122,6 +122,7 @@ export function aqua(ground: Ground, page: Page): void {
   /** Everything there is to do with `name`, opened on what it is now. `again` reads what shows it. */
   const change = async (name: string, again: () => unknown) => {
     const mine = ++opening;
+    const from = document.activeElement;
     const one = await page.does(() => look(name), "That could not be read.");
     if (!one || mine !== opening) return;
     const { revision, release, brain } = one;
@@ -215,6 +216,7 @@ export function aqua(ground: Ground, page: Page): void {
     };
     beside.replaceChildren(...ships(one));
     changing.replaceChildren(editor);
+    untilClosed(form, from, () => changing.replaceChildren());
   };
   /** What `brain` names one version of a reagent by, where a later one is here: the latest, and as what it `goes` by the one in use, where that is a later one too. */
   const newer = async (brain: Brain | undefined) => {

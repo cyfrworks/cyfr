@@ -1347,6 +1347,29 @@ test("a change that is given up leaves no second way to it, and whoever gave it 
   }
 });
 
+test("one of the crew and a file of a source that are left as they were have no second way to them either", async () => {
+  const crew = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." }), shipped: false }] } },
+    "crew.inspect": { crew: { crew: whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." }) } },
+  });
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const source = await ground(home.answers);
+  for (const [view, label, title] of [[settings(crew.ground, "aqua"), "Change", "Change aqua"], [entry(source.ground, "r:local.mine"), "Edit", "Edit src/lib.rs"]] as const) {
+    const made = await shown(view);
+    const opens = made.button(label);
+    for (let time = 0; time < 2; time++) {
+      opens.focus();
+      opens.click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+      form(made, title).button("Cancel").click();
+      await settle();
+      assert.equal(form(made, title), undefined, title);
+      assert.equal(document.activeElement, opens, title);
+    }
+  }
+});
+
 test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
   const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
   const says = async (more: Json) => {
