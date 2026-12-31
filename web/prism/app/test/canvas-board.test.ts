@@ -2426,17 +2426,23 @@ test("a screen that comes to be held in a hand holds a hand's ledger, and a scen
 });
 
 test("a session that begins again is a whole reading that begins again: the document, and who is here", async () => {
-  const { home, made } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
+  const { home, made, root } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
+  /** What the canvas says of itself, and whether it offers to be read again. */
+  const says = () => [root.classed("cv-standing")[0]?.textContent, made.store.trouble, !(root.classed("cv-again")[0] as Page).hidden];
   home.says("canvas.presence", { you: 11, here: [], left: [], done: true });
   // The session ends: every stream of it ends with it.
   home.ends("canvas.changes", "session");
   home.ends("canvas.presence", "session");
+  // That is no fault of the canvas, and no press brings it back.
+  assert.deepEqual(says(), ["", undefined, false]);
   made.reach(false);
   assert.deepEqual([made.store.standing, made.presence.you], ["over", undefined]);
+  assert.deepEqual(says(), ["Out of reach. What you see is as it was.", undefined, false]);
   const reads = home.asked("canvas.read").length;
   made.reach(true);
   await settle();
   assert.deepEqual([made.store.standing, home.asked("canvas.read").length, home.reading.get("canvas.presence")?.stopped, made.store.size], ["live", reads + 1, false, 1]);
+  assert.deepEqual(says(), ["", undefined, false]);
 });
 
 test("an activation change starts a fresh first page before the old page can supply a cursor", async () => {

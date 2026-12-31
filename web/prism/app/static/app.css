@@ -479,8 +479,8 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
-.notes > :is(.asking, .trouble) { border-radius: 0; }
-.asking, .trouble, .feedback, .list-error:has(button:not([hidden])), .turn:not(:empty) {
+.notes > :is(.asking, .trouble, .held-up:not(:empty)) { border-radius: 0; }
+.asking, .trouble, .feedback, .list-error:has(button:not([hidden])), :is(.turn, .held-up):not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
@@ -494,6 +494,8 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
   border-radius: 50%;
   background: var(--wait-mark);
 }
+/* Empty it takes no room, and is there all the same: what comes into it is read out. */
+.held-up:not(:empty) { background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; }
 .waiting-count { font-weight: var(--weight-semibold); }
 .trouble, .list-error:has(button:not([hidden])) { background: var(--status-bad-soft); color: var(--status-bad); }
 .feedback { background: var(--status-good-soft); color: var(--status-good); font-size: 13px; }
