@@ -16,6 +16,8 @@ mod commands;
 mod links;
 mod menu;
 mod rest;
+#[cfg(target_os = "linux")]
+mod sandbox;
 mod shell;
 mod store;
 mod update;
@@ -31,6 +33,8 @@ use shell::Shell;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
+    #[cfg(target_os = "linux")]
+    sandbox::begin();
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
@@ -43,6 +47,8 @@ pub fn run() {
             commands::system_call,
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            app.manage(sandbox::Sandbox::watched());
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());

@@ -52,6 +52,8 @@ pub fn bridge_listen(
     channel: Channel,
 ) -> Result<(), GateRejection> {
     let generation = admitted(Command::BridgeListen, &webview, &shell)?;
+    #[cfg(target_os = "linux")]
+    crate::sandbox::admit(&webview).map_err(Fault::rejection)?;
     shell
         .bridge_listen(generation, channel)
         .map_err(Fault::rejection)
@@ -76,6 +78,8 @@ pub fn system_listen(
     channel: Channel,
 ) -> Result<(), GateRejection> {
     let instance = admitted(Command::SystemListen, &webview, &shell)?;
+    #[cfg(target_os = "linux")]
+    crate::sandbox::admit(&webview).map_err(Fault::rejection)?;
     shell.system_listen(instance, channel);
     Ok(())
 }
