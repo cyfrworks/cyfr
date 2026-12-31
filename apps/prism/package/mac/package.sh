@@ -21,9 +21,11 @@
 # and by one of its own:
 #   NOTARY_KEY                   that key, a .p8 in base64
 #
-# It compiles nothing, so no build script of a dependency's is handed any of
-# them. Of what it is given it prints nothing: Tauri is never asked to be
-# verbose, since it would then print the certificate's password.
+# It compiles nothing, so no build script of a dependency's runs beside them.
+# Nor may one have run on this machine before it: what it left there could read
+# them (desktop.yml compiles on another). Of what it is given it prints nothing:
+# Tauri is never asked to be verbose, since it would then print the
+# certificate's password.
 set -euo pipefail
 
 for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \

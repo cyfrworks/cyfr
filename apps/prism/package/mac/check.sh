@@ -7,8 +7,10 @@
 #
 # Image and app are signed by TEAM's Developer ID, notarised and stapled, and
 # Gatekeeper accepts both. Every program in the app is for Apple silicon, is
-# held to the hardened runtime and is given no entitlement. The app has this
-# tree's version, and opens.
+# held to the hardened runtime, is given no entitlement, and runs on the oldest
+# macOS that tauri.conf.json names. The app has this tree's version, and opens.
+#
+# It runs the app, so it belongs on a machine that holds no signing key.
 #
 # Exit 0, 1 when any of it is not so, 64 on usage.
 set -euo pipefail
@@ -22,6 +24,9 @@ refuse() { echo "refused: $*" >&2; exit 1; }
 # in each, and in the one it is issued by.
 signer="=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
 signer+=" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\""
+
+# Where it is off, it accepts whatever it is asked about.
+[ "$(spctl --status)" = "assessments enabled" ] || refuse "Gatekeeper is off here, so nothing it says counts"
 
 codesign --verify --strict -R "$signer" "$image" || refuse "the image is not signed by the team"
 xcrun stapler validate -q "$image" || refuse "the image has no ticket"
@@ -46,6 +51,10 @@ codesign --verify --deep --strict -R "$signer" "$app" || refuse "the app is not 
 xcrun stapler validate -q "$app" || refuse "the app has no ticket"
 spctl --assess --type execute "$app" || refuse "Gatekeeper refuses the app"
 
+told() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
+oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.conf.json")
+[ "$(told LSMinimumSystemVersion)" = "$oldest" ] || refuse "the app asks for macOS $(told LSMinimumSystemVersion), and not $oldest"
+
 programs=0
 while IFS= read -r -d '' file; do
   [[ $(file -b "$file") == Mach-O* ]] || continue
@@ -53,6 +62,9 @@ while IFS= read -r -d '' file; do
   name=${file#"$app/"}
   [ "$(lipo -archs "$file")" = arm64 ] || refuse "$name is not for Apple silicon alone"
   codesign --verify --strict -R "$signer" "$file" || refuse "$name is not signed by the team"
+  needs=$(vtool -show-build "$file" | awk '$1 == "minos" { print $2 }')
+  [ -n "$needs" ] && [ "$(printf '%s\n' "$needs" "$oldest" | sort -V | tail -n 1)" = "$oldest" ] ||
+    refuse "$name needs macOS ${needs:-of no version it names}, and not $oldest"
   signature=$(codesign -d --verbose=2 "$file" 2>&1)
   grep -qE '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" || refuse "$name has no hardened runtime"
   grep -q '^Timestamp=' <<<"$signature" || refuse "$name has no timestamp"
@@ -61,7 +73,6 @@ while IFS= read -r -d '' file; do
 done < <(find "$app" -type f -print0)
 [ "$programs" -ge 1 ] || refuse "the app holds no program"
 
-told() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
 [ "$(told CFBundleIdentifier)" = run.cyfr.app ] || refuse "the app is $(told CFBundleIdentifier)"

@@ -3,14 +3,16 @@
 
 name: Desktop app
 
-# Prism's desktop app as a person is given it, built, signed and checked on the
-# system it is for. It is started by hand and publishes nothing: what it makes
-# is kept with the run for a day.
+# Prism's desktop app as a person is given it, for the system it is for. It is
+# started by hand and makes no release: its package is kept with the run for a
+# day, where whoever is signed in to GitHub can fetch it.
 #
-# The repository's signing secrets are given to the one step that signs, on
-# main and on a branch na/<name> of this repository. That step compiles
-# nothing, so no dependency's build script is handed them, and nothing a pull
-# request can start comes here.
+# A package is made in three jobs, each on a machine of its own. The first
+# compiles, and so runs what every dependency's build script and macro does: it
+# has no secret, and hands on the program alone. The second has the signing
+# secrets, compiles nothing and runs nothing of the app: it takes that program
+# by its digest and packs, signs and notarises it. The third has neither, and
+# holds the package to what a person's machine asks of it.
 
 on:
   workflow_dispatch:
@@ -27,13 +29,13 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  mac:
-    name: The app for macOS
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/na/')
+  mac-compile:
+    name: The app for macOS, compiled
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-latest
-    # Apple's notary is asked twice, and mostly answers in minutes.
-    timeout-minutes: 75
+    timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.program.outputs.sha256 }}
     # No cache, read or written: what a person installs is built of its
     # sources and their pins.
     steps:
@@ -51,12 +53,67 @@ jobs:
           package-manager-cache: false
 
       - name: Set up what the app is packed by
-        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
 
       - name: Compile the app
         run: apps/prism/package/tauri.sh build --no-bundle -- --locked
 
-      - name: Compile its package, signed and notarised
+      - name: Set the program's digest
+        id: program
+        run: |
+          set -euo pipefail
+          sha256=$(shasum -a 256 apps/prism/target/release/prism)
+          echo "sha256=${sha256%% *}" >>"$GITHUB_OUTPUT"
+
+      - name: Set the program aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-macos-arm64
+          path: apps/prism/target/release/prism
+          if-no-files-found: error
+          retention-days: 1
+
+  mac-sign:
+    name: Its package, signed and notarised
+    needs: mac-compile
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/na/')
+    runs-on: macos-latest
+    # Apple's notary is asked twice, and mostly answers in minutes.
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Tauri asks Cargo what the workspace holds.
+      - name: Set up the Rust release rust-toolchain.toml names
+        uses: ./.github/actions/rust
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Set up what the app is packed by
+        run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+
+      - name: Set out the program
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program-macos-arm64
+          path: apps/prism/target/release
+
+      - name: Check that it is the one that was compiled
+        env:
+          SHA256: ${{ needs.mac-compile.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd apps/prism/target/release
+          shasum -a 256 -c <<<"$SHA256  prism"
+          chmod +x prism
+
+      - name: Set up its package, signed and notarised
         id: package
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -71,16 +128,6 @@ jobs:
           image=$(apps/prism/package/mac/package.sh)
           echo "image=$image" >>"$GITHUB_OUTPUT"
 
-      - name: Check it as a person's Mac does, and that it opens
-        env:
-          IMAGE: ${{ steps.package.outputs.image }}
-          # Public: it stands in every signature.
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          apps/prism/package/mac/check.sh "$IMAGE" "$TEAM"
-          shasum -a 256 "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Set the package aside with the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -88,3 +135,28 @@ jobs:
           path: ${{ steps.package.outputs.image }}
           if-no-files-found: error
           retention-days: 1
+
+  mac-check:
+    name: The package, as a person's Mac takes it
+    needs: mac-sign
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set out the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cyfr-macos-arm64
+          path: package
+
+      - name: Check it, and that it opens
+        env:
+          # Public: it stands in every signature.
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          apps/prism/package/mac/check.sh package/*.dmg "$TEAM"
+          shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"

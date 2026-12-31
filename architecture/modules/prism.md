@@ -36,7 +36,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 | Property | Value |
 |---|---|
-| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(packaging, mobile targets, and shipping: Not built yet; `bundle.active` is `false` and handheld builds are refused at compile time)* |
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(every package but the `.dmg`, mobile targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
 | Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
@@ -754,7 +754,7 @@ The renderer holds on every engine in §2:
 
 *(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
-**How a package is made.** `apps/prism/package/tauri.sh` runs Tauri's command, pinned by `web/prism/package-lock.json`, and gives the app the version of the tree's release. For macOS `package/mac/package.sh` packs what was compiled before: app and image are each signed with the Developer ID, notarised, and stapled, under the hardened runtime and with no entitlement. `package/mac/check.sh` then holds the image to that, as Gatekeeper does, and opens the app. macOS 14 on Apple silicon is the oldest it is for. `desktop.yml`, started by hand, does all three and publishes nothing.
+**How a package is made.** `desktop.yml`, started by hand, makes one in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the program and its digest. The second takes the program by that digest, packs it, and signs, notarises, and staples app and image (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
 
 | Platform *(updates, and every package but macOS's: Not built yet)* | Package and signing | Update |
 |---|---|---|
@@ -805,7 +805,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery, `/account/device`, and live transport wiring are *(Not built yet)*. |
 | **A device enrolled by trickery** | `prism-host` enforces verified-log adoption and account confirmation before connecting; `/account/device` enrollment on `web/account/` and live key-holder/transport wiring are *(Not built yet)*. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
-| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The native host's signature-verifying updater and signed binary bundle embedding are *(Not built yet — `apps/prism/shell` links no updater and `bundle.active` is `false`)*. |
+| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The app for macOS is signed and notarised (§4.15). The native host's signature-verifying updater and the application bundle in its signed binary are *(Not built yet — `apps/prism/shell` links no updater)*. |
 
 ### 5.2 Native command boundary
 

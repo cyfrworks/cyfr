@@ -83,6 +83,7 @@ updates:
   - package-ecosystem: npm
     directories:
       - /apps/locus/keeper/cmd/cyfr-claude-code/sdk
+      - /apps/prism/package
       - /tests/browser
       - /web/account
       - /web/prism
