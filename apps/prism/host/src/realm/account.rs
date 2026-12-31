@@ -210,7 +210,7 @@ impl Homes {
         }
         let done = match act {
             // An account would list a key that signs nothing.
-            SignInAct::Start if self.keys.fault().is_some() => Vec::new(),
+            SignInAct::Start | SignInAct::Another if self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Another => self
                 .sign_in

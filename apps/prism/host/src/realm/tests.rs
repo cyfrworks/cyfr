@@ -2744,8 +2744,10 @@ fn nobody_signs_in_where_the_lock_cannot_be_watched() {
         let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched",
             "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}});
         assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
-        app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        for begins in ["start", "another"] {
+            app.submits(&json!({"page": "sign_in", "act": {(begins): {}}}));
+            assert_eq!(app.shown["page"], said, "{begins}, signed in: {signed_in}");
+        }
         // The account's log is read as at every start. No key is made, and no
         // page opened to add one.
         let read = ["read"];
