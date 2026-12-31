@@ -207,10 +207,10 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "unfinished", why: "answered" });
   step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
-  await says({ t: "page", showing: { token: "keyring", seq: 5, home: null }, page: { ...list, homes: list.homes.map((row) => ({ ...row, state: "locked" })), locked: "keyring" } });
+  await says({ t: "page", showing: { token: "keyring", seq: 5, home: null }, page: { ...list, homes: list.homes.map((row) => ({ ...row, state: "key_locked" })) } });
   await arms("keyring");
   await picture("homes-keyring");
-  await press("Unlock");
+  await press("Unlock keyring");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token: "keyring" }]);
   await says({ t: "close", token: "keyring", why: "answered" });
   step("an app that is locked because the keyring is names it, and has it asked again at a press");

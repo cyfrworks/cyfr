@@ -1686,6 +1686,37 @@ fn an_asset_goes_by_http_under_the_stream_that_covers_it() {
     assert_eq!(ret["msg"]["refusal"]["reason"], "not_granted");
 }
 
+/// Whoever is signed in reads in the list of their CYFRs that the keyring
+/// is locked, and has it asked again from there.
+#[test]
+fn a_locked_keyring_is_named_in_the_list_and_asked_again_from_it() {
+    let mut app = App::live();
+    app.holder.lock(true);
+    app.watch.enter(DeviceState::KeyLocked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::KeyLocked, now);
+    app.done(acts);
+    app.says("alice", &json!({"t": "revoke", "reason": "expired"}));
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["homes"][0]["state"], "key_locked");
+    // Adding one says what is locked, and of an open computer not that it is.
+    app.did.clear();
+    app.submits(&json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}));
+    assert_eq!(app.did(), ["say \"key_locked\""]);
+    let attempt = Attempt {
+        id: AttemptId::draw(&FakeDraw::default()),
+        expires_at: 1,
+    };
+    assert_eq!(
+        app.holder.create_pending(&attempt),
+        Err(HolderError::Locked)
+    );
+    app.submits(&json!({"page": "homes", "act": {"unlock": {}}}));
+    assert!(app.holder.create_pending(&attempt).is_ok(), "it was asked");
+    assert_eq!(app.shown["page"]["page"], "homes", "the list stands");
+}
+
 /// The device is open, and its keyring is not: a home says so by a word of its
 /// own, and its person can be asked once more.
 #[test]

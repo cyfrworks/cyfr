@@ -188,6 +188,9 @@ pub enum HomesAct {
     Browse {
         home: Home,
     },
+    /// Has what keeps this computer's key asked to open, where that alone is
+    /// locked.
+    Unlock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +304,10 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
             HomesAct::Browse {
                 home: fields.need("home", listed)?,
             }
+        }
+        "unlock" => {
+            own(&[])?;
+            HomesAct::Unlock
         }
         _ => return Err(Unfit("act")),
     })

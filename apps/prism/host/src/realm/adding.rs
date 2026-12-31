@@ -30,6 +30,7 @@ use crate::bridge::FormEnd;
 use crate::channel::Door;
 use crate::kept::{Client, Kept};
 use crate::links::is_this_computer;
+use crate::lock::DeviceState;
 use crate::outside::Now;
 use crate::refusals::refused;
 use crate::sync::{Older, frame};
@@ -153,6 +154,11 @@ impl Homes {
             self.forgets(&before.home, now, acts);
         }
         let why_not = match Way::parse(pasted) {
+            // Of a computer that is open nobody is told to unlock it.
+            Ok(_) if self.keys.state() == DeviceState::KeyLocked => not_added(
+                "key_locked",
+                "This computer’s keyring is locked, so nothing can be added. Unlock it and try again.",
+            ),
             Ok(_) if !self.keys.is_unlocked() => not_added(
                 "locked",
                 "This computer counts as locked, so nothing can be added. Unlock it and try again.",

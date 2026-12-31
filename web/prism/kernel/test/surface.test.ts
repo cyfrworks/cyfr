@@ -220,6 +220,8 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
   // Each reason a computer has for it is said, with what to do about it.
   assert.match((await step({ step: "failed", why: "key_locked" }, "Close"))[0], /keyring is locked\. Unlock it, then try again\./);
+  // Who has no keyring that will do is told so, and that the browser is the way.
+  assert.match((await step({ step: "failed", why: "no_key" }, "Close"))[0], /no keyring that this app can keep your key in.*Use CYFR in your browser\./);
   assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
@@ -470,13 +472,13 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   shows({ t: "page", page: { page: "homes", homes: [row] } }, null);
   assert.match(form().textContent, /locked, as this computer is/);
   assert.deepEqual(labels(), ["Rename", "Remove", "Close", "Add"]);
-  const token = shows({ t: "page", page: { page: "homes", homes: [row], locked: "keyring" } }, null);
-  assert.match(form().textContent, /Your computer’s keyring is locked, so this app is too\..*locked, as your keyring is/);
-  assert.deepEqual(labels(), ["Unlock", "Rename", "Remove", "Close", "Add"]);
-  button("Unlock").click();
+  const token = shows({ t: "page", page: { page: "homes", homes: [{ ...row, state: "key_locked" }] } }, null);
+  assert.match(form().textContent, /Your computer’s keyring is locked, so this app is too\..*Alice https:\/\/alice\.example, your keyring is locked/);
+  assert.deepEqual(labels(), ["Unlock keyring", "Rename", "Remove", "Close", "Add"]);
+  button("Unlock keyring").click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token });
   // One asking is on its way: no second is sent before the host has said what became of it.
-  button("Unlock").click();
+  button("Unlock keyring").click();
   assert.equal(answered.filter((answer) => answer.token === token).length, 1);
   says({ t: "say", token, refusal: { ...refusal, message: "Your keyring did not open." } });
   await settle();

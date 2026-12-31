@@ -20,7 +20,7 @@ export type Showing = { token: string; seq: number; home: HomeFace | null };
 export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike"]?: object };
 
 /** One home in the list of a person's own. */
-export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
+export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread";
@@ -49,8 +49,7 @@ export type HostPage =
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's. */
   | { page: "update"; step: "fetched"; newer: string; command: string }
-  /** `locked` where the app is locked because what keeps this computer's key is, and not because the computer is: its person can have it asked to open again. */
-  | { page: "homes"; homes: HomeRow[]; locked?: "keyring" }
+  | { page: "homes"; homes: HomeRow[] }
   /** `account` is the one this app has, where it has one. */
   | { page: "sign_in"; step: "start"; account?: AccountFace }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }

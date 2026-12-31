@@ -1394,6 +1394,12 @@ impl Homes {
                 acts.push(Act::Visit(home));
                 self.show_rows(now, acts);
             }
+            // The system's own window for it comes, or it is open by now:
+            // either is told by the device's state, and the list says it.
+            Submit::Homes(HomesAct::Unlock) => {
+                self.keys.asks_to_open();
+                self.show_rows(now, acts);
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
         }

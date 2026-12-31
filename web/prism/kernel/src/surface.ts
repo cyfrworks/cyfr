@@ -36,7 +36,7 @@ const FAILED: Record<Failure, string> = {
   not_listed: "Your account does not list this computer. Try again, and confirm in your browser that both show the same code.",
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
-  no_key: "This computer could not make or keep a key for you.",
+  no_key: "This computer has no keyring that this app can keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app cannot tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
   other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
@@ -49,6 +49,7 @@ const STANDS: Record<HomeRow["state"], string> = {
   live: "connected",
   lost: "reconnecting…",
   locked: "locked, as this computer is",
+  key_locked: "your keyring is locked",
   mismatch: "of another version than this app",
   signed_out: "signed out",
 };
@@ -77,8 +78,8 @@ const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */
 const NOT_FINISHED = ["That account was not connected", "Connect it again from its credential."] as const;
 
-/** What is said where the app is locked because this computer's keyring is. */
-const KEYRING = { stands: "locked, as your keyring is", says: "Your computer’s keyring is locked, so this app is too." } as const;
+/** What is said over the list where the app is locked because this computer's keyring is, and not the computer. */
+const KEYRING = "Your computer’s keyring is locked, so this app is too.";
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
@@ -253,13 +254,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const opens = may === "browser" ? key("Open in browser", { browse: { home } }) : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("p", {}, "Open now") : key("Open", { show: { home } });
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
-        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[state === "locked" && page.locked === "keyring" ? KEYRING.stands : STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
+        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
         opens,
         guard.button("Rename", () => aside(`Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => ({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
         guard.button("Remove", () => aside(`Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => ({ remove: { home } }), "Remove", "Keep")));
     };
     /** Why it is locked, where that is the keyring: the system's own window for it may have been put away, and a press asks for it again. */
-    const keyring = page.locked === "keyring" ? [el("div", { class: "row" }, el("p", {}, KEYRING.says), goes(mine, form, "Unlock", { page: "homes", act: { unlock: {} } }))] : [];
+    const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
     const first = "Run “cyfr up” on the computer where your CYFR is to live, and paste the link it prints.";
     void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...keyring, ...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => does({ add: { address: address.value.trim() } }), { sends: "Add", closes: "Close" });
   }
