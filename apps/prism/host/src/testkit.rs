@@ -34,6 +34,8 @@ use crate::wire::Text;
 
 mod home;
 
+#[cfg(test)]
+pub(crate) use home::drawn;
 pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors};
 
 /// Clocks that stand still until they are moved.
