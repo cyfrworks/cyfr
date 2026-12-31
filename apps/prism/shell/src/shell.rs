@@ -429,6 +429,12 @@ impl Shell {
         changed
     }
 
+    /// Whether there is a window of `label` to be used, and not one that
+    /// could not be made as it has to be and goes.
+    pub(crate) fn has(&self, label: &str) -> bool {
+        held(&self.made).contains_key(label)
+    }
+
     /// The platform took the window of `label` away, and its label is free once
     /// this has returned: only then does the framework let go of the window. On
     /// a Mac it keeps its WebViews by their labels, and would strike off with

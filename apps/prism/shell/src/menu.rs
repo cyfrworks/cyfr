@@ -25,7 +25,7 @@ const QUIT: &str = "quit";
 /// How many cards were set aside, as the menu says it, and the entry that
 /// says so in the menu there is now.
 #[derive(Default)]
-pub(crate) struct Waiting {
+pub struct Waiting {
     aside: AtomicUsize,
     entry: Mutex<Option<MenuItem<Wry>>>,
 }

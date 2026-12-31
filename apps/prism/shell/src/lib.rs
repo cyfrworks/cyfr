@@ -17,21 +17,22 @@ mod computer;
 #[cfg(target_os = "linux")]
 mod contexts;
 mod links;
-mod menu;
+pub mod menu;
 #[cfg(target_os = "linux")]
 mod press;
+mod refuse;
 mod rest;
 #[cfg(target_os = "linux")]
 mod sandbox;
 mod shell;
 mod store;
 mod update;
-mod windows;
+pub mod windows;
 
 use std::sync::Arc;
 
 use prism_host::outside::{Clock, SystemClock};
-use tauri::{Manager as _, RunEvent, WindowEvent};
+use tauri::{Manager as _, RunEvent};
 
 use shell::Shell;
 use store::Store;
@@ -114,12 +115,7 @@ pub fn run() {
                 links::came(app, Some(url.into()), None);
             }
         }
-        // By now the window's label is free for the next.
-        RunEvent::WindowEvent {
-            label,
-            event: WindowEvent::Destroyed,
-            ..
-        } => app.state::<Shell>().destroyed(&label),
+        RunEvent::WindowEvent { label, event, .. } => windows::happened(app, &label, &event),
         _ => {}
     });
 }

@@ -379,6 +379,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
+      # The runner's Windows asks its first person for their settings, over the
+      # whole screen, where shell/tests/wall has to press.
+      - name: Set aside what Windows on arm64 asks its first person
+        if: matrix.runner == 'windows-11-arm'
+        run: Stop-Process -Name WWAHost -Force -ErrorAction SilentlyContinue
+
       - *checkout
       - *rust
 
