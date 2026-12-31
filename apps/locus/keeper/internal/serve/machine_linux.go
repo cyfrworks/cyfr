@@ -291,7 +291,8 @@ type machine struct {
 	// its release, and gone once its VM has ended for good. cleared says that
 	// its end went as far as removing what it has on the checkpoint volume,
 	// before which nothing releases it. lost says that it
-	// was told to end (loseMachine), whichever VMM runs it. asked is why the
+	// was told to end (loseMachine), whichever VMM runs it: it is given no new
+	// place (machineFor). asked is why the
 	// keeper asked its guest to end it
 	// (endMachine, endMachines), empty for any other end. left is what its
 	// VMM's end could not clear, or why a checkpoint of it is not removed,
@@ -309,7 +310,8 @@ type machine struct {
 
 // machineFor is the VM a session place of athanor's names, made for it
 // under the ceiling most (machineCeiling) where the person has none
-// standing, or only one that ends. known is what athanor's home is known by now
+// standing, or only one that ends or was told to: that one's release is waited
+// for before the new one boots (bootMachine). known is what athanor's home is known by now
 // (admits): a VM that was made for it as it is known no more ends, and is given
 // to nobody (endUnknownMachine). s.mu is held.
 func (s *server) machineFor(r *role, athanor string, most *uint64, known macenvelope.Key) *machine {
@@ -319,7 +321,7 @@ func (s *server) machineFor(r *role, athanor string, most *uint64, known macenve
 	prev := s.vms[athanor]
 	if prev != nil {
 		s.endIfUnknown(prev, known)
-		if !prev.ending {
+		if !prev.ending && !prev.lost {
 			return prev
 		}
 	}
@@ -805,12 +807,15 @@ func (s *server) finishMachines() {
 	}
 }
 
-// machineRoutes holds the VMs routed over conn, for the guard's loss.
+// machineRoutes holds the VMs routed over conn, for the guard's loss: one told
+// to end may run yet, followed by the person's next (machineFor).
 func (s *server) machineRoutes(conn uint64) []*machine {
 	var lost []*machine
-	for _, m := range s.vms {
-		if m.route != nil && m.route.Conn == conn && m.vm != nil && !m.ending {
-			lost = append(lost, m)
+	for _, last := range s.vms {
+		for m := last; m != nil; m = m.prev {
+			if m.route != nil && m.route.Conn == conn && m.vm != nil && !m.ending {
+				lost = append(lost, m)
+			}
 		}
 	}
 	return lost
@@ -2060,19 +2065,27 @@ func (l *guestLink) read() {
 	if l.m.link == l {
 		l.m.link = nil
 	}
-	g := l.m.vm
+	g, turn := l.m.vm, l.m.turn
 	l.s.mu.Unlock()
 	// A connection that ends with its VMM is the VM's end, said by the
 	// VMM's group's counters: the end is waited for briefly.
 	var memory *string
+	var how vm.Ended
 	ended, byKeeper := true, false
 	select {
 	case <-g.Done():
-		memory, byKeeper = memoryOf(g.KilledFor()), g.HowEnded() != vm.EndOwnExit
+		how = g.HowEnded()
+		memory, byKeeper = memoryOf(g.KilledFor()), how != vm.EndOwnExit
 	case <-time.After(l.endWait):
 		ended = false
 	}
 	l.s.mu.Lock()
+	// Before its sessions are told: a start that follows on that is the next
+	// VM's (machineFor). A VMM that ended for the VM's sleep, or that another
+	// has followed, is not the VM's end.
+	if ended && how != vm.EndSaved && l.m.turn == turn {
+		l.m.ending = true
+	}
 	// What the keeper kills may take longer to clear than that.
 	byKeeper = byKeeper || l.m.cut || !ended && l.m.lost
 	l.s.mu.Unlock()
