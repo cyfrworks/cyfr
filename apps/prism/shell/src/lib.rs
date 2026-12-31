@@ -36,6 +36,7 @@ pub fn run() {
             commands::system_submit,
             commands::system_answer,
             commands::system_closed,
+            commands::system_call,
         ])
         .setup(|app| {
             let platform = prism_platform::open(&app.path().app_local_data_dir()?);

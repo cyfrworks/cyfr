@@ -35,6 +35,7 @@ export type ToHost =
   | { t: "unread"; unread: boolean }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "cards" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
@@ -42,7 +43,7 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
 export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;

@@ -28,7 +28,7 @@ impl Open {
     /// nobody back.
     fn take(&self, asker: Asker) -> bool {
         let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_free = open.is_none_or(|it| it.generation != asker.generation);
+        let is_free = open.is_none_or(|it| application(it) != application(asker));
         if is_free {
             *open = Some(asker);
         }
@@ -38,6 +38,14 @@ impl Open {
     fn leave(&self, asker: Asker) {
         let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         open.take_if(|it| *it == asker);
+    }
+}
+
+/// The application that asked, by its generation. No form asks for a file.
+const fn application(asker: Asker) -> Option<u64> {
+    match asker {
+        Asker::App { generation, .. } => Some(generation),
+        Asker::Form { .. } => None,
     }
 }
 
@@ -79,7 +87,7 @@ mod tests {
 
     #[test]
     fn one_window_is_open_at_a_time() {
-        let asker = |generation, id| Asker { generation, id };
+        let asker = |generation, id| Asker::App { generation, id };
         let open = Open::default();
         assert!(open.take(asker(1, 1)));
         assert!(!open.take(asker(1, 2)));

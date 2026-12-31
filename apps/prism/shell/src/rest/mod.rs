@@ -16,11 +16,7 @@ pub(crate) mod save;
 use std::error::Error;
 
 use prism_host::prima::{Class, GateRejection, Reason, Refusal, Stage};
-use prism_host::system::page::{HomesAct, Submit};
-
 use tauri::{AppHandle, Manager as _};
-
-use crate::Shell;
 
 /// What of them there is one of, before anything is asked.
 pub(crate) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
@@ -40,23 +36,6 @@ fn unavailable() -> GateRejection {
         "not_in_this_app",
         "This app cannot do that. Nothing was changed.",
     )
-}
-
-/// A page of the host's own was sent. `Homes::finish` is told what came of
-/// it.
-pub(crate) fn submitted(shell: &Shell, page: u64, submit: Submit) {
-    match submit {
-        Submit::Homes(HomesAct::Add { address }) => homes::add(shell, page, &address),
-        Submit::Homes(_)
-        | Submit::Pair { .. }
-        | Submit::Secret(_)
-        | Submit::Security(_)
-        | Submit::Share(_)
-        | Submit::SignIn(_)
-        | Submit::Unlock(_) => {
-            shell.with(|homes, now| homes.finish(page, Err(unavailable()), now));
-        }
-    }
 }
 
 #[cfg(test)]

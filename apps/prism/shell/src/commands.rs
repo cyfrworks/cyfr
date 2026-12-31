@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The seven commands. Each is held to its caller before anything it was
+//! The eight commands. Each is held to its caller before anything it was
 //! called with is read (`prism_host::commands`), whatever the permission
 //! tables have already said.
 //!
@@ -80,7 +80,8 @@ pub fn system_listen(
     Ok(())
 }
 
-/// A response is dropped where it is none: its document is told nothing.
+/// What the document says is dropped where it is nothing it may say: it is
+/// told nothing of that.
 fn respond(
     command: Command,
     webview: &Webview,
@@ -127,4 +128,13 @@ pub fn system_closed(
     message: String,
 ) -> Result<(), GateRejection> {
     respond(Command::SystemClosed, &webview, &shell, message)
+}
+
+#[tauri::command(async)]
+pub fn system_call(
+    webview: Webview,
+    shell: State<'_, Shell>,
+    message: String,
+) -> Result<(), GateRejection> {
+    respond(Command::SystemCall, &webview, &shell, message)
 }
