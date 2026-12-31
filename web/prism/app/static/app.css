@@ -1115,7 +1115,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-earlier { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--status-warn); border-radius: var(--radius-md); flex: none; }
 .cv-earlier ul { padding-left: 1.2rem; }
 /* What a control says once it was used stands right above it, on one line, and the line of who drew it above that. */
-.cv-status { position: absolute; left: 0; bottom: 100%; width: max-content; margin: 0 0 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-primary); font-size: 12px; line-height: 18px; z-index: 2; }
+.cv-status { position: absolute; left: 0; bottom: 100%; width: max-content; margin: 0 0 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-primary); font-size: 12px; line-height: 18px; pointer-events: none; z-index: 2; }
 .cv-plane .cv-node:has(> .cv-status:not(:empty)) > .cv-strip { margin-bottom: 24px; }
 .cv-status:empty { display: none; }
 .cv-moving { color: var(--accent); }
@@ -1131,14 +1131,21 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-full > canvas { display: none; }
 .cv-full > .cv-read { position: static; width: auto; height: auto; clip-path: none; }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); color: var(--ink-secondary); }
-/* Who drew a node and who sees it stand outside what the node says. A line of more than one row lies under the nodes around it, until its own is looked at. */
-.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: -1; }
+/* Who drew a node and who sees it stand outside what the node says. */
+.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: 2; }
 /* The gap to the node belongs to what stands above it: a pointer that goes there is still on the node. */
 .cv-strip::after, .cv-status::after { content: ""; position: absolute; inset: 100% 0 auto; height: 4px; }
 .cv-strip > span + span::before { content: "· "; }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
-/* It stays for a moment once a pointer left the node: it may be wider, and the way to its end leads past the node's corner. */
-.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; transition: opacity 0s 400ms, pointer-events 0s 400ms allow-discrete; }
+.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
+/* A line that is always there is one row at rest, as wide as its node, and takes no pointer from what is around it: that is met below the nodes, in the place of the row. */
+.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told { display: block; width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > button { opacity: 0; }
+.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > span + span { margin-inline-start: 4px; }
+.cv-plane .cv-node:has(> .cv-told)::before { content: ""; position: absolute; inset: auto 0 100%; height: 26px; z-index: -1; }
+.cv-plane .cv-node:has(> .cv-told):has(> .cv-status:not(:empty))::before { height: 46px; }
+/* All of a line stays for a moment once a pointer left the node: it may be wider, and the way to its end leads past the node's corner. */
+.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip, .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip > * { transition: all 0s 400ms allow-discrete; }
 .cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-poster { position: absolute; }
@@ -1220,7 +1227,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-outline li:hover, .cv-outline li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-outline li[aria-selected="true"] { font-weight: var(--weight-semibold); }
 .cv-outline ul:focus-visible li.cv-active { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { transition-duration: 120ms, 0s; } }
+@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } }
 
 
 /* A theme's frame, on every plate that holds words. */

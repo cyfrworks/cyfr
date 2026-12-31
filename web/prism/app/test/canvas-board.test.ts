@@ -137,6 +137,8 @@ interface Opened {
   copied: { onto: Page; from: unknown[] }[];
   /** Every word that was painted onto a canvas, in order: onto which, and where. */
   painted: { onto: Page; says: string; x: number; y: number }[];
+  /** Every rectangle that was filled on a canvas, in order: on which, and from where to where across it. */
+  filled: { onto: Page; x: number; w: number }[];
   /** Runs what waits for the next repaint. */
   frame(): void;
   node(id: string): Page;
@@ -147,10 +149,11 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   // A canvas here takes every call a painter makes of it, and keeps what was drawn onto it from another.
   const copied: Opened["copied"] = [];
   const painted: Opened["painted"] = [];
+  const filled: Opened["filled"] = [];
   const create = document.createElement.bind(document);
   document.createElement = ((tag: string) => {
     const made = create(tag) as unknown as Page;
-    const ink = new Proxy({}, { get: (_, call) => (call === "drawImage" ? (_from: unknown, ...from: unknown[]) => void copied.push({ onto: made, from }) : call === "fillText" ? (says: string, x: number, y: number) => void painted.push({ onto: made, says, x, y }) : call === "measureText" ? (says: string) => ({ width: says.length * 6 }) : () => {}), set: () => true });
+    const ink = new Proxy({}, { get: (_, call) => (call === "drawImage" ? (_from: unknown, ...from: unknown[]) => void copied.push({ onto: made, from }) : call === "fillText" ? (says: string, x: number, y: number) => void painted.push({ onto: made, says, x, y }) : call === "fillRect" ? (x: number, _y: number, w: number) => void filled.push({ onto: made, x, w }) : call === "measureText" ? (says: string) => ({ width: says.length * 6 }) : () => {}), set: () => true });
     if (tag === "canvas") Object.assign(made, { getContext: () => ink });
     return made;
   }) as never;
@@ -201,7 +204,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     if (!found) throw new Error(`${id} is not mounted`);
     return found;
   };
-  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, painted, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
+  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, painted, filled, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
 }
 /** A canvas with one scene on it, whose person may walk it another way, over what loads its 3D. */
 async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], worlds: string[]): Promise<{ root: Page; made: CanvasView }> {
@@ -1549,6 +1552,34 @@ test("a chart says its names along the foot and round figures at the side, as fa
 
   const day = await says({ drawn_as: "pie", unit: "h", decimals: 1, series: [{ key: "sleep", label: "Sleep", values: [75] }, { key: "work", values: [80] }] }, 448, 240);
   assert.deepEqual([day.figures, day.legend], [[], ["Sleep: 7.5 h", "work: 8.0 h"]]);
+});
+
+test("bars of many series stay within the place of their own name", async () => {
+  const [names, series] = [30, 8];
+  const { root, frame, filled } = await canvas([view("one", { chart: { drawn_as: "bar", series: Array.from({ length: series }, (_, nth) => ({ key: `s${nth}`, values: Array(names).fill(9) })) } }, at(0, 0, 480, 320))]);
+  const { plot, surface } = plotted(root)[0] as { plot: Page; surface: Page };
+  plot.rect = { x: 20, y: 60, width: 400, height: 240 };
+  frame();
+  const bars = filled.filter(({ onto }) => onto === surface).map(({ x, w }) => [x, x + w] as const).sort(([one], [other]) => one - other);
+  assert.equal(bars.length, names * series);
+  // None lies on another, and between two groups more is free than between two bars.
+  const free = bars.slice(1).map(([left], nth) => left - (bars[nth]?.[1] as number));
+  assert.ok(free.every((gap) => gap > 0));
+  const between = free.filter((_, nth) => (nth + 1) % series === 0);
+  assert.ok(Math.min(...between) > Math.max(...free.filter((_, nth) => (nth + 1) % series !== 0)));
+});
+
+test("a pie that no slice could show gives its figures, and a chart without any says so", async () => {
+  const says = async (chart: Kinds["chart"]) => {
+    const { node } = await canvas([view("one", { chart }, at(0, 0, 480, 320))]);
+    const one = node("one");
+    return [words(one, "cv-placeholder"), one.tagged("td").map(({ textContent }) => textContent), one.classed("cv-plot").length, one.classed("cv-read").length];
+  };
+  const pie = (...values: number[]): Kinds["chart"] => ({ drawn_as: "pie", series: values.map((value, nth) => ({ key: `p${nth}`, values: [value] })) });
+  assert.deepEqual(await says(pie(8, -3)), [["These figures cannot be drawn as a pie."], ["8", "-3"], 0, 0]);
+  assert.deepEqual(await says(pie(0, 0)), [["These figures cannot be drawn as a pie."], ["0", "0"], 0, 0]);
+  assert.deepEqual((await says(pie(8, 0)))[2], 1);
+  for (const drawn_as of ["bar", "pie", "line"] as const) assert.deepEqual(await says({ drawn_as, series: [{ key: "a", values: [] }, { key: "b" }] }), [["This chart has no figures yet."], [], 0, 0]);
 });
 
 test("what a node holds is let go of once: as it is drawn anew, as it goes, and as the canvas ends", async () => {

@@ -17,6 +17,7 @@ import { browser, click, proof, until } from "./browser.mjs";
 import { APP, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let passed = 0;
 const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 
@@ -32,7 +33,7 @@ const NODES = [
   node("width", { slider: { label: "Width", least: 0, most: 100, value: 20, tells: true } }, 240, 340, 280, 80, { face, acted: { last: 1, people: 1 } }),
   // At the right edge of it all, with a line above it that is wider than it is.
   node("again", { button: { label: "Again" } }, 560, -120, 120, 44, { face, acted: { last: 1, people: 1 } }),
-  node("height", { slider: { label: "Height", least: 0, most: 100, value: 20 } }, 240, 460, 280, 80, { face, acted: { last: 1, people: 1 } }),
+  node("height", { slider: { label: "Height", least: 0, most: 100, value: 20 } }, 240, 436, 280, 80, { face, acted: { last: 1, people: 1 } }),
 ];
 
 /** In the application: the middle of the first `selector`, or a place within it, on the page's window. */
@@ -196,22 +197,43 @@ await proof(async (keep) => {
   assert.equal(written(), had, "neither was dragged");
   step("words are selected in a field, and a slider goes with the mouse, and neither is dragged across the board");
 
-  // What stands above an item keeps to its width or a line's, and what a control says once it was used is over nothing and under nothing.
+  // At rest the line above a control is one row as wide as the control, whole over what is close above it, and takes no pointer from that. What the control says once it was used is read whole too.
   await page.waitFor(APP, "what the slider says", () => document.querySelector('[data-node="width"] > .cv-status').textContent === "Told your Aqua.");
   await goes({ x: 1240, y: 830 });
+  await page.call(APP, () => document.activeElement.blur());
+  // Every line that was open has gone by then.
+  await sleep(450);
   const lines = await page.call(APP, () => {
     const at = (made) => made.getBoundingClientRect();
-    const wide = [...document.querySelectorAll(".cv-plane .cv-told")].filter((line) => line.offsetWidth > Math.max(line.parentElement.offsetWidth, 352)).map((line) => line.parentElement.dataset.node);
-    const [says, node] = [document.querySelector('[data-node="width"] > .cv-status'), document.querySelector('[data-node="width"]')];
-    const { left, right, top, bottom } = at(says);
-    const over = [left + 2, (left + right) / 2, right - 2].map((x) => document.elementFromPoint(x, (top + bottom) / 2) === says);
-    const meets = [...document.querySelectorAll(".cv-plane .cv-strip")].filter((line) => getComputedStyle(line).opacity !== "0" && at(line).top < bottom - 0.5 && at(line).bottom > top + 0.5 && at(line).left < right && at(line).right > left).length;
-    // The way to every answer is in sight: at the end of its line, within the width of it.
-    const all = [...document.querySelectorAll(".cv-plane .cv-told .cv-all")].every((made) => at(made).right <= at(made.parentElement).right);
-    return { wide, over, meets, isAbove: bottom <= at(node).top, all };
+    /** What is seen at a place, and what a pointer there meets: a line takes none. */
+    const seen = (part, x, y) => {
+      Object.assign(part.style, { pointerEvents: "auto", transition: "none" });
+      const made = document.elementFromPoint(x, y);
+      Object.assign(part.style, { pointerEvents: "", transition: "" });
+      return made === part || part.contains(made);
+    };
+    const told = [...document.querySelectorAll(".cv-plane .cv-told")];
+    const meets = told.map((line) => document.elementFromPoint(at(line).x + 20, at(line).y + 2).closest(".cv-node")?.dataset.node);
+    return told.map((line, nth) => {
+      const [node, says] = [line.parentElement, line.parentElement.querySelector(":scope > .cv-status")];
+      const parts = [line, ...(says.textContent ? [says] : [])];
+      const whole = parts.every((part) => [0.05, 0.5, 0.95].every((across) => [0.2, 0.8].every((down) => seen(part, at(part).x + at(part).width * across, at(part).y + at(part).height * down))));
+      return { node: node.dataset.node, wide: line.offsetWidth === node.offsetWidth, high: line.offsetHeight, whole, isAbove: parts.every((part) => at(part).bottom <= at(node).top), meets: meets[nth] };
+    });
   });
-  assert.deepEqual(lines, { wide: [], over: [true, true, true], meets: 0, isAbove: true, all: true });
-  step("the line above a control is no wider than it needs, and what the control says once it was used is read whole");
+  const rests = { wide: true, high: 20, whole: true, isAbove: true };
+  // What lies close above two of them is what a pointer meets on their lines.
+  const meets = { lunch: "todo", width: "width", again: "again", height: "width" };
+  assert.deepEqual(Object.fromEntries(lines.map(({ node, ...line }) => [node, line])), Object.fromEntries(Object.entries(meets).map(([node, meets]) => [node, { ...rests, meets }])));
+  // Looked at, it says all of it, with the way to every answer.
+  await goes(await place(of("height"), 0.5, 0.8));
+  const open = await page.call(APP, () => {
+    const [line, all] = [document.querySelector('[data-node="height"] > .cv-strip'), document.querySelector('[data-node="height"] .cv-all')];
+    const { x, y, width, height } = all.getBoundingClientRect();
+    return { wide: line.offsetWidth <= 352, cut: line.scrollWidth > line.clientWidth, all: document.elementFromPoint(x + width / 2, y + height / 2) === all };
+  });
+  assert.deepEqual(open, { wide: true, cut: false, all: true });
+  step("the line above a control is one whole row at rest, and all of it once the control is looked at");
 
   // Notes of one's own, one after the other: each has a place of its own, in sight.
   for (const words of ["Call Ana", "Buy glue", "Sweep"]) {
