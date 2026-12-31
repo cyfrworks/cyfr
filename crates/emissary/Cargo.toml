@@ -21,7 +21,7 @@ arca.workspace = true
 getrandom.workspace = true
 hyper = { workspace = true, features = ["server"] }
 opus.workspace = true
-prima.workspace = true
+prima = { workspace = true, features = ["websocket"] }
 sanctum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
