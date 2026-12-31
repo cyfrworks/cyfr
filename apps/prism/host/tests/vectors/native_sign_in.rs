@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use prima::b64;
+use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::sign_in::parse_fragment;
@@ -19,7 +20,7 @@ use prism_host::links::Return;
 use prism_host::outside::Draw;
 use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, Directory, Failure, KEPT_MS, Pending, Reconciled, SignIn,
-    Step, code_of, reconcile,
+    Step, code_of, device_name, reconcile,
 };
 use serde_json::{Value as Json, json};
 
@@ -167,6 +168,8 @@ fn a_code_is_the_first_of_its_keys_name() {
         "limits",
         "account",
         "codes",
+        "names",
+        "no_names",
         "requests",
         "returns",
         "refused",
@@ -180,6 +183,16 @@ fn a_code_is_the_first_of_its_keys_name() {
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
     assert_eq!(limits["kept_ms"], KEPT_MS);
     assert_eq!(limits["attempt_bytes"], 32);
+    let longest = usize::try_from(integer(&limits["name_bytes"])).unwrap();
+    assert!(is_name(&"x".repeat(longest)) && !is_name(&"x".repeat(longest + 1)));
+    for case in vectors.cases("names") {
+        let sent = text(&case["sent"]);
+        assert_eq!(device_name(text(&case["written"])), sent, "{}", case["why"]);
+        assert!(is_name(sent), "{}", case["why"]);
+    }
+    for case in vectors.cases("no_names") {
+        assert!(!is_name(text(&case["name"])), "{}", case["why"]);
+    }
     for case in vectors.cases("codes") {
         let key = PublicKey(bytes(&case["key"]));
         assert_eq!(key.kid(), kid(&case["kid"]));
