@@ -571,7 +571,7 @@ export class Forms {
     this.#works = is;
     this.dialog.setAttribute("aria-busy", "true");
     const title = is.lost ? RECONNECTS : "Your CYFR is doing what you signed for";
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes ? [el("p", {}, "Publishing can take a few minutes. You can go on in another tab.")] : []), this.notice);
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes && !is.lost ? [el("p", {}, "Publishing can take a few minutes. You can go on in another tab.")] : []), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#host.shown();
   }

@@ -697,7 +697,7 @@ test("while what was signed for is at work its word stands over the page and in 
   over.end();
 });
 
-test("a publication that is at work says that it can take minutes and where its person can go on, over a lost connection too, and nothing else that is signed for does", async () => {
+test("a publication that is at work says that it can take minutes and where its person can go on, but not while the connection is lost, and nothing else that is signed for does", async () => {
   const args = { entry: "r:alice.weather:1.0.0", registry: "https://registry.example", digest: `sha256:${"a".repeat(64)}` };
   const LONG = "Publishing can take a few minutes. You can go on in another tab.";
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
@@ -706,7 +706,12 @@ test("a publication that is at work says that it can take minutes and where its 
   assert.deepEqual(says(), ["Your CYFR is doing what you signed for", "How it ended is said here.", LONG]);
   back.home.last.heard.close();
   await settle();
-  assert.deepEqual(says(), ["Reconnecting…", "How it ended is said here.", LONG]);
+  // Another tab does not reach the home either.
+  assert.deepEqual(says(), ["Reconnecting…", "How it ended is said here."]);
+  back.clock.advance(250);
+  back.home.greet("app1", "act_1", SESSION);
+  await settle();
+  assert.deepEqual(says(), ["Your CYFR is doing what you signed for", "How it ended is said here.", LONG]);
   back.end();
   const other = await comesBack({ from: "app1" });
   application(other);
