@@ -33,9 +33,11 @@ func (i installedPart) ending() string {
 // installed.
 const (
 	screenUnit    = "/etc/systemd/system/cyfr-screen.service"
-	appPackage    = "cyfr-desktop"
+	appPackage    = "cyfr"
 	appBundle     = "/Applications/CYFR.app"
-	appExecutable = "Programs/" + appPackage + "/CYFR.exe"
+	appExecutable = "CYFR/prism.exe"
+	appData       = "run.cyfr.app"
+	keyringItem   = "CYFR: this device's key"
 )
 
 // brewPrefixes are Homebrew's own prefixes, on Apple silicon and on Intel
@@ -63,6 +65,9 @@ func installedParts(system string, there func(path string) bool) []installedPart
 		if machine.installed(appPackage) {
 			parts = append(parts, installedPart{what: "the CYFR app, the package " + appPackage, command: "sudo apt-get remove " + appPackage})
 		}
+		if machine.installedByRPM(appPackage) {
+			parts = append(parts, installedPart{what: "the CYFR app, the package " + appPackage, command: "sudo dnf remove " + appPackage})
+		}
 	case "darwin":
 		casks := 0
 		for _, prefix := range brewPrefixes {
@@ -75,19 +80,25 @@ func installedParts(system string, there func(path string) bool) []installedPart
 			parts = append(parts, installedPart{what: "the CYFR app, " + appBundle, command: removal(appBundle, false)})
 		}
 	case "windows":
-		if local, err := machine.programsFolder(); err == nil {
+		if local, err := machine.localData(); err == nil {
 			if app := filepath.Join(local, filepath.FromSlash(appExecutable)); there(app) {
 				parts = append(parts, installedPart{what: "the CYFR app, " + app, by: "which you remove in Windows' Settings, under Apps, Installed apps"})
 			}
 		}
 	}
-	if configs, err := machine.configFolder(); err == nil {
-		if data := filepath.Join(configs, "CYFR"); there(data) {
-			part := installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)}
-			if system != "linux" {
-				part.without = "the app cannot read the keys it keeps for its accounts"
+	if local, err := machine.localData(); err == nil {
+		if data := filepath.Join(local, appData); there(data) {
+			lost := fmt.Sprintf(newDevice, "the account signed in to the app")
+			if system == "linux" {
+				// The app keeps its key's public half beside its data for as
+				// long as the desktop's keyring holds the key.
+				if there(filepath.Join(data, "device.pub")) {
+					parts = append(parts, installedPart{what: "the CYFR app's key, \"" + keyringItem + "\" in this desktop's keyring", by: "which you remove in the desktop's own app for passwords and keys. Without it, " + lost + "."})
+				}
+				parts = append(parts, installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)})
+			} else {
+				parts = append(parts, installedPart{what: "the CYFR app's own data and its key, in " + data, without: lost, command: removal(data, false)})
 			}
-			parts = append(parts, part)
 		}
 	}
 	return parts

@@ -106,7 +106,9 @@ type uninstallScenario struct {
 	adminGroup string
 	// installed are the packages and paths of CYFR's other parts on this
 	// machine (installedParts).
-	installed     []string
+	installed []string
+	// byRPM is a system whose packages rpm keeps, and not dpkg.
+	byRPM         bool
 	authErr       error
 	authenticated int
 	compose       []byte
@@ -156,7 +158,8 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 		machine = savedMachine
 		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
 	})
-	machine.installed = func(pkg string) bool { return slices.Contains(s.installed, pkg) }
+	machine.installed = func(pkg string) bool { return !s.byRPM && slices.Contains(s.installed, pkg) }
+	machine.installedByRPM = func(pkg string) bool { return s.byRPM && slices.Contains(s.installed, pkg) }
 	machine.there = func(path string) bool {
 		return slices.Contains(s.installed, path) || strings.HasPrefix(path, s.home) && exists(path)
 	}
@@ -239,12 +242,12 @@ func (s *uninstallScenario) fill(dir string) {
 // it.
 func (s *uninstallScenario) appData() string {
 	s.t.Helper()
-	configs, err := machine.configFolder()
-	if err != nil || !strings.HasPrefix(configs, s.home+string(filepath.Separator)) {
-		s.t.Fatalf("this account's settings are in %q (%v), not the test's own %s", configs, err, s.home)
+	local, err := machine.localData()
+	if err != nil || !strings.HasPrefix(local, s.home+string(filepath.Separator)) {
+		s.t.Fatalf("this account's data is in %q (%v), not the test's own %s", local, err, s.home)
 	}
-	data := filepath.Join(configs, "CYFR")
-	s.write(filepath.Join(data, "Local State"), "wrapped")
+	data := filepath.Join(local, "run.cyfr.app")
+	s.write(filepath.Join(data, "device.pub"), "a key")
 	return data
 }
 
@@ -779,44 +782,53 @@ func removes(command string) string { return ", which this command removes:\n   
 // installed it where one did, and what stops working without it. A computer
 // that holds none is told of none.
 func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
-	const exe = "/account/Programs/cyfr-desktop/CYFR.exe"
 	for name, c := range map[string]struct {
 		system    string
 		installed []string
+		byRPM     bool
 		data      bool
 		parts     [][2]string
 	}{
-		"none": {"linux", nil, false, nil},
-		"Linux, whole": {"linux", []string{"/etc/systemd/system/cyfr-screen.service", "cyfr-desktop"}, true, [][2]string{
+		"none": {"linux", nil, false, false, nil},
+		"Linux, whole": {"linux", []string{"/etc/systemd/system/cyfr-screen.service", "cyfr"}, false, true, [][2]string{
 			{"this machine's screen service, cyfr-screen", removes("sudo sh -c 'systemctl disable --now cyfr-screen; rm -f /etc/systemd/system/cyfr-screen.service; systemctl daemon-reload; systemctl enable --now getty@tty1'")},
-			{"the CYFR app, the package cyfr-desktop", removes("sudo apt-get remove cyfr-desktop")},
+			{"the CYFR app, the package cyfr", removes("sudo apt-get remove cyfr")},
 		}},
-		"a Mac": {"darwin", []string{"/Applications/CYFR.app"}, true, [][2]string{
+		"Linux, by rpm": {"linux", []string{"cyfr"}, true, false, [][2]string{
+			{"the CYFR app, the package cyfr", removes("sudo dnf remove cyfr")},
+		}},
+		"a Mac": {"darwin", []string{"/Applications/CYFR.app"}, false, true, [][2]string{
 			{"the CYFR app, /Applications/CYFR.app", removes("rm -rf -- '/Applications/CYFR.app'")},
 		}},
-		"a Mac, by Homebrew": {"darwin", []string{"/Applications/CYFR.app", "/opt/homebrew/Caskroom/cyfr"}, false, [][2]string{
+		"a Mac, by Homebrew": {"darwin", []string{"/Applications/CYFR.app", "/opt/homebrew/Caskroom/cyfr"}, false, false, [][2]string{
 			{"the CYFR app, which Homebrew in /opt/homebrew installed", removes("/opt/homebrew/bin/brew uninstall --cask cyfr")},
 		}},
-		"an Intel Mac, by Homebrew": {"darwin", []string{"/Applications/CYFR.app", "/usr/local/Caskroom/cyfr"}, false, [][2]string{
+		"an Intel Mac, by Homebrew": {"darwin", []string{"/Applications/CYFR.app", "/usr/local/Caskroom/cyfr"}, false, false, [][2]string{
 			{"the CYFR app, which Homebrew in /usr/local installed", removes("/usr/local/bin/brew uninstall --cask cyfr")},
 		}},
-		"Windows, whatever LOCALAPPDATA says": {"windows", []string{filepath.FromSlash(exe)}, true, [][2]string{
-			{"the CYFR app, " + filepath.FromSlash(exe), ", which you remove in Windows' Settings, under Apps, Installed apps\n"},
-		}},
+		"Windows": {"windows", nil, false, true, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUninstallScenario(t)
 			machine.system = func() string { return c.system }
-			machine.programsFolder = func() (string, error) { return filepath.FromSlash("/account"), nil }
-			t.Setenv("LOCALAPPDATA", filepath.Join(s.outside, "elsewhere"))
-			s.installed = c.installed
+			s.installed, s.byRPM = c.installed, c.byRPM
+			if c.system == "windows" {
+				local, err := machine.localData()
+				if err != nil {
+					t.Fatal(err)
+				}
+				app := filepath.Join(local, "CYFR", "prism.exe")
+				s.write(app, "the app")
+				c.parts = append(c.parts, [2]string{"the CYFR app, " + app, ", which you remove in Windows' Settings, under Apps, Installed apps\n"})
+			}
 			if c.data {
 				data := s.appData()
-				ending := removes(removal(data, false))
-				if c.system != "linux" {
-					ending = ". Without it, the app cannot read the keys it keeps for its accounts. This command removes it:\n    " + removal(data, false) + "\n"
+				part := [2]string{"the CYFR app's own data and its key, in " + data, ". Without it, this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again. This command removes it:\n    " + removal(data, false) + "\n"}
+				if c.system == "linux" {
+					c.parts = append(c.parts, [2]string{"the CYFR app's key, \"CYFR: this device's key\" in this desktop's keyring", ", which you remove in the desktop's own app for passwords and keys. Without it, this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again.\n"})
+					part = [2]string{"the CYFR app's own data, in " + data, removes(removal(data, false))}
 				}
-				c.parts = append(c.parts, [2]string{"the CYFR app's own data, in " + data, ending})
+				c.parts = append(c.parts, part)
 			}
 			parts := installedParts(c.system, machine.there)
 			if len(parts) != len(c.parts) {
@@ -857,10 +869,10 @@ func TestUninstallTouchesNoInstalledPart(t *testing.T) {
 	if !slices.Equal(s.root, []string{linkRemoval()}) {
 		t.Errorf("sudo ran %q, want the link's removal alone", s.root)
 	}
-	if !exists(filepath.Join(data, "Local State")) {
+	if !exists(filepath.Join(data, "device.pub")) {
 		t.Error("the app's data is gone")
 	}
-	if !strings.Contains(out, "sudo apt-get remove cyfr-desktop") || !strings.Contains(out, removal(data, false)) {
+	if !strings.Contains(out, "sudo apt-get remove cyfr\n") || !strings.Contains(out, removal(data, false)) {
 		t.Errorf("the uninstall did not say how the parts are removed:\n%s", out)
 	}
 }
@@ -869,7 +881,7 @@ func TestUninstallTouchesNoInstalledPart(t *testing.T) {
 // and where a step of it failed: there without the folder's and the volumes'
 // removals, whose stack may still run.
 func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
-	const app = "  the CYFR app, the package cyfr-desktop, which this command removes:\n    sudo apt-get remove cyfr-desktop\n"
+	const app = "  the CYFR app, the package cyfr, which this command removes:\n    sudo apt-get remove cyfr\n"
 	parts := func(t *testing.T, s *uninstallScenario) string {
 		s.installed = []string{appPackage}
 		key := filepath.Join(s.home, ".cyfr", "device", "holder.json")
@@ -1232,8 +1244,8 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 				"No CYFR is set up in the folder " + folder + ", so there is no stack to stop.\ncyfr uninstall removes:\n  this program, " + s.self + ", and its link " + s.link + "\n",
 				"Removed the link " + s.link + ".\n", "Removed this program.\n",
 				"  a CYFR set up in another folder: CYFR_FOLDER=<that folder> cyfr uninstall takes it off\n",
-				"  the CYFR app, the package cyfr-desktop\n",
-				"  the CYFR app, the package cyfr-desktop, which this command removes:\n    sudo apt-get remove cyfr-desktop\n",
+				"  the CYFR app, the package cyfr\n",
+				"  the CYFR app, the package cyfr, which this command removes:\n    sudo apt-get remove cyfr\n",
 				"Done. Left as they were:\n  Docker, and a CYFR set up in another folder than " + folder + "\n",
 			} {
 				if !strings.Contains(out, says) {
