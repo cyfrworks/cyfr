@@ -18,7 +18,7 @@ import type { Home } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
-import type { Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
+import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
 
 /** What is said while the system asks whether its person is there. */
 const PRESENCE = "Your computer asks whether it is you.";
@@ -67,6 +67,9 @@ const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download:
 
 /** What stands there while a form reads its home. */
 const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: "Share", security: "Security" };
+
+/** Whose account it is, in words. One that holds no name comes with an empty one, and is said as an account with none. */
+const who = ({ id, name }: AccountFace) => account(id, name === "" ? undefined : name);
 
 /** What is presented now. */
 interface Presented {
@@ -123,7 +126,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Puts the home that asks on the line above what it asks, which a page of no home has not. */
   function whose(line: HTMLElement, home: HomeFace | null): void {
     line.hidden = home === null;
-    line.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, account(home.account.id, home.account.name))] : []));
+    line.replaceChildren(...(home ? [el("span", {}, home.name), " ", el("span", {}, home.origin), " ", el("span", { class: "who" }, who(home.account))] : []));
   }
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
@@ -197,7 +200,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       case "waiting":
         return void form.ask("Go on in your browser", "Its page shows the same name and the same code as here. Go on there only if both are the same.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
       case "confirm_account":
-        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, account(page.account.id, page.account.name))], () => act({ confirm: {} }), { sends: "This is me" });
+        return void form.ask("Is this you?", "This app opens your CYFRs as this account, on this computer.", [el("p", { class: "account" }, who(page.account))], () => act({ confirm: {} }), { sends: "This is me" });
     }
   }
 

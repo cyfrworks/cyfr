@@ -354,6 +354,15 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   assert.match(form().textContent, /Your keyring did not open\./);
 });
 
+test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {
+  const { shows, card, form } = surfaced();
+  const nameless = { id: alice.account.id, name: "" };
+  shows({ t: "card", card: line }, { ...alice, account: nameless });
+  assert.equal((card.elements[0] as FakeElement).textContent, "Alice https://alice.example (…593fabb5)");
+  shows({ t: "page", page: { page: "sign_in", step: "confirm_account", account: nameless } }, null);
+  assert.ok(form().textContent.includes("(…593fabb5)") && !form().textContent.includes("@"), form().textContent);
+});
+
 test("a page there is nothing to show of is closed as it comes", () => {
   const { says, answered, form, card } = surfaced();
   says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "none" } });
