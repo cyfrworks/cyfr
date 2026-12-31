@@ -93,12 +93,19 @@ impl<S: Seal> Files<S> {
         fs::remove_file(self.folder.join(name)).map_err(|why| failed(&why))
     }
 
-    fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
-        if self.watch.state() != DeviceState::Unlocked {
-            return Err(HolderError::Locked);
+    fn unlocked(&self) -> Result<(), HolderError> {
+        match self.watch.state() {
+            DeviceState::Unlocked => Ok(()),
+            _ => Err(HolderError::Locked),
         }
+    }
+
+    fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
+        self.unlocked()?;
         let (_, sealed) = self.read(OWN)?;
         let seed = self.seal.open(&sealed).ok_or(HolderError::Unavailable)?;
+        // The device may have been locked while the seed was opened.
+        self.unlocked()?;
         Ok(seed.sign(message))
     }
 }
@@ -168,7 +175,7 @@ mod tests {
 
     /// Turns every bit of a seed over, and counts how often it is opened.
     #[derive(Default)]
-    struct Turned(Mutex<u32>);
+    struct Turned(Mutex<u32>, Mutex<Option<Arc<FakeLockWatch>>>);
 
     impl Seal for Arc<Turned> {
         fn kind(&self, _: &[u8]) -> HolderKind {
@@ -181,6 +188,10 @@ mod tests {
 
         fn open(&self, sealed: &[u8]) -> Option<Seed> {
             *self.0.lock().unwrap() += 1;
+            // The device that is locked meanwhile.
+            if let Some(watch) = self.1.lock().unwrap().take() {
+                watch.set(DeviceState::Locked);
+            }
             let sealed: &[u8; 32] = sealed.try_into().unwrap();
             Some(Seed::new(Zeroizing::new(sealed.map(|byte| !byte))))
         }
@@ -329,6 +340,15 @@ mod tests {
         device.watch.set(DeviceState::Unlocked);
         assert!(device.signs_with(key));
         assert_eq!(*device.seal.0.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_lock_while_the_seed_is_opened_signs_nothing() {
+        let device = Device::new();
+        device.offers();
+        device.files.adopt().unwrap();
+        *device.seal.1.lock().unwrap() = Some(device.watch.clone());
+        assert_eq!(device.files.signs(b"a proof"), Err(HolderError::Locked));
     }
 
     #[test]
