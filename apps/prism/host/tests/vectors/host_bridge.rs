@@ -98,6 +98,7 @@ fn act_json(act: &HostAct) -> (&'static str, Option<Json>) {
             };
             (name, None)
         }
+        HostAct::Cards => ("cards", None),
         HostAct::OpenLink(page) => ("open_link", Some(page.as_str().into())),
         HostAct::Copy(copied) => ("copy", Some(copied.0.as_str().into())),
         HostAct::Download(Saved::File { path }) => {
@@ -219,6 +220,7 @@ fn reply_of(ok: &Json) -> Reply {
             "closed" => FormEnd::Closed,
             other => panic!("{other}"),
         }),
+        "shown" => Reply::Shown,
         "opened" => Reply::Opened,
         "copied" => Reply::Copied,
         "saved" => Reply::Saved,

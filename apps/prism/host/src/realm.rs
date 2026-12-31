@@ -1563,6 +1563,8 @@ impl Homes {
                 let page = self.switcher();
                 self.open(home, asker, page, now, acts);
             }
+            // What waits for its person is asked already, or `busy` said so.
+            HostAct::Cards => self.reply(asker, &Reply::Shown, acts),
             HostAct::Form(form) => acts.push(Act::Compose {
                 asker,
                 home: home.clone(),
