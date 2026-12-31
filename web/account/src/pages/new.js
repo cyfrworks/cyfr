@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// /account/new#name=&request=: an account made in this browser, by a
+// /account/new#name=&request=&device=: an account made in this browser, by a
 // person who came by themselves or, with `request=`, from a CYFR's sign-in
 // the sign page sent along. The CYFR waits a few minutes for its answer, and
 // saving a recovery code may take longer, so the request's time stops nothing
 // here: once the name is the account's, the page answers a request that still
 // lasts, with the passkey just made and no other, and leads back from a late
 // one to the CYFR, which asks anew. Either way it names the CYFR first: the
-// link here may be anybody's.
+// link here may be anybody's. With `device=`, the CYFR app's request that the
+// device page sent along, the browser goes back there with it once the name is
+// the account's, or, where the app takes no answer any more, its person is led
+// back to the app to begin again.
 //
 // The order: the name is checked at the registry and the policy, when the
 // registry names one, accepted by a checkbox beside its terms, drawn in the
@@ -41,6 +44,7 @@ import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
+import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readConfig, readTerms} from "../network.js"
@@ -268,9 +272,12 @@ export class Creation {
 
 export async function run(doc, env) {
   const params = new URLSearchParams(env.location.hash.slice(1))
+  const device = params.get("device")
+  let app = null
   let request = null
   let creation
   try {
+    if (device !== null) app = await readDevice(device)
     if (params.get("request")) request = readRequest(parseFragment(params.get("request")))
     if (request && request.purpose !== "sign_in") refuse("bad_link")
     creation = await Creation.open(env)
@@ -301,7 +308,12 @@ export async function run(doc, env) {
   // The name is the account's: the page's address is from here on the one its
   // new passkey is used at, so that loaded again it makes no second account.
   const finish = () => {
+    if (app && !isOver(app, env.now())) return goToDevice(env, device)
     env.readdress(request ? `sign#${params.get("request")}` : "devices")
+    if (app) {
+      showWayToApp(doc, app)
+      return only(doc, "done-late")
+    }
     if (!request) return only(doc, "done")
     if (!isLate(request, env.now())) return only(doc, "done-return")
     showWayBack(doc, request)

@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 CYFR Works Inc. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Sign in to the CYFR app</title>
+<link rel="stylesheet" href="account.css">
+<script src="account.js" defer></script>
+</head>
+<body data-page="device">
+<header><span class="mark">CYFR</span></header>
+<main>
+<section id="refused" hidden>
+<h1>This page cannot continue</h1>
+<p id="refused-text"></p>
+</section>
+<section id="ask" hidden>
+<h1>Sign in to the CYFR app?</h1>
+<p>Check that the app shows the same name and code. If it does not, cancel.</p>
+<dl class="facts">
+<dt>The device calls itself</dt>
+<dd>“<bdi id="device-name"></bdi>”</dd>
+<dt>Its code</dt>
+<dd><code id="device-code"></code></dd>
+</dl>
+<div class="actions">
+<button type="button" class="primary" id="match">They match</button>
+<button type="button" id="cancel">Cancel</button>
+</div>
+<p class="hint">You may be asked for your passkey twice.</p>
+<p class="error" id="ask-error" role="alert" hidden></p>
+<p>New to CYFR?</p>
+<div class="actions"><a class="button" id="new-link" href="new" data-in-place>Get your @name</a></div>
+<p>No passkey on this device? <a href="recover" id="recover-link" data-in-place>Use your recovery code</a>.</p>
+</section>
+<section id="added" hidden>
+<h1>Your device is on your account</h1>
+<p>Go back to the CYFR app to finish.</p>
+</section>
+<section id="left" hidden>
+<h1>You are not signed in</h1>
+<p id="left-text"></p>
+<div class="actions"><a class="button primary" id="devices" href="devices" data-in-place>See your devices</a></div>
+</section>
+<section id="over" hidden>
+<h1>This sign-in ran out of time</h1>
+<p>Start it again in the CYFR app.</p>
+</section>
+<section id="cancelled" hidden>
+<h1>You are not signed in</h1>
+</section>
+<p class="actions"><a class="button primary" id="return" hidden>Return to the CYFR app</a></p>
+</main>
+<footer>
+<a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+<a href="/legal/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+</footer>
+</body>
+</html>

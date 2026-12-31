@@ -63,9 +63,14 @@ tokio = { version = "1.55.0", default-features = false, features = ["sync", "tim
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 # Of the version Tauri has it in.
-windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
-zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_TpmBaseServices", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging", "std"] }
+zbus = { version = "5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+# What a person installs carries no symbols. Nor does it name a path of the
+# machine it was compiled on, which is package/tauri.sh's to see to.
+[profile.release]
+strip = "symbols"
 
 [profile.dev]
 debug = "line-tables-only"
