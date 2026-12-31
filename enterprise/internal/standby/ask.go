@@ -150,9 +150,14 @@ func (e *Standbys) left(ctx context.Context, row store.Stand, there []string) (s
 }
 
 // gone waits until the other node has nothing more of a home that it stands by for no more, and is
-// what it has yet where that takes longer than its operator waits.
+// what it has yet where that takes longer than its operator waits. One that is not trusted here is not
+// waited for: it is not heard, and is no node of this one's any more.
 func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
-	for until := time.Now().Add(e.Answers); ; {
+	until := time.Now().Add(e.Answers)
+	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) {
+		until = time.Now()
+	}
+	for {
 		there, err := e.box.List(ctx)
 		yet := ""
 		if err == nil {
@@ -165,7 +170,7 @@ func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
 			yet = fmt.Sprintf("whether the node %s has deleted its copy is not known: %s", row.Node, letters.Printed(err.Error()))
 		}
 		wait := time.After(min(e.Looks, time.Second))
-		if time.Now().After(until) {
+		if !time.Now().Before(until) {
 			return yet + ". `cyfr-hostd standby list` says so here until it has"
 		}
 		select {

@@ -259,7 +259,7 @@ func TestAClearDuringARestoreTakesNothingAway(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, said, exit := types(t, second, "standby", "clear", "home.example")
-	if exit != operator.Done || !strings.HasPrefix(out, "cleared: ") || !strings.Contains(said, "nothing of it is deleted") || !strings.Contains(said, "deletes its copy by this") {
+	if exit != operator.Done || !strings.HasPrefix(out, "cleared, with a copy left: ") || !strings.Contains(said, "nothing of it is deleted") || !strings.Contains(said, "deletes its copy by this") {
 		t.Errorf("it ended with %d, printed %q, and said %s", exit, out, said)
 	}
 	if is, state := standsBy(t, second).State, stateOf(t, second, home); is != "cleared" || state != "barred" {
