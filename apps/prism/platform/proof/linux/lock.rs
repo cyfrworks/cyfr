@@ -83,5 +83,9 @@ pub fn proof(computer: &Computer) {
 
 /// Whether the login manager waits for the app before the computer sleeps.
 fn is_waited_for() -> bool {
-    sh("systemd-inhibit --list --no-legend").contains("CYFR")
+    let what = "$1 == \"CYFR\" && $6 == \"sleep\" && $NF == \"delay\"";
+    !sh(&format!(
+        "systemd-inhibit --list --no-legend | awk '{what}'"
+    ))
+    .is_empty()
 }
