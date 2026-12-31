@@ -210,7 +210,7 @@ export async function run(doc, env) {
           retry.hidden = !recovery.pending && !unsent
           if (unfinished) {
             if (retry.hidden) unfinished = null
-            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.")
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : "Your new recovery code does not work. Make another.")
           }
           throw error
         }
@@ -283,7 +283,7 @@ export async function run(doc, env) {
   })
   const yes = $(doc, "replace-yes")
   yes.addEventListener("click", () =>
-    attempt(doc, yes, "account-error", () => showCode((key) => recovery.replace(key), "Your old code works until you press I saved it. Throw it away then."))
+    attempt(doc, yes, "account-error", () => showCode((key) => recovery.replace(key), "Keep your old code until this page says that everything is replaced."))
   )
   $(doc, "print").addEventListener("click", () => env.print())
   const saved = $(doc, "saved")

@@ -72,7 +72,14 @@ export async function named(request) {
   return {what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])]}
 }
 
-// A preview's facts (crates/prima/src/confirm.rs): the address of the CYFR
+// A CYFR's private address (Prima's link names it), which its own computer
+// alone reaches it at and no person ever typed.
+const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
+
+/** What a person calls the CYFR at `audience`: its address, or that it is on their own computer at a private one. */
+export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR on this computer" : audience)
+
+// A preview's facts (crates/prima/src/confirm.rs): the CYFR
 // where the change was asked, then each detail by the labels the preview carries and in their order, or
 // by its own name in a record stored without labels. Null for a preview
 // whose labels are not one for each detail, or a value that is not text.
@@ -82,7 +89,7 @@ function factsOf({athanor, home, details = {}, labels}) {
   const pairs = labels === undefined ? names.map((name) => [name, name]) : labels
   if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null
   if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null
-  const facts = [["CYFR", home], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
+  const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
   return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 

@@ -419,7 +419,7 @@ describe("/account/sign", () => {
     assert.equal(describeRequest(signIn.requests.sign_in.request), "Sign in to https://alice.example")
     assert.equal(describeRequest(signIn.requests.confirm.request), "Confirm a change to your CYFR")
     const at = (audience) => describeRequest({...signIn.requests.sign_in.request, audience})
-    assert.equal(at("http://h-abcdefghijklmn23.localhost:4000"), "Sign in to your CYFR", "a private address, which nobody typed")
+    assert.equal(at("http://h-abcdefghijklmn23.localhost:4000"), "Sign in to your CYFR on this computer", "a private address, which nobody typed")
     assert.equal(at("http://h-abcdefghijklmn23.localhost.example:4000"), "Sign in to http://h-abcdefghijklmn23.localhost.example:4000")
   })
 })
@@ -2016,7 +2016,7 @@ describe("the way back after a loss", () => {
   })
 
   test("a new code begins as every code of the account does, and its page says how to tell it from the old one, and what becomes of that", async () => {
-    for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Your old code works until you press I saved it. Throw it away then."]]) {
+    for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Keep your old code until this page says that everything is replaced."]]) {
       const page = await opened()
       await presses(page.at, id)
       const [was, is] = [page.accountCode, page.code()].map((code) => code.split("-"))
@@ -2571,7 +2571,7 @@ describe("a server asked too often", () => {
     const opens = async (code) => Recovery.open(account.env, await here(account.env), code).then(() => true, ({reason}) => reason)
     return {...account, doc, at, opens, line, append: `/directory/v1/${account.identifier}/append`}
   }
-  const MAY = "Your new recovery code may not work until this is done."
+  const MAY = "Keep both recovery codes until this is done. The new one may not work yet."
 
   test("a new recovery code whose change it refuses is finished by Try again, and no other is given meanwhile", async (t) => {
     for (const first of ["add-code", "replace"]) {
@@ -2613,6 +2613,27 @@ describe("a server asked too often", () => {
         })
       }
     }
+  })
+
+  // Whoever is here has mostly nothing but the code: told to throw it away too soon, nobody could bring them back.
+  test("nobody is told to throw a recovery code away before the page has seen that everything is replaced", async () => {
+    const net = world()
+    const {at, opens, code, line, doc} = await recovering(net)
+    await at("enter-code").click()
+    await presses(at, "replace")
+    assert.match(at("old-code").textContent, /^Keep your old code until this page says that everything is replaced\./)
+    const saved = codeOn(at)
+    const {fetch} = line
+    const tellsToThrow = () => ["throw", "Throw"].flatMap((word) => doc.written(word))
+    line.fetch = async () => Promise.reject(new TypeError("network"))
+    at("saved").click()
+    await until(() => !at("retry").hidden)
+    line.fetch = fetch
+    assert.deepEqual([await opens(code), await opens(saved)], [true, "code_replaced"], "the old one is the one that works")
+    assert.deepEqual([at("code-note").textContent, tellsToThrow()], [MAY, []])
+    await at("retry").click()
+    assert.deepEqual([await opens(code), await opens(saved)], ["code_replaced", true])
+    assert.deepEqual([at("code-note").hidden, tellsToThrow()], [true, ["added-note"]])
   })
 
   test("a new recovery code whose change is refused for good, or was not answered for, is said to be so", async () => {

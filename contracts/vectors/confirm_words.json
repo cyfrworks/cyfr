@@ -484,7 +484,7 @@
         [
           "CYFR",
           [
-            "http://h-abcdefghijklmn23.localhost:4000"
+            "your CYFR on this computer"
           ]
         ],
         [
@@ -1068,6 +1068,6 @@
       }
     }
   ],
-  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before and draws no fact; a request carrying the record whose digest is its subject says its title and draws the preview's facts, each [label, lines]: the address of the CYFR where the change was asked (the preview's home, whatever address the page was opened from), then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels, and last what the change is done to, the preview's resource, where no detail says it, as on that CYFR's own card. A request whose record travels with no title is refused, missing_field title; a record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose resource or a value is not text, is refused, invalid_field record. A refused request shows no part of the change, offers nothing to press and signs nothing. Every side reads each request: the CYFR that mints it (crates/sanctum), the account pages (web/account/src) and the account service's vendored copy, which checks each record's digest against its subject.",
+  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before and draws no fact; a request carrying the record whose digest is its subject says its title and draws the preview's facts, each [label, lines]: the CYFR where the change was asked (the preview's home, whatever address the page was opened from) by its address, or as the person's own on this computer where that is a private one nobody typed, then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels, and last what the change is done to, the preview's resource, where no detail says it, as on that CYFR's own card. A request whose record travels with no title is refused, missing_field title; a record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose resource or a value is not text, is refused, invalid_field record. A refused request shows no part of the change, offers nothing to press and signs nothing. Every side reads each request: the CYFR that mints it (crates/sanctum), the account pages (web/account/src) and the account service's vendored copy, which checks each record's digest against its subject.",
   "max_preview_bytes": 21504
 }
