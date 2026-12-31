@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What `prism-platform` brings on Linux, held to a desktop's own services:
+//! its login manager and its keyring. run.sh starts it as a desktop
+//! starts a program, for `ada`, in the container of the Dockerfile beside it.
+//! It is run nowhere else.
+
+#[cfg(target_os = "linux")]
+mod bare;
+#[cfg(target_os = "linux")]
+mod key;
+#[cfg(target_os = "linux")]
+mod lock;
+#[cfg(target_os = "linux")]
+mod person;
+
+fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::args().nth(1).as_deref() == Some(bare::NOTHING) {
+            return bare::holds();
+        }
+        let computer = person::Computer::new();
+        key::proof(&computer);
+        lock::proof(&computer);
+        bare::proof();
+        println!("proved");
+    }
+}

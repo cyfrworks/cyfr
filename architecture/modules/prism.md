@@ -491,22 +491,22 @@ The account pages take no part in a grant. Return delivery on each platform is Â
 
 ### 4.9 The device key and fresh confirmations
 
-A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. What fills them on each platform is Not built yet: `prism-platform` answers that it has no key store, watch, or prompt, and `prism-net` reaches nothing.)*
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. On Linux `prism-platform` brings the key store and the watch. The prompt there, and all three on every other platform, are Not built yet: it answers that it has none. `prism-net` reaches nothing.)*
 
-| Platform *(Not built yet)* | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
+| Platform *(Not built yet but on Linux)* | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
 |---|---|---|---|
 | iOS, macOS | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | â€” |
 | Android | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
 | Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
-| Linux | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest | `software` | Where there is no keyring the app says so and offers the browser |
+| Linux | In the desktop's keyring, by the Secret Service. Its strength is that of the password the keyring opens with, and one without a password protects nothing at rest. The public half is a file of the app's own too, for as long as a locked keyring does not say it | `software` | Where there is no keyring the app says so and offers the browser |
 
-**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` *(Not built yet)* therefore watches the device's state itself, and `prism-host` holds the key to it:
+**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` *(Not built yet but on Linux)* therefore watches the device's state itself, and `prism-host` holds the key to it:
 
 | Platform | What the host watches |
 |---|---|
 | Windows | Session-change notifications for lock, unlock, and sign-out, and power broadcasts for suspend and resume |
 | macOS | The screen-lock and unlock notifications, sleep and wake, and the session resigning |
-| Linux | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
+| Linux | The login manager (`logind`): whether the person's session is locked, was asked to lock, or is not the active one, and whether the machine is about to sleep, which waits until the app knows of it. A screen locker that tells `logind` nothing is not seen. Beside it the keyring: while that is locked, so is the device |
 | iOS | Protected data becoming unavailable and available |
 | Android | Screen off, user present, and the keyguard's own answer when asked |
 
