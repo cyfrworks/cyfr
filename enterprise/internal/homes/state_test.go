@@ -50,6 +50,7 @@ func TestAHomeMovesAsItsTableHasIt(t *testing.T) {
 		{store.Standby, Arrived}:        store.Removed,
 		{store.Standby, RestoreBegun}:   store.Barred,
 		{store.Removed, Deleted}:        store.Removed,
+		{store.Removed, RestoreBegun}:   store.Barred,
 	}
 	for _, from := range states {
 		for _, event := range events {

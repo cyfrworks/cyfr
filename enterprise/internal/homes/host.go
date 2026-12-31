@@ -210,6 +210,26 @@ func (h *Host) Make(_ context.Context, row store.Home) error {
 	return place(row.Folder).make(h.owners(row))
 }
 
+// Mends has each of the home's folders be there that is not, and leaves those that are as they are.
+// What its teller kept is no folder's to be made anew.
+func (h *Host) Mends(row store.Home) error {
+	at, by := place(row.Folder), h.owners(row)
+	for _, one := range at.folders(by) {
+		if one.path == at.teller() {
+			continue
+		}
+		if err := os.Mkdir(one.path, 0o700); errors.Is(err, fs.ErrExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := one.give(by.machine); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Recall has what the home's programs keep on other nodes be deleted there. A home that
 // is another node's by its claim has nothing there that is this one's to delete, and is not
 // this one's.

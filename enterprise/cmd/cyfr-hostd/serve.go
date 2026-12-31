@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -84,6 +85,8 @@ type hosting struct {
 	ending    sync.Mutex
 	transfers *transfer.Transfers
 	standbys  *standby.Standbys
+	// asks is transfers once they go on, by which other nodes are asked whether they have a home.
+	asks atomic.Pointer[transfer.Transfers]
 	// locus is the folder in which the node's Locus and the homes find each other, and
 	// pool where homes are placed: on other nodes, or other nodes' on this one. That is
 	// nil of a command's, and of a node that is started with neither.
@@ -151,7 +154,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	h.Node, err = homes.New(ctx, homes.Config{
 		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, MostOpen: o.open,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: o.quiet,
-		Alone: alone, Log: says,
+		Alone: alone, Log: says, Has: h.has,
 	})
 	if err != nil {
 		return nil, err
@@ -403,6 +406,9 @@ func (h *hosting) moves(says *slog.Logger) error {
 		h.transfers, err = transfer.Start(h.transferring(own))
 	}
 	if err == nil {
+		h.asks.Store(h.transfers)
+	}
+	if err == nil {
 		h.standbys, err = standby.Start(h.standing(own))
 	}
 	return err
@@ -429,17 +435,26 @@ func (h *hosting) restoring(do func(own *identity.Key) error) error {
 	return do(own)
 }
 
+// has is whether another node has just said that it has a home of which what is here is to go. Nobody
+// is heard while this node has to do with no other.
+func (h *hosting) has(ctx context.Context, home store.Home, had homes.Had) error {
+	if asks := h.asks.Load(); asks != nil {
+		return asks.Has(ctx, home, had)
+	}
+	return &homes.Unanswered{Node: had.Node, Why: "no other node is heard here before `cyfr-hostd node unbar` has ended the restore and cyfr-hostd is started again", Final: h.waits || h.group == nil}
+}
+
 // Withdraw and Depart take the certificate of a home that is gone away with it, as
 // Remove does.
-func (h *hosting) Withdraw(ctx context.Context, id string) error {
-	if err := h.Node.Withdraw(ctx, id); err != nil {
+func (h *hosting) Withdraw(ctx context.Context, id string, had homes.Had) error {
+	if err := h.Node.Withdraw(ctx, id, had); err != nil {
 		return err
 	}
 	return h.made.Forget()
 }
 
-func (h *hosting) Depart(ctx context.Context, id string, disks bool) error {
-	if err := h.Node.Depart(ctx, id, disks); err != nil {
+func (h *hosting) Depart(ctx context.Context, id string, disks bool, had homes.Had) error {
+	if err := h.Node.Depart(ctx, id, disks, had); err != nil {
 		return err
 	}
 	return h.made.Forget()
@@ -598,11 +613,14 @@ func (h *hosting) Appoint(ctx context.Context, id, node string) error {
 	return h.standbys.Appoint(ctx, id, node)
 }
 
-func (h *hosting) Clear(ctx context.Context, id string) error {
+func (h *hosting) Clear(ctx context.Context, id string) (told string, err error) {
 	if err := h.going(); errors.Is(err, errWaits) {
-		return h.restoring(func(own *identity.Key) error { return standby.Clears(ctx, h.standing(own), id) })
+		return told, h.restoring(func(own *identity.Key) error {
+			told, err = standby.Clears(ctx, h.standing(own), id)
+			return err
+		})
 	} else if err != nil {
-		return err
+		return "", err
 	}
 	return h.standbys.Clear(ctx, id)
 }

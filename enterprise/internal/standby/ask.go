@@ -83,7 +83,12 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 			if has(dismiss) {
 				return nil // The other node takes it away once it has heard.
 			}
-			return e.says(e.ctx, row, dismiss, said{})
+			// Of a home that is this node's no more there is nothing to say but that.
+			opening, err := e.keyed(e.ctx, row)
+			if errors.Is(err, homes.ErrAwake) {
+				return err
+			}
+			return e.says(e.ctx, row, dismiss, said{Generation: opening})
 		}
 		if row.Node == e.self && !has(dismiss) {
 			if has(refused) {
@@ -283,28 +288,34 @@ func (e *Standbys) Appoint(ctx context.Context, home, node string) error {
 	return e.waits(ctx, t, func(row store.Stand) bool { return row.State != store.StandbyNaming })
 }
 
+// answersWithin is how long the home's own node has to say that it has the home: three times as long
+// as a node takes to look.
+const answersWithin = 15 * time.Second
+
 // Clear has no node stand by for a home of this one's any more, and answers once the
 // home's claim says so. On the node that stands by it has that not be so any more: what
-// was made there of the home is deleted, and the other node is told. What the home's
-// programs keep there stays.
-func (e *Standbys) Clear(ctx context.Context, home string) error {
+// was made there of the home is deleted once the home's own node says that it has the home, and that
+// one is told. What the home's programs keep there stays. Where it does not say so all of it stays,
+// and the home is barred: told is what the operator is told of that then.
+func (e *Standbys) Clear(ctx context.Context, home string) (told string, err error) {
 	t, err := e.of(home)
 	if err != nil {
-		return err
+		return "", err
 	}
 	done, err := e.takes(ctx, t)
 	if err != nil {
-		return err
+		return "", err
 	}
 	row := e.row(t)
 	if row.State.Finished() {
 		done()
-		return ErrNone
+		return "", ErrNone
 	}
 	if row.Restored != 0 {
-		if err := e.settles(ctx, t, row, true); err != nil || e.row(t).State.Finished() {
+		told, err := e.answered(ctx, t, e.settles(ctx, t, row, true))
+		if err != nil || e.row(t).State.Finished() {
 			done()
-			return err
+			return told, err
 		}
 		row = e.row(t)
 	}
@@ -313,13 +324,37 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		err := e.is(t, row)
 		done()
 		if err != nil {
-			return err
+			return "", err
 		}
 		e.stir(t)
-		return e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
+		return "", e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
 	}
 	defer done()
-	return e.leaves(ctx, t, row, "that node's operator has it stand by no more")
+	return e.answered(ctx, t, e.leaves(ctx, t, row, byOperator))
+}
+
+const byOperator = "that node's operator has it stand by no more"
+
+// answered waits for what err has a standby that is left wait for: the word of the home's own node
+// that it has the home. Without it all that is here stays.
+func (e *Standbys) answered(ctx context.Context, t *under, err error) (told string, _ error) {
+	for until := time.Now().Add(e.Answers); ; {
+		why := new(homes.Unanswered)
+		if !errors.As(err, &why) {
+			return "", err
+		}
+		if why.Final || time.Now().After(until) {
+			return e.stays(ctx, t, e.row(t), why)
+		}
+		select {
+		case <-time.After(min(e.Looks, time.Second)):
+		case <-ctx.Done():
+			return "", err
+		case <-e.ctx.Done():
+			return "", err
+		}
+		err = e.leaves(ctx, t, e.row(t), byOperator)
+	}
 }
 
 // leavable fails where the home may be this node's, which stands by for it.
@@ -344,16 +379,16 @@ func (e *Standbys) leavable(ctx context.Context, row store.Stand) error {
 // Clears is Clear on a node where no standby goes on, since hostd.db was put back and homes are
 // held yet: one whose files are lost can be declared no more, and is not removed while a node
 // stands by for it. What the home is by now ends the standby (settles).
-func Clears(ctx context.Context, config Config, home string) error {
+func Clears(ctx context.Context, config Config, home string) (told string, err error) {
 	e := still(config)
 	defer e.end()
 	rows, err := e.Rows.Standbys()
 	if err != nil {
-		return err
+		return "", err
 	}
 	i := slices.IndexFunc(rows, func(row store.Stand) bool { return row.Home == home && !row.State.Finished() && e.own(row) })
 	if i < 0 {
-		return ErrNone
+		return "", ErrNone
 	}
 	t := of(rows[i])
 	e.under[t.ID] = t
@@ -363,12 +398,12 @@ func Clears(ctx context.Context, config Config, home string) error {
 	stop := context.AfterFunc(ctx, e.end)
 	defer stop()
 	if err := e.settles(ctx, t, rows[i], true); err != nil || e.row(t).State.Finished() {
-		return err
+		return "", err
 	}
 	if err := e.once(t); err != nil {
-		return fmt.Errorf("it is written down, and done once this is typed again: %w", err)
+		return "", fmt.Errorf("it is written down, and done once this is typed again: %w", err)
 	}
-	return nil
+	return "", nil
 }
 
 // TakeOver has the home be this node's, which stands by for it, and answers once it

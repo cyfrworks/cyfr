@@ -157,12 +157,15 @@ func (n *Node) onStandby(ctx context.Context, id string, do func(context.Context
 }
 
 // Await is the key that what the teller of a home keeps that this node stands by
-// for is to come sealed to. first is before there is anything here of the home:
-// what an earlier try has made is taken away then, which nobody counts on, and all
+// for is to come sealed to. first is before there is anything here of the home, which
+// had is of: what an earlier try has made is taken away then, which nobody counts on, and all
 // of it is made. anew is as Machine has it.
-func (n *Node) Await(ctx context.Context, id, standby string, first, anew bool) (to Recipient, err error) {
+func (n *Node) Await(ctx context.Context, id, standby string, first *Had, anew bool) (to Recipient, err error) {
 	err = n.onStandby(ctx, id, func(ctx context.Context, home *Home) error {
-		if first {
+		if first != nil {
+			if err := n.mayGo(ctx, home, *first); err != nil {
+				return err
+			}
 			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}

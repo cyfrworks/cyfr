@@ -162,11 +162,11 @@ func TestWhatCameIsHadOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	key, err := b.Await(t.Context(), home, row.ID, true, true)
+	key, err := b.Await(t.Context(), home, row.ID, &homes.Had{Node: a.key.ID(), Opening: 1}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := b.Await(t.Context(), home, row.ID, false, false); err != nil || again != key {
+	if again, err := b.Await(t.Context(), home, row.ID, nil, false); err != nil || again != key {
 		t.Errorf("it is another key, %+v, %v", again, err)
 	}
 	sealed, err := a.Seal(t.Context(), home, row.ID, key)
@@ -186,7 +186,7 @@ func TestWhatCameIsHadOnce(t *testing.T) {
 	if err := b.Receive(t.Context(), home, row.ID, sealed.Bundle, wrong); !errors.Is(err, homes.ErrBundle) || b.keyring(home) != a.keyring(home) {
 		t.Errorf("another is had in its place: %v", err)
 	}
-	if next, err := b.Await(t.Context(), home, row.ID, false, true); err != nil || next == key || b.keyring(home) != a.keyring(home) {
+	if next, err := b.Await(t.Context(), home, row.ID, nil, true); err != nil || next == key || b.keyring(home) != a.keyring(home) {
 		t.Errorf("the next comes by %+v, %v", next, err)
 	}
 }
@@ -413,7 +413,7 @@ func TestWhatIsOverDoesNotBeginAgain(t *testing.T) {
 	bucket, a, b, home := pair(t)
 	key := saidAt + a.stand(home).ID + "/" + appoint
 	asked := bytes.Clone(bucket.Get(key))
-	if err := a.Clear(t.Context(), home); err != nil {
+	if err := a.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	clears(t, &sides{bucket, a, b, home})
@@ -530,7 +530,7 @@ func TestAHomeIsNotOpenedByAClaimThatNobodyHereAskedFor(t *testing.T) {
 			t.Errorf("it is %s, by %+v", b.state(home), b.stand(home))
 		}
 		b.tries(bucket, home, "by that claim", errUnnamed.Error())
-		if err := b.Standbys.Clear(t.Context(), home); !errors.Is(err, errForged) || b.keyring(home) != keyring {
+		if err := b.clear(home); !errors.Is(err, errForged) || b.keyring(home) != keyring {
 			t.Errorf("what is there is deleted: %v", err)
 		}
 		b.again()
@@ -566,7 +566,7 @@ func TestAHomeThatIsBeingTakenOverIsNotGivenUp(t *testing.T) {
 			if row := b.stand(home); row.State != store.StandbyTaking || row.Pinned != version {
 				t.Errorf("it is %+v, and the claim is of %s", row, version)
 			}
-			if err := b.Standbys.Clear(t.Context(), home); err == nil || !strings.Contains(err.Error(), "began to take the home over") {
+			if err := b.clear(home); err == nil || !strings.Contains(err.Error(), "began to take the home over") {
 				t.Errorf("it is given up: %v", err)
 			}
 			b.again()
@@ -610,7 +610,8 @@ func TestAHomeThatIsBeingTakenOverIsNotGivenUp(t *testing.T) {
 		}
 		changes(t, s.bucket, s.home, func(*replica.Claim) {})
 		eventually(t, "it stands by again", func() bool { row := s.b.stand(s.home); return row.State == store.StandbyStanding && row.Pinned == "" }, s.b)
-		if err := s.b.Standbys.Clear(t.Context(), s.home); err != nil {
+		s.a.starts()
+		if err := s.b.clear(s.home); err != nil {
 			t.Error(err)
 		}
 		s.b.gone(s.home)
@@ -742,7 +743,7 @@ func TestWhatIsOlderDoesNotTakeThePlaceOfWhatIsHere(t *testing.T) {
 	if err := os.WriteFile(floor, old, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	key, err := b.Await(t.Context(), home, row.ID, false, false)
+	key, err := b.Await(t.Context(), home, row.ID, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -866,7 +867,7 @@ func TestNobodyFollowsATellerForAStandbyThatIsOver(t *testing.T) {
 		return func() bool { mu.Lock(); defer mu.Unlock(); return began > 0 && going == want }
 	}
 	eventually(t, "it is followed", is(1), a)
-	if err := a.Standbys.Clear(t.Context(), home); err != nil {
+	if err := a.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "nobody follows it", is(0), a)

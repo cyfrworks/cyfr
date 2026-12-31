@@ -380,13 +380,13 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			s.b.is()
 		},
 		"it is cleared where the home is": func(t *testing.T, s *sides) {
-			if err := s.a.Clear(t.Context(), s.home); err != nil {
+			if err := s.a.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			clears(t, s)
 		},
 		"it is cleared where it is on standby": func(t *testing.T, s *sides) {
-			if err := s.b.Clear(t.Context(), s.home); err != nil {
+			if err := s.b.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			clears(t, s)
@@ -777,7 +777,7 @@ func TestWhoMayStandByAndForWhat(t *testing.T) {
 	if err := a.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "is this node's") {
 		t.Errorf("it is taken over where it is: %v", err)
 	}
-	if err := a.Clear(t.Context(), plain); !errors.Is(err, ErrNone) {
+	if err := a.clear(plain); !errors.Is(err, ErrNone) {
 		t.Errorf("nobody stands by, and is cleared: %v", err)
 	}
 }
@@ -809,7 +809,7 @@ func TestAStandbyIsCleared(t *testing.T) {
 	for what, one := range map[string]func(*testing.T, *sides){
 		"where the home is": func(t *testing.T, s *sides) {
 			s.a.is()
-			if err := s.a.Clear(t.Context(), s.home); err != nil {
+			if err := s.a.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			if claim := claimOf(t, s.bucket, s.home); claim.Standby != "" {
@@ -818,26 +818,38 @@ func TestAStandbyIsCleared(t *testing.T) {
 		},
 		"while the other node is away": func(t *testing.T, s *sides) {
 			s.b.stops()
-			if err := s.a.Clear(t.Context(), s.home); err != nil {
+			if err := s.a.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			s.a.again()
 			s.b.starts()
 		},
 		"where it is on standby": func(t *testing.T, s *sides) {
-			if err := s.b.Clear(t.Context(), s.home); err != nil {
+			if err := s.b.clear(s.home); err != nil {
 				t.Error(err)
 			}
 			s.b.gone(s.home)
 			eventually(t, "it is known why", func() bool { return strings.Contains(s.a.listed(s.home).Why, "operator") }, s.a)
 		},
 		"there, while the home's node is away": func(t *testing.T, s *sides) {
+			// Nobody says that it has the home: what is here may be the last that opens it, and stays
+			// until that node's operator has the home removed there.
+			s.b.answers = 300 * time.Millisecond
+			s.b.again()
+			has := s.b.keyring(s.home)
 			s.a.stops()
-			if err := s.b.Clear(t.Context(), s.home); err != nil {
-				t.Error(err)
+			told, err := s.b.Standbys.Clear(t.Context(), s.home)
+			if err != nil || !strings.Contains(told, "nothing of it is deleted") || !strings.Contains(told, "home remove") {
+				t.Errorf("it is told %q, %v", told, err)
 			}
 			s.b.again()
 			s.a.starts()
+			if is := s.b.keyring(s.home); s.b.state(s.home) != store.Barred || is != has || is == "" {
+				t.Errorf("it is %s, and what opens it is %q, and was %q", s.b.state(s.home), is, has)
+			}
+			if err := s.b.Node.Remove(t.Context(), s.home); err != nil {
+				t.Error(err)
+			}
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -864,12 +876,12 @@ type ends struct {
 	after bool
 }
 
-func (e ends) Withdraw(ctx context.Context, id string) error {
+func (e ends) Withdraw(ctx context.Context, id string, had homes.Had) error {
 	if !e.fails.Load() {
-		return e.Homes.Withdraw(ctx, id)
+		return e.Homes.Withdraw(ctx, id, had)
 	}
 	if e.after {
-		if err := e.Homes.Withdraw(ctx, id); err != nil {
+		if err := e.Homes.Withdraw(ctx, id, had); err != nil {
 			return err
 		}
 	}
@@ -904,11 +916,11 @@ func TestAStandbyThatIsClearedInTheMiddleGoesOn(t *testing.T) {
 					breaks(b, fails)
 					b.again()
 					if there {
-						if err := a.Clear(t.Context(), home); err != nil {
+						if err := a.clear(home); err != nil {
 							t.Fatal(err)
 						}
 						eventually(t, "it is told", func() bool { return b.stand(home).State == store.StandbyLeaving && b.listed(home).Why != "" }, b)
-					} else if err := b.Clear(t.Context(), home); err == nil || !strings.Contains(err.Error(), "goes by itself") || !strings.Contains(err.Error(), "the disk says no") {
+					} else if err := b.clear(home); err == nil || !strings.Contains(err.Error(), "goes by itself") || !strings.Contains(err.Error(), "the disk says no") {
 						t.Fatalf("it is answered %v", err)
 					}
 					if is := b.listed(home); is.State != store.StandbyLeaving {

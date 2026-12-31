@@ -39,10 +39,6 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 					t.Run(fmt.Sprintf("%s, a %s, b %s, %s first", now, toA, toB, first), func(t *testing.T) {
 						t.Parallel()
 						bucket, a, b, home := two(t)
-						for _, s := range []*side{a, b} {
-							s.moves = true
-							s.again()
-						}
 						keyring, both := a.is().Teller.Keyring, []*side{a, b}
 						var did []string
 						notes := func(what string, more ...any) { did = append(did, fmt.Sprintf(what, more...)) }

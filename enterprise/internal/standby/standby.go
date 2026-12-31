@@ -61,14 +61,17 @@ type Homes interface {
 	Seal(ctx context.Context, id, standby string, to homes.Recipient) (homes.Sealed, error)
 	// And these of one that this node stands by for.
 	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(home store.Home, kept bool) error) error
-	Await(ctx context.Context, id, standby string, first, anew bool) (homes.Recipient, error)
+	Await(ctx context.Context, id, standby string, first *homes.Had, anew bool) (homes.Recipient, error)
 	Receive(ctx context.Context, id, standby string, bundle []byte, is store.Custody) error
 	Holds(ctx context.Context, id string) (store.Custody, error)
 	Opening(id string) bool
 	As(id string) store.State
 	Claim(ctx context.Context, id, version string) error
 	Settle(id string) error
-	Withdraw(ctx context.Context, id string) error
+	// Withdraw is *homes.Unanswered where no other node has just said that it has the home.
+	Withdraw(ctx context.Context, id string, had homes.Had) error
+	// Keys fails unless what opens the home is here.
+	Keys(ctx context.Context, id string) error
 	Reclaim(ctx context.Context, id string, as homes.Stays, written func(from, to store.State) error) error
 }
 
@@ -132,6 +135,9 @@ type Config struct {
 	// the time is, or nothing for the usual.
 	Looks, Silent time.Duration
 	Now           func() time.Time
+	// Answers is how long the home's own node is waited for to say that it has the home, before what
+	// is here of it stays.
+	Answers time.Duration
 }
 
 // Standbys are those of one node: of its homes that another stands by for, and of
@@ -215,6 +221,9 @@ func still(config Config) *Standbys {
 	}
 	if e.Silent == 0 {
 		e.Silent = replica.SilentFor
+	}
+	if e.Answers == 0 {
+		e.Answers = answersWithin
 	}
 	if e.Now == nil {
 		e.Now = time.Now
@@ -497,7 +506,13 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		}
 		if no == nil {
 			// The storage keeps it for the other node, however long that is away.
-			if err := e.says(ctx, row, dismiss, said{}); err != nil {
+			opening := int64(0)
+			if own {
+				if opening, err = e.keyed(ctx, row); err != nil {
+					return err
+				}
+			}
+			if err := e.says(ctx, row, dismiss, said{Generation: opening}); err != nil {
 				return err
 			}
 		}
@@ -946,11 +961,14 @@ func (e *Standbys) awaits(ctx context.Context, t *under, row store.Stand) (err e
 	if row.KID != "" && t.key.KID == row.KID {
 		return nil
 	}
-	first := row.Holds.Revision == ""
+	var first *homes.Had
+	if row.Holds.Revision == "" {
+		first = &homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)}
+	}
 	if row.KID != "" {
 		// One from before this process began. Where it is not to be had any more there
 		// is another.
-		t.key, err = e.Homes.Await(ctx, row.Home, row.ID, false, false)
+		t.key, err = e.Homes.Await(ctx, row.Home, row.ID, nil, false)
 		if err == nil && t.key.KID == row.KID || ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -962,11 +980,31 @@ func (e *Standbys) awaits(ctx context.Context, t *under, row store.Stand) (err e
 	return e.is(t, row)
 }
 
+// keyed is by which opening this node has the home, if what opens it is here, and else none. It is said with a dismissal: the node that stood by has nothing more to ask
+// then. A home that opens or closes at this moment is asked again.
+func (e *Standbys) keyed(ctx context.Context, row store.Stand) (int64, error) {
+	kept, err := e.Witness.Kept(row.Home)
+	if err != nil {
+		return 0, err
+	}
+	err = e.Homes.Keys(ctx, row.Home)
+	if errors.Is(err, homes.ErrAwake) || ctx.Err() != nil {
+		return 0, err
+	}
+	if err != nil {
+		return 0, nil
+	}
+	return kept.Generation, nil
+}
+
 // leaves takes away what is here of a home that this node is not to stand by for
 // any more, whoever says so, and nothing where the home may be this node's (leavable). That it
 // does is on the disk first, and then the other node is told: nobody takes the home over from
 // then on, and where this ends in the middle it goes on by itself, with a home that may be gone
 // by then. Asked again of one that is leaving it is over since why it was at first.
+//
+// What opens the home goes only once the home's own node has said that it has that, with its
+// dismissal or as it is asked (homes.Node.mayGo). Until then it is *homes.Unanswered, and all stays.
 func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why string) error {
 	if err := e.leavable(ctx, row); err != nil {
 		return err
@@ -980,8 +1018,13 @@ func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why st
 		t.left = why
 		e.mu.Unlock()
 	}
-	told := e.parts(ctx, t, row)
-	if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
+	over, told := e.parts(ctx, t, row)
+	had := homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)}
+	had.Said = over != nil && over.Generation >= had.Opening && row.Restored == 0
+	if err := e.Homes.Withdraw(ctx, row.Home, had); errors.As(err, new(*homes.Unanswered)) {
+		err = fmt.Errorf("this node stands by no more, and %w. `cyfr-hostd standby clear %s`, typed here, has the home be barred here, and what is here of it stays", err, row.Home)
+		return errors.Join(err, told)
+	} else if err != nil {
 		err = fmt.Errorf("this node stands by no more, and not all that it made for the home is gone. What is left goes by itself, or as `cyfr-hostd standby clear` is typed again while a restore is under way: %w", err)
 		return errors.Join(err, told)
 	}
@@ -995,17 +1038,29 @@ func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why st
 	return e.ends(t, row, why)
 }
 
+// stays has the standby be over, and what is here of the home stay, which is barred: nobody else has
+// just said that it has the home, so what opens it here may be the last. It is what the operator is
+// told, whose word has this one stand by no more.
+func (e *Standbys) stays(ctx context.Context, t *under, row store.Stand, unanswered *homes.Unanswered) (told string, err error) {
+	why := unanswered.Error() + ". The home is barred here. " + restored.Removes
+	row.State, row.Pinned = store.StandbyCleared, ""
+	err = e.Homes.Reclaim(ctx, row.Home, homes.Barred, func(from, to store.State) error {
+		return e.moves(t, row, why, func(next store.Stand) error { return e.Rows.ShiftStand(next, from, to) })
+	})
+	return why, err
+}
+
 // parts has the home's own node be told that this one stands by no more, and why, unless that one
-// said so itself. It holds up nothing: where it fails it is done with the next try, or once the
-// standby is over here (clears).
-func (e *Standbys) parts(ctx context.Context, t *under, row store.Stand) error {
+// said so itself, which is over. It holds up nothing: where it fails it is done with the next try,
+// or once the standby is over here (clears).
+func (e *Standbys) parts(ctx context.Context, t *under, row store.Stand) (over *said, err error) {
 	if over, err := e.hears(ctx, row, dismiss); err != nil || over != nil {
-		return err
+		return over, err
 	}
 	e.mu.Lock()
 	why := t.left
 	e.mu.Unlock()
-	return e.tells(ctx, t, refused, said{Why: cmp.Or(why, before)})
+	return nil, e.tells(ctx, t, refused, said{Why: cmp.Or(why, before)})
 }
 
 // opens opens a home that this node takes over in the place of that version of its

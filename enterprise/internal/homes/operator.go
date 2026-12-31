@@ -335,6 +335,13 @@ func (n *Node) unnames(home *Home) {
 	}
 }
 
+// names has the name of the home lead to it again.
+func (n *Node) names(home *Home) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.byHost[home.row.Host] = home
+}
+
 // partly is of a home that is removed, and of which something is left.
 func partly(why error) error {
 	return fmt.Errorf("the home is removed, and not all of it is gone yet: %w", why)

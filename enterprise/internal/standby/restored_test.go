@@ -132,7 +132,7 @@ func TestLine1AStandbyThatWasClearedIsOver(t *testing.T) {
 	bucket, a, b, home := pair(t)
 	keeps(t, a, b, home)
 	back := a.backup()
-	if err := a.Standbys.Clear(t.Context(), home); err != nil {
+	if err := a.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it is gone there", func() bool { return b.state(home) == "" }, b)
@@ -157,9 +157,11 @@ func TestLine2AHomeThatWasStoodByForWentToAnother(t *testing.T) {
 	bucket, a, b, home := pair(t)
 	c := at(t, bucket)
 	trusts(t, a, c)
+	a.mute = true // What becomes of what is here is another test's.
+	a.again()
 	keeps(t, a, b, home)
 	back := a.backup()
-	if err := a.Standbys.Clear(t.Context(), home); err != nil {
+	if err := a.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it is gone there", func() bool { return b.state(home) == "" }, b)
@@ -210,6 +212,7 @@ func TestLine4AHomeThatWasTakenOverSinceIsNotSignedOver(t *testing.T) {
 	if err := a.Node.Open(t.Context(), home); err == nil {
 		t.Error("it opens where it was")
 	}
+	eventually(t, "the node that has it said so", func() bool { return a.state(home) == store.Barred }, a, b)
 	if err := a.Node.Remove(t.Context(), home); err != nil {
 		t.Error(err)
 	}
@@ -248,7 +251,7 @@ func TestLines5To7AStandbyOfAHomeThatNothingSaysWhoseItIs(t *testing.T) {
 			a.says(home, "not to be told", "standby clear "+home)
 			a.again()
 			a.says(home, "not to be told", "standby clear "+home)
-			if err := a.Standbys.Clear(t.Context(), home); err != nil {
+			if err := a.clear(home); err != nil {
 				t.Error(err)
 			}
 			a.over(home, store.StandbyCleared, "operator's word")
@@ -270,7 +273,7 @@ func TestLine10TheNodeThatStandsByGoesOn(t *testing.T) {
 	back()
 	hearsOf(t, a, b, home, is.Generation)
 	keeps(t, a, b, home)
-	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored != 0 {
+	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored == store.Before {
 		t.Errorf("it is %+v", row)
 	}
 	a.stops()
@@ -322,7 +325,7 @@ func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
 				b.is()
 				return
 			}
-			if err := b.Standbys.Clear(t.Context(), home); err != nil {
+			if err := b.clear(home); err != nil {
 				t.Fatal(err)
 			}
 			b.over(home, store.StandbyTaken, "operator's word")
@@ -382,7 +385,7 @@ func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
 			bucket, a, b, home := pair(t)
 			keeps(t, a, b, home)
 			back, had := b.backup(), b.keyring(home)
-			if err := a.Standbys.Clear(t.Context(), home); err != nil {
+			if err := a.clear(home); err != nil {
 				t.Fatal(err)
 			}
 			eventually(t, "it is gone there", func() bool { return b.state(home) == "" && len(lettersIn(bucket)) == 0 }, a, b)
@@ -396,12 +399,15 @@ func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
 			if is := b.keyring(home); is == "" || is != had || b.state(home) != store.Standby {
 				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
 			}
-			if err := b.Standbys.Clear(t.Context(), home); err != nil {
+			if err := b.clear(home); err != nil {
 				t.Fatal(err)
 			}
-			b.gone(home)
 			if what == "cleared" {
+				b.gone(home)
 				a.is()
+			} else if is := b.keyring(home); is != had || b.state(home) != store.Barred {
+				// Nobody says that it has the home.
+				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
 			}
 			eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
 		})
@@ -463,7 +469,7 @@ func TestAStandbyThatWasLeftIsWhatTheHomeIsByNow(t *testing.T) {
 				fails.Store(true)
 				breaks(b, fails)
 				b.again()
-				if err := b.Standbys.Clear(t.Context(), home); err == nil {
+				if err := b.clear(home); err == nil {
 					t.Fatal("it is cleared")
 				}
 				back := b.backup()
@@ -493,7 +499,7 @@ func TestAStandbyThatWasLeftIsWhatTheHomeIsByNow(t *testing.T) {
 					// one is there it says that the old standby is over, and this node stands by anew.
 					a.stops()
 					back()
-					eventually(t, "it goes on", func() bool { return b.stand(home).Restored == 0 }, b)
+					eventually(t, "it goes on", func() bool { return b.stand(home).Restored != store.Before }, b)
 					time.Sleep(20 * b.Looks)
 					if is := b.stand(home).State; is != store.StandbyStanding || b.keyring(home) == "" {
 						t.Errorf("it is %s, and what opens it is %q", is, b.keyring(home))
@@ -522,7 +528,7 @@ func TestAStandbyThatWasLeftIsWhatTheHomeIsByNow(t *testing.T) {
 				if err := b.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "standby clear") {
 					t.Errorf("it is taken over: %v", err)
 				}
-				if err := b.Standbys.Clear(t.Context(), home); err != nil {
+				if err := b.clear(home); err != nil {
 					t.Fatal(err)
 				}
 				if now == again {
@@ -555,7 +561,7 @@ func TestLine12AnOldWordTakesNothingAwayOfAHomeThatIsHandedToThisNode(t *testing
 	bucket, a, b, home := pair(t)
 	back := b.backup()
 	b.stops()
-	if err := a.Standbys.Clear(t.Context(), home); err != nil {
+	if err := a.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it is said", func() bool {
@@ -596,7 +602,8 @@ func TestLine12AHomeThatThisNodeTookOverAndRemovedIsCleared(t *testing.T) {
 	}
 	back()
 	b.says(home, "removed by its claim", "standby clear "+home)
-	if err := b.Standbys.Clear(t.Context(), home); err != nil {
+	a.starts() // It had the home, which was removed by an operator's word, and says so.
+	if err := b.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	b.over(home, store.StandbyCleared, "put back")
@@ -613,8 +620,8 @@ func TestAStandbyOfAHomeThatWasOpenHereIsOver(t *testing.T) {
 	t.Parallel()
 	for name, does := range map[string]func(b *side, home string) error{
 		"by a takeover": func(b *side, home string) error { return b.Standbys.TakeOver(b.Context(), home) },
-		"by a clear":    func(b *side, home string) error { return b.Standbys.Clear(b.Context(), home) },
-		"by a clear, and another has it by its claim": func(b *side, home string) error { return b.Standbys.Clear(b.Context(), home) },
+		"by a clear":    func(b *side, home string) error { return b.clear(home) },
+		"by a clear, and another has it by its claim": func(b *side, home string) error { return b.clear(home) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -716,7 +723,7 @@ func TestLine11AHomeThatAnotherNodeStandsByForByNow(t *testing.T) {
 				return
 			}
 			a.stops()
-			if err := b.Standbys.Clear(t.Context(), home); err != nil {
+			if err := b.clear(home); err != nil {
 				t.Fatal(err)
 			}
 			b.over(home, store.StandbyTaken, "operator's word")
@@ -760,7 +767,7 @@ func TestLine11AHomeWhoseTellerDoesNotRead(t *testing.T) {
 	if err := b.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "standby clear "+home) || b.state(home) != store.Standby {
 		t.Errorf("it is taken over: %v; the home is %s", err, b.state(home))
 	}
-	if err := b.Standbys.Clear(t.Context(), home); err != nil {
+	if err := b.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	b.over(home, store.StandbyTaken, "operator's word")
@@ -807,7 +814,7 @@ func keyless(t *testing.T, made bool) {
 	if err := b.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "what opens the home") {
 		t.Errorf("it is taken over: %v", err)
 	}
-	if err := b.Standbys.Clear(t.Context(), home); err != nil {
+	if err := b.clear(home); err != nil {
 		t.Fatal(err)
 	}
 	b.over(home, store.StandbyCleared, "Nothing was here that opens the home")

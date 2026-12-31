@@ -183,14 +183,13 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 
 // What a node made for a home that it stands by for no more is gone but for a certificate, which
 // cannot be deleted. The command goes on with that as it is typed again, by the home's name; and
-// it goes on by itself, also once cyfr-hostd is started again, but not while a restore is under
-// way. The other node is trusted for as long, unless it is held for one.
+// it goes on by itself, also once cyfr-hostd is started again. The other node is trusted for as long.
 func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 	t.Parallel()
-	for _, how := range []string{"by itself", "started again", "as it is typed again during a restore"} {
+	for _, how := range []string{"by itself", "started again"} {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
-			again, restores := how == "started again", strings.HasSuffix(how, "restore")
+			again := how == "started again"
 			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
 			args, _ := keeps(t, first, bucket)
 			others, _ := keeps(t, second, bucket)
@@ -202,19 +201,6 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 			does(t, first, "standby", "set", home, "--to", to)
 			a.ask("home.example")
 			current(t, first, second)
-			if restores {
-				b.ends(b.terminate)
-				database := filepath.Join(second, "hostd.db")
-				backup, err := os.ReadFile(database)
-				if err != nil {
-					t.Fatal(err)
-				}
-				rows(t, second) // It is opened since.
-				if err := os.WriteFile(database, backup, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				b = must(t, second, others...)
-			}
 			stays := filepath.Join(second, "certs", "home.example")
 			if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
 				t.Fatal(err)
@@ -228,9 +214,7 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 					t.Errorf("the home is there: %v", err)
 				}
 			}
-			if !restores { // During one that node is held, and may be taken out at any time.
-				refuses(t, second, "stands by for a home", "node", "untrust", from)
-			}
+			refuses(t, second, "stands by for a home", "node", "untrust", from)
 			if again {
 				b.ends(b.terminate)
 			}
@@ -241,15 +225,61 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 				// It takes such a certificate away by itself as it starts.
 				b = must(t, second, others...)
 			}
-			if restores {
-				does(t, second, "standby", "clear", "home.example")
-			}
 			eventually(t, "it is over", func() bool { return standsBy(t, second).State == "cleared" && standsBy(t, first).State == "cleared" })
 			does(t, second, "node", "untrust", from)
 			a.ends(a.terminate)
 			b.ends(b.terminate)
 		})
 	}
+}
+
+// While a restore is under way no other node is heard, and none says that it has the home. So all that
+// the node has of it stays by a clear, which ends the standby all the same, and the operator is told.
+func TestAClearDuringARestoreTakesNothingAway(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	from := knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	does(t, first, "standby", "set", home, "--to", to)
+	a.ask("home.example")
+	current(t, first, second)
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	rows(t, second) // It is opened since.
+	puts()
+	b = must(t, second, others...)
+	keyring := filepath.Join(second, "homes", home, "teller", "keyring.json")
+	has, err := os.ReadFile(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, said, exit := types(t, second, "standby", "clear", "home.example")
+	if exit != operator.Done || !strings.HasPrefix(out, "cleared: ") || !strings.Contains(said, "nothing of it is deleted") || !strings.Contains(said, "deletes its copy by this") {
+		t.Errorf("it ended with %d, printed %q, and said %s", exit, out, said)
+	}
+	if is, state := standsBy(t, second).State, stateOf(t, second, home); is != "cleared" || state != "barred" {
+		t.Errorf("the standby is %s, and the home %s", is, state)
+	}
+	if now, err := os.ReadFile(keyring); err != nil || !bytes.Equal(now, has) {
+		t.Errorf("its keys are others: %v", err)
+	}
+	// It holds up nothing, and goes by its operator's word that it is removed.
+	does(t, second, "node", "untrust", from)
+	does(t, second, "home", "remove", home, "--yes")
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Retired {
+		t.Errorf("its claim is %+v", claim)
+	}
+	eventually(t, "the home's own node hears of it", func() bool { return standsBy(t, first).State == "cleared" })
+	if _, status := a.ask("home.example"); status != http.StatusOK {
+		t.Errorf("it answers %d", status)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
 }
 
 // A node stands by for a home no more, and the home's own node sends it to that very one, which

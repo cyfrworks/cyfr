@@ -51,7 +51,7 @@ var moves = map[store.State]map[Event]store.State{
 	store.Barred:   {RestoreDeclared: store.Closed, HandedOver: store.Moving, Deleted: store.Removed},
 	store.Moving:   {Answered: store.Open, Ended: store.Moving, Arrived: store.Removed, Reclaimed: store.Closed, RestoreBegun: store.Barred, RestoreDeclared: store.Moving},
 	store.Standby:  {Answered: store.Open, Ended: store.Standby, Arrived: store.Removed, RestoreBegun: store.Barred},
-	store.Removed:  {Deleted: store.Removed},
+	store.Removed:  {Deleted: store.Removed, RestoreBegun: store.Barred},
 }
 
 // Next is the state a home in from is in after the event, and whether the
