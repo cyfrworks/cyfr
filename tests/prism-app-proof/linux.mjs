@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
 import { GITHUB, IMAGE, keeping, run, stack } from "../slice-proof/stack.mjs";
+import { pages, SAYS } from "./pages.mjs";
 import * as screens from "./screens.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -146,10 +147,10 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     version: async () => (await text(root("dpkg-query --show --showformat '${Version}' cyfr"))).replace("~", "-"),
     /** The app tells them by which command the system installs what it fetched. They run that very one, and open the app again. */
     async updates() {
-      await desk.sees("is ready to install");
+      await desk.sees(SAYS.install);
       const [, command] = /^paragraph: (sudo apt install \S+)$/m.exec(await desk.shows());
       await desk.picture("the-command");
-      await desk.presses("button", "Close");
+      await pages(desk).closes();
       await desk.closes();
       await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", command);
       await desk.opens();
@@ -165,6 +166,22 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
       await desk.presses("button", label);
     },
     shows: () => hand("shows", "prism"),
+    /** How wide and how high what is called so is drawn. */
+    measures: (role, called) => hand("measures", "prism", role, called),
+    /** Puts a file into their own folder, and says where it is. */
+    async saves(called, bytes) {
+      const file = `/home/ada/${called}`;
+      await run("docker", ["exec", "--interactive", "--user", "ada", name, "sh", "-c", 'cat >"$1"', "sh", file], { input: bytes });
+      return file;
+    },
+    /** They type where the file is, which the window for files takes once it is asked for a place. */
+    async picks(file) {
+      await desk.sees("Open File");
+      await desk.keys("ctrl+l");
+      await hand("writes", file);
+      await desk.picture("a-file-is-picked");
+      await desk.keys("Return");
+    },
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
     /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */

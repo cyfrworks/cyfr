@@ -15,12 +15,11 @@ import { fileURLToPath } from "node:url";
 
 import { until } from "../../web/prism/test/browser.mjs";
 import { run } from "../slice-proof/stack.mjs";
+import { pages, SAYS } from "./pages.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const NAMES = JSON.parse(await readFile(join(ROOT, "contracts/vectors/app_packages.json"), "utf8"));
 const HERE = { linux: { x64: "linux-amd64", arm64: "linux-arm64" }, darwin: { arm64: "macos-arm64" }, win32: { x64: "windows-x64", arm64: "windows-arm64" } }[process.platform][process.arch];
-/** What the app says of an update that it does not take. */
-const NOT_OURS = "It was not taken, and nothing was changed.";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What the update to `version` is for `system`: its file's name, and what a release calls it. */
@@ -50,6 +49,7 @@ function signed({ key, id }, bytes, file, version) {
 /** `package` is what the proven package's app is updated by, `older` the package of the older app, and `hosts` its person's homes. */
 export async function update(desk, { packaged, older }, hosts, said) {
   const { folder, asked } = desk.releases;
+  const app = pages(desk);
   const newer = await desk.version();
   const bytes = await readFile(packaged.replace(/\.dmg$/, ".app.tar.gz"));
   const ours = await testKey();
@@ -74,7 +74,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
     await does();
     await asksFor(LIST, before);
   }
-  const isHome = () => until("a home of its person's", async () => hosts.some((host) => shown.includes(`Live · ${host}`)) || ((shown = await desk.shows()), false));
+  const isHome = () => until("a home of its person's", async () => hosts.some((host) => shown.includes(SAYS.live(host))) || ((shown = await desk.shows()), false));
   let shown = "";
 
   await desk.removes?.();
@@ -85,7 +85,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await comesBack(() => desk.opens());
   await isHome();
   await wait(2000);
-  assert.doesNotMatch(await desk.shows(), /Update CYFR\?/, "it offers what is no newer");
+  assert.ok(!(await desk.shows()).includes(SAYS.update), "it offers what is no newer");
   await desk.closes();
 
   const stranger = { key: generateKeyPairSync("ed25519").privateKey, id: ours.id };
@@ -103,16 +103,16 @@ export async function update(desk, { packaged, older }, hosts, said) {
   const [first] = Object.values(REFUSED);
   await releases(newer, ...first);
   await comesBack(() => desk.opens());
-  await desk.sees("Update CYFR?");
-  assert.ok((await desk.shows()).includes(`Version ${newer} is ready. You have ${own}.`));
+  await desk.sees(SAYS.update);
+  assert.ok((await desk.shows()).includes(SAYS.offer(newer, own)));
   await desk.picture("asks-to-update");
   for (const [what, [its, signature]] of Object.entries(REFUSED)) {
     await releases(newer, its, signature);
     const before = await times("/latest.json");
-    await desk.presses("button", "Update");
+    await app.updates();
     await asksFor("/latest.json", before);
-    await desk.sees(NOT_OURS);
-    await desk.sees("Update CYFR?");
+    await desk.sees(SAYS.notTaken);
+    await desk.sees(SAYS.update);
     assert.equal(await desk.version(), own, `it became what is ${what}`);
   }
   await desk.picture("refuses-the-update");
@@ -120,15 +120,16 @@ export async function update(desk, { packaged, older }, hosts, said) {
 
   await releases(newer, bytes, signed(ours, bytes, file, newer));
   await comesBack(async () => {
-    await desk.presses("button", "Update");
+    await app.updates();
     await desk.updates?.();
     await until("the newer version in its place", async () => (await desk.version()) === newer, 120_000);
   });
   shown = "";
   await isHome();
   await wait(2000);
-  assert.doesNotMatch(await desk.shows(), /Update CYFR\?|Sign in to CYFR/, "what runs is still the older one, or has lost its account");
-  await desk.presses("button", "Your CYFRs");
+  const says = await desk.shows();
+  assert.ok(![SAYS.update, SAYS.signIn].some((its) => says.includes(its)), "what runs is still the older one, or has lost its account");
+  await app.looksAtHomes();
   for (const host of hosts) await desk.sees(host);
   await desk.picture("updated");
   said(`it becomes the ${newer} that its key signed, asks nobody to sign in, and has its homes`);

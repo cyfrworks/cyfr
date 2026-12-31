@@ -16,6 +16,7 @@
 #   ["sees", PROGRAM, TEXT]                  waits until it shows TEXT
 #   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME
 #   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
+#   ["measures", PROGRAM, ROLE, NAME]        how wide and how high what is called NAME is
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
 #   ["keys", KEY…]                           presses keys, wherever they go
 #   ["writes", TEXT]                         types TEXT, wherever it goes
@@ -274,6 +275,15 @@ def does(what, *rest):
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
     elif what == "presses":
         presses(name, *rest)
+    elif what == "measures":
+        role, called = rest
+
+        def look():
+            of = next((it for it, is_, text in lines(name) if (is_, text) == (role, called)), None)
+            box = of and of.get_extents(Atspi.CoordType.WINDOW)
+            return box and (box.width, box.height)
+
+        return until(f"the {role} {called!r} of {name}", look)
     elif what == "scrolls":
         screen.scrolls(*until(f"a dialog of {name}", lambda: next((place(it) for it, is_, _ in lines(name) if is_ == "dialog"), None)))
     elif what == "types":

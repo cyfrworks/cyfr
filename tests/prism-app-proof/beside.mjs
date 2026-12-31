@@ -19,7 +19,7 @@
 import { spawn } from "node:child_process";
 import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as ask } from "node:https";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { theirs, until } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { machine } from "./machine.mjs";
-import { TOO_SLOW } from "./stores.mjs";
+import { SAYS } from "./pages.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
@@ -156,7 +156,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
           try {
             return await hand("sees", of, what);
           } catch (why) {
-            if (tries === 3 || !(await hand("shows", of)).includes(TOO_SLOW)) throw why;
+            if (tries === 3 || !(await hand("shows", of)).includes(SAYS.tooSlow)) throw why;
             await hand("presses", ...pressed);
           }
         }
@@ -172,6 +172,14 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         await desk.presses("button", label);
       },
       shows: () => hand("shows", "prism"),
+      /** How wide and how high what is called so is drawn. */
+      measures: (role, called) => hand("measures", "prism", role, called),
+      /** Puts a file into their own folder, and says where it is. */
+      async saves(called, bytes) {
+        const file = join(homedir(), called);
+        await writeFile(file, bytes);
+        return file;
+      },
       /** Keys pressed, wherever they go. */
       keys: (...names) => hand("keys", ...names),
       /** Has a browser of theirs go to `address`. */

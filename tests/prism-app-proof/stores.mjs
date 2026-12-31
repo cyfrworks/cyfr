@@ -4,19 +4,7 @@
 // A credential, sealed in the app's own form and signed for, for proof.mjs.
 
 import { until } from "../../web/prism/test/browser.mjs";
-
-/** What the app says of a change that its home was too slow for. */
-export const TOO_SLOW = "That took too long.";
-
-/** Has its person fill in the form for the credential `name`, and send it. */
-export async function asks(desk, name, secret) {
-  await desk.presses("button", "Add a credential");
-  await desk.types("entry", "Name", name);
-  await desk.types("password text", "Secret", secret);
-  await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
-  await desk.keys("Return");
-  await desk.sees("Store this credential");
-}
+import { pages, SAYS } from "./pages.mjs";
 
 /**
  * Has it stored: asked for, signed for, and said to be done. A home gives each
@@ -24,18 +12,20 @@ export async function asks(desk, name, secret) {
  * not keep to the first time. There its person does it again, as they are told.
  */
 export async function stores(desk, name, secret, said) {
+  const app = pages(desk);
+  const ends = new RegExp(`^heading: (${SAYS.stored}|${SAYS.notDone})$`, "m");
   for (let tries = 1; ; tries++) {
-    await asks(desk, name, secret);
-    await desk.answers("Sign");
+    await app.asksToStore(name, secret);
+    await app.signs();
     await desk.isThere();
-    const [, how] = await until("how it ended", async () => /^heading: (Stored|That was not done)$/m.exec(await desk.shows()));
+    const [, how] = await until("how it ended", async () => ends.exec(await desk.shows()));
     const why = await desk.shows();
     // The window that asks has the keyboard again as the system's question
     // goes. Where it has not, a press only brings it to the front.
-    await desk.presses("button", "Close");
-    await until("what says so to close by one press", async () => !new RegExp(`^heading: ${how}$`, "m").test(await desk.shows()));
-    if (how === "Stored") return;
-    if (!desk.isEmulated || tries === 3 || !why.includes(TOO_SLOW)) throw new Error(`${name} was not stored: ${why.slice(0, 400)}`);
+    await app.closes();
+    await until("what says so to close by one press", async () => !ends.test(await desk.shows()));
+    if (how === SAYS.stored) return;
+    if (!desk.isEmulated || tries === 3 || !why.includes(SAYS.tooSlow)) throw new Error(`${name} was not stored: ${why.slice(0, 400)}`);
     said("the emulated home was too slow for that, and its person does it again");
   }
 }
