@@ -83,14 +83,15 @@ async function homes(unheard) {
   return { cyfrd: join(release, "cyfrd"), "cyfr-teller": join(release, "cyfr-teller") };
 }
 
-/** An authority of the proof's own, and one certificate of its for every name, of which `directory` is one. */
-async function certificates(folder, directory) {
+/** One certificate for every name there is, `names` among them, of an authority of the proof's own: the one in the folder `authority`, or else a new one. */
+async function certificates(folder, names, authority) {
   await mkdir(folder);
   const openssl = (...args) => run("openssl", args, { cwd: folder });
   const key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
-  await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
-  await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", "/CN=home.test");
-  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set(["home.test", directory, ...OUTSIDE])].map((name) => `DNS:${name}`).join(",")}\n`);
+  if (authority) for (const file of ["root.key", "root.crt"]) await copyFile(join(authority, file), join(folder, file));
+  else await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
+  await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", `/CN=${names[0]}`);
+  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set([...names, ...OUTSIDE])].map((name) => `DNS:${name}`).join(",")}\n`);
   await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
   const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
   return {
@@ -100,10 +101,10 @@ async function certificates(folder, directory) {
   };
 }
 
-/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. The home asks the account directory at the name `directory`: the world's, or one that whoever asks for another starts beside. */
-export async function stack({ kept = false, directory = "dir.test" } = {}) {
+/** Builds and starts it all, and resolves once the home says it is ready. What did not start is removed, unless it is to be `kept`. The home is at the name `host`, by the id `id`, and asks the account directory at the name `directory`: the world's, or one that whoever asks for another starts beside. Of two, the second takes the first one's `authority`. */
+export async function stack({ kept = false, host = "home.test", id = HOME, directory = "dir.test", authority } = {}) {
   const built = await build();
-  const name = `cyfr-slice-${process.pid}`;
+  const name = `cyfr-slice-${process.pid}-${host.split(".")[0]}`;
   const label = ["--label", `cyfr-slice=${name}`];
   const scratch = await mkdtemp("/var/tmp/cyfr-slice-");
 
@@ -145,7 +146,7 @@ export async function stack({ kept = false, directory = "dir.test" } = {}) {
       // The seed as a release lays it out.
       for (const laid of ["entries", "aqua"]) await cp(join(ROOT, "seed", laid), join(scratch, "seed", laid), { recursive: true });
     }
-    const { root, spki } = await certificates(join(scratch, "tls"), directory);
+    const { root, spki } = await certificates(join(scratch, "tls"), [host, directory], authority);
     await run("chmod", ["-R", "a+rX", scratch]);
     const given = (...folders) => folders.flatMap((folder) => ["-v", `${join(scratch, folder)}:/${folder}:ro`]);
     const volume = (role, at) => ["-v", `${name}-${role}:${at}`];
@@ -164,12 +165,12 @@ export async function stack({ kept = false, directory = "dir.test" } = {}) {
     const secret = randomBytes(32).toString("hex");
     const description = {
       version: 1,
-      home_id: HOME,
+      home_id: id,
       folder: "/home/cyfr",
       teller: "/run/teller/teller.sock",
       directory: `https://${directory}`,
       directory_roots: [root],
-      listeners: { home: { socket: "/run/home/http.sock", hosts: ["home.test"] } },
+      listeners: { home: { socket: "/run/home/http.sock", hosts: [host] } },
       prism: "/prism",
       seed: "/seed",
       private_hosts: ["wttr.in", ...KEYED],
@@ -191,8 +192,8 @@ export async function stack({ kept = false, directory = "dir.test" } = {}) {
     const script = `
       mkdir -m 0700 /v/locus/homes
       mkdir -m 0755 /v/locus/public
-      node -e 'const { policy, description, known } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description); put("/v/locus/homes/${HOME}.json", known);'
-      chmod 0400 /v/run-home/description.json /v/locus/homes/${HOME}.json
+      node -e 'const { policy, description, known } = JSON.parse(require("fs").readFileSync(0)); const put = (at, it) => require("fs").writeFileSync(at, JSON.stringify(it), { mode: 0o600 }); put("/v/teller/policy.json", policy); put("/v/run-home/description.json", description); put("/v/locus/homes/${id}.json", known);'
+      chmod 0400 /v/run-home/description.json /v/locus/homes/${id}.json
       chown -R ${USERS.locus}:${USERS.locus} /v/locus /v/identities && chmod 0711 /v/locus && chmod 0755 /v/identities
       chown -R ${teller}:${teller} /v/teller && chmod 0700 /v/teller
       chown -R ${cyfrd}:${cyfrd} /v/home /v/run-home && chmod 0700 /v/home && chmod 0750 /v/run-home
@@ -204,7 +205,7 @@ export async function stack({ kept = false, directory = "dir.test" } = {}) {
     const operator = ["run", "--rm", ...label, "--network", "none", "--user", `${cyfrd}:${cyfrd}`, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"];
     const told = [...given("built"), ...volume("home", "/home/cyfr"), ...volume("run-home", "/run/home")];
     const setup = await text(docker(...operator, ...told, IMAGE, "/built/cyfrd", "admin", "setup-link", "--description", "/run/home/description.json"));
-    if (!/^https:\/\/home\.test\/setup#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
+    if (!setup.startsWith(`https://${host}/setup#`) || !/#[0-9a-f]{64}$/.test(setup)) throw new Error("cyfrd admin setup-link answered with what is no link of the home's");
 
     /** Starts one part, which holds no right and writes in no place but its own. */
     const start = (role, user, options, ...command) =>
@@ -224,11 +225,12 @@ export async function stack({ kept = false, directory = "dir.test" } = {}) {
     await start("locus", `${USERS.locus}:${USERS.locus}`, ["-i", ...own(5), "--tmpfs", "/tmp:mode=1777", ...given("built", "tls"), ...volume("locus", "/locus"), ...volume("identities", "/locus/public")], "env", "-i", ...Object.entries(locus).map(([setting, value]) => `${setting}=${value}`), "/built/role", "role", "runtime", "--runner", "/built/runner", "--locus", "/locus");
     await every([
       start("world", `${USERS.world}:${USERS.world}`, [...own(2), ...low, ...given("proof", "tls"), ...OUTSIDE.flatMap((name) => ["--network-alias", name]), "-e", "NODE_EXTRA_CA_CERTS=/tls/root.crt"], "node", "/proof/world.mjs", "/tls", "/proof/directory_wire.json"),
-      start("teller", `${teller}:${teller}`, [...own(4), "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller"), ...volume("identities", "/run/cyfr-locus:ro")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd, "--locus-identities", "/run/cyfr-locus/locus.json"),
+      // It ends by itself while nobody asks it anything, and is there again as a deployment has it.
+      start("teller", `${teller}:${teller}`, [...own(4), "--restart", "always", "--memory", "128m", "--memory-swap", "128m", ...given("built"), ...volume("teller", "/teller"), ...volume("run-teller", "/run/teller"), ...volume("identities", "/run/cyfr-locus:ro")], "/built/cyfr-teller", "--dir", "/teller", "--socket", "/run/teller/teller.sock", "--home-uid", cyfrd, "--locus-identities", "/run/cyfr-locus/locus.json"),
       // Its status goes where its log does, on a descriptor of its own.
       start("cyfrd", `${cyfrd}:${cyfrd}`, ["--network", `container:${name}-locus`, ...given("built", "prism", "seed"), ...volume("home", "/home/cyfr"), ...volume("run-teller", "/run/teller"), ...volume("run-home", "/run/home"), ...volume("identities", "/run/cyfr-locus:ro")], "sh", "-c", "exec /built/cyfrd serve --description /run/home/description.json 5>&1"),
       // The daemon's own user, let in by the socket's group.
-      start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", "home.test", ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
+      start("edge", `0:${cyfrd}`, [...own(3), ...low, "--network-alias", host, ...given("proof", "tls"), ...volume("run-home", "/run/home")], "node", "/proof/edge.mjs", "/tls", "/run/home/http.sock"),
     ]);
 
     /** What `works` comes to while a part stands still. */
@@ -246,7 +248,10 @@ export async function stack({ kept = false, directory = "dir.test" } = {}) {
       setup,
       /** What `docker run` is given to start another beside them: it is removed with them, reaches them by their names, and reads the authority and the certificate at `/tls`. */
       beside: [...label, "--network", `${name}-net`, ...given("tls")],
-      flags: [`--host-resolver-rules=MAP home.test ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
+      /** Has a container that is beside another home be beside this one too, under the name `alias` where it has one. */
+      joins: (container, alias) => docker("network", "connect", ...(alias ? ["--alias", alias] : []), `${name}-net`, container),
+      authority: join(scratch, "tls"),
+      flags: [`--host-resolver-rules=MAP ${host} ${edge}, MAP dir.test ${world}`, `--ignore-certificate-errors-spki-list=${spki}`],
       remove,
       /** How a part stands, how much it wrote and which of `wanted`, by name: never what it wrote. */
       async report(role, wanted) {

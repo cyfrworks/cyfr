@@ -53,12 +53,13 @@ def program(name):
 
 
 def said(node):
-    """What it is called, or else what it says."""
+    """What it is called, or else what it says. Of a field it is both."""
     try:
         name = node.get_name() or ""
-        if not name:
+        if not name or node.get_role_name() == "entry":
             text = node.get_text_iface()
-            name = Atspi.Text.get_text(text, 0, -1) if text else ""
+            holds = Atspi.Text.get_text(text, 0, -1) if text else ""
+            name = name if holds in name else f"{name} {holds}"
         return " ".join(name.replace("\ufffc", " ").split())
     except GLib.Error:
         return ""

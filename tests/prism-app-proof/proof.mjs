@@ -3,8 +3,9 @@
 
 // The desktop app's first slice, whole and real: a person at a desktop with a
 // login manager and a keyring, the app as it is built, the system's browser
-// with a passkey of its own, the account pages as they are served, and a home
-// that is `cyfrd`, `cyfr-teller` and the carried Locus (`slice-proof/stack.mjs`).
+// with a passkey of its own, the account pages as they are served, and two
+// homes, each of them `cyfrd`, `cyfr-teller` and the carried Locus on a network
+// of its own (`slice-proof/stack.mjs`).
 //
 //   node tests/prism-app-proof/proof.mjs PROGRAM DESKTOP PICTURES [--keep]
 //
@@ -31,6 +32,8 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** The name of the account pages, which the app is built with. */
 const ACCOUNTS = "cyfr.run";
 const NAME = "ada";
+/** What the model of `slice-proof` holds its answer to, and then asks the web for. */
+const HELD = "Look up the weather in Paris silently";
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 
 const [program, IMAGE, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it, nth) => (nth === 1 ? it : resolve(it)));
@@ -42,6 +45,11 @@ const said = (what) => console.log(`${((performance.now() - began) / 1000).toFix
 const text = async (done) => (await done).stdout.toString().trim();
 
 const home = await stack({ kept: keeps, directory: ACCOUNTS });
+/** Another home of the same person's, which neither knows of. */
+const work = await stack({ kept: keeps, host: "work.test", id: "ponmlkjihgfedcba", directory: ACCOUNTS, authority: home.authority }).catch(async (why) => {
+  await home.remove();
+  throw why;
+});
 const desk = `${home.name}-desk`;
 const accounts = `${home.name}-accounts`;
 const open = new Set();
@@ -65,6 +73,8 @@ async function desktop() {
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", "/dev/null:/sys/power/state", "--env", "container=docker",
     ...laid("/opt/google/chrome", "/opt/google/chrome"), ...laid(program, "/usr/local/bin/prism"),
     ...laid(join(ROOT, "apps/prism/platform/src/linux/run.cyfr.app.policy"), "/usr/share/polkit-1/actions/run.cyfr.app.policy"), IMAGE]);
+  await work.joins(accounts, ACCOUNTS);
+  await work.joins(desk);
   const root = (script) => run("docker", ["exec", desk, "timeout", 30, "sh", "-ec", script]);
   // It believes the proof's authority as a computer does that has it in its
   // system's store, and its browser by its own rule for that. The engine shuts
@@ -92,6 +102,12 @@ const sees = (what) => hand("prism", "sees", what);
 const presses = (role, name) => hand("prism", "presses", role, name);
 const types = (role, name, words) => hand("prism", "types", role, name, words);
 const scrolls = () => hand("prism", "scrolls");
+/** Has the app show the home at `host`, which is the one of the two that it does not. */
+async function goes(host) {
+  await presses("button", "Your CYFRs");
+  await presses("button", "Open");
+  await sees(`Live · ${host}`);
+}
 const shows = () => text(hand("prism", "shows"));
 const opens = () => ada("--unit=prism", "/usr/local/bin/prism");
 let pictured = 0;
@@ -103,14 +119,20 @@ async function picture(name) {
 
 /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
 async function tab(where, credentials = []) {
-  const at = await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", desk]));
+  const [at] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", desk]))).split(" ");
   const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
   open.add(page);
   await page.devtools("WebAuthn.enable");
   const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
   const { authenticatorId } = await page.devtools("WebAuthn.addVirtualAuthenticator", { options });
   for (const credential of credentials) await page.devtools("WebAuthn.addCredential", { authenticatorId, credential });
-  return { page, passkeys: async () => (await page.devtools("WebAuthn.getCredentials", { authenticatorId })).credentials };
+  /** What passkeys it holds now, which it then holds no more: some releases of the browser have one authenticator at a time. */
+  const passkeys = async () => {
+    const { credentials } = await page.devtools("WebAuthn.getCredentials", { authenticatorId });
+    await page.devtools("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
+    return credentials;
+  };
+  return { page, passkeys };
 }
 /** In a page: presses what has this id, once it can be seen. */
 async function pressed(page, where, id) {
@@ -202,6 +224,46 @@ async function slice() {
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
 
+  // ── another home, and what is of each ───────────────────────
+  await types("entry", "Message", HELD);
+  await presses("button", "Your CYFRs");
+  await types("entry", "Its address, or a link you were given to it", work.setup);
+  await presses("button", "Add");
+  await sees("Live · work.test");
+  await sees("Today is your thread with your Aqua");
+  assert.doesNotMatch(await shows(), /Hello there|weather/, "nothing of the one home is at the other");
+  await picture("another-home");
+  await goes("home.test");
+  await sees("You said: Hello there");
+  await sees(HELD);
+  said("another home is added and shown, with nothing of the first; back there, what was not sent yet is there still");
+
+  // Its turn waits for the model as its person goes to the other home, and then
+  // asks for something.
+  await presses("button", "Send");
+  await sees("Use a credential");
+  await presses("button", "Always allow");
+  await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
+  await goes("work.test");
+  await home.release();
+  await sees("Send a request");
+  assert.match(await shows(), /Live · work\.test/);
+  await sees("https://home.test");
+  await picture("a-card-of-the-other-home");
+  await presses("button", "Allow once");
+  await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
+  await home.release();
+  assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
+  assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
+  said("a card of the home that is not shown says whose it is, and its answer goes there");
+  await goes("home.test");
+  await sees("run-start came to");
+  for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
+    const folder = await one.folder();
+    assert.ok(!folder.includes(other), `no home is told of ${other}`);
+  }
+  said("neither home holds a word of the other");
+
   // ── closed, and opened again ────────────────────────────────
   await ada("--pipe", "--wait", "xdotool", "key", "alt+F4");
   await until("the app's end", async () => (await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }))) === "");
@@ -223,6 +285,6 @@ try {
   console.error(await text(run("docker", ["exec", desk, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })));
 } finally {
   for (const page of open) await page.close();
-  if (process.exitCode && keeps) console.error(keeping(home.name));
-  else await home.remove();
+  if (process.exitCode && keeps) for (const { name } of [home, work]) console.error(keeping(name));
+  else for (const each of [home, work]) await each.remove();
 }
