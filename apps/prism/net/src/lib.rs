@@ -13,7 +13,7 @@ use prism_host::oauth::Redeem;
 use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::grammar::Home;
 use prism_host::signin::Directory;
-use prism_host::transport::{Errand, Post, Program, Transport};
+use prism_host::transport::{Errand, Post, Program, Socket, Transport};
 
 pub struct Network {
     program: Arc<dyn Program>,
@@ -37,10 +37,12 @@ impl Network {
 
 /// It has no way to any home: one that is dialed falls silent, and is lost.
 impl Transport for Network {
-    fn dial(&self, _: &Home) {}
-    fn send(&self, _: &Home, _: &str) {}
-    fn close(&self, _: &Home) {}
+    fn look(&self, _: &Home) {}
+    fn dial(&self, _: &Home, _: Socket) {}
+    fn send(&self, _: &Home, _: Socket, _: &str) {}
+    fn close(&self, _: &Home, _: Socket) {}
+    fn redeem(&self, _: &Home, _: u64, _: &str) {}
     fn post(&self, _: &Home, _: &Post) {}
     fn abort(&self, _: &Home, _: Errand) {}
-    fn renew(&self, _: &Home) {}
+    fn leave(&self, _: &Home) {}
 }

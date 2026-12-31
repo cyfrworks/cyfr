@@ -582,12 +582,12 @@ fn a_revoke_ends_the_session_and_dials_no_more() {
         out,
         [
             Out::Close,
-            Out::Revoked("ended".to_owned()),
+            Out::Revoked,
             Out::End {
                 to: Owner::App(1),
                 reason: SESSION.to_owned()
             },
-            Out::State(State::SignedOut),
+            Out::State(State::Lost),
         ]
     );
     assert_eq!((sync.due(), sync.session()), (None, None));
@@ -595,10 +595,7 @@ fn a_revoke_ends_the_session_and_dials_no_more() {
     // To a home that names no session, this host has none.
     sync.start(3);
     let nobody = json!({"t": "ready", "activation": ACT, "catalog": CATALOG_DIGEST}).to_string();
-    assert!(
-        sync.text(&nobody, 3)
-            .contains(&Out::Revoked("no_session".to_owned()))
-    );
+    assert!(sync.text(&nobody, 3).contains(&Out::Revoked));
 }
 
 #[test]

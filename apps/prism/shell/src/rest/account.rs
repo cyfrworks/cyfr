@@ -4,13 +4,16 @@
 //! What a sign-in has done outside the host: what is kept of it, the account
 //! pages opened, and the account's log read.
 
+use prism_host::prima::identity::grammar::Address;
 use prism_host::signin::Act;
 
 use super::open;
 use crate::Shell;
 
-/// Where the account pages are.
-pub(crate) const PAGES: &str = "https://cyfr.run";
+/// The directory the account is of, whose pages the browser opens.
+pub(crate) fn directory() -> Address {
+    Address::parse("https://cyfr.run").expect("an address")
+}
 
 pub(crate) fn carry(shell: &Shell, act: Act) {
     match act {

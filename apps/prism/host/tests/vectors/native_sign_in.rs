@@ -11,6 +11,7 @@ use prima::b64;
 use prima::device::wire::is_name;
 use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::identity::grammar::Address;
 use prima::identity::sign_in::parse_fragment;
 use prima::testkit::{Vectors, integer, own_vectors, text};
 use prism_host::keys::{
@@ -22,6 +23,7 @@ use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, Directory, Failure, KEPT_MS, Pending, Reconciled, SignIn,
     Step, code_of, device_name, reconcile,
 };
+use prism_host::testkit;
 use serde_json::{Value as Json, json};
 
 use crate::{json as read_json, kind_of, steps, value};
@@ -221,7 +223,12 @@ fn the_account_pages_are_opened_with_one_request() {
             head: Digest::of(b"seen"),
             signed_in: false,
         });
-        let mut sign_in = SignIn::new(holder, text(&case["origin"]), account, known);
+        let mut sign_in = SignIn::new(
+            holder,
+            Address::parse(text(&case["origin"])).unwrap(),
+            account,
+            known,
+        );
         let draw = Drawn::new([bytes(&request["attempt"])]);
         let acts = sign_in.start(text(&request["name"]), &draw, integer(&case["at"]));
         let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
@@ -299,8 +306,6 @@ struct Device {
     kept: Option<Pending>,
 }
 
-const ORIGIN: &str = "https://account.example";
-
 impl Device {
     fn new(vectors: &Vectors, device: &Json) -> Self {
         let offers = prima::testkit::cases(&device["offers"]).iter().map(|it| {
@@ -328,7 +333,7 @@ impl Device {
         let attempts = prima::testkit::cases(&device["attempts"]).iter().map(bytes);
         Self {
             draw: Drawn::new(attempts),
-            sign_in: SignIn::new(holder.clone(), ORIGIN, account, own),
+            sign_in: SignIn::new(holder.clone(), testkit::directory(), account, own),
             holder,
             kept: None,
         }
@@ -338,7 +343,7 @@ impl Device {
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
         let own = self.holder.held.lock().unwrap().own;
-        self.sign_in = SignIn::new(self.holder.clone(), ORIGIN, account, own);
+        self.sign_in = SignIn::new(self.holder.clone(), testkit::directory(), account, own);
         self.sign_in.started(self.kept.clone(), link, at)
     }
 
