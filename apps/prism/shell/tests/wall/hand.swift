@@ -25,10 +25,13 @@ case "windows":
     guard its(kCGWindowOwnerPID) == "\(Int(numbers[0]))" else { continue }
     print(its(kCGWindowNumber), its(kCGWindowName))
   }
-case "press":
+case "press", "menu":
   let at = CGPoint(x: numbers[0], y: numbers[1])
-  for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    posts(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left))
+  let button = said.first == "menu" ? CGMouseButton.right : .left
+  let kinds: [CGEventType] =
+    button == .left ? [.leftMouseDown, .leftMouseUp] : [.rightMouseDown, .rightMouseUp]
+  for kind in [.mouseMoved] + kinds {
+    posts(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: button))
   }
 case "key":
   // The one that has the A.
@@ -44,5 +47,5 @@ case "close":
     AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button)
     if let button { AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) }
   }
-default: fatalError("windows PID, press X Y, key or close PID")
+default: fatalError("windows PID, press X Y, menu X Y, key or close PID")
 }

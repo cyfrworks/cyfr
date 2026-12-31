@@ -938,23 +938,27 @@ No capability includes `core:default`. The updater, opener, dialog, and single-i
 | Application (native main WebView) | Same directives without `sandbox allow-scripts` (Tauri rejects `Origin: null` from a sandboxed document): `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src blob: data:; worker-src blob:; connect-src` naming Tauri's IPC endpoint alone; `frame-src 'none'; form-action 'none'; base-uri 'none'`. Navigation, popups, and downloads are refused by the shell (`on_navigation`, `on_new_window`, `on_download`), and `DOCUMENT_START` removes peer-connection constructors and freezes `alert`/`confirm`/`prompt`/`print`, and `execCommand`, which prints too, as no-ops so a compromised bundle cannot open engine dialogs outside the system surface. No WebView opens a window of the system's either, whatever its person pressed: the next table says what each engine is told. Picking files is the host's alone (§4.10). |
 | System document (native) | `default-src 'none'; script-src 'self'; style-src 'self'; connect-src` its IPC endpoint alone; `require-trusted-types-for 'script'` |
 
-**What each native engine is told**, for both WebViews and before a page is left open (`shell/src/refuse.rs`, `shell/src/windows.rs`). What an engine has no word for has no name in a page (`DOCUMENT_START`), which every frame has before a script of its own.
+**What each native engine is told**, for both WebViews and before a page is left open (`shell/src/refuse.rs`, `shell/src/windows.rs`). What an engine has no word for has no name in a page (`DOCUMENT_START`), which WebView2 runs in every document that a page can make. WebKit does not run it in the empty one that stands in a frame until its own has come, and that stands there for good where the policy keeps its own out. So a name alone holds nothing there, and the engine is told of each: what it offers is off, or what it asks is answered with no.
 
 | Of a page | WebKitGTK | `WKWebView` | WebView2 |
 |---|---|---|---|
 | A window to pick files in | Its signal is answered with none | Its delegate gives none | DevTools is told to pass the question on, to nobody. A WebView2 that refuses that has its window closed, and the shell says so |
-| Files without a field, a day by a script, a colour of the screen, a screen to share or to show on, the share menu, a passkey, a device by USB, HID, serial or Bluetooth | No name | No name | No name |
-| A day, by its person's press on a field | Theirs to open. It takes no press while the host asks | Theirs to open. None stays while the host asks, by a script either | Theirs to open. It goes with the focus |
+| A screen to share | Asked leave for, and denied; and no name | Off, and no name | No name |
+| The share menu, a passkey | It has none | Off, and no name | No name |
+| Files without a field, a colour of the screen, a device by USB, HID, serial or Bluetooth | It has none | It has none | No name |
+| A list, a menu, or a day, by its person's press | Theirs to open. It goes as the host asks, and one that comes later goes at once (`shell/src/popups.rs`) | The same (`platform/swift/Hold.swift`). A menu does not say whose it is: one is the asking window's only right after a press on that | Theirs to open. It goes as its window is disabled, and none comes until that is over |
+| One of them by a script | No name | No name, and a list's is off | No name |
 | A window to pick a colour in | Its signal is answered with none | Not told: it opened none where it was tried | Not told: it opened none where it was tried |
 | Print | Its signal is answered with none, and no name | No name, and the delegate prints nothing | No name. Its person still has the engine's own key for it |
-| `alert`, `confirm`, `prompt` | No name | No name | No name, and off |
-| The question before a page is left | Drawn inside the page | The delegate asks none | Off |
+| `alert`, `confirm`, `prompt` | Their signal is answered with none, and no name | The delegate shows none, and no name | No name, and off |
+| The question before a page is left | The same signal, answered with no: the page stays | The delegate asks none | Off |
 | The page as the whole screen | Its signal is answered with no, and no name | Off, and no name | No name |
-| The pointer kept from its person | No name | No name | No name |
-| A picture that floats | No name | Off, and no name | No name |
-| A screen to play on (AirPlay), by a script | No name | No name | No name |
+| The pointer kept from its person | Asked leave for, and denied; and no name | Off where WebKit has a switch for it, and the delegate gives none; and no name | No name |
+| A picture that floats | It has none | Off, and no name | No name |
+| A screen to play on (AirPlay), by a script | It has none | Off, and no name | It has none |
 | Camera, microphone, place, notices, clipboard | Denied | Denied | Denied |
-| Any network, but for peer connections (§5.4) | By a proxy that nobody listens at | By a proxy that nobody listens at, but for this very computer by its number, which macOS sends by none | No host is found. It sends a navigation's request before it asks the shell |
+| A peer connection | Off, and no name | Off, and no name. A WebKit that cannot be told so has its window closed, and the shell says so | No name |
+| Any other network | By a proxy that nobody listens at | By a proxy that nobody listens at, but for this very computer by its number, which macOS sends by none | No host is found. It sends a navigation's request before it asks the shell |
 
 **What the policy enforces, and what it does not.**
 
@@ -975,9 +979,9 @@ The application has no legitimate network path. `web/prism/test/isolation.mjs` (
 | `fetch`, XHR, WebSocket, foreign script, image, frame, form | Blocked | Blocked | Blocked |
 | A connection asked for early (`<link rel="preconnect">`) | Not blocked by policy in a browser; blocked in WebView2 (§5.3) | None made | Not blocked by policy in a browser; blocked in the native WebViews (§5.3), but for `127.0.0.1` in `WKWebView` |
 | Popup, top navigation, cookies, storage | Blocked | Blocked | Blocked |
-| Peer connection packets | Recorded per engine | Not blocked by policy | Not blocked by policy; the native host leaves WebKitGTK's WebRTC setting off |
+| Peer connection packets | Recorded per engine; in WebView2 no page has a name for one (§5.3) | Not blocked by policy | Not blocked by policy in a browser; off in both native WebViews (§5.3) |
 
-**Stated limit:** where an engine exempts peer connections, or a connection asked for early, from policy, a compromised application package can send out what its session reads. The second carries no request: what goes out is the address, a name of up to 253 characters that is looked up and connected to, as often as the page likes. In `WKWebView` it reaches this very computer alone, and by its number: a program that listens there learns which port was asked for. The build refuses a bundle that names a network API, and the native host removes the peer-connection constructors at document start in every frame; both are defense in depth, not a boundary. A malicious canvas payload gains nothing here, because it never executes.
+**Stated limit:** where an engine exempts peer connections, or a connection asked for early, from policy, a compromised application package can send out what its session reads. The second carries no request: what goes out is the address, a name of up to 253 characters that is looked up and connected to, as often as the page likes. In `WKWebView` it reaches this very computer alone, and by its number: a program that listens there learns which port was asked for. The build refuses a bundle that names a network API, which is defense in depth, not a boundary. The native host turns peer connections off in WebKit, and in WebView2 takes their name from every document. A malicious canvas payload gains nothing here, because it never executes.
 
 ### 5.5 Rules
 

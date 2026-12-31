@@ -618,6 +618,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         ("globalThis", "showOpenFilePicker", "undefined"),
         ("globalThis", "showSaveFilePicker", "undefined"),
         ("HTMLInputElement.prototype", "showPicker", "undefined"),
+        ("HTMLSelectElement.prototype", "showPicker", "undefined"),
         ("Element.prototype", "requestFullscreen", "undefined"),
         ("Element.prototype", "requestPointerLock", "undefined"),
         ("Element.prototype", "webkitRequestFullScreen", "undefined"),
@@ -676,6 +677,7 @@ fn the_shell_carries_out_what_the_host_decides() {
                 "\"print\"",
                 "\"run-color-chooser\"",
                 "\"run-file-chooser\"",
+                "\"script-dialog\"",
             ][..],
         ),
         (
