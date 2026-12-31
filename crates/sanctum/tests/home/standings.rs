@@ -1270,7 +1270,8 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
         assert_eq!(administers(admits(&started).await).await, Ok(false));
     }
 
-    // He is made one, and is one no more in the transaction that says so.
+    // He is made one, and is one no more in the transaction that says so. A
+    // call of his own goes on.
     let turns = |person: PersonId, administers: bool| {
         let sanctum = home.sanctum.clone();
         home.sanctum.store().write(Lane::Normal, move |tx| {
@@ -1285,7 +1286,7 @@ async fn whoever_calls_administers_the_home_only_while_the_rows_say_so() {
         testing::administers(&sanctum, tx, him, false)?;
         Ok::<_, Refusal>((before, call.administers(tx)))
     });
-    assert_eq!(demoted.await, Ok((Ok(true), Err(ended.clone()))));
+    assert_eq!(demoted.await, Ok((Ok(true), Ok(false))));
     assert_eq!(administers(admits(&bob).await).await, Ok(false));
 
     // Someone the home lets in no more is told that and nothing else.

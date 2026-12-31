@@ -259,13 +259,12 @@ pub(crate) fn administers(
         return Err(LAST_ADMINISTRATOR);
     }
     if person.administrator != administers {
+        // What they have open is theirs either way and goes on. What is the
+        // home's own asks this of the row each time (`Judge::stands`).
         person.administrator = administers;
-        // What they were admitted to before stands on the row as it was.
-        person.rev += 1;
         rows.set_person(&person)?;
         if !administers {
             rows.drop_invitations_of(person.id)?;
-            core.rights.end_person(tx, person.id);
             // Whoever was joining by an invitation of theirs joins no more.
             core.link.changed(tx);
         }

@@ -249,7 +249,7 @@ The ten admission steps are specified in [Security](../SECURITY.md) §4. Sanctum
 
 ### 4.2 Standing, read twice
 
-`Admitted` records the `security_rev` of every row admission relied on: the person, the athanor, and the standing. `Admitted::enter` re-reads those rows inside the caller's transaction, refuses the call if any revision changed, and only then mints an `AthanorGrant` carrying the verified revision. Any right revoked between admission and execution therefore wins.
+`Admitted` records the `security_rev` of every row admission relied on: the person, the athanor, and the standing. `Admitted::enter` re-reads those rows inside the caller's transaction, refuses the call if any revision changed, and only then mints an `AthanorGrant` carrying the verified revision. Any right revoked between admission and execution therefore wins. Of a call declared `scope: home` it reads there as well that the person still administers the home. Whether somebody administers it raises no revision: what they have open that is their own goes on as they are made an administrator, and as they are one no more.
 
 Seat membership is never cached across transactions. `Admitted::seat` reads the seat row inside the active transaction and mints a `SeatCheck` for reads or writes alike. Both `AthanorGrant` and `SeatCheck` carry the transaction's lifetime brand and cannot be reused in another transaction ([Arca](arca.md) §3.1). A removed member sees nothing posted after their removal.
 
