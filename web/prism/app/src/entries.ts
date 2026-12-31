@@ -11,7 +11,7 @@ import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
 import type { Origin } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { type Ground, Missing, Page, bytes, facts, part, pill, row, turns, when } from "./parts.ts";
+import { type Ground, Missing, Page, bytes, facts, isAt, onceFree, part, pill, row, turns, when } from "./parts.ts";
 import { got, published, unversioned } from "./published.ts";
 import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
@@ -31,10 +31,9 @@ const LOCAL_STAYS = "What is called local never leaves this CYFR. To publish it,
 /** Where a version of an entry came from. */
 const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
 /** A part of a name. */
-const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
-const IS_LABEL = new RegExp(`^${LABEL}$`);
-/** An entry's whole name, without a version. */
-const IS_NAME = new RegExp(`^[rst]:${LABEL}(?:\\.${LABEL})+$`);
+const IS_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+/** The most characters of an entry's whole name. */
+const MOST = 200;
 /** Where a person makes a key to publish with at CYFR's own registry. */
 const KEYS = "cyfr.run/account/publishing";
 /** The guide to writing a reagent, which is in the scroll that comes with CYFR. */
@@ -78,10 +77,27 @@ const COPIED = "It has a name of your own and stays as it is until you change it
 const COPIED_REAGENT = "It has a name of your own and does what this one does. A copy brings no source: to change what it does, you write its source.";
 const at = (entry: string, version: string) => `${unversioned(entry)}:${version}`;
 const versionOf = (entry: string) => entry.slice(entry.lastIndexOf(":") + 1);
+/** What is wrong with `name`, by the rules a home has for an entry's name without a version, or nothing. */
+function misnamed(name: string): string | undefined {
+  const [kind = "", path = "", ...version] = name.split(":");
+  const parts = path.split(".");
+  if (!/^[rst]$/.test(kind)) return `Before the colon stands r, s or t, for what it is, and not “${kind}”`;
+  if (version.length > 0) return "Leave out the version";
+  if (parts.length === 1) return "A namespace stands before the name, and a dot between them";
+  if (parts.some((part) => part === "")) return "Something has to stand on both sides of a dot";
+  const wrong = parts.find((part) => !IS_LABEL.test(part));
+  if (wrong !== undefined) return /^[a-z0-9-]+$/.test(wrong) ? `“${wrong}” begins or ends with a hyphen` : `“${wrong}” has something else in it than lowercase letters, digits and hyphens`;
+  const namespace = parts.slice(0, -1);
+  if (namespace.length === 1 && namespace[0]?.includes("--")) return `The namespace “${namespace[0]}” has two hyphens side by side`;
+  if (namespace.length === 1 && (namespace[0]?.length ?? 0) > 39) return "The namespace has more than 39 characters";
+  if (namespace.length === 4 && namespace.every((part) => Number(part) <= 255 && String(Number(part)) === part)) return "A namespace is a name, and no address of a computer";
+  return name.length > MOST ? `It has more than ${MOST} characters` : undefined;
+}
 /** The whole name of what a person calls their copy of `entry`: of its kind, where they wrote none. */
 function wholly(entry: string, called: string): string {
   const name = called.includes(":") ? called : `${entry[0]}:${called}`;
-  if (!IS_NAME.test(name)) throw new Missing("Write a name like yourname.thing, or local.thing for one that stays here, with lowercase letters, digits and hyphens and no version.");
+  const wrong = misnamed(name);
+  if (wrong !== undefined) throw new Missing(`${wrong}. Write it like yourname.thing, or like local.thing for one that stays here.`);
   return name;
 }
 
@@ -225,19 +241,43 @@ export function entry(ground: Ground, named: string, file?: string): View {
   /** What a version that may be chosen says of itself, before it is. */
   const considered = el("div", {});
   const considering = turns();
-  /** Shows what `version` says of itself, or nothing. Resolves to whether it is there. */
-  const considers = async ({ entry, described: known }: Inspected, version: string | undefined, say: (sentence: string) => void): Promise<boolean> => {
+  /** The one its person asked for last: it stays theirs however often the page is drawn. */
+  let wanted: string | undefined;
+  /** Reads what `version` says of itself, for `considered`. It is nothing where that is not known, or another was asked for since. */
+  const considers = async ({ entry, described: known }: Inspected, version: string | undefined, say: (sentence: string) => void): Promise<HTMLElement | undefined> => {
     const isMine = considering();
     const answer = version !== undefined && version !== known?.version && await page.does(() => kernel.call("entry.inspect", { entry: at(entry, version) }), `What ${version} says of itself could not be read.`, (sentence) => void (isMine() && say(sentence)));
     const described = answer ? ("entry" in answer ? answer.entry.described : undefined) : known?.version === version ? known : undefined;
-    if (!isMine()) return false;
-    considered.replaceChildren(...(described ? [part(`What ${version} says of itself`, facts(described.manifest))] : []));
-    return described !== undefined;
+    return isMine() && described ? part(`What ${version} says of itself`, facts(described.manifest)) : undefined;
   };
-  /** The version that is considered as the page is read: the one it was come to by, else the one that is offered, else the newest where none is in use. */
-  const candidate = ({ active, offered, described, versions }: Inspected) => (described && described.version !== active ? described.version : (offered ?? (active === undefined ? versions[0]?.version : undefined)));
-  /** Reads the entry and draws its page. Why it could not is said in sight where its person `isAsked` for. */
-  const read = async (isAsked = true) => {
+  /** Shows what `version` says of itself, as its person asked. */
+  const considersIt = async (inspected: Inspected, version: string) => {
+    const says = await considers(inspected, version, (sentence) => page.say(sentence));
+    if (!says) return;
+    wanted = version;
+    considered.replaceChildren(says);
+    considered.scrollIntoView({ block: "nearest" });
+  };
+  /** The version that is considered as the page is read: the one that was asked for, else the one it was come to by, else the one that is offered, else the newest where none is in use. */
+  const candidate = ({ active, offered, described, versions }: Inspected) => (wanted !== undefined && wanted !== active && versions.some(({ version }) => version === wanted) ? wanted : described && described.version !== active ? described.version : (offered ?? (active === undefined ? versions[0]?.version : undefined)));
+  /** Says at the head that the page waits to be drawn. */
+  const news = el("div", {});
+  /** The versions that were drawn last. */
+  let known = new Set<string>();
+  /**
+   * Whether drawing the page anew would take something from its person: a form that is made anew with it, or what they turned to since the focus was at
+   * `from`. What stays as it is however often the page is drawn is nobody's loss, but is taken out and put in again: under who types there only where they asked.
+   */
+  const takes = (from: Element | null, isAsked: boolean): boolean => {
+    const stays = (one: Element) => written.keeps(one) || signing.contains(one);
+    const isOpen = [...about.querySelectorAll<HTMLDetailsElement>(".form")].some((form) => form.open && !(isAsked && stays(form)));
+    const at = document.activeElement;
+    return isOpen || (isAt(about, from) && !(at && stays(at) && (isAsked || at.closest(".form"))));
+  };
+  /** Reads the entry and draws its page: `asked` for by its person, by itself, or `now` whatever is open there. Why it could not is said in sight where somebody asked. */
+  const read = async (reads: "asked" | "itself" | "now" = "asked") => {
+    const isAsked = reads !== "itself";
+    const from = isAsked ? document.activeElement : null;
     const mine = ++readings;
     const isLast = () => !over && mine === readings;
     const say = (sentence: string) => void (isLast() && (isAsked ? page.say(sentence) : page.notes(sentence)));
@@ -248,34 +288,49 @@ export function entry(ground: Ground, named: string, file?: string): View {
       const adds = (sentence: string) => void (sentence !== "" && say(sentence));
       const offered = await defaults(answer.entry, adds);
       if (!isLast()) return;
-      await considers(answer.entry, candidate(answer.entry), adds);
+      const { entry: inspected } = answer;
+      const says = await considers(inspected, candidate(inspected), adds);
       if (!isLast()) return;
-      about.replaceChildren(...drawn(answer.entry, offered));
-      shown = true;
+      const isHeld = () => shown && reads !== "now" && isLast() && takes(from, isAsked);
+      if (isHeld()) {
+        const made = inspected.versions.find(({ version, origin }) => isMine(origin) && !known.has(version));
+        unbuilt.hidden = made !== undefined;
+        news.replaceChildren(part(made ? "Built" : "Changed",
+          el("p", { class: "quiet", role: "status" }, `${made ? `Version ${made.version} is built.` : "This entry is another now."} It is shown here once you are done with what you have open, or now, which closes that.`),
+          el("div", { class: "acts" }, button("Show it", () => read("now")))));
+      }
+      onceFree(isHeld, () => {
+        if (!isLast()) return;
+        const at = document.activeElement as HTMLElement | null;
+        considered.replaceChildren(...(says ? [says] : []));
+        about.replaceChildren(...drawn(inspected, offered));
+        // What stays was taken out and put in again, and has the focus it had.
+        if (at && at !== document.activeElement && about.contains(at)) focuses(at, { preventScroll: true });
+        known = new Set(inspected.versions.map(({ version }) => version));
+        shown = true;
+      });
     } else if (!shown) {
       about.replaceChildren(button("Try again", () => read()));
     }
   };
   const again = () => read();
+  const written = source(ground, page, named, read);
   const input = (fields: object) => fields as Record<string, unknown>;
 
-  /** Where a release that has to be signed says how, and takes its signature. */
-  const signing = el("div", { class: "signing" });
+  /** Where the way to a key to publish with stands, and where a release that has to be signed says how, and takes its signature. */
+  const [keyless, panel] = [el("div", {}), el("div", {})];
+  const signing = el("div", { class: "signing" }, keyless, panel);
+  /** The release that is being signed, by its version and its digest, and where its signature is pasted. */
+  let waits: { named: string; digest: string; field: HTMLTextAreaElement } | undefined;
   /** What is said first of an entry that has no version. */
   const unbuilt = el("div", {});
-  const written = source(ground, page, named, read, {
-    isBusy: () => page.isFilledIn || signing.children.length > 0,
-    built(entry) {
-      unbuilt.replaceChildren(part("Built", el("p", { class: "quiet" }, `Version ${versionOf(entry)} is built.`), el("div", { class: "acts" }, button("Show it", again))));
-    },
-  });
-  /** Says how one comes to a key to publish with, where there is none. */
-  const keyless = () => {
-    signing.replaceChildren(el("p", { role: "status" },
+  /** Says how one comes to a key to publish with, where there is none. What was pasted for the release stays beside it. */
+  const wantsKey = () => {
+    keyless.replaceChildren(el("p", { role: "status" },
       "Publishing needs a publishing key. For registry.cyfr.run, make one at ",
       button(KEYS, () => ground.asks.open(`https://${KEYS}`), { class: "link" }),
       "; for another registry, make it there. Store it under Credentials as a registry login that is a publishing key, and choose it in Settings, under Registries."));
-    signing.scrollIntoView({ block: "nearest" });
+    keyless.scrollIntoView({ block: "nearest" });
   };
   /**
    * A button that publishes a version of its person's own. Its first press sends nothing: the home says where the
@@ -285,14 +340,13 @@ export function entry(ground: Ground, named: string, file?: string): View {
    */
   function publishes(named: string, version: string): HTMLElement {
     type Shown = { registry: string; digest: string; signature?: string };
-    /** The release that is being signed, by its digest, and where its signature is pasted. */
-    let waits: { digest: string; field: HTMLTextAreaElement } | undefined;
+    const isIts = () => waits?.named === named;
     /** Shows how the release of `digest` is signed, with a place for its signature, under what `says` why it is asked for. */
     const asks = (digest: string, says: string) => {
       const lines = signs(digest);
       const field = el("textarea", { rows: "6", class: "source", spellcheck: "false", "aria-label": "Signature", placeholder: "What release.sigstore.json holds" });
-      waits = { digest, field };
-      signing.replaceChildren(
+      waits = { named, digest, field };
+      panel.replaceChildren(
         el("p", { role: "status" }, says),
         el("p", {}, el("code", {}, "cosign"), " comes from sigstore.dev, and ", el("code", {}, "cosign generate-key-pair"), " makes cosign.key, and cosign.pub for whoever holds this namespace to it."),
         el("p", {}, "The release’s digest, which is what you sign: ", el("code", {}, digest)),
@@ -303,18 +357,19 @@ export function entry(ground: Ground, named: string, file?: string): View {
       focuses(field);
     };
     const look = async (): Promise<Found<Shown>> => {
-      const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => (isKeyless(error) ? { instead: keyless } : { trouble: unpublished(error) }));
+      const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => (isKeyless(error) ? { instead: wantsKey } : { trouble: unpublished(error) }));
       if ("trouble" in asked || "instead" in asked) return asked;
       if (!("release" in asked)) return { trouble: "That could not be read. Nothing was published." };
+      keyless.replaceChildren();
       const { registry, digest, to_sign } = asked.release;
-      const signed = waits?.field.isConnected ? waits : undefined;
+      const signed = isIts() ? waits : undefined;
       const pasted = signed?.field.value.trim() ?? "";
       // What was being signed is no longer what would be public, or is signed no more: the step begins anew, and says what became of what was pasted.
       if (signed && !to_sign) {
         return {
           instead() {
             waits = undefined;
-            signing.replaceChildren(el("p", { role: "status" }, `This namespace is held to no key here any more, so version ${version} is published without a signature${pasted === "" ? "" : ", and what you pasted is not sent"}. Press Publish this again if that is what you want.`));
+            panel.replaceChildren(el("p", { role: "status" }, `This namespace is held to no key here any more, so version ${version} is published without a signature${pasted === "" ? "" : ", and what you pasted is not sent"}. Press Publish this again if that is what you want.`));
           },
         };
       }
@@ -328,11 +383,13 @@ export function entry(ground: Ground, named: string, file?: string): View {
       try {
         const done = await kernel.call("entry.publish", { entry: named, registry, digest, ...(signed === undefined ? {} : { signature: signed }) });
         if (!("published" in done)) return page.say("That could not be read. Look whether the registry has it before you publish it again.");
-        waits = undefined;
-        signing.replaceChildren();
+        if (isIts()) {
+          waits = undefined;
+          panel.replaceChildren();
+        }
         page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${done.published.signed ? ", with its signature beside it." : ". You sent no signature this time."}`);
       } catch (error) {
-        if (isKeyless(error)) return keyless();
+        if (isKeyless(error)) return wantsKey();
         // It is signed for on the kernel's card, which says what comes of it once that is done.
         page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));
       }
@@ -359,15 +416,17 @@ export function entry(ground: Ground, named: string, file?: string): View {
         pulled && el("span", { class: "metadata-detail" }, "The release’s digest: ", el("code", {}, pulled.digest)),
         pulled && el("span", { class: "metadata-detail" }, pulled.signed ? "As it came, it was signed with the key its namespace was held to." : "As it came, its namespace was held to no key, so no signature was looked for."),
       ),
-      version !== active && button("What it says of itself", async () => void ((await considers(inspected, version, (sentence) => page.say(sentence))) && considered.scrollIntoView({ block: "nearest" }))),
+      version !== active && button("What it says of itself", () => considersIt(inspected, version)),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && uses(version),
       isMine(origin) && !isLocal(entry) && publishes(at(entry, version), version),
     ));
     // It was written, and never built.
     const isUnbuilt = versions.length === 0 && origin === undefined;
+    news.replaceChildren();
+    unbuilt.hidden = false;
     if (isUnbuilt) unbuilt.replaceChildren(part("Not built yet", el("p", { class: "quiet" }, "It is used once you built it and chose the version. “Build this” is under Source.")));
-    const parts: HTMLElement[] = isUnbuilt ? [unbuilt] : [
+    const parts: HTMLElement[] = [news, ...(isUnbuilt ? [unbuilt] : [
       part(
         "Active version",
         facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
@@ -375,8 +434,10 @@ export function entry(ground: Ground, named: string, file?: string): View {
       ),
       // A scroll asks for nothing, so nothing was allowed it.
       part("Versions", using && !isScroll(entry) && versions.some(({ version }) => version !== active) && el("p", { class: "quiet" }, ALLOWED), el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), !isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, "What you publish has another digest of its own."), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
-    ];
-    if (isScroll(entry)) {
+    ])];
+    // A file that is being read stays open.
+    if (isScroll(entry) && reading?.isConnected && !reading.hidden) parts.push(reader);
+    else if (isScroll(entry)) {
       opened++;
       const version = described?.version ?? (file === undefined ? undefined : versions[0]?.version);
       reader.replaceChildren(...(version === undefined ? [] : [held(at(entry, version), file === undefined ? undefined : { path: file })]));
@@ -394,10 +455,11 @@ export function entry(ground: Ground, named: string, file?: string): View {
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), again, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));
-      const functions = el("div", {});
+      if (functionsOf !== using) functions.replaceChildren();
+      functionsOf = using;
       const show = async () => {
         const answer = await page.does(() => kernel.call("entry.inspect", { entry: using, functions: true }));
-        if (answer && "functions" in answer) functions.replaceChildren(el("pre", {}, JSON.stringify(answer.functions.document, null, 2)));
+        if (answer && "functions" in answer && functionsOf === using) functions.replaceChildren(el("pre", {}, JSON.stringify(answer.functions.document, null, 2)));
       };
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
@@ -421,8 +483,12 @@ export function entry(ground: Ground, named: string, file?: string): View {
 
   /** The picture that is open, if one is. */
   const pictures = new Pictures();
-  /** The files of one version of a scroll. */
+  /** The files of one version of a scroll, and where one of them is read. */
   const reader = el("div", {});
+  let reading: HTMLElement | undefined;
+  /** What the functions are of the version they were last asked for of. */
+  const functions = el("div", {});
+  let functionsOf: string | undefined;
   let over = false;
   /** Which of the readers that were opened is the last: whatever another one asked for is dropped. */
   let opened = 0;
@@ -432,17 +498,17 @@ export function entry(ground: Ground, named: string, file?: string): View {
     pictures.end();
     /** Which files these are: a version that was removed and made again has others. */
     let digest: string | undefined;
-    let reading = 0;
-    const shown = el("div", { class: "file file-preview", hidden: "" });
+    let asked = 0;
+    const shown = (reading = el("div", { class: "file file-preview", hidden: "" }));
     const close = () => {
-      reading++;
+      asked++;
       pictures.end();
       shown.replaceChildren();
       shown.hidden = true;
     };
     const show = async (path: string, called: string, note = "") => {
-      const read = ++reading;
-      const isWanted = () => !over && mine === opened && read === reading;
+      const read = ++asked;
+      const isWanted = () => !over && mine === opened && read === asked;
       const file = await whole(kernel, page, version, path, isWanted, digest);
       if (!file || !isWanted()) return;
       if (file === "changed") return reader.replaceChildren(held(version, { path, note: REMADE }));
@@ -475,7 +541,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     return part(`Files of ${versionOf(version)}`, list.element, shown);
   }
 
-  void read(false);
+  void read("itself");
   return {
     element: page.element,
     end() {

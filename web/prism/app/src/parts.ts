@@ -259,7 +259,7 @@ export class Page implements View {
   /** What looks whether a call was handed back, for each this page says it of. */
   readonly #hands: (() => void)[] = [];
   /** The lists that were ever made for this page. */
-  readonly #lists: Listing[] = [];
+  readonly #lists: { element: HTMLElement; anew(): unknown }[] = [];
   /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
   readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -317,10 +317,6 @@ export class Page implements View {
     if (sentence !== "") this.#feedback.scrollIntoView?.({ block: "nearest" });
   }
 
-  /** Whether its person has a form open on it, with what they may have typed there. */
-  get isFilledIn(): boolean {
-    return [...this.element.querySelectorAll<HTMLDetailsElement>(".form")].some(({ open }) => open);
-  }
 
   /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight as any other. */
   arrived(sentence: string, on: HTMLElement): void {
@@ -339,6 +335,11 @@ export class Page implements View {
       if (!(error instanceof Refused && this.refused?.(error))) say(failure(error, otherwise));
       return undefined;
     }
+  }
+
+  /** Reads what the page shows by itself, and says why where it could not: nobody pressed for it, and nobody is moved to that. */
+  reads<Made>(run: () => Promise<Made>, otherwise?: string): Promise<Made | undefined> {
+    return this.does(run, otherwise, (sentence) => this.notes(sentence));
   }
 
   /**
@@ -644,16 +645,17 @@ export class Page implements View {
 
   anew(): boolean {
     const there = this.#lists.filter(({ element }) => element.isConnected);
-    for (const { again } of there) void again();
+    for (const { anew } of there) void anew();
     return there.length > 0 && !this.shows;
   }
 
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
+   * Whoever turned to a row since it was asked for keeps it until they leave it: only then what was read takes its place, which `shown` is told of.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string, named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string, named?: (item: Item) => Choice): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -666,8 +668,20 @@ export class Page implements View {
     let asks: (() => Promise<unknown>) | undefined;
     /** Which reading is the last one that was asked for: an older one's answer is dropped. */
     let reading = 0;
-    const read = async (next?: string, before?: () => Promise<unknown>) => {
+    /** `at` is where the focus was as it was asked for: nowhere, where nobody asked. */
+    const read = async (next?: string, before?: () => Promise<unknown>, at: Element | null = document.activeElement) => {
       const mine = ++reading;
+      let waits = false;
+      /** Has `draw` stand in the place of all the rows. */
+      const replaces = (draw: () => void) => {
+        waits = true;
+        onceFree(() => mine === reading && isAt(rows, at), () => {
+          if (mine !== reading) return;
+          draw();
+          waits = false;
+          more.disabled = retry.disabled = false;
+        });
+      };
       let asked = !before;
       message.textContent = before ? "Asking again…" : "";
       more.disabled = retry.disabled = true;
@@ -680,15 +694,21 @@ export class Page implements View {
         }
         const page = await load(next);
         if (mine !== reading) return;
-        if (next === undefined || page.anew) there.set(page.items);
-        else there.add(page.items);
-        if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
-        from = page.next;
-        failed = undefined;
-        asks = page.asks;
-        message.textContent = page.says ?? "";
-        retry.hidden = page.says === undefined;
-        more.hidden = from === undefined;
+        const isAnew = next === undefined || page.anew;
+        const draw = () => {
+          if (isAnew) there.set(page.items);
+          else there.add(page.items);
+          if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
+          from = page.next;
+          failed = undefined;
+          asks = page.asks;
+          message.textContent = page.says ?? "";
+          retry.hidden = page.says === undefined;
+          more.hidden = from === undefined;
+          page.shown?.();
+        };
+        if (isAnew) replaces(draw);
+        else draw();
       } catch (error) {
         if (mine !== reading) return;
         if (error instanceof Refused && this.refused?.(error)) return;
@@ -697,18 +717,18 @@ export class Page implements View {
         retry.hidden = false;
         message.textContent = failure(error, "This list could not be read.");
         more.hidden = true;
-        if (next === undefined) rows.replaceChildren();
+        if (next === undefined) replaces(() => rows.replaceChildren());
       } finally {
         if (mine === reading) {
           rows.setAttribute("aria-busy", "false");
-          more.disabled = retry.disabled = false;
+          more.disabled = retry.disabled = waits;
         }
       }
     };
     const message = el("span", { role: "status" });
     const actions = el("div", { class: "list-actions" }, el("div", { class: "list-error" }, message, retry), more);
     const made = { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
-    this.#lists.push(made);
+    this.#lists.push({ element: made.element, anew: () => read(undefined, undefined, null) });
     void read();
     return made;
   }
@@ -719,6 +739,22 @@ export class Missing extends Refused {
   constructor(message: string) {
     super({ class: "invalid_argument", reason: "missing", message, stage: "surface" });
   }
+}
+
+/** Whether its person is at something in `element`, and came there since the focus was at `from`. */
+export function isAt(element: HTMLElement, from: Element | null = null): boolean {
+  const at = document.activeElement;
+  return at !== null && at !== document.body && at !== from && element.contains(at);
+}
+/** How often it is looked whether somebody let go of what they were at. */
+const LOOKS_MS = 250;
+/**
+ * Draws what an answer brought once nothing there `isHeld`: at once, or as soon as its person lets go of it. An answer comes late, and what somebody
+ * opened, typed or turned to since it was asked for is theirs: it is looked for as the page is drawn, and not only as it is read.
+ */
+export function onceFree(isHeld: () => boolean, draw: () => void): void {
+  if (isHeld()) setTimeout(() => onceFree(isHeld, draw), LOOKS_MS);
+  else draw();
 }
 
 /** Turns at one place of a page. Whoever takes one is told, as often as it asks, whether nobody has taken another since: what comes late of an earlier one changes nothing there. */

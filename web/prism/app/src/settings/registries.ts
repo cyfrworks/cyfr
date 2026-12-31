@@ -28,9 +28,9 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
   const runsIt = (asked: Promise<Me>) => asked.then((me) => me.administrator, () => false);
   const loading = el("p", { class: "loading", role: "status" }, "Reading registries…");
   const shown = el("div", { class: "setting-panels" }, loading);
-  const read = () => reads(runsIt(viewer.ask()));
-  const reads = async (administers: Promise<boolean>) => {
-    const found = await page.does(() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries could not be read.");
+  const read = () => reads(runsIt(viewer.ask()), "does");
+  const reads = async (administers: Promise<boolean>, as: "does" | "reads") => {
+    const found = await page[as](() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries could not be read.");
     loading.remove();
     if (!found) return;
     const [{ registries: { revision, registries, namespaces, defaults } }, credentials, runs] = found;
@@ -189,7 +189,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
     );
   };
   page.add(shown);
-  void reads(runsIt(viewer.first));
+  void reads(runsIt(viewer.first), "reads");
 }
 
 /** `all` with `one` in the place of the one of its name, or last. */

@@ -8,7 +8,7 @@ import { textOf } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, part, row } from "./parts.ts";
+import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
 import type { Choice } from "../../shared/src/names.ts";
@@ -141,16 +141,8 @@ interface Unsaved {
 /** That of each entry, for as long as the application is open. */
 const unsaved = new WeakMap<Ground["kernel"], Map<string, Unsaved>>();
 
-/** What the page of an entry does as a build of it ends. */
-interface Ends {
-  /** Whether its person is at something on the page that would be lost if it was drawn again. */
-  isBusy(): boolean;
-  /** `entry` is built, and the page stays as it is. */
-  built(entry: string): void;
-}
-
-/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page. */
-export function source(ground: Ground, page: Page, named: string, again: (isAsked?: boolean) => Promise<void>, ends: Ends) {
+/** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page: `asked` for by its person, by itself, or `now` whatever is open there. */
+export function source(ground: Ground, page: Page, named: string, again: (why?: "asked" | "itself" | "now") => Promise<void>) {
   const { kernel } = ground;
   let over = false;
   /** The entry itself, whatever it was asked for by. */
@@ -183,11 +175,17 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     return answer.file;
   };
 
+  /** Whether what is open has to be saved or given up first, which is said there. */
+  function isInTheWay(): boolean {
+    if (!edited || !isUnsaved()) return false;
+    page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
+    focuses(edited.area);
+    return true;
+  }
+
   async function edit(path: string, called: string): Promise<void> {
-    if (edited && isUnsaved()) {
-      page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
-      return edited.area.focus();
-    }
+    if (isInTheWay()) return;
+    const from = document.activeElement;
     const mine = ++editing;
     // Until another file is asked for, or the page is left: then it is read no further, and nothing is said of it.
     const isWanted = () => !over && mine === editing;
@@ -195,7 +193,11 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (!file || !isWanted()) return;
     const text = file.bytes && textOf(file.bytes, true);
     if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+    // It may have been typed in while this one was read.
+    if (isInTheWay()) return;
     const { area } = opens({ path, called, text, revision: file.revision });
+    // Whoever turned to something else meanwhile stays there.
+    if (isAt(page.element, from)) return;
     open.scrollIntoView({ block: "nearest" });
     focuses(area, { preventScroll: true });
   }
@@ -270,7 +272,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       const { path, called, text, revision, area } = edited;
       was.edit = { file: { path, called, text, revision }, typed: area.value };
     }
-    if (add.hasAttribute("open") && addedText.value !== "") was.added = [addedAt.value, addedText.value];
+    if (add.hasAttribute("open") && (addedAt.value !== "" || addedText.value !== "")) was.added = [addedAt.value, addedText.value];
     if (!was.edit && !was.added) return;
     const all = unsaved.get(kernel) ?? new Map<string, Unsaved>();
     unsaved.set(kernel, all.set(own, was));
@@ -413,7 +415,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   let waits: ReturnType<typeof setTimeout> | undefined;
   /** Which build is followed: the one before it is not any more. */
   let followed = 0;
-  /** How the last build stands, asked again until it has ended. Then the page is drawn again with what it made, unless its person is at something there. */
+  /** How the last build stands, asked again until it has ended. Then the page is read again, with what it made. */
   function building(build: Build): HTMLElement {
     clearTimeout(waits);
     const mine = ++followed;
@@ -424,7 +426,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       logged.replaceChildren();
     }
     const state = el("span", { role: "status" }, stands(build));
-    const look = button("Show the new version", () => again(), { hidden: "" });
+    const look = button("Show the new version", () => again("now"), { hidden: "" });
     const follow = async () => {
       const now = (await find(ground, named).catch(() => undefined))?.build;
       if (over || mine !== followed) return;
@@ -433,15 +435,15 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       if (!now || goesOn(now)) return void (waits = setTimeout(follow, ASKED_EVERY));
       look.hidden = now.state !== "built";
       if (now.reason === "failed") await log(build.build, (sentence) => page.notes(sentence));
-      if (now.state !== "built") return;
-      if (ends.isBusy()) ends.built(now.entry);
-      else await again(false);
+      if (now.state === "built") await again("itself");
     };
     if (goesOn(build)) waits = setTimeout(follow, ASKED_EVERY);
     return part("Last build", row(build.entry, state, button("Log", () => log(build.build)), look), logged);
   }
 
   return {
+    /** Whether `one` is in what stays as it is, however often the page is drawn. */
+    keeps: (one: Element) => [open, add, compile].some((kept) => kept.contains(one)),
     draw({ entry, build, source, origin, versions }: Inspected): HTMLElement[] {
       own = entry;
       latest = versions[0]?.version;

@@ -61,6 +61,8 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk" };
   return { ground: made, kernel, gone };
 }
+/** The kernel of `on`, whose answers a test may have be others. */
+const kernelOf = (on: Ground) => on.kernel as unknown as FakeKernel;
 async function shown(view: View): Promise<Page> {
   // Whoever makes a view hangs it in the page: what it says of anyone is kept for as long as it hangs there.
   (globalThis.document.body as unknown as Page).append(view.element as unknown as Page);
@@ -5691,6 +5693,150 @@ test("a version that may be chosen shows what it says of itself before it is, be
   assert.deepEqual(headings((await opens("r:alice.weather:0.1.1", "0.2.0")).made), ["What 0.1.1 says of itself"]);
 });
 
+/** An answer that comes when the test says so. */
+function later() {
+  let resolve: (answer: unknown) => void = () => {};
+  return { promise: new Promise<unknown>((come) => (resolve = come)), resolve: (answer: unknown) => resolve(answer) };
+}
+
+test("what somebody opened, typed or turned to on an entry's page stays as an answer comes late, and the page is drawn once they let go", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const looks = async () => {
+    at.mock.timers.tick(250);
+    await turns();
+  };
+  const headings = (made: Page) => made.tagged("h2").map(({ textContent }) => textContent);
+  const version = (version: string) => ({ version, digest: fixtureDigest(1), origin: "built", stored_at: 1 });
+  // A build ends, and its person asks for another version: either way the entry is read again.
+  for (const way of ["build", "press"]) for (const how of ["form", "focus", "now"]) {
+    let held: ReturnType<typeof later> | undefined;
+    let isLate = false;
+    let state: Json = { active: "0.1.0", versions: [version("0.1.0"), version("0.0.9")], build: { build: fixtureId("exec", 1), entry: "r:local.mine:0.2.0", state: "queued" } };
+    const said = () => ({ entry: { entry: "r:local.mine", origin: "built", described: { version: state.active, digest: fixtureDigest(1), manifest: {} }, ...state } });
+    const { ground: on } = await ground({
+      "entry.inspect": () => {
+        if (!isLate) return said();
+        isLate = false;
+        held = later();
+        return held.promise;
+      },
+      "entry.activate": ({ entry }: Json) => ((state = { ...state, active: "0.0.9" }), { activated: { entry, revision: 2 } }),
+    });
+    const view = entry(on, "r:local.mine");
+    const made = await shown(view);
+    if (way === "press") {
+      isLate = true;
+      const use = rowOf(made, "0.0.9").button("Use this version");
+      use.focus();
+      use.click();
+      await turns();
+    } else {
+      state = { ...state, versions: [version("0.2.0"), ...state.versions], build: { ...state.build, state: "built" } };
+      // The watcher's own look is answered, and the page's reading after it is not yet.
+      const finished = said();
+      const inspects = kernelOf(on).answers["entry.inspect"] as () => unknown;
+      let watched = 0;
+      kernelOf(on).answers["entry.inspect"] = () => (++watched === 1 ? finished : watched === 2 ? ((held = later()), held.promise) : inspects());
+      at.mock.timers.tick(3000);
+      await turns();
+    }
+    assert.ok(held, way);
+    const run = form(made, "Run");
+    const typed = run.tagged("input")[0] as Page;
+    if (how === "focus") rowOf(made, "0.1.0").parentElement?.tagged("button")[0]?.focus();
+    else [run.open, typed.value] = [true, "api#mine"];
+    held.resolve(said());
+    await turns();
+    await looks();
+    assert.deepEqual([run.isConnected, headings(made)[0]], [true, way === "build" ? "Built" : "Changed"], `${way} ${how}`);
+    if (how === "now") made.button("Show it").click();
+    else if (how === "form") run.button("Cancel").click();
+    if (how !== "now") (document.body as unknown as Page).focus();
+    await turns();
+    await looks();
+    assert.deepEqual([run.isConnected, headings(made)[0]], [false, "Active version"], `${way} ${how}`);
+    view.end?.();
+  }
+});
+
+test("a file that was asked for takes the place of none that was typed in meanwhile", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("a.txt", "a").set("b.txt", "b");
+  const { ground: on, kernel } = await ground(home.answers);
+  const made = await shown(entry(on, "r:local.mine"));
+  rowOf(made, "a.txt").button("Edit").click();
+  await turns();
+  const [inspects, late] = [kernel.answers["entry.inspect"] as (args: Json) => unknown, later()];
+  kernel.answers["entry.inspect"] = (args: Json) => (args.file ? late.promise : inspects(args));
+  rowOf(made, "b.txt").button("Edit").click();
+  areaOf(made).value = "mine";
+  late.resolve({ file: { path: "b.txt", revision: 3, content: { text: "b" } } });
+  await turns();
+  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in a.txt is not saved.")], ["mine", true]);
+});
+
+test("a row that somebody turned to while a list was read again stays until they leave it, and one reading is of one filter", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const of = (n: number, state: string): Json => ({ run: fixtureId("exec", n), entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: n, state });
+  const answers: unknown[] = [{ runs: { runs: [of(2, "parked")], next: fixtureId("exec", 2) } }, { runs: { runs: [of(1, "completed")] } }];
+  const { ground: on, kernel } = await ground({ "run.list": () => answers.shift() });
+  const view = automation(on);
+  const made = await shown(view);
+  const runs = made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Runs") as Page;
+  runs.button("More").click();
+  await turns();
+  const late = later();
+  answers.push(late.promise, { runs: { runs: [of(1, "completed")] } });
+  kernel.says("runs.changes", { item: { refresh: false, data: { kind: "completed" } } }, 1);
+  at.mock.timers.tick(1000);
+  await turns();
+  // Meanwhile a filter is typed and not sent, and somebody turns to a row.
+  const filter = runs.tagged("input")[0] as Page;
+  filter.value = "another";
+  filter.dispatch("input");
+  const details = runs.button("Details");
+  details.focus();
+  late.resolve({ runs: { runs: [of(2, "completed")], next: fixtureId("exec", 2) } });
+  await turns();
+  assert.deepEqual(kernel.asked("run.list").slice(-2), [{}, { before: fixtureId("exec", 2) }]);
+  const states = () => runs.classed("row").map((row) => row.classed("pill")[0]?.textContent);
+  assert.deepEqual([details.isConnected, states()], [true, ["Parked", "Completed"]]);
+  (document.body as unknown as Page).focus();
+  at.mock.timers.tick(250);
+  await turns();
+  assert.deepEqual([details.isConnected, states()], [false, ["Completed", "Completed"]]);
+  assert.match(runs.textContent, /Read at .+\. Refresh reads it again\./);
+  view.end?.();
+});
+
+test("the way to a key to publish with stands beside the signature that was pasted", async () => {
+  const digest = fixtureDigest(1);
+  let isKeyless = false;
+  const { ground: on } = await ground({
+    "entry.inspect": ({ release: looks }: Json) => (!looks ? { entry: { entry: "r:alice.weather", active: "1.0.0", described: { version: "1.0.0", digest, manifest: {} }, versions: [{ version: "1.0.0", digest, origin: "built", stored_at: 1 }, { version: "0.9.0", digest, origin: "pulled", stored_at: 1 }] } } : isKeyless ? refusal("registry_credential_missing", "The home's own words.") : { release: { entry: "r:alice.weather:1.0.0", registry: "https://registry.cyfr.run", digest, to_sign: true } }),
+    "entry.activate": ({ entry }: Json) => ({ activated: { entry, revision: 2 } }),
+  });
+  const made = await shown(entry(on, "r:alice.weather"));
+  const pasted = () => made.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Signature")?.value;
+  const publishes = async () => {
+    made.button("Publish this").click();
+    await turns();
+  };
+  await publishes();
+  (made.tagged("textarea").find((one) => one.getAttribute("aria-label") === "Signature") as Page).value = "my bundle";
+  isKeyless = true;
+  await publishes();
+  assert.ok(made.button("cyfr.run/account/publishing").isConnected);
+  assert.equal(pasted(), "my bundle");
+  // With a key it is asked for no more, and the paste counts though the page was drawn again since.
+  isKeyless = false;
+  rowOf(made, "0.9.0").button("Use this version").click();
+  await turns();
+  await publishes();
+  assert.match(made.classed("asks")[0]?.textContent ?? "", /with what you pasted as its signature/);
+  assert.throws(() => made.button("cyfr.run/account/publishing"));
+});
+
 test("the page of a run says how it stands as its events say it, also where it waits for its person", async (at) => {
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const named = fixtureId("exec", 1);
@@ -5745,13 +5891,25 @@ test("changing the defaults says that the release chooses the version no more, w
 test("a copy is named as the page says to, with or without its kind, and what is no name is answered with one", async () => {
   const { ground: on, kernel } = await ground({ ...versioned("r:local.http", "0.1.1"), "entry.fork": ({ into }: Json) => ({ forked: { entry: into } }) });
   const made = await shown(entry(on, "r:local.http"));
-  for (const wrong of ["my-http", "Alice.http", "@alice.http", "r:alice.http:1.0.0", "alice."]) {
+  for (const [wrong, why] of [
+    ["my-http", "A namespace stands before the name, and a dot between them"],
+    ["Alice.http", "“Alice” has something else in it than lowercase letters, digits and hyphens"],
+    ["alice.http-", "“http-” begins or ends with a hyphen"],
+    ["alice--dev.http", "The namespace “alice--dev” has two hyphens side by side"],
+    [`${"a".repeat(40)}.http`, "The namespace has more than 39 characters"],
+    ["10.0.0.1.http", "A namespace is a name, and no address of a computer"],
+    ["r:alice.http:1.0.0", "Leave out the version"],
+    ["x:alice.http", "Before the colon stands r, s or t, for what it is, and not “x”"],
+    ["alice.", "Something has to stand on both sides of a dot"],
+    [`${"a.".repeat(120)}http`, "It has more than 200 characters"],
+  ] as const) {
     await fill(made, "Make your own", { Yours: wrong });
-    assert.match(form(made, "Make your own").classed("trouble")[0]?.textContent ?? "", /^Write a name like yourname\.thing, or local\.thing/, wrong);
+    const says = form(made, "Make your own").classed("trouble")[0]?.textContent ?? "";
+    assert.equal(says, `${why}. Write it like yourname.thing, or like local.thing for one that stays here.`, wrong);
   }
   assert.deepEqual(kernel.asked("entry.fork"), []);
-  for (const right of ["alice.http", "local.my-http", "r:alice.example.http"]) await fill(made, "Make your own", { Yours: right });
-  assert.deepEqual(kernel.asked("entry.fork").map(({ into }) => into), ["r:alice.http", "r:local.my-http", "r:alice.example.http"]);
+  for (const right of ["alice.http", "local.my--http", "r:alice--dev.example.http"]) await fill(made, "Make your own", { Yours: right });
+  assert.deepEqual(kernel.asked("entry.fork").map(({ into }) => into), ["r:alice.http", "r:local.my--http", "r:alice--dev.example.http"]);
   // What is written here is local: a name of one's own is come to by a copy.
   const list = await shown(entries(on));
   await fill(list, "Write your own", { What: "r", Name: "alice.http" });
@@ -5818,7 +5976,17 @@ test("what comes of a press is brought into sight, and what a page reads by itse
   await settle();
   assert.ok(failed.textContent.includes("Not just now."));
   assert.deepEqual(seen, []);
+  // Nor do pages that read one thing as they open.
+  for (const [op, opens] of [["registry.inspect", (on) => settings(on, "registries")], ["usage.read", (on) => settings(on, "usage")], ["file.read", (on) => files(on, "data/notes.md")], ["run.get", (on) => run(on, RUN)], ["entry.inspect", (on) => entry(on, "r:local.http")]] as [string, (on: Ground) => View][]) {
+    const { ground: on } = await ground({ [op]: refusal("store_unavailable", "Not just now.", "unavailable") });
+    const view = opens(on);
+    watched(view.element as unknown as Page);
+    assert.ok((await shown(view)).textContent.includes("Not just now."), op);
+    assert.deepEqual(seen, [], op);
+    view.end?.();
+  }
   // Asked for once more, it is said in sight.
+  watched(failed);
   failed.button("Try again").click();
   await settle();
   assert.deepEqual(seen, ["Not just now."]);

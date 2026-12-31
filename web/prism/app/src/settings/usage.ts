@@ -18,7 +18,7 @@ export function usage(ground: Ground, page: Page): void {
   const loading = el("p", { class: "loading", role: "status" }, "Reading usage…");
   const shown = el("div", { class: "setting-panels" }, loading);
   const read = async () => {
-    const answer = await page.does(() => kernel.call("usage.read", { days: 30 }), "Usage could not be read.");
+    const answer = await page.reads(() => kernel.call("usage.read", { days: 30 }), "Usage could not be read.");
     loading.remove();
     if (!answer) return;
     const { yours, others, people: theirs = [] } = answer.usage;

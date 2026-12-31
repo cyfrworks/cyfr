@@ -420,11 +420,16 @@ test("what was typed of a source and not saved stands there again as its person 
   edit.button("Save").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], form(made, "Edit a.txt")], ["a\r\nmine", undefined]);
-  // What was cancelled is given up.
-  add.button("Cancel").click();
-  await rest();
-  assert.equal(add.textContent.includes(NOTE), false);
+  // A name alone is as much typed.
+  (add.tagged("textarea")[0] as Page).value = "";
   view.end?.();
+  const named = await comes();
+  assert.deepEqual([form(named.made, "New file").open, form(named.made, "New file").tagged("input")[0]?.value], [true, "new.txt"]);
+  // What was cancelled is given up.
+  form(named.made, "New file").button("Cancel").click();
+  await rest();
+  assert.equal(form(named.made, "New file").textContent.includes(NOTE), false);
+  named.view.end?.();
   const last = await opens();
   assert.deepEqual([form(last, "Edit a.txt"), form(last, "New file").open, last.textContent.includes(NOTE)], [undefined, false, false]);
 

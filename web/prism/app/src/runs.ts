@@ -6,7 +6,7 @@
 import { type View, button, el } from "./dom.ts";
 import type { CallRefusal, Run } from "./gen/run.ts";
 import { reading } from "./reading.ts";
-import { type Ground, type Listing, Page, facts, metadata, part, pill, row, statePill, when } from "./parts.ts";
+import { type Ground, type Listing, Page, facts, isAt, metadata, onceFree, part, pill, row, statePill, when } from "./parts.ts";
 
 /** Whether what a run returned is its reagent's own word that it did not do what it was asked. */
 const erred = ({ answered }: Pick<Run, "answered">) => answered === "err";
@@ -34,22 +34,27 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
   const { kernel, go } = ground;
   /** How far the list is shown, or asked for: read anew, it goes as far. */
   let depth = 0;
+  /** Which runs are looked for, as that was last sent: what is typed is no part of it yet, and one list is of one of them. */
+  let sought: { named?: string; open?: true } = {};
+  const readAt = el("small", { class: "quiet numeric" });
   const entry = el("input", { type: "search", maxlength: "200", placeholder: "Filter by reagent", "aria-label": "Filter runs by reagent" });
   const going = el("input", { type: "checkbox" });
   const list = page.list(
     async (before) => {
       if (before === undefined) afresh();
       const [shown, most] = before === undefined ? [0, depth] : [depth, 0];
+      const of = sought;
       depth = Math.max(depth, shown + 1);
       const items: Run[] = [];
       let next = before;
       do {
-        const { runs } = await kernel.call("run.list", { ...(next ? { before: next } : {}), ...(entry.value.trim() ? { named: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) });
+        const { runs } = await kernel.call("run.list", { ...(next ? { before: next } : {}), ...of });
         items.push(...runs.runs);
         next = runs.next;
       } while (next !== undefined && items.length < most);
-      depth = shown + items.length;
-      return { items, next };
+      if (of === sought) depth = shown + items.length;
+      const at = new Date().toLocaleTimeString(undefined, { timeStyle: "short" });
+      return { items, next, shown: () => void (before === undefined && (readAt.textContent = `Read at ${at}. Refresh reads it again.`)) };
     },
     (item, _, started) => {
       const { run, entry, function: called, state, input } = item;
@@ -73,17 +78,17 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
   // Others are looked for: they are listed from their first page on.
   const filters = () => {
     depth = 0;
+    sought = { ...(entry.value.trim() ? { named: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) };
     void list.again();
   };
   entry.addEventListener("change", filters);
   going.addEventListener("change", filters);
   let waits: ReturnType<typeof setTimeout> | undefined;
-  /** Reads the list again in a moment. Whoever is at a row, of this list or of one that is read with it, keeps it until they leave it: a second press is on what the first was on. */
+  /** Reads the list again in a moment, and not while somebody is at a row, of this list or of one that is read with it. */
   const hears = () => {
     waits ??= setTimeout(() => {
       waits = undefined;
-      const at = document.activeElement;
-      if (at?.closest(".rows") && page.element.contains(at)) return hears();
+      if (document.activeElement?.closest(".rows") && isAt(page.element)) return hears();
       void list.again();
     }, AGAIN_MS);
   };
@@ -97,7 +102,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
     changes.end();
   });
   return {
-    element: part("Runs", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter runs" }, entry, el("label", { class: "inline" }, going, "Active only")), list.element, changes.element),
+    element: part("Runs", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter runs" }, entry, el("label", { class: "inline" }, going, "Active only")), list.element, readAt, changes.element),
     again: list.again,
   };
 }
@@ -119,12 +124,12 @@ export function run(ground: Ground, named: string): View {
   const emptyEvents = el("p", { class: "quiet" }, "No events shown yet.");
   let shown = false;
   let asked = 0;
-  /** `says` why it could not be read: in sight where its person asked for it. */
-  const read = async (says = (sentence: string) => page.notes(sentence)) => {
+  const read = async (isAsked = false) => {
     const current = ++asked;
+    const at = isAsked ? document.activeElement : null;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page.does(() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run could not be read.", says);
+      const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("run.get", { run: named, ...(start > 0 ? { from: start } : {}) }), "That run could not be read.");
       if (current !== asked) return;
       if (!answer) {
         if (!shown) about.replaceChildren(button("Try again", asks));
@@ -137,7 +142,7 @@ export function run(ground: Ground, named: string): View {
         given.hidden = calledWith === undefined;
         const { entry, function: called, state, thread, started_at, ended_at, parent } = run;
         returned.hidden = run.call_refusal !== undefined;
-        about.replaceChildren(
+        const draw = () => about.replaceChildren(
           facts({ reagent: entry, function: called, state: erred(run) ? ERRED : state, why: runReason(run), started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
           el(
             "div",
@@ -149,6 +154,8 @@ export function run(ground: Ground, named: string): View {
           ...(changes ? [part("Changed defaults", facts(changes))] : []),
           ...(uncertain.length > 0 ? [part("May or may not have been done", ...uncertain.map(({ op, key }) => row(op, key)))] : []),
         );
+        // Whoever is at Stop keeps it until they leave it.
+        onceFree(() => shown && current === asked && isAt(about, at), () => void (current === asked && draw()));
         shown = true;
       }
       output.append(text ?? "");
@@ -157,7 +164,7 @@ export function run(ground: Ground, named: string): View {
       from = next;
     }
   };
-  const asks = () => read((sentence) => page.say(sentence));
+  const asks = () => read(true);
   let over = false;
   let waits: ReturnType<typeof setTimeout> | undefined;
   const events = reading(kernel, "this run", "run.events", { run: named }, {
