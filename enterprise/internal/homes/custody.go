@@ -99,7 +99,11 @@ func (c *CutOff) Error() string {
 
 func (c *CutOff) Is(target error) bool { return target == ErrKeyless }
 
-// isCutOff is whether the error is of such a home.
+// errUnfinished is of a home whose import was cut off, and is once more as it is done again, as where the disk
+// is full. It is no ErrKeyless: it may be done the next time.
+var errUnfinished = errors.New("the keyring of the home is here, and may be the last that opens it: its import was cut off, is done again, and has not come to its end yet")
+
+// isCutOff is whether the error is of a home that is CutOff.
 func isCutOff(err error) bool { return errors.As(err, new(*CutOff)) }
 
 // The groups that a home's teller is asked in, beside the one it serves in: one
@@ -240,7 +244,7 @@ func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, erro
 }
 
 // Finishes does the import again that was cut off, by what it was of, and is Custody then. It is *CutOff
-// still where that is not here, or is not what the teller takes.
+// still where that is not here, or is not what the teller takes, and errUnfinished where it fails for now.
 func (h *Host) Finishes(ctx context.Context, row store.Home) (is store.Custody, err error) {
 	at := place(row.Folder)
 	bundle, err := os.ReadFile(at.bundle())
@@ -262,8 +266,7 @@ func (h *Host) Finishes(ctx context.Context, row store.Home) (is store.Custody, 
 		return is, &CutOff{fmt.Sprintf("%s is not taken, %v", at.bundle(), refused)}
 	}
 	if err != nil {
-		// As where the disk is full: it may be done the next time, and is no word that nothing is here.
-		return is, fmt.Errorf("the keyring of the home is here, and may be the last that opens it: its import was cut off, is done again, and has not come to its end yet: %w", err)
+		return is, fmt.Errorf("%w: %w", errUnfinished, err)
 	}
 	return is, nil
 }

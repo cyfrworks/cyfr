@@ -1012,6 +1012,42 @@ func TestAnImportThatWasCutOffIsOverAsTheRestoreIsDeclared(t *testing.T) {
 	}
 }
 
+// The import is done again and is cut off once more, as where the disk is full. Its operator reads that, and not
+// that the home has no file here, which is so of every one that has yet to open: what they would do about that
+// is to remove it. Nor is a restore declared where a file is here: a home that is closed goes by one word, and
+// its keyring may be the last.
+func TestAnImportThatIsCutOffAgainIsWhyNoRestoreIsDeclared(t *testing.T) {
+	for _, lacks := range []bool{true, false} {
+		for _, named := range [][]string{nil, {"one"}} {
+			synctest.Test(t, func(t *testing.T) {
+				b := with(t, []store.Home{{ID: "one", Host: host, State: store.Barred, Held: true, Replicated: true}}, lives)
+				b.machine.lacks = lacks
+				b.machine.whose = func(store.Home) (restored.Is, error) {
+					return restored.Is{What: restored.Ours, Claimed: true}, nil
+				}
+				b.machine.custody = func(_ context.Context, what string) error {
+					if what == "custody" {
+						return &CutOff{}
+					}
+					return fmt.Errorf("%w: the disk is full", errUnfinished)
+				}
+				b.machine.asks = func(context.Context, store.Home) (string, error) {
+					if lacks {
+						return "", errors.New("there is no home in the folder")
+					}
+					return "rst_1", nil
+				}
+				is, err := b.node.Unbar(t.Context(), named...)
+				if !errors.Is(err, errUnfinished) || !strings.Contains(err.Error(), "the disk is full") || is.Declared != nil || is.Fetched != nil {
+					t.Errorf("without a file: %t: %+v, %v", lacks, is, err)
+				}
+				b.did("custody", "finishes")
+				b.is(store.Barred)
+			})
+		}
+	}
+}
+
 // A home that is this node's by its claim, and that its teller can open, has no file here that a restore could
 // be declared of, as where it came since the backup. It opens by what the object storage has of it, and no
 // restore of it is declared. One without its keys is not opened so, nor one that is in no object storage.

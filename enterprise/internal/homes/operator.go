@@ -320,7 +320,7 @@ func (h *Home) replicate(ctx context.Context, is bool) error {
 func (n *Node) Remove(ctx context.Context, id string) error { return n.removes(ctx, id, false) }
 
 // ErrLast is of a home that is removed by its operator's second word alone.
-var ErrLast = errors.New("this deletes a keyring that is whole, and may be the last that opens the home: its import was cut off, so no teller serves by it. `cyfr-hostd node unbar` with this home does that import again and has the home open, where what it came by is here, and says what is missing where it is not")
+var ErrLast = errors.New("this deletes a keyring that is whole, and may be the last that opens the home: its import was cut off, so no teller serves by it. `cyfr-hostd node unbar` with this home does that import again and has the home open, or says what is missing, or in its way")
 
 // RemoveLast is Remove by that word, or once another node has said that it has the home.
 func (n *Node) RemoveLast(ctx context.Context, id string) error { return n.removes(ctx, id, true) }
@@ -540,6 +540,11 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 						none = ErrKeyless
 					}
 					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", none)
+				}
+				if errors.Is(none, errUnfinished) || none != nil && n.Machine.Lacks(home.told()) {
+					// It does not open for that. That it has no file here, for which none is declared, is so of
+					// every home that has yet to open, and is no reason to remove it.
+					return none
 				}
 				if none == nil && whose.What == restored.Ours && n.Machine.Lacks(home.told()) {
 					// A folder of its own may be lost with what was in it.

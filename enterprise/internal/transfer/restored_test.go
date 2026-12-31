@@ -1709,9 +1709,10 @@ func TestAKeyringThatMayBeTheLastIsToldAsThat(t *testing.T) {
 // the last, and it is done again until it is over.
 func TestAnImportThatIsCutOffAgainIsNoWordThatNothingIsHere(t *testing.T) {
 	t.Parallel()
-	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
+	for name, one := range map[string]struct{ left, word bool }{"it was on its way": {}, "it was being taken away": {left: true}, "it is not to come": {word: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			left := one.left
 			b, id, home, teller, keyring, _ := lastIsCutOff(t, left, true, true)
 			const here = "the keyring of the home is here, and may be the last that opens it"
 			b.says(id, here, "has not come to its end yet")
@@ -1723,10 +1724,21 @@ func TestAnImportThatIsCutOffAgainIsNoWordThatNothingIsHere(t *testing.T) {
 			if is, bundled := waits(teller); !is || !bundled || b.keyring(home) != keyring || b.transfer(id).State.Finished() {
 				t.Errorf("it waits: %t, for what is here: %t, and has %q, by %+v", is, bundled, b.keyring(home), b.transfer(id))
 			}
+			if one.word { // It is barred by that, and its operator is sent to `node unbar`.
+				if told, err := b.Abandon(t.Context(), id, false); err != nil || told != Unread || b.state(home) != store.Barred {
+					t.Errorf("it is told %q, %v, and is %q", told, err, b.state(home))
+				}
+				if is, err := b.Unbar(t.Context(), home); err == nil || !strings.Contains(err.Error(), here) || is.Declared != nil || is.Fetched != nil {
+					t.Errorf("%+v, %v", is, err)
+				}
+				if err := b.Node.Remove(t.Context(), home); !errors.Is(err, homes.ErrLast) {
+					t.Errorf("it is removed by one word: %v", err)
+				}
+			}
 			b.mends(teller)
 			b.starts()
 			b.comes(id, store.TransferDone)
-			if left {
+			if left || one.word {
 				if is, err := b.Unbar(t.Context(), home); err != nil || !slices.Equal(is.Fetched, []string{home}) {
 					t.Errorf("%+v, %v", is, err)
 				}
