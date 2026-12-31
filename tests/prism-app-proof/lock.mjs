@@ -79,7 +79,7 @@ export async function lock(desk, hosts, said) {
   // Opened by something else than its person, who has locked the screen.
   await desk.closes();
   await desk.locks();
-  await desk.opens();
+  await desk.starts();
   await until("the app's page", async () => (await desk.walls()).length > 0);
   await isAway();
   await desk.unlocks();

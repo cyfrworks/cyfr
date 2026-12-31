@@ -1799,7 +1799,9 @@ fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
     assert_eq!(app.holder.asked(), 0, "nothing asks without a press");
     for presses in 1..=2 {
         app.did.clear();
-        app.submits(&json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}));
+        app.submits(
+            &json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}),
+        );
         assert_eq!(app.did(), ["say \"key_locked\""]);
         assert_eq!(app.holder.asked(), presses);
     }

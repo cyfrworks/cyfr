@@ -185,6 +185,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         };
         return { page, passkeys };
       },
+      /** What the system starts is in front, whoever had it started. */
+      starts: () => desk.opens(),
       /** The page that the app had the system's browser open. */
       async signsIn(where, credentials) {
         await system.lets?.(desk);

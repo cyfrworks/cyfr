@@ -41,7 +41,8 @@ const WINDOWS = {
     if (compiled.code !== 0) throw new Error(`hand.cs does not compile:\n${compiled.stdout}`);
     return [join(out, "hand.exe")];
   },
-  pictured: (hand, file) => hand("picture", file),
+  /** While it is locked, the screen is the system's alone, and there is nothing to have a picture of. */
+  pictured: async (hand, file) => (await hand("locked")) || hand("picture", file),
   /** The system's browser asks whether to open the app, and they say yes. */
   handsOver: (desk) => desk.presses("button", "Open", "msedge"),
   said: () => shell("Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction Ignore | Where-Object Message -Match 'prism|WebView2' | Select-Object -First 5 | Format-List TimeCreated, Message | Out-String").catch(String),

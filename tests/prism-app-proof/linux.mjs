@@ -154,8 +154,13 @@ async function desktop({ home, work, image, packages, pictures }) {
     shows: () => hand("shows", "prism"),
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
-    /** They open it, and are at its window then, unless the screen is locked: an app that nobody pressed for takes the keyboard from no other. */
+    /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
     async opens() {
+      const pressed = await text(run("docker", ["exec", name, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
+      await ada("--unit=prism", `--setenv=DESKTOP_STARTUP_ID=proof_TIME${pressed}`, "/usr/bin/prism");
+    },
+    /** Nobody's press starts it, so it takes the keyboard from no other program: they go to its window themselves, unless the screen is locked. */
+    async starts() {
       await ada("--unit=prism", "/usr/bin/prism");
       if (!(await isLocked())) await activates();
     },
