@@ -565,7 +565,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 
 **All or nothing.** Because the restore marker is a row in the same database file, it clears in the same commit as everything above, or not at all. If the transaction cannot commit—for example, on a full disk even after releasing the reserve file—the marker stands, nothing changes, and startup fails with remediation steps so the next opening retries cleanly.
 
-**What acts by itself.** A schedule, a webhook, a feed, and a chat act again by `system.reenable`, which their person signs for on the Security page, one by one. The card calls each by its kind and its name, with its ID only where another of that kind has the same name.
+**What acts by itself.** A schedule, a webhook, a feed, and a chat act again by `system.reenable`, which their person signs for on the Security page, one by one. The card calls each by its kind and its name, with its ID only where another of that kind has the same name. It names every credential the thing does nothing without that is suspended or gone. Nobody is asked to sign for a schedule, a webhook, or a feed whose reagent is not in use: it would be paused again at once.
 
 **A suspended device.** A device the snapshot let in is put out, whichever way it came to the home, and is `suspended` from the time of the restore. An installation it said hello through is kept for it. What becomes of it is its person's to say:
 

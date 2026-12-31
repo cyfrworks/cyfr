@@ -23,13 +23,16 @@ use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
 use prima::{
-    AthanorId, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet, Seq, StandingId,
-    ThreadId,
+    AthanorId, Class, EntryRef, OpName, Operation, Reason, Refusal, Revision, RunId, ScopeSet, Seq,
+    StandingId, ThreadId,
 };
 use sanctum::asking::{About, Doing};
 use sanctum::cards::Fact;
+use sanctum::ops::SystemReenable;
+use sanctum::ops::system::SystemReenableArgs;
 use sanctum::{CallKey, StandingLive};
 
+use crate::card::said;
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::rows::{self, HomeRows};
@@ -542,6 +545,32 @@ pub(crate) fn wake<'x>(
         return Ok(());
     }
     pause(opus, tx, owner, id)
+}
+
+/// Refuses a call of `system.reenable` for a schedule, a webhook or a feed whose
+/// reagent is not in use, or has no such function any more: it would be paused
+/// again as soon as it was signed for (`wake`), or start nothing. Any other
+/// operation is none of this, and neither is whatever else is given back.
+pub(crate) fn may_go_on(
+    rows: &impl ScopedRead,
+    operation: &OpName,
+    args: &str,
+) -> Result<(), Refusal> {
+    if *operation != SystemReenable::NAME {
+        return Ok(());
+    }
+    let args: SystemReenableArgs = said(args)?;
+    let Ok(id) = StandingId::parse(&args.item) else {
+        return Ok(());
+    };
+    if let Some(schedule) = schedules::find(rows, id)? {
+        reagent(rows, &schedule.starts)?;
+    } else if let Some(webhook) = webhooks::find(rows, id)? {
+        reagent(rows, &webhook.starts)?;
+    } else if let Some(feed) = feeds::find(rows, id)? {
+        function(rows, &feed.version, &feed.binding.function)?;
+    }
+    Ok(())
 }
 
 /// Stops some of the runs `open` of this athanor. Whether there are more.

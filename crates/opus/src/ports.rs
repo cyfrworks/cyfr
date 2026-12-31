@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
-use crate::{EgressPolicy, Programs, toolservers, webhooks};
+use crate::{EgressPolicy, Programs, toolservers, triggers, webhooks};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -279,6 +279,7 @@ impl Definitions for DefinitionTable {
         fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         webhooks::may_be_made(rows, operation, args)?;
+        triggers::may_go_on(rows, operation, args)?;
         let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
         let shown = match shown {
             None => Programs::shows(&self.egress, rows, operation, args, lost, fits)?,
@@ -292,6 +293,6 @@ impl Definitions for DefinitionTable {
         rows: &AthanorRead<'_, '_>,
         standing: StandingId,
     ) -> Result<Option<String>, Refusal> {
-        Ok(crate::triggers::called(rows, standing)?)
+        Ok(triggers::called(rows, standing)?)
     }
 }

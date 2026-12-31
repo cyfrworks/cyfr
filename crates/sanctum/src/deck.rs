@@ -1282,7 +1282,9 @@ fn is_confirmed(
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
     called.extend(lent);
     let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
-    called.extend(given_back.map_err(|why| why.at(Stage::Fresh))?);
+    let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
+    called.extend(named);
+    also.extend(needs);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
     let kept = |also: Vec<Also>| {
@@ -1379,7 +1381,11 @@ pub(crate) fn defining<'x>(
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Stands, Refusal> {
-    let is_judged = [Fresh::ProgramDefinition, Fresh::CredentialIssuance];
+    let is_judged = [
+        Fresh::ProgramDefinition,
+        Fresh::CredentialIssuance,
+        Fresh::RestoreReenable,
+    ];
     if !decl.fresh.is_some_and(|row| is_judged.contains(&row)) {
         return Ok(Stands::default());
     }

@@ -16,6 +16,7 @@ use prima::digest::Digest;
 use prima::teller::{CredentialKind, Job};
 use prima::{CardId, EntryId};
 use sanctum::VaultEntry;
+use sanctum::ops::{SystemHandlers, SystemReenable};
 use sanctum::testing::store;
 
 use super::*;
@@ -747,6 +748,117 @@ async fn nobody_signs_for_a_webhook_that_would_not_be_made() {
     }
     let full = makes(&args, None).await.unwrap_err();
     assert_eq!(full.refusal().reason.as_str(), "trigger_limit");
+}
+
+/// What of `item` is asked for by whoever is at `browser` and may have signed
+/// `card`: that it be in use again.
+async fn uses_again(
+    home: &Home,
+    browser: &Caller,
+    item: String,
+    card: Option<CardId>,
+) -> Result<(), GateRejection> {
+    let call = RawCall {
+        confirmation: card,
+        idem: Some(format!("again-{item}")),
+        ..RawCall::new(to_raw_value(&json!({ "item": item })).unwrap().into())
+    };
+    let (first, again) = (home.sanctum.clone(), home.sanctum.clone());
+    let answered = home.sanctum.gate().answer::<SystemReenable>(
+        browser,
+        call,
+        |call| Box::pin(async move { SystemHandlers::reenable(&*first, call).await }),
+        |call| Box::pin(async move { SystemHandlers::reenable_repeat(&*again, call).await }),
+    );
+    answered.await.map(drop)
+}
+
+/// After a restore a schedule, a webhook and a feed each go on by one signature
+/// of their person's and by nothing less. Nobody is asked to sign for one whose
+/// reagent is not in use, and whose signing secret is held back too reads that
+/// on the card.
+#[tokio::test]
+async fn what_a_restore_suspended_is_used_again_by_a_signature_where_it_can_go_on() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    hook::held(&home, hook::LEAST).await;
+    let kept = secret(6, true);
+    let signing = kept.entry;
+    store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
+    let args = pushing("local:hook/api#push", json!({}));
+    let card = makes(&home, &browser, &args, None).await.unwrap_err();
+    let card = card.card().unwrap();
+    signs(&home.sanctum, &browser, card).await;
+    makes(&home, &browser, &args, Some(card)).await.unwrap();
+    let schedule = sets_by(&home, &browser, None, fetches(cron("0 8 * * *", 0)));
+    let (schedule, _) = schedule.await.unwrap();
+    let feed = feeds_by(&home, &browser, counts("many")).await.unwrap();
+    let list = json!({});
+    let hooks = asks!(home, &browser, WebhookList, list, WebhookHandlers::list);
+    let WebhookListAnswer::Webhooks { webhooks, .. } = hooks.unwrap();
+    let webhook = webhooks[0].webhook;
+
+    sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
+    sanctum::testing::holds_back(&home.sanctum, signing).await;
+    let resumes = json!({ "schedule": schedule, "seen": 1 });
+    let resumed: Result<Value, _> = asks!(
+        home,
+        &browser,
+        ScheduleResume,
+        resumes,
+        ScheduleHandlers::resume
+    );
+    let why = resumed.unwrap_err();
+    assert_eq!(
+        why.refusal().reason.as_str(),
+        "standing_needs_confirmation",
+        "{why:?}"
+    );
+
+    let needs = "“Secret 6”, which is suspended. Press Use again for it too";
+    for (id, what, needs) in [
+        (schedule, "The schedule “Fetch”", None),
+        (webhook, "The webhook “Pushes”", Some(needs)),
+        (feed, "The feed “How many”", None),
+    ] {
+        let asked = uses_again(&home, &browser, id.to_string(), None).await;
+        let card = asked.unwrap_err().card().unwrap();
+        let shown = raised(&home.sanctum, &browser, card).await;
+        let says = |label: &str| {
+            let fact = shown.facts.iter().find(|fact| fact.label == label);
+            fact.map(|fact| fact.value.as_str())
+        };
+        assert_eq!(
+            (says("What"), says("Does nothing without")),
+            (Some(what), needs)
+        );
+        let acts = async || {
+            let found = sanctum::testing::standing(&home.sanctum, id).await;
+            found.unwrap().state
+        };
+        assert_eq!(acts().await, "suspended");
+        signs(&home.sanctum, &browser, card).await;
+        let done = uses_again(&home, &browser, id.to_string(), Some(card)).await;
+        done.unwrap();
+        assert_eq!(acts().await, "active");
+    }
+
+    // Its reagent was taken out of use, which has it paused: until that is in
+    // use again nobody signs for it.
+    let off = to_raw_value(&json!({ "entry": "r:local.hook" })).unwrap();
+    let off = home
+        .sanctum
+        .gate()
+        .admit(&browser, RawCall::new(off.into()))
+        .await;
+    let off = EntryHandlers::deactivate(&*home.compendium, off.unwrap()).await;
+    assert!(matches!(off, Ok(EntryDeactivateAnswer::Deactivated { .. })));
+    suspends(&home, webhook, false).await;
+    let refused = uses_again(&home, &browser, webhook.to_string(), None).await;
+    assert_eq!(
+        refused.unwrap_err().refusal().reason.as_str(),
+        "entry_not_active"
+    );
 }
 
 #[tokio::test]
