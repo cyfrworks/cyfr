@@ -18,8 +18,8 @@ use prism_host::sync::State;
 use prism_host::system::card::Card;
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Page, SignInAct,
-    SignInPage, Submit,
+    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Notice, Page,
+    SignInAct, SignInPage, Submit,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
@@ -30,6 +30,16 @@ use serde_json::{Value as Json, json};
 use zeroize::Zeroizing;
 
 use crate::{json as read_json, kind_of, spelled, steps, value};
+
+/// Every reason a presentation closes for.
+const WHYS: [Why; 6] = [
+    Why::Answered,
+    Why::SettledElsewhere,
+    Why::Withdrawn,
+    Why::Expired,
+    Why::Revoked,
+    Why::Replaced,
+];
 
 fn vectors() -> Vectors {
     own_vectors("system_port")
@@ -101,6 +111,17 @@ fn page_of(json: &Json) -> Page {
         "works" => Page::Works {
             lost: json["lost"].as_bool().unwrap(),
         },
+        "notice" => Page::Notice(match text(&json["notice"]) {
+            "card" => Notice::Card {
+                title: string(&json["title"]),
+                why: WHYS
+                    .into_iter()
+                    .find(|why| serde_json::to_value(why).unwrap() == json["why"])
+                    .expect("a card ends so"),
+            },
+            "not_finished" => Notice::NotFinished,
+            other => panic!("{other}"),
+        }),
         "form" => Page::Form(Box::new(form::Shown {
             form: form_of(&json["form"]),
             accounts: string(&json["accounts"]),
@@ -200,7 +221,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 4, "every page there is");
+    assert_eq!(pages.len(), 5, "every page there is");
 }
 
 #[test]
@@ -218,15 +239,7 @@ fn a_host_counts_as_the_vector_says() {
     });
     assert_eq!(*limits, counts);
 
-    let whys = [
-        Why::Answered,
-        Why::SettledElsewhere,
-        Why::Withdrawn,
-        Why::Expired,
-        Why::Revoked,
-        Why::Replaced,
-    ];
-    let whys = serde_json::to_value(whys).unwrap();
+    let whys = serde_json::to_value(WHYS).unwrap();
     assert_eq!(whys, *vectors.section("whys"));
 }
 
@@ -589,7 +602,8 @@ impl Desk {
             ("own", card) => {
                 let home = Home::parse(text(&step["home"])).unwrap();
                 let card = CardId::parse(text(card)).unwrap();
-                self.surface.own(&home, card, now)
+                let again = step.get("again").is_some();
+                self.surface.own(&home, card, again, now)
             }
             ("presence", presence) => self.decided(presence),
             ("locks", _) => {

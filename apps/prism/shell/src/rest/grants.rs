@@ -11,6 +11,3 @@ use crate::Shell;
 pub(crate) fn provider(shell: &Shell, page: &Page) {
     open::address(shell, page.as_str());
 }
-
-/// A grant came back that is not open here.
-pub(crate) fn not_finished(_shell: &Shell) {}

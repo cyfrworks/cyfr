@@ -44,7 +44,7 @@ use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Older, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
-use crate::system::page::{Fact, HomeRow, HomesAct, MAX_LISTED, Page, SignInPage, Submit};
+use crate::system::page::{Fact, HomeRow, HomesAct, MAX_LISTED, Notice, Page, SignInPage, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Net, Post};
@@ -111,9 +111,6 @@ pub enum Act {
     Quit {
         failed: bool,
     },
-    /// The return of a grant that is not open here: its person is told, and
-    /// may begin again.
-    NotFinished,
     Prompt(CardFace),
     EndPrompt(u64),
     /// Puts the text on the clipboard. `Homes::replied` is told what came of
@@ -875,8 +872,10 @@ impl Homes {
     /// it was made in, and is dropped with either.
     fn hold(&mut self, home: &Home, card: CardId, held: Held, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
+            // One that names a card already is made again for what was signed.
+            let again = held.call.confirmation.is_some();
             self.homes[at].held.insert(card, held);
-            let shown = self.surface.own(home, card, now.steady);
+            let shown = self.surface.own(home, card, again, now.steady);
             self.surfaced(shown, now, acts);
         }
     }
@@ -1122,6 +1121,8 @@ impl Homes {
     /// hears of it, is told.
     fn reaches(&mut self, home: &Home, is: bool, now: Now, acts: &mut Vec<Act>) {
         let lost = !is;
+        let told = self.surface.reaches(home, is);
+        self.tells(told, acts);
         let pages: Vec<(u64, bool)> = self
             .opened
             .iter()
@@ -1328,6 +1329,15 @@ impl Homes {
         self.dismissed = false;
         self.surfaced(shown, now, acts);
         number
+    }
+
+    /// Says something of the host's own that is over, once what is presented
+    /// has ended. It is only read.
+    pub fn says(&mut self, notice: Notice, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        self.present(Page::Notice(notice), now, &mut acts);
+        self.tell(&mut acts);
+        acts
     }
 
     fn on_surface(

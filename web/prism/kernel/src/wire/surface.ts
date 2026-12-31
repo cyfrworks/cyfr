@@ -25,11 +25,18 @@ export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
 
-/** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; and that what was signed for is at work. */
+/** Why a presentation closed. */
+export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
+
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, or that what came back from a provider's page is of no connection that is open here. */
+export type Notice = { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> } | { notice: "not_finished" };
+
+/** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =
   /** `accounts` is the host of the account service, `entry` the credential whose secret is replaced, and `done` what a call came to that its person signed for: the form says that first. */
   | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
   | { page: "works"; lost: boolean }
+  | ({ page: "notice" } & Notice)
   | { page: "homes"; homes: HomeRow[] }
   | { page: "sign_in"; step: "start" }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
@@ -40,8 +47,8 @@ export type HostPage =
 export type Question = "open_link" | "download";
 
 export type ToSurface =
-  /** `own` where a call made in this app waits for the card: such a card is not set aside. */
-  | { t: "card"; showing: Showing; card: Card; own?: true }
+  /** `own` where a call made in this app waits for the card: such a card is not set aside. `again` where it is asked in the place of one its person signed. */
+  | { t: "card"; showing: Showing; card: Card; own?: true; again?: true }
   | { t: "page"; showing: Showing; page: HostPage }
   | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
   /** Nothing changed for the guard's time: it is answered from now on. */
@@ -51,9 +58,9 @@ export type ToSurface =
   | { t: "say"; token: string; field?: string; refusal: Rejection }
   /** What a form's call came to, by the number it was made under. */
   | ({ t: "ret"; token: string; id: number } & Outcome)
-  /** What the form follows said something, or cannot be heard for now. */
+  /** What the form follows said something, or cannot be heard for now. Of a card: whether its home is out of reach. */
   | { t: "changes"; token: string; lost: boolean }
-  | { t: "close"; token: string; why: "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced" };
+  | { t: "close"; token: string; why: Why };
 
 /** What a page of the app's own sends. */
 export type Submission =

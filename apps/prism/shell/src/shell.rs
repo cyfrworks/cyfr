@@ -297,7 +297,6 @@ impl Shell {
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider(page) => grants::provider(self, &page),
-            Act::NotFinished => grants::not_finished(self),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
             Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
             Act::Add { page, address } => homes::add(self, page, &address),
