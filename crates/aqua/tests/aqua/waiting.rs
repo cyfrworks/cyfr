@@ -1138,6 +1138,75 @@ mod of_the_homes_own {
         }
     }
 
+    /// What she wrote on tiles, while another turn went on in their thread, was
+    /// too much to tell her Aqua whole, and her home was updated before it was
+    /// told. The turn that is told it now has the tiles by the keys they have,
+    /// and what reads them by its name.
+    #[tokio::test]
+    async fn a_note_of_her_tiles_that_waited_as_her_home_was_updated_says_what_reads_them() {
+        use aqua::ops::{TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer};
+
+        let tasks: Vec<_> = (0..5)
+            .map(|nth| json!({ "tile_kind": "task", "title": format!("Task {nth}") }))
+            .collect();
+        let puts = calls("put_tiles", &json!({ "tiles": tasks }).to_string());
+        let script = Scripted::default()
+            .then(ended(&puts))
+            .then(ended(&says("There they are.")))
+            .then(ended(&says("Read.")));
+        let (home, mut kept) = live_in_a_file(script.clone());
+        let (me, _) = signs_in(&home, &alice()).await;
+        let thread = say(&home, &me, "Plan it").await;
+        home.carry().await;
+        up_to(&home, &me, thread, "Answered").await;
+        let gate = home.sanctum.gate();
+        let lists = gate.admit::<TileList>(&me, raw(&json!({ "thread": thread }), "l"));
+        let listed = TileHandlers::list(&*home.aqua, lists.await.unwrap()).await;
+        let TileListAnswer::Tiles { tiles, .. } = listed.unwrap();
+        let before = aqua::testkit::TILES_READ_BEFORE;
+        let hers = format!("And read with {before}. C1");
+        let again = json!({ "body": hers, "thread": thread });
+        home.send(&me, "again", again).await.unwrap();
+        drop(home.begun().expect("her turn has begun"));
+        let set = json!({ "text": "a".repeat(3_600) });
+        let acts: Vec<_> = tiles
+            .iter()
+            .map(|it| json!({ "change": { "tile": it.tile, "base": it.revision, "set": set } }))
+            .collect();
+        let acts = raw(&json!({ "thread": thread, "acts": acts }), "a");
+        let acts = gate.admit::<TileAct>(&me, acts).await.unwrap();
+        let acted = TileHandlers::act(&*home.aqua, acts).await;
+        assert!(matches!(acted, Ok(TileActAnswer::Acted { .. })));
+        kept.closes().await;
+        drop(home);
+        arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
+        let older = "SELECT body FROM aqua_messages WHERE surface = 'card'";
+        let older = arca::testkit::read_by_hand(&kept.folder, older);
+        assert!(
+            older[0][0].1.ends_with(&format!("with {before}.")),
+            "{older:?}"
+        );
+        assert!(older[0][0].1.starts_with("Changed C1\n"), "{older:?}");
+
+        let (home, lease) = opened(&kept.folder, script.clone());
+        kept.lease = Some(lease);
+        let (me, _) = signs_in(&home, &alice()).await;
+        aqua::testkit::recovers(&home.aqua).await;
+        home.carry().await;
+        let said = "home: Changed T1\nChanged T2\nChanged T3\nChanged T4\nChanged T5\n\
+            Read what they say with tile.list.";
+        up_to(&home, &me, thread, said).await;
+        let read = up_to(&home, &me, thread, "aqua: Read.").await;
+        // What she said herself is as she said it.
+        assert!(read.contains(&format!("person: {hers}")), "{read:?}");
+        let told = prima::json::write(&script.started().last().unwrap().input);
+        assert!(
+            told.contains("Read what they say with tile.list."),
+            "{told}"
+        );
+        assert!(!told.contains(&format!("say with {before}")), "{told}");
+    }
+
     /// A turn nobody watches writes two files, and she is asked about each.
     /// It waits for her at the first with nobody to ask, and goes on as the
     /// same turn: nobody was told that it ended there, so nobody takes back

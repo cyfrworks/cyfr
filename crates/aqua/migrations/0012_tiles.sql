@@ -129,13 +129,18 @@ CREATE TABLE aqua_messages_next (
     CHECK ((author = 'aqua') = (turn_id IS NOT NULL))
 ) STRICT;
 
+-- What the home itself told an Aqua of its tiles where that was too long to
+-- tell whole has no word of anyone else's: which they are, and what reads them.
 INSERT INTO aqua_messages_next (
     scope_id, thread_id, seq, message_id, person_id, standing_id, standing_rev, author, member,
     body, turn_id, source_scopes, surface, beside, pointing, zone, idem, at, waits, record
 )
 SELECT scope_id, thread_id, seq, message_id, person_id, standing_id, standing_rev, author, member,
-    body, turn_id, source_scopes, iif(surface = 'card', 'tile', surface), beside, pointing, zone,
-    idem, at, waits, record
+    iif(author = 'home' AND surface = 'card' AND body GLOB '*Read what they say with card.list.',
+        replace(replace(substr(body, 1, length(body) - 10), ' C', ' T'), '/C', '/T') || 'tile.list.',
+        body),
+    turn_id, source_scopes, iif(surface = 'card', 'tile', surface), beside, pointing, zone, idem,
+    at, waits, record
 FROM aqua_messages;
 
 CREATE TABLE aqua_attachments_next (

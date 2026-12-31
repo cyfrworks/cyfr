@@ -52,9 +52,18 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
     crate::consumers::deliver(&aqua.engine, aqua.shipped.clone(), name).await
 }
 
+/// What read a thread's tiles in such a home as `BEFORE_TILES` makes.
+pub const TILES_READ_BEFORE: &str = "card.list";
+
 /// What makes the file of a closed home one that was left before what an Aqua
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
+    PRAGMA ignore_check_constraints = ON;
+    UPDATE aqua_steps SET decision = 'put_cards' WHERE decision = 'put_tiles';
+    UPDATE aqua_messages SET body = replace(replace(replace(body, ' T', ' C'), '/T', '/C'),
+        'with tile.list.', 'with card.list.')
+    WHERE surface = 'tile' AND body GLOB '*Read what they say with tile.list.';
+    UPDATE aqua_messages SET surface = 'card' WHERE surface = 'tile';
     UPDATE aqua_tiles
     SET tile_id = replace(tile_id, 'til_', 'tcd_'),
         inside = replace(inside, 'til_', 'tcd_'),
