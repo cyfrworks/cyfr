@@ -94,7 +94,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     el("p", {}, isShared(named) ? "Send the first message to everyone here." : ""),
   );
   /** In its place, for whoever has said nothing here at all. */
-  let begins: HTMLElement | undefined;
+  let begins: ReturnType<typeof first> | undefined;
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
   // The journal has no end-of-replay notice. Only a fresh create confirms an empty thread.
   let empty = kept.fresh === true;
@@ -481,10 +481,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** How it goes with what was asked of the person's Aqua alone. A turn that was begun before it is of something else. */
   function says({ message, thread: of }: Asked): string {
-    const turn = elsewhere?.thread.state.turn;
     const on = dayIn(of);
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
-    switch (turn && givenAt(turn.id) >= givenAt(message) ? turn.state : "working") {
+    switch (elsewhere?.thread.answering(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
       case "waiting": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;
@@ -732,11 +731,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       }
       // Today's is empty for as long as there is none.
       if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
-      if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)));
+      if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)).element);
       head();
       tools?.stands(now);
       wait();
       draw(thread.state);
+    },
+    anew() {
+      begins?.again();
+      return true;
     },
     reach(reached, restarted) {
       if (restarted) empty = false;

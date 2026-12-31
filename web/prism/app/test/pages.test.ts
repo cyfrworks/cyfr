@@ -296,6 +296,8 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. Replace changes both."));
   assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another may ask about this one next."));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "https://api.openai.com" });
+  assert.deepEqual([kernel.asked("vault.update"), form(made, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "“Hosts it may be sent to”: write api.openai.com, without https://."]);
   await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("End this credential").click();
@@ -1324,6 +1326,96 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   assert.equal(values(), "");
 });
 
+test("a change that is given up leaves no second way to it, and whoever gave it up is back where they were", async () => {
+  const starts = { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } };
+  const schedule = { schedule: STD, revision: 7, title: "Tick", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts };
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 };
+  for (const [is, title] of [[{ schedule }, "Change Tick"], [{ feed }, "Change Weather"]] as const) {
+    const { made } = await automated(is);
+    for (let time = 0; time < 2; time++) {
+      const change = made.button("Change");
+      change.focus();
+      change.click();
+      for (let turn = 0; turn < 3; turn++) await settle();
+      form(made, title).button("Cancel").click();
+      await settle();
+      assert.equal(form(made, title), undefined, title);
+      assert.equal(document.activeElement, change);
+    }
+  }
+});
+
+test("one of the crew and a file of a source that are left as they were have no second way to them either", async () => {
+  const crew = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." }), shipped: false }] } },
+    "crew.inspect": { crew: { crew: whole("aqua", 2, { text: "Mine." }, { ...CAME, text: "You are Aqua." }) } },
+  });
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const source = await ground(home.answers);
+  for (const [view, label, title] of [[settings(crew.ground, "aqua"), "Change", "Change aqua"], [entry(source.ground, "r:local.mine"), "Edit", "Edit src/lib.rs"]] as const) {
+    const made = await shown(view);
+    const opens = made.button(label);
+    for (let time = 0; time < 2; time++) {
+      opens.focus();
+      opens.click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+      // One that is folded is not given up: what was typed is there once it is opened by its heading.
+      const area = () => form(made, title).tagged("textarea")[0] as Page;
+      area().value = "an hour of work";
+      for (const isOpen of [false, true]) {
+        form(made, title).tagged("summary")[0]?.click();
+        await settle();
+        assert.deepEqual([form(made, title).open, area().value], [isOpen, "an hour of work"], title);
+      }
+      form(made, title).button("Cancel").click();
+      await settle();
+      assert.equal(form(made, title), undefined, title);
+      assert.equal(document.activeElement, opens, title);
+    }
+  }
+});
+
+test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
+  const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
+  const says = async (more: Json) => {
+    const { made } = await automated({ feed: { ...feed, ...more } });
+    const row = rowOf(made, "Weather");
+    return { row, pill: row.classed("pill")[0]?.textContent, why: row.classed("metadata-detail")[0]?.textContent };
+  };
+  const last = (came_to: string) => ({ at: 2_000, run: RUN, came_to });
+  for (const came_to of ["kept", "running"]) assert.deepEqual([(await says({ last: last(came_to) })).pill, (await says({ last: last(came_to) })).why], ["Active", undefined]);
+  const since = `Nothing new since ${when(1_000)}: `;
+  for (const [came_to, pill, why] of [
+    // Nobody watches a run of a feed: it ended as it asked, and an answer that comes later is in time for the next.
+    ["lapsed", "Waits for you", "its last run asked you something, and what you always allow holds for its next one."],
+    ["failed", "Not working", "its last run failed."],
+    ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
+    ["gone", "Not working", "how its last run ended is not kept any more."],
+  ] as const) {
+    const said = await says({ last: last(came_to) });
+    assert.deepEqual([said.pill, said.why], [pill, since + why]);
+    said.row.button("Last run");
+  }
+  assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "Nothing from it yet: its last run could not begin.");
+  // One that is paused is that, whatever its last run came to.
+  assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
+});
+
+test("the row of a feed follows its runs while the page is open", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 3_000, last: { at: 2_000, run: RUN, came_to: "kept" } };
+  const { made, kernel } = await automated({ feed });
+  const pill = () => rowOf(made, "Weather").classed("pill")[0]?.textContent;
+  for (const [came_to, says] of [["failed", "Not working"], ["kept", "Active"]] as const) {
+    feed["last"] = { at: 4_000, run: RUN, came_to };
+    kernel.says("runs.changes", { item: { refresh: false } }, 1);
+    at.mock.timers.tick(1_000);
+    for (let turn = 0; turn < 5; turn++) await turns();
+    assert.equal(pill(), says, came_to);
+  }
+});
+
 test("a form that is older than what it changes stays open with what was typed, and says so", async () => {
   const { made, kernel } = await automated({ feed: { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 } });
   made.button("Change").click();
@@ -2068,6 +2160,7 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   kernel.stops("program.output", "revoked");
   terminal.button("Try again").click();
   says(...ran);
+  await settle();
   assert.equal(terminal.classed("log")[0]?.textContent, "$ make\ndone\n");
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   assert.equal(typed.disabled, true);
@@ -2092,9 +2185,143 @@ test("what a program said last stays where it ended while nothing was read of it
     kernel.says("program.output", { base64: said }, 1);
     again(terminal, kernel);
     kernel.says("program.output", { ended: { reason: ended } }, 1);
+    await settle();
     assert.equal(terminal.classed("log")[0]?.textContent, `$ make\nerror: no rule\n\n[It ended: ${ended}]\n`);
     view.end?.();
   }
+});
+
+test("a terminal draws what its program writes once a frame, however many pieces that comes in, and keeps the last of it", async (t) => {
+  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
+  const frames: (() => void)[] = [];
+  t.mock.method(globalThis, "requestAnimationFrame", (run: () => void) => frames.push(run));
+  const frame = () => frames.splice(0).forEach((run) => run());
+  // Each drawing puts the last line in sight.
+  let drawn = 0;
+  Object.defineProperty(log, "scrollHeight", { get: () => 5_000 });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (drawn++, (top = to)) });
+  let top = 0;
+  log.clientHeight = 300;
+  let whole = "";
+  const says = (text: string) => ((whole += text), kernel.says("program.output", { base64: btoa(text) }, 1));
+
+  for (let nth = 0; nth < 1_000; nth++) says(`${nth}\ny\ny\n`);
+  assert.equal(drawn, 0);
+  frame();
+  assert.deepEqual([drawn, log.textContent, log.scrollTop], [1, whole, 5_000]);
+
+  // What stands already is drawn no more: a piece that comes is put to the last of it.
+  const [first] = log.children as Page[];
+  const stood = first?.children[0];
+  says("z\n");
+  frame();
+  assert.deepEqual([drawn, log.textContent === whole, log.children[0] === first, first?.children[0] === stood], [2, true, true, true]);
+
+  // The last 200,000 letters are kept, to the letter, whatever the lines are.
+  for (const line of ["y\n", `${"0123456789".repeat(5)}\n`, "endless"]) {
+    for (let nth = 0; nth < 60; nth++) {
+      says(line.repeat(Math.ceil(9_000 / line.length)));
+      if (nth % 7 === 0) frame();
+    }
+    frame();
+    assert.equal(log.textContent, whole.slice(-200_000), line);
+  }
+
+  view.end?.();
+});
+
+test("whoever scrolls up in a terminal is left where they read, and follows its end again once they are back, however much was written meanwhile", async (t) => {
+  let now = 1_000;
+  t.mock.method(performance, "now", () => now);
+  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  made.button("Open a terminal").click();
+  await settle();
+  const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
+  const back = made.classed("to-end")[0] as Page;
+  // Each line is as high as twenty, and a browser goes no further than the end.
+  let [high, top] = [5_000, 0];
+  log.clientHeight = 300;
+  Object.defineProperty(log, "scrollHeight", { get: () => high });
+  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, high - 300)) });
+  const writes = async (lines = 1) => {
+    kernel.says("program.output", { base64: btoa("more\n".repeat(lines)) }, 1);
+    await settle();
+    high += 20 * lines;
+  };
+  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  /** Whether it follows: what is written next is in sight then. */
+  const follows = async () => {
+    await writes();
+    await writes();
+    return top >= high - 300 - 20;
+  };
+  assert.deepEqual([await follows(), back.hidden], [true, true]);
+
+  // One step up, and it stays: what is pressed stands there, and says so once more has come.
+  scrolls(top - 1);
+  assert.deepEqual([back.hidden, back.textContent], [false, "To the end"]);
+  const read = top;
+  await writes(10);
+  assert.deepEqual([top, await follows(), back.textContent], [read, false, "There is more. To the end"]);
+  back.click();
+  assert.deepEqual([back.hidden, document.activeElement, await follows()], [true, log, true]);
+
+  // By End it is there at once. A wheel, a key and a drag go where the end was as they began, and it has moved on by then.
+  const goes = async (begins: () => void) => {
+    const end = high - 300;
+    begins();
+    for (const part of [0.5, 1]) {
+      now += 60;
+      await writes(10);
+      scrolls(read - 2_000 + (end - read + 2_000) * part);
+    }
+  };
+  for (const [how, begins] of [
+    ["End", () => log.dispatch("keydown", { key: "End" })],
+    ["a wheel", () => log.dispatch("wheel", { deltaY: 100 })],
+    ["a key", () => log.dispatch("keydown", { key: "PageDown" })],
+    ["a drag", () => log.dispatch("pointerdown")],
+  ] as const) {
+    for (const [type, up] of [["wheel", { deltaY: -100 }], ["keydown", { key: "Home" }]] as const) {
+      // What goes up has its way before anything of it is seen.
+      log.dispatch(type, up);
+      assert.equal(await follows(), false, type);
+      scrolls(read - 2_000);
+      now += 5_000;
+      await writes(50);
+      if (how === "End") begins();
+      else await goes(begins);
+      assert.deepEqual([await follows(), back.hidden], [true, true], how);
+    }
+  }
+
+  // A bar that is held at the end puts it back to one that was, and is there still. Drawn up from there, it leaves.
+  log.dispatch("pointerdown");
+  const held = top;
+  await writes(3);
+  await writes(3);
+  scrolls(held + 20);
+  assert.equal(await follows(), true);
+  scrolls(held - 10);
+  assert.equal(await follows(), false);
+  back.click();
+
+  // A wheel with Control held is the zoom, and scrolls nothing.
+  log.dispatch("wheel", { deltaY: -100, ctrlKey: true });
+  assert.deepEqual([await follows(), back.hidden], [true, true]);
+  // One that stops short of it does not follow.
+  scrolls(top - 1_000);
+  log.dispatch("wheel", { deltaY: 100 });
+  scrolls(top + 300);
+  assert.equal(await follows(), false);
+  view.end?.();
 });
 
 const KEYS = "Provider keys, which the program never sees";
@@ -3122,6 +3349,7 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
   for (const [at, byte] of bytes.entries()) kernel.says("program.output", { base64: Buffer.from([byte]).toString("base64") }, at + 1);
   kernel.says("program.output", { missed: 5 }, 99);
   const output = made.classed("terminal")[0]?.tagged("pre")[0] as Page;
+  await settle();
   assert.match(output.textContent, /^red é!\nb\n\[/);
   assert.match(output.textContent, /\[5 bytes were written too fast to show\]/);
   const typed = made.classed("terminal")[0]?.tagged("input")[0] as Page;
@@ -3867,7 +4095,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays."));
+  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays."));
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -5456,9 +5684,8 @@ test("the words that are taken are those the form shows, whatever a look that wa
   const choice = open.tagged("fieldset")[0]?.tagged("select")[0] as Page;
   choice.value = "release";
   await fill(made, "Change rules", {});
-  // That look is let go of, and the next one finds the second release.
-  open.button("Cancel").click();
-  choice.value = "release";
+  // The form is folded: that look is let go of, and the next one finds the second release.
+  open.tagged("summary")[0]?.click();
   await fill(made, "Change rules", {});
   assert.equal(looks.length, 2);
   looks[1]?.(at(2));
@@ -5601,8 +5828,8 @@ test("a crew member who was changed elsewhere is not saved over unseen: what was
   assert.deepEqual([open.tagged("dt").map((of) => of.textContent), open.tagged("dd").map((of) => of.textContent)], [[labels.text], ["Be thorough."]]);
   assert.throws(() => open.button("Change Ada"));
 
-  // Whoever leaves the form there has agreed to nothing: it is asked anew.
-  open.button("Cancel").click();
+  // Whoever folds the form there has agreed to nothing: it is asked anew.
+  open.tagged("summary")[0]?.click();
   open.open = true;
   await fill(made, "Change Ada", {});
   assert.deepEqual(held, at(4, "Be thorough."));
@@ -6721,7 +6948,7 @@ test("changing the defaults says that the release chooses the version no more, w
 });
 
 test("a copy is named as the page says to, with or without its kind, and what is no name is answered with one", async () => {
-  const { ground: on, kernel } = await ground({ ...versioned("r:local.http", "0.1.1"), "entry.fork": ({ into }: Json) => ({ forked: { entry: into } }) });
+  const { ground: on, kernel, gone } = await ground({ ...versioned("r:local.http", "0.1.1"), "entry.fork": ({ into }: Json) => ({ forked: { entry: `${into}:0.1.1` } }) });
   const made = await shown(entry(on, "r:local.http"));
   for (const [wrong, why] of [
     ["my-http", "A namespace stands before the name, and a dot between them"],
@@ -6742,6 +6969,8 @@ test("a copy is named as the page says to, with or without its kind, and what is
   assert.deepEqual(kernel.asked("entry.fork"), []);
   for (const right of ["alice.http", "local.my--http", "r:alice--dev.example.http"]) await fill(made, "Make your own", { Yours: right });
   assert.deepEqual(kernel.asked("entry.fork").map(({ into }) => into), ["r:alice.http", "r:local.my--http", "r:alice--dev.example.http"]);
+  // The page it goes to is the entry's, and not that of the one version there is.
+  assert.deepEqual(gone, ["r:alice.http", "r:local.my--http", "r:alice--dev.example.http"].map((entry) => ({ page: "entries", entry })));
   // What is written here is local: a name of one's own is come to by a copy.
   const list = await shown(entries(on));
   await fill(list, "Write your own", { What: "r", Name: "alice.http" });
@@ -6830,7 +7059,7 @@ test("what comes of a press is brought into sight, and what a page reads by itse
   watched(mine);
   mine.button("Check this source").click();
   await turns();
-  assert.deepEqual(seen, ["It can be built as r:local.mine:0.1.0. The version is what cyfr-manifest.json says."]);
+  assert.deepEqual(seen, ["cyfr-manifest.json and the names in it are in order, for r:local.mine:0.1.0. Only a build shows whether the code is right."]);
 });
 
 test("what opens once an answer has come takes the keyboard from no card that came meanwhile", async () => {
@@ -7218,7 +7447,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.2/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.3/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;
@@ -7322,7 +7551,7 @@ test("a source is built as the version its manifest names, and the page says how
   const made = await shown(view);
   made.button("Check this source").click();
   await turns();
-  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
+  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /in order, for r:local\.mine:0\.1\.0\. Only a build/);
   await buildsIn(made);
   await fill(made, "Build this", {});
   assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);

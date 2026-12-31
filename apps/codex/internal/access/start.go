@@ -34,7 +34,8 @@ func (s started) identityMismatch() bool {
 
 // startHead is the start path, every start's: h materialized afresh and
 // its stack checked; Serve closed; cyfr started (with every
-// other service of h's selection when full, alone otherwise), then h's
+// other service of h's selection when full, a Locus that keeps ending made
+// afresh, alone otherwise), then h's
 // access services; CYFR's health awaited within health and for as long as
 // wait goes on; then, in tailnet, the running machine validated against h
 // before Serve opens.
@@ -63,6 +64,9 @@ func (e *Engine) startHead(ctx, wait context.Context, h Head, j *journal, full b
 	first := []string{"up", "-d", "--no-deps", CyfrService}
 	if full {
 		first = append([]string{"up", "-d"}, otherServices(c, h)...)
+		if why := e.removeEndedLocus(ctx); why != "" {
+			return started{why: why, content: content}
+		}
 	}
 	if why := e.compose(ctx, h, StartDeadline, first...); why != "" {
 		// The start's own failure is said already: a Docker that cannot be

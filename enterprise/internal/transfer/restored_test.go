@@ -1125,7 +1125,7 @@ func TestAHomeIsHadBackFromANodeThatHasNothingOfIt(t *testing.T) {
 			} else {
 				a.says(id, "does not have the home", "transfer abandon "+id)
 				a.refuses("before its operator says so")
-				if told, err := a.Abandon(t.Context(), id, false); err != nil || told != Stays {
+				if told, err := a.hadBack(id); err != nil || told != Stays {
 					t.Fatalf("it is told %q, %v", told, err)
 				}
 			}
@@ -1572,8 +1572,9 @@ func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 				id := begins(t, a, b, home, false)
 				eventually(t, "its keys are there", func() bool { return b.keyring(home) == was.Teller.Keyring }, a, b)
 				is.Store(true)
-				if _, err := b.Abandon(t.Context(), id, false); err == nil {
-					t.Fatal("it is all gone")
+				b.waitsLong()
+				if _, err := b.Abandon(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "its groups are there still") {
+					t.Fatalf("it is told %v", err)
 				}
 				free()
 			}

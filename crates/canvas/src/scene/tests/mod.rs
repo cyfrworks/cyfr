@@ -142,7 +142,21 @@ impl Board {
         };
         let mut doc = self.doc.clone();
         self.reads_names(&mut doc, batch::asks_names(&self.doc, &batch, &kept));
-        let came = batch::apply(doc, &batch, writing, brought.collect(), kept)?;
+        let brought: Vec<Asset> = brought.collect();
+        // It goes by nothing that went but what it said it would.
+        let asked = batch::asks_gone(&self.doc, &batch, &kept);
+        let mut read = doc.clone();
+        read.gone.retain(|id, _| asked.contains(id));
+        read.went.retain(|(id, _), _| asked.contains(id));
+        let whole = batch::apply(doc, &batch, writing.clone(), brought.clone(), kept.clone());
+        let came = batch::apply(read, &batch, writing, brought, kept);
+        let told = |came: &Result<Outcome, _>| match came {
+            Ok(Outcome::Done(done)) => Ok((done.replaced.clone(), done.pieces.clone())),
+            Ok(Outcome::Changed { newer, .. }) => Ok((newer.clone(), Vec::new())),
+            Err(why) => Err(format!("{why:?}")),
+        };
+        assert_eq!(told(&came), told(&whole), "{ops}");
+        let came = whole?;
         // It asked for no name that it did not say it would.
         let after = match &came {
             Outcome::Done(done) => &done.doc,
@@ -181,19 +195,6 @@ impl Board {
 
     /// Commits what a batch leaves, as the home's rows would have it.
     pub(super) fn keeps(&mut self, done: Done) {
-        let mut gone = self.doc.gone.clone();
-        for (id, was) in done.doc.before() {
-            match (was, done.doc.get(id)) {
-                (Some(_), None) => {
-                    let (at, by) = (done.revision, done.by);
-                    gone.insert(id.clone(), Gone { at, by });
-                }
-                (_, Some(_)) => {
-                    gone.remove(id);
-                }
-                (None, None) => {}
-            }
-        }
         // What is kept of undoing is read back as it was written.
         let pieces = crate::scene::undo::written(&done.pieces).unwrap();
         let pieces = crate::scene::undo::read(&pieces).expect("what was written");
@@ -204,12 +205,13 @@ impl Board {
             let names = || serde_json::to_string(asset.names()).unwrap();
             self.names.entry(asset.id.clone()).or_insert_with(names);
         }
-        let assets = done.doc.assets.into_values().map(|asset| Asset {
+        let assets = done.doc.assets.values().cloned().map(|asset| Asset {
             called: Called::default(),
             ..asset
         });
-        self.doc = Doc::new(done.revision, nodes, assets);
-        self.doc.gone = gone;
+        let mut doc = Doc::new(done.revision, nodes, assets);
+        done.keeps_gone(&mut doc);
+        self.doc = doc;
         assert!(!self.doc.is_corrupt());
     }
 
@@ -224,8 +226,9 @@ impl Board {
         let nodes: Vec<_> = nodes.collect();
         let assets: Vec<_> = self.doc.assets.values().cloned().collect();
         let gone = std::mem::take(&mut self.doc.gone);
+        let went = std::mem::take(&mut self.doc.went);
         self.doc = Doc::new(self.revision(), nodes, assets);
-        self.doc.gone = gone;
+        (self.doc.gone, self.doc.went) = (gone, went);
     }
 
     /// A person's own hand, on the canvas as it is now.

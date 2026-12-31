@@ -21,7 +21,7 @@ What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and
 
 It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With CYFR's link on ('cyfr access link'), it then looks for it a few seconds and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
 
-Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
+Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
 
 	backupLong = `Take a snapshot of CYFR into backups/<UTC timestamp>/ in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names. 'cyfr restore' puts one back, and cyfr update takes one before it changes anything.
 
@@ -41,7 +41,7 @@ A declared restore keeps the snapshot's people and what is theirs, and signs eve
 
 A refusal undoes what the restore had changed in CYFR's folder, and leaves a file that somebody saved meanwhile as it is. A failure leaves CYFR stopped and says what to do. One cut short between the bar and the declaration stays barred, and 'cyfr restore <snapshot>' run again puts every part back from the start; until it has, no other snapshot is put back.
 
-Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
+Exit status 3: the restore is declared and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
 
 	updateLong = `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 

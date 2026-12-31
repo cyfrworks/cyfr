@@ -278,7 +278,7 @@ func (h *home) run() (why string, err error) {
 	}
 	// It is at work until a copy of it is there.
 	if h.claim != nil && h.fault != "uncopied" {
-		due, err := h.claim.copies(h.authority)
+		due, err := h.copies()
 		if err != nil {
 			return "unshipped", err
 		}

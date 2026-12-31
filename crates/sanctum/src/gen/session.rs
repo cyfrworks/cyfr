@@ -284,6 +284,43 @@ pub mod session {
             None
         }
     }
+    /// That where you are signed in is not as it was.
+    pub struct SessionChanges;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SessionChangesSubject {}
+    ::prima::object_only!(SessionChangesSubject);
+    impl ::std::fmt::Debug for SessionChangesSubject {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionChangesSubject")
+        }
+    }
+    impl ::prima::op::Bounded for SessionChangesSubject {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    impl ::prima::Stream for SessionChanges {
+        const NAME: ::prima::StreamName = ::prima::StreamName::declared(
+            "session.changes",
+        );
+        const DECL: &'static ::prima::StreamDecl = &::prima::StreamDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            lane: ::prima::op::Lane::Interactive,
+            kind: ::prima::op::StreamKind::Projection,
+            replay_items: 0,
+            planes: &[::prima::Plane::External],
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+        };
+        type Subject = SessionChangesSubject;
+        type Item = ::prima::op::Projected<Others>;
+        fn thread(_subject: &Self::Subject) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     #[derive(
         Clone,
         Copy,
@@ -388,6 +425,20 @@ pub mod session {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Others {}
+    ::prima::object_only!(Others);
+    impl ::std::fmt::Debug for Others {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Others")
+        }
+    }
+    impl ::prima::op::Bounded for Others {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Session {
         pub address: String,
         #[serde(
@@ -451,6 +502,18 @@ pub mod session {
             &self,
             call: ::sanctum::Admitted<SessionUnlock>,
         ) -> ::prima::task::BoxFuture<'_, Result<SessionUnlockAnswer, ::prima::Refusal>>;
+        /// That where you are signed in is not as it was.
+        fn changes(
+            &self,
+            grant: ::sanctum::Grant<SessionChanges>,
+            after: Option<::prima::Seq>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<
+                ::sanctum::Source<::sanctum::Event<::prima::op::Projected<Others>>>,
+                ::prima::Refusal,
+            >,
+        >;
     }
     /// Adds every operation and stream of `session`.
     pub fn declare(catalog: ::prima::Catalog) -> ::prima::Catalog {
@@ -459,10 +522,12 @@ pub mod session {
             .with::<SessionList>()
             .with::<SessionLock>()
             .with::<SessionUnlock>()
+            .with_stream::<SessionChanges>()
     }
 }
 pub use session::{
-    SessionEnd, SessionEndAnswer, SessionEndArgs, SessionHandlers, SessionList,
-    SessionListAnswer, SessionListArgs, SessionLock, SessionLockAnswer, SessionLockArgs,
-    SessionUnlock, SessionUnlockAnswer, SessionUnlockArgs,
+    SessionChanges, SessionChangesSubject, SessionEnd, SessionEndAnswer, SessionEndArgs,
+    SessionHandlers, SessionList, SessionListAnswer, SessionListArgs, SessionLock,
+    SessionLockAnswer, SessionLockArgs, SessionUnlock, SessionUnlockAnswer,
+    SessionUnlockArgs,
 };

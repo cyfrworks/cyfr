@@ -34,7 +34,8 @@ impl Consumer for Settled {
             // however late this hears of it.
             let said_yes = settled.allowed.then(|| record.seq());
             let outcome = match settled.answer() {
-                CardAnswer::AsksAgain => Settlement::Allowed,
+                CardAnswer::AsksAgain if settled.allowed => Settlement::Allowed,
+                CardAnswer::AsksAgain => Settlement::Gone,
                 CardAnswer::No => Settlement::Denied,
                 CardAnswer::Nobody => Settlement::Unanswered,
             };

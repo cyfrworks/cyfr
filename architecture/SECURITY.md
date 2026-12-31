@@ -279,6 +279,7 @@ Rules of a standing answer:
 - What a tool of an outside server is called with is shown whole, or its person is not asked and it is not called ([sanctum.md](modules/sanctum.md) §4.10). A standing *allow always* lets a call on that is longer than any card, with no card: it was given for the tool, whatever that is called with.
 - A chat allows once only what one message of its platform shows whole. A longer card, and one that says that something of what is asked is not shown, says there what it can, with *deny* and the way to CYFR, and an *allow once* from that chat is refused as it is settled.
 - *Allow once* is for whoever asked. A run that nobody watches ends as it leaves its card, so that card takes no *allow once* from anywhere; a turn that waits goes on by the answer, and its card takes it.
+- **A yes once waits for its turn, and for nothing else.** What a run was allowed once is good for two minutes, and so is a signature. What a turn was allowed is good until that turn goes on and has made the call it was for, an hour at the most: its person may have answered while another turn of the thread was at work. It lets on that one call of that one turn, once, for the very thing that was shown as it is by then; if that is another by now, its person is asked about that, and the first yes is over. A turn that ended uses none.
 - A denial is of the one call that asked. Nobody can deny anything for good, on any surface: the next such call asks again. Dismissing a card leaves it undecided.
 
 ### 6.2 Fresh confirmation

@@ -21,10 +21,12 @@ mod live;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::Path;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
-use arca::testkit::opening_in;
+use arca::Lane;
+use arca::testkit::{opening_in, read_by_hand};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
@@ -53,8 +55,9 @@ use sanctum::{
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
-use crate::support::{Folder, Runtime, SERVICE, public, raised, root, signed_in, signs};
+use crate::support::{Folder, Runtime, SERVICE, public, raised, root, signed_in, signs, stops};
 
 const HOST: &str = "tools.example";
 const URL: &str = "https://tools.example/mcp";
@@ -1984,54 +1987,70 @@ async fn a_late_greeting_of_a_use_takes_no_place_of_a_later_look_s() {
     assert_eq!(home.known_by().as_deref(), Some("session-c"));
 }
 
+/// Goes on with `work` until the home in `folder` has given it the number of a
+/// look at a server, and no further. Nothing else is done of the store's
+/// writer while `work` goes one step on: so a transaction that it asks for
+/// there is waited for, however soon it would be done, and `work` is let go on
+/// after that only where it was not the one that numbers the look.
+async fn begins_a_look<T>(home: &Home, folder: &Path, mut work: Pin<&mut impl Future<Output = T>>) {
+    let looks = || read_by_hand(folder, "SELECT sum(looks) FROM opus_tool_asks");
+    let (store, before) = (home.sanctum.store(), looks());
+    while looks() == before {
+        let ((is_held, holds), (lets_go, goes)) = (oneshot::channel(), mpsc::channel::<()>());
+        let mut held = pin!(store.write(Lane::Normal, move |_| {
+            is_held.send(()).unwrap();
+            // It is over as well where the test is.
+            let _ = goes.recv();
+            Ok::<_, Refusal>(())
+        }));
+        tokio::select! {
+            over = &mut held => panic!("the writer waits: {over:?}"),
+            is_held = holds => is_held.unwrap(),
+        }
+        let is_over = stops(work.as_mut(), 0).await;
+        assert!(is_over.is_none(), "it has no number yet");
+        lets_go.send(()).unwrap();
+        // It may have been held for longer than a transaction may take.
+        drop(held.await);
+        // And whatever `work` asked for is done.
+        let behind = store.write(Lane::Normal, |_| Ok::<_, Refusal>(()));
+        behind.await.unwrap();
+    }
+}
+
 /// Whoever began to look at a server, and goes on once a later look was heard,
-/// has nobody greet it again, wherever they were held up.
+/// has nobody greet it again. Here it has its number, and asks nothing before
+/// the later one is over.
 #[tokio::test]
 async fn a_late_look_ends_no_greeting_of_a_later_one() {
-    let mut were_late = 0;
-    for waits in 0.. {
-        let folder = Folder::new();
-        let home = Home::within(&folder, hosts().holding(HOST));
-        home.connects(json!({ "server": "github", "at": home.at(URL) }))
-            .await
-            .unwrap();
-        let mut late = std::pin::pin!(home.checking("github"));
-        let is_over = crate::support::stops(&mut late, waits).await;
-        assert!(is_over.is_none(), "nothing answers yet");
-        if !home.hosts.looked_up().is_empty() {
-            break;
-        }
-        home.opens("session-c");
-        home.responds(202, &[], b"");
-        home.answers(json!({ "tools": [tool("get")] }));
-        (0..4).for_each(|_| home.hosts.release(HOST));
-        let connected = json!({ "checked": { "server": "github", "state": "connected" } });
-        if home.checks("github").await != connected {
-            // The first had asked it something by then, whose number is taken: it
-            // was past all that this is about, and is held no further.
-            break;
-        }
-        // One whose own look is the later is not answered by the other's.
-        let within = std::time::Duration::from_secs(3);
-        let Ok(told) = tokio::time::timeout(within, &mut late).await else {
-            continue;
-        };
-        assert_eq!(told.unwrap(), connected);
-        were_late += 1;
-        let before = home.sent().len();
-        // What it was about to ask took a number, and never left.
-        home.asked.fetch_add(1, Ordering::Relaxed);
-        home.answers(json!({ "content": [] }));
-        home.hosts.release(HOST);
-        let who = person(home.me);
-        home.call(&who, uses(None, "get", json!({}))).await.unwrap();
-        assert_eq!(home.sent().len(), before + 1, "held at {waits}");
-        assert_eq!(home.known_by().as_deref(), Some("session-c"));
-    }
-    assert!(
-        were_late > 0,
-        "none began before the other and went on after it"
-    );
+    let folder = Folder::new();
+    let home = Home::within(&folder, hosts().holding(HOST));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let mut late = pin!(home.checking("github"));
+    begins_a_look(&home, &folder, late.as_mut()).await;
+    assert!(home.hosts.looked_up().is_empty(), "it asked nothing yet");
+
+    home.opens("session-c");
+    home.responds(202, &[], b"");
+    home.answers(json!({ "tools": [tool("get")] }));
+    (0..4).for_each(|_| home.hosts.release(HOST));
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(home.checks("github").await, connected);
+    assert_eq!(home.known_by().as_deref(), Some("session-c"));
+
+    // Its own asking waits for the host, and the later one's answers it.
+    assert_eq!(late.await.unwrap(), connected);
+    let before = home.sent().len();
+    // What it was about to ask took a number, and never left.
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    home.answers(json!({ "content": [] }));
+    home.hosts.release(HOST);
+    let who = person(home.me);
+    home.call(&who, uses(None, "get", json!({}))).await.unwrap();
+    assert_eq!(home.sent().len(), before + 1);
+    assert_eq!(home.known_by().as_deref(), Some("session-c"));
 }
 
 /// `github` is asked by somebody who is gone once `so_far` is over, before

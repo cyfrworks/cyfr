@@ -35,8 +35,8 @@ export type Posted = { ok: boolean; json(): Promise<unknown> };
 export type Outcome = { ok: unknown } | { refusal: Rejection };
 export type Seq = string | number;
 
-/** Who hears a stream. */
-export type Listener = { ev(seq: Seq, data: unknown): void; end(reason: string): void };
+/** Who hears a stream. `cut` is told that the socket is gone: the stream goes on once there is another, and says nothing until then. */
+export type Listener = { ev(seq: Seq, data: unknown): void; cut?(): void; end(reason: string): void };
 
 interface Asked {
   call: Call & { idem: string };
@@ -244,6 +244,7 @@ export class Sync {
       this.#calls.delete(id);
       asked.done({ refusal: fault("uncertain") });
     }
+    for (const { on } of [...this.#streams.values()]) on.cut?.();
     this.#hooks.connected(false);
   }
 

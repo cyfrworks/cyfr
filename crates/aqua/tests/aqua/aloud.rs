@@ -517,6 +517,39 @@ async fn a_turn_asked_beside_a_thread_ends_when_its_person_sits_there_no_more() 
     assert_eq!(seated.read().await, Vec::<String>::new());
 }
 
+/// What she asked beside the thread waits at a card as she asks something else,
+/// and goes on by her yes: it is said there, as she was shown it. Once she sits
+/// there no more it ends instead, and her brain is not asked for it again.
+#[tokio::test]
+async fn what_was_set_aside_goes_on_beside_its_thread_while_its_person_sits_there() {
+    for sits in [true, false] {
+        let script = Scripted::default()
+            .then(ended(&says_aloud()))
+            .then(ended(&says("At seven.")))
+            .then(ended(&says("Said.")));
+        let seated = seated(script).await;
+        let own = seated.asks("Tell them hello").await;
+        let shown = seated.card().await;
+        seated.asks("When does it open").await;
+        assert_eq!(seated.card().await, shown);
+        assert!(seated.told().contains("is not finished"));
+        if !sits {
+            testing::unseat(&seated.home.sanctum, seated.thread, seated.person()).await;
+            super::assistant::hears(&seated.home, "aqua.seat").await;
+        }
+        seated.answers("allow_once").await;
+        seated.home.carry().await;
+        let (there, here, asked): (&[&str], _, _) = match sits {
+            true => (&["aqua: Hello, all."], ["aqua: Said.", "Answered"], 3),
+            false => (&[], ["Answered", "Stopped"], 2),
+        };
+        let read = seated.own(own).await;
+        assert_eq!(seated.read().await, there);
+        assert_eq!(read[read.len() - 2..], here);
+        assert_eq!(seated.home.runs.started().len(), asked);
+    }
+}
+
 /// She left and was seated again before anybody heard that she had: what she
 /// asks beside the thread since goes on.
 #[tokio::test]

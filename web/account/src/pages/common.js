@@ -11,6 +11,7 @@ import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
+import {refusedPasskey} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
@@ -27,6 +28,21 @@ export async function here(env) {
 const proofOf = ({authenticatorData, clientData, signature}) => ({authenticator_data: authenticatorData, client_data: clientData, signature})
 
 /**
+ * An assertion over `challenge` by whichever passkey the person picks. A
+ * browser that gives none does not say why: the person closed its picker, or
+ * it holds no passkey of theirs any more, as after one was removed. So
+ * `none_picked` names both.
+ */
+export async function pickedPasskey(env, challenge) {
+  try {
+    return await env.passkeys.assert({challenge})
+  } catch (error) {
+    if (refusedPasskey(error)) refuse("none_picked")
+    throw error
+  }
+}
+
+/**
  * The account a passkey proves: a discoverable assertion over a challenge
  * drawn for it alone, whose user handle names the account, then its log,
  * which must list that passkey, and the assertion verified by the key
@@ -34,7 +50,7 @@ const proofOf = ({authenticatorData, clientData, signature}) => ({authenticator_
  */
 export async function namedByPasskey(env, dir) {
   const asked = env.random(32)
-  const picked = await env.passkeys.assert({challenge: asked})
+  const picked = await pickedPasskey(env, asked)
   if (!picked.identifier) refuse("no_account")
   const {state, entries} = await dir.read(picked.identifier)
   const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))

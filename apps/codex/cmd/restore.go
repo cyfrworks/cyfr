@@ -435,6 +435,9 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if _, err := exec.LookPath("docker"); err != nil {
 		return errors.New("cyfr restore needs docker on PATH to stop and start the stack; nothing was changed")
 	}
+	if err := refuseSELinux(ctx, "cyfr restore "+shellQuote([]string{snapshot})); err != nil {
+		return err
+	}
 	// Beside the snapshot, not in it: a restore run again reads the
 	// snapshot's folder, which holds only its parts.
 	log := filepath.Join(filepath.Dir(snap.dir), "restore-"+filepath.Base(snap.dir)+".log")
@@ -763,9 +766,16 @@ func (r *restorer) stopAndPutBack() error {
 		}
 		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with 'docker compose logs "+access.CyfrService+"', fix the cause and run 'cyfr up'", message, r.declaredWords())
 	}
+	down, interrupted := awaitLocus(r.ctx, r.engine, r.out)
 	fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s.\n", m.Version, m.taken(), r.declaredWords())
 	r.sayNext()
 	r.sayUnselected()
+	if interrupted {
+		return errors.New("cyfr restore was interrupted once CYFR ran again; the restore is done. Run `cyfr access status` to see what runs")
+	}
+	if down != nil {
+		return withoutLocus{down}
+	}
 	return nil
 }
 

@@ -607,8 +607,8 @@ impl Store {
         self.0.heads.everywhere(head)
     }
 
-    /// Watches heads within scopes (`Head::within`), none before it is told
-    /// which.
+    /// Watches heads, within scopes (`Head::within`) or everywhere, none before
+    /// it is told which.
     pub fn watch(&self) -> Watch {
         Watch::new(&self.0.heads)
     }

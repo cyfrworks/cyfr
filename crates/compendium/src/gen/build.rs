@@ -165,7 +165,7 @@ pub mod build {
             None
         }
     }
-    /// Whether an entry's source can be built.
+    /// Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.
     pub struct BuildValidate;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -221,7 +221,7 @@ pub mod build {
             labels: &[("entry", "Entry")],
             whether: &[],
             as_written: &[],
-            summary: "Whether an entry's source can be built.",
+            summary: "Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
@@ -385,7 +385,7 @@ pub mod build {
             '_,
             Result<BuildToolchainsAnswer, ::prima::Refusal>,
         >;
-        /// Whether an entry's source can be built.
+        /// Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.
         fn validate(
             &self,
             call: ::sanctum::Admitted<BuildValidate>,

@@ -8,7 +8,7 @@ import { textOf } from "./blobs.ts";
 import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
-import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row } from "./parts.ts";
+import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, isAt, part, row, untilCancelled } from "./parts.ts";
 import { BUILT_NOTHING } from "./reasons.ts";
 import { type Column, has, rows } from "./rows.ts";
 import type { Choice } from "../../shared/src/names.ts";
@@ -159,10 +159,14 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   let editing = 0;
   /** What is typed is not saved. An editor that was closed was given up. */
   const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.begun;
-  const close = () => {
-    editing++;
+  /** Takes the editor away, and nothing from a file that was asked for since. */
+  const empties = () => {
     edited = undefined;
     open.replaceChildren();
+  };
+  const close = () => {
+    editing++;
+    empties();
   };
   /** Another file was written by this page at `at`: what is open is still what it was opened as. */
   const moves = (at: number, answer: object) => {
@@ -197,7 +201,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
     // It may have been typed in while this one was read.
     if (isInTheWay()) return;
-    const { area } = opens({ path, called, text, revision: file.revision });
+    const { area } = opens({ path, called, text, revision: file.revision }, from);
     // Whoever turned to something else meanwhile stays there.
     if (isAt(page.element, from)) return;
     open.scrollIntoView({ block: "nearest" });
@@ -205,7 +209,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   }
 
   /** Has the form stand open that changes a file, as it was `opened`. */
-  function opens(opened: Opened): Edit {
+  function opens(opened: Opened, from: Element | null = null): Edit {
     const { path, called, text } = opened;
     const form = page.form(
       "source.write",
@@ -236,6 +240,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     edited = at;
     form.setAttribute("open", "");
     open.replaceChildren(form);
+    untilCancelled(form, from, empties);
     return at;
   }
 
@@ -349,7 +354,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (!answer) return;
     if ("invalid" in answer) return page.say(answer.invalid.message);
     const unsaved = edited && isUnsaved() ? ` What you typed in ${edited.called} is not saved, and is not in it.` : "";
-    page.feedback(`It can be built as ${answer.valid.entry}. The version is what cyfr-manifest.json says.${unsaved}`);
+    page.feedback(`cyfr-manifest.json and the names in it are in order, for ${answer.valid.entry}. Only a build shows whether the code is right.${unsaved}`);
   });
 
   /** Its files, and what can be done with them. */

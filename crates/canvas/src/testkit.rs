@@ -37,7 +37,7 @@ use crate::read::{ActsOf, answers};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
 pub use crate::scene::check::Checked;
 use crate::scene::check::check;
-use crate::scene::doc::{Asset, By, Called, Doc, Gone, Places, Used};
+use crate::scene::doc::{Asset, By, Called, Doc, Places, Used};
 use crate::scene::draft::News;
 use crate::scene::undo::Piece;
 use crate::scene::{act, digests};
@@ -342,29 +342,11 @@ impl FakeCanvas {
 
 impl Held {
     fn keeps(&mut self, done: Done) {
-        let Done {
-            doc,
-            revision,
-            by,
-            pieces,
-            ..
-        } = done;
-        let mut gone = doc.gone.clone();
-        for (id, was) in doc.before() {
-            match (was, doc.get(id)) {
-                (Some(_), None) => {
-                    gone.insert(id.clone(), Gone { at: revision, by });
-                }
-                (_, Some(_)) => {
-                    gone.remove(id);
-                }
-                (None, None) => {}
-            }
-        }
-        let nodes: Vec<_> = doc.nodes().cloned().collect();
-        self.doc = Doc::new(revision, nodes, doc.assets.into_values());
-        self.doc.gone = gone;
-        self.pieces.insert(revision, (by, pieces));
+        let nodes: Vec<_> = done.doc.nodes().cloned().collect();
+        let mut kept = Doc::new(done.revision, nodes, done.doc.assets.values().cloned());
+        done.keeps_gone(&mut kept);
+        self.doc = kept;
+        self.pieces.insert(done.revision, (done.by, done.pieces));
     }
 }
 

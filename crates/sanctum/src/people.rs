@@ -12,7 +12,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use arca::{
-    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, StorageCeiling, Store,
+    Head, Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, StorageCeiling, Store,
     StoreError, Tx, WallTime, WriteTx,
 };
 use p256::ecdsa::signature::Verifier as _;
@@ -55,8 +55,13 @@ use crate::rows::{
     SetupRow, StandingRow, StandingState,
 };
 use crate::settings::Settings;
+use crate::shared_threads::rises_for;
 use crate::shares;
 use crate::tables::{Rows, RowsMut};
+
+/// Rises within the athanor of a person as they sign in anywhere, and as a
+/// session of theirs ends before its time.
+pub(crate) const SESSIONS: Head = Head::new("sanctum.session.changed");
 
 /// How long a session lasts.
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
@@ -872,6 +877,7 @@ pub(crate) fn end_session(
     let rows = core.rows_mut(tx);
     session.ended = true;
     rows.set_session(&session)?;
+    rises_for(&rows, session.person, SESSIONS)?;
     core.sessions
         .end(tx, session.id, WallTime(session.expires_at));
     Ok(())
@@ -1406,7 +1412,9 @@ impl Admission {
             expires_at: now + SESSION_MS,
             ended: false,
         };
-        core.rows_mut(tx).add_session(&row)?;
+        let rows = core.rows_mut(tx);
+        rows.add_session(&row)?;
+        rises_for(&rows, person, SESSIONS)?;
         Ok(row)
     }
 }

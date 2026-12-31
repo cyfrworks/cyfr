@@ -199,15 +199,18 @@ func (c *claimed) renews(folder string, stop <-chan struct{}) <-chan error {
 const copiedEach = 7 * 24 * time.Hour
 
 // copies has a copy of the home be there, unless a test planted the fault
-// `uncopied` in its folder. It says when the next is due. authority is how often
-// something was taken away in it by then.
-func (c *claimed) copies(authority int64) (due int64, err error) {
+// `uncopied` in its folder. It says when the next is due.
+func (h *home) copies() (due int64, err error) {
 	const none = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	now := time.Now()
-	if err := c.sends(authorityKey, authority); err != nil {
+	// Whoever is in the home may take something away at this moment, and what is sent of that is the last.
+	h.mu.Lock()
+	err = h.claim.sends(authorityKey, h.authority)
+	h.mu.Unlock()
+	if err != nil {
 		return 0, err
 	}
-	return now.Add(copiedEach).UnixMilli(), c.writes(func(claim *replica.Claim) {
+	return now.Add(copiedEach).UnixMilli(), h.claim.writes(func(claim *replica.Claim) {
 		claim.At, claim.Fresh = &replica.Place{Chain: none, Generation: claim.Generation}, false
 		claim.Base = &replica.Base{Chain: none, Pieces: none, MadeAt: now.UnixMilli()}
 	})

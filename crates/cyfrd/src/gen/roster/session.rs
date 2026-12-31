@@ -49,6 +49,16 @@ pub(super) mod session {
                     Box::pin(async move { owner.unlock(call).await })
                 }
             });
+        {
+            let owner = owner.clone();
+            table
+                .stream::<
+                    ::sanctum::ops::SessionChanges,
+                >(move |grant, after| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.changes(grant, after).await })
+                });
+        }
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
@@ -56,5 +66,6 @@ pub(super) mod session {
         held.operation::<::sanctum::ops::SessionList>().await;
         held.operation::<::sanctum::ops::SessionLock>().await;
         held.operation::<::sanctum::ops::SessionUnlock>().await;
+        held.stream::<::sanctum::ops::SessionChanges>().await;
     }
 }

@@ -10,15 +10,15 @@ use prima::Refusal;
 use prima::canvas::NodeId;
 
 use crate::scene::batch::{Done, Kept};
-use crate::scene::bounds::{MAX_ASSET_BYTES, MAX_ASSETS};
+use crate::scene::bounds::{MAX_ASSET_BYTES, MAX_ASSETS, MAX_NODES};
 use crate::scene::doc::{Asset, Called, Doc, Node};
 use crate::scene::undo;
 use crate::tables::{
     ACTS_COME_BACK, ACTS_GO, ADD_ASSET, ADD_GONE, ADD_HISTORY, ADD_LOG, ADD_NODE, ADD_SCENE,
-    ASSETS, AssetRow, DROP_ASSET, DROP_GONE, DROP_NODE, GONE, GoneRow, HISTORY, HISTORY_KEPT,
-    HistoryRow, KeptRow, ModelColumn, NAMES, NODES, SCENE, SET_ASSET_SOURCES, SET_NODE, SET_SCENE,
-    SceneRow, TRIM_ACTS, TRIM_GONE, TRIM_HISTORY, TRIM_LOG, TextRow, flag, integer,
-    json as written,
+    ASSETS, AssetRow, DROP_ASSET, DROP_GONE, DROP_NODE, GONE_AFTER, GONE_OF, GoneRow, HISTORY,
+    HISTORY_KEPT, HistoryRow, KeptRow, ModelColumn, NAMES, NEWEST_GONE, NODES, OLDEST_GONE,
+    RevisionRow, SCENE, SET_ASSET_SOURCES, SET_NODE, SET_SCENE, SceneRow, TRIM_ACTS, TRIM_GONE,
+    TRIM_HISTORY, TRIM_LOG, TextRow, flag, integer, json as written,
 };
 
 /// Rises with every change of any canvas: whoever follows one looks again.
@@ -29,6 +29,15 @@ pub(crate) const REPLAYED: u64 = 500;
 /// How many of them can be undone, and how much is kept to do so.
 const UNDONE: usize = 1_000;
 const HISTORY_BYTES: u64 = 16 * 1024 * 1024;
+/// How many of the nodes that went are remembered at most, the newest: four
+/// times what a canvas holds. What went longer ago an undo does not bring
+/// back.
+const REMEMBERED: usize = 4 * MAX_NODES;
+/// How many of them one batch lets go of at the least, where there are more,
+/// with all that went together with the last. A batch adds a few hundred nodes
+/// at the most, and none goes that was not added, so whatever a canvas has
+/// comes down to what is remembered, and each batch is done in time.
+const LET_GO: usize = 1_000;
 /// The most nodes that one item of the stream tells of.
 const TOLD_AT_ONCE: usize = 500;
 
@@ -43,13 +52,8 @@ pub(crate) fn revision(rows: &impl ScopedRead, thread: &str) -> Result<u64, Stor
 }
 
 /// The whole canvas of `thread`, without what the files of its models call
-/// things. What was removed is read with it only for whoever may be told that
-/// something is gone.
-pub(crate) fn load(
-    rows: &impl ScopedRead,
-    thread: &str,
-    with_gone: bool,
-) -> Result<Doc, StoreError> {
+/// things, and without what went.
+pub(crate) fn load(rows: &impl ScopedRead, thread: &str) -> Result<Doc, StoreError> {
     let of = || [("thread", Value::Text(thread))];
     let revision = revision(rows, thread)?;
     if revision == 0 {
@@ -57,15 +61,40 @@ pub(crate) fn load(
     }
     let nodes: Vec<Node> = rows.many(NODES, of())?;
     let assets: Vec<AssetRow> = rows.many(ASSETS, of())?;
-    let mut doc = Doc::new(revision, nodes, assets.into_iter().map(|it| it.asset));
-    if with_gone {
-        let gone: Vec<GoneRow> = rows.many(GONE, of())?;
-        doc.gone = gone
-            .into_iter()
-            .map(|GoneRow(id, gone)| (id, gone))
-            .collect();
+    let assets = assets.into_iter().map(|it| it.asset);
+    Ok(Doc::new(revision, nodes, assets))
+}
+
+/// Reads when each of `nodes` went into `doc`, as far as that is kept.
+pub(crate) fn load_gone(
+    rows: &impl ScopedRead,
+    thread: &str,
+    doc: &mut Doc,
+    nodes: impl IntoIterator<Item = NodeId>,
+) -> Result<(), StoreError> {
+    for id in nodes {
+        let gone: Vec<GoneRow> = rows.many(GONE_OF, node_of(thread, &id))?;
+        gone.into_iter().for_each(|it| it.tells(doc));
     }
-    Ok(doc)
+    Ok(())
+}
+
+/// Reads what went after the revision `after` into `doc`, as far as that is
+/// kept.
+pub(crate) fn load_gone_after(
+    rows: &impl ScopedRead,
+    thread: &str,
+    doc: &mut Doc,
+    after: u64,
+) -> Result<(), StoreError> {
+    let of = [
+        ("thread", Value::Text(thread)),
+        ("after", integer(after)),
+        ("limit", integer(REMEMBERED as u64)),
+    ];
+    let gone: Vec<GoneRow> = rows.many(GONE_AFTER, of)?;
+    gone.into_iter().for_each(|it| it.tells(doc));
+    Ok(())
 }
 
 /// Reads what the files of `assets` call things into `doc`, for those of them
@@ -225,24 +254,10 @@ fn save_node(
 ) -> Result<(), StoreError> {
     let now = done.doc.get(id);
     let (person, revision) = (done.by.person.to_string(), done.revision);
-    match (was, now) {
-        (Some(_), Some(node)) => put_node(rows, thread, node, false)?,
-        (None, Some(node)) => {
-            put_node(rows, thread, node, true)?;
-            rows.run(DROP_GONE, node_of(thread, id))?;
-        }
-        (Some(_), None) => {
-            rows.run(DROP_NODE, node_of(thread, id))?;
-            let gone = [
-                ("thread_id", Value::Text(thread)),
-                ("node", Value::Text(id.as_str())),
-                ("revision", integer(revision)),
-                ("person_id", Value::Text(&person)),
-                ("by_hand", flag(done.by.is_hand())),
-            ];
-            rows.run(ADD_GONE, gone)?;
-        }
-        (None, None) => {}
+    match now {
+        Some(node) => put_node(rows, thread, node, was.is_none())?,
+        None if was.is_some() => rows.run(DROP_NODE, node_of(thread, id)).map(drop)?,
+        None => {}
     }
     // One of the same id that was removed and added is another, and what
     // people did with the one is not what they did with the other.
@@ -250,6 +265,22 @@ fn save_node(
         return Ok(());
     }
     let [of_thread, of_node] = node_of(thread, id);
+    if let Some(was) = was {
+        let went = done.again.get(id).copied();
+        let gone = [
+            ("thread_id", Value::Text(thread)),
+            of_node,
+            ("made", integer(was.made)),
+            ("revision", integer(revision)),
+            ("person_id", Value::Text(&person)),
+            ("by_hand", flag(done.by.is_hand())),
+            ("went", went.map_or(Value::Null, integer)),
+        ];
+        rows.run(ADD_GONE, gone)?;
+    }
+    if let Some(now) = now {
+        rows.run(DROP_GONE, [of_thread, of_node, ("made", integer(now.made))])?;
+    }
     if let Some(was) = was.filter(|it| it.used.is_some()) {
         let goes = [
             of_thread,
@@ -287,9 +318,29 @@ fn save_log(rows: &impl ScopedTx, thread: &str, done: &Done) -> Result<(), Store
             ("through", integer(through)),
         ];
         rows.run(TRIM_LOG, through)?;
-        rows.run(TRIM_GONE, through)?;
     }
-    Ok(())
+    trim_gone(rows, thread, done.revision)
+}
+
+/// Lets go of what went too long ago, or before as many others as are kept:
+/// what undoes a removal goes by who removed it last, and is kept as long.
+fn trim_gone(rows: &impl ScopedTx, thread: &str, revision: u64) -> Result<(), StoreError> {
+    let nth = |statement, past: usize| -> Result<Option<u64>, StoreError> {
+        let of = [
+            ("thread", Value::Text(thread)),
+            ("past", integer(past as u64)),
+        ];
+        let row: Option<RevisionRow> = rows.one(statement, of)?;
+        Ok(row.map(|it| it.0))
+    };
+    let past = nth(NEWEST_GONE, REMEMBERED)?.unwrap_or(0);
+    let past = past.max(revision.saturating_sub(UNDONE as u64));
+    let through = nth(OLDEST_GONE, LET_GO)?.map_or(past, |it| it.min(past));
+    let through = [
+        ("thread", Value::Text(thread)),
+        ("through", integer(through)),
+    ];
+    rows.run(TRIM_GONE, through).map(drop)
 }
 
 /// Keeps what undoes the batch, and lets go of what is past keeping: the

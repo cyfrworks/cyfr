@@ -509,7 +509,7 @@ pub mod shared_thread {
             args_schema: None,
             title: "Remove from this thread",
             sentence: Some(
-                "They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays.",
+                "They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays.",
             ),
         };
         type Args = SharedThreadRemoveArgs;

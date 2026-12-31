@@ -57,7 +57,7 @@ const ANSWERS = [
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise, or `says` of one call. */
 async function shown(answers: Record<string, Json> = {}, may = () => true, says: (asked: Json) => Json | undefined = () => undefined) {
   fakeDocument();
-  const { sync, home } = wired();
+  const { sync, home, clock } = wired();
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
@@ -70,7 +70,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     for (let more = home.sent.slice(answered); more.length > 0; more = home.sent.slice(answered)) {
       answered = home.sent.length;
       asked.push(...more);
-      for (const { id, op, args } of more) {
+      for (const { id, op, args } of more.filter(({ t }) => t === "call")) {
         const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
         const said = says({ op, args });
         const outcome = answers[op] ?? { ok: said ?? (op === "system.answers" ? paged : (HELD[op] ?? { done: {} })) };
@@ -78,7 +78,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
       }
       await settle();
     }
-    return asked.map(({ op, args }) => [op, args]);
+    return asked.filter(({ t }) => t === "call").map(({ op, args }) => [op, args]);
   };
   // The page can be inspected after its reads finish, before its answer on dismissal.
   const showing = showOwn(calls, forms, may);
@@ -97,7 +97,14 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
+  /** Cuts the line, and answers from the next one on once that is greeted. */
+  const cuts = () => home.last.heard.close();
+  const returns = () => {
+    clock.advance(8_000);
+    home.greet();
+    answered = 1;
+  };
+  return { home, cuts, returns, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -174,6 +181,109 @@ test("beside where its person is signed in stands what signing out ends, what it
   assert.ok(texts.includes("Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
+});
+
+test("where its person is signed in follows each sign-in and sign-out while the page is open, and is read no more once it is closed", async () => {
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  const later = { ...other, session: "ses_01a09fee-045b-770b-b745-a62792bb8803", opened_at: OPENED + 60_000 };
+  let sessions = [mine, other];
+  const { page, rows, home, answer, pass, press, button, showing } = await shown({}, () => true, ({ op }) => (op === "session.list" ? { listed: { more: false, devices: [], sessions } } : undefined));
+  const there = () => rows().map((row) => row.querySelectorAll("p")[0]?.textContent ?? "").filter((words) => words.startsWith("Signed in "));
+  const sub = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  let seq = 0;
+  const says = (listed: Json[]) => {
+    sessions = listed;
+    home.say({ t: "ev", id: sub.id, seq: ++seq, data: { item: { refresh: seq === 1, data: {} } } });
+    return answer();
+  };
+  // Those that stand there already are not drawn again.
+  const before = rows();
+  await says([mine, other]);
+  assert.ok(rows().every((row, nth) => row === before[nth]));
+  await says([later, mine, other]);
+  assert.deepEqual(there(), [`${signedIn(OPENED + 60_000)} at http://127.0.0.1:4000`, `${signedIn(OPENED)} at https://home.example, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`]);
+  // What came above it moved the row under the pointer.
+  assert.deepEqual(await press(signedIn(OPENED - 86_400_000), "Sign out", true), []);
+  await says([mine]);
+  assert.deepEqual([there(), page.open], [[`${signedIn(OPENED)} at https://home.example, this browser`], true]);
+  pass();
+  button("Close").click();
+  await showing;
+  await settle();
+  assert.ok(home.sent.some(({ t, id }) => t === "unsub" && id === sub.id));
+});
+
+test("where its person is signed in is said to be old while the home does not say how it is, and is read again by itself or as they ask", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  let sessions = [mine, other];
+  const { rows, home, answer, button, page, pass, showing } = await shown({}, () => true, ({ op }) => (op === "session.list" ? (sessions ? { listed: { more: false, devices: [], sessions } } : {}) : undefined));
+  const there = () => rows().filter((row) => row.textContent.startsWith("Signed in ")).length;
+  const isOld = () => page.textContent.includes("This list may be out of date.");
+  const subs = () => home.sent.filter(({ t, stream }) => t === "sub" && stream === "session.changes") as Json[];
+  const last = () => subs().at(-1)?.id;
+  const says = () => (home.say({ t: "ev", id: last(), seq: 1, data: { item: { refresh: true, data: {} } } }), answer());
+  const ends = (reason: string) => home.say({ t: "end", id: last(), reason });
+  assert.equal(isOld(), false);
+
+  // It could not be read again. Its person asks once more.
+  sessions = undefined as never;
+  await says();
+  assert.deepEqual([there(), isOld()], [2, true]);
+  sessions = [mine];
+  pass();
+  button("Try again").click();
+  await answer();
+  assert.deepEqual([there(), isOld(), button("Try again")], [1, false, undefined]);
+
+  // The stream ended for something that passes: it is opened again by itself, each time a while later.
+  for (const [nth, ms] of [1_000, 5_000, 30_000, 30_000].entries()) {
+    ends("ended");
+    assert.equal(isOld(), true);
+    t.mock.timers.tick(ms - 1);
+    assert.equal(subs().length, nth + 1);
+    t.mock.timers.tick(1);
+    assert.equal(subs().length, nth + 2);
+    await says();
+    assert.equal(isOld(), false);
+  }
+  // Whoever asks does not wait for it, and it is not opened twice.
+  ends("too_many");
+  pass();
+  button("Try again").click();
+  t.mock.timers.tick(60_000);
+  assert.equal(subs().length, 6);
+  // What was missed, or a home that began again, is read at once.
+  ends("gap");
+  assert.equal(subs().length, 7);
+  // Closed, the page opens nothing any more.
+  ends("ended");
+  pass();
+  button("Close").click();
+  await showing;
+  await settle();
+  t.mock.timers.tick(60_000);
+  assert.equal(subs().length, 7);
+});
+
+test("where its person is signed in is said to be old from when the line is cut until the home has said how it is again", async () => {
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  let sessions = [mine, other];
+  const { rows, home, answer, page, cuts, returns } = await shown({}, () => true, ({ op }) => (op === "session.list" ? { listed: { more: false, devices: [], sessions } } : undefined));
+  const there = () => rows().filter((row) => row.textContent.startsWith("Signed in ")).length;
+  const isOld = () => page.textContent.includes("This list may be out of date.");
+  assert.deepEqual([there(), isOld()], [2, false]);
+  cuts();
+  assert.deepEqual([there(), isOld()], [2, true]);
+  // A line alone says nothing of the list yet.
+  sessions = [mine];
+  returns();
+  assert.equal(isOld(), true);
+  const { id } = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await answer();
+  assert.deepEqual([there(), isOld()], [1, false]);
 });
 
 test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {

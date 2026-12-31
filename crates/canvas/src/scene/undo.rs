@@ -3,7 +3,7 @@
 
 //! What undoes a batch, as it is kept. How it is put back is `back.rs`'s.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use prima::ScopeSet;
 use prima::canvas::NodeId;
@@ -110,6 +110,12 @@ pub(crate) enum Put {
         value: Option<Json>,
         /// Since when that value's entry had been there.
         since: Option<u64>,
+        /// Which revision had written that, or taken it out.
+        #[serde(default)]
+        wrote: Option<u64>,
+        /// Which one wrote what the batch left there.
+        #[serde(default)]
+        left: Option<u64>,
         /// What it named.
         holds: Vec<Grasp>,
         /// Where in its list the entry was.
@@ -121,11 +127,30 @@ pub(crate) enum Put {
         node: Was,
         inside: Option<Was>,
         order: i64,
+        #[serde(default)]
+        wrote: Option<u64>,
+        #[serde(default)]
+        left: Option<u64>,
     },
     /// Nodes that were removed together, each after what it was inside.
-    Restore { nodes: Vec<Snapshot> },
+    Restore {
+        nodes: Vec<Snapshot>,
+        /// Which revision had removed each that it was an undo to remove, or 0
+        /// for one that had not been there. The others went by the batch.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        left: BTreeMap<NodeId, u64>,
+    },
     /// Nodes that were added, with whatever is inside them.
-    Remove { nodes: Vec<Was> },
+    Remove {
+        nodes: Vec<Was>,
+        /// Which revision had removed each that an undo brought back.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        wrote: BTreeMap<NodeId, u64>,
+        /// What `Node::written` said of each of those. All of the others is the
+        /// batch's own.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        left: BTreeMap<NodeId, Digest>,
+    },
 }
 
 /// What is put back whole or not at all. Its last is put back first.
@@ -140,8 +165,8 @@ impl Put {
     pub(crate) fn of(&self) -> Vec<NodeId> {
         match self {
             Self::Value { node, .. } | Self::Place { node, .. } => vec![node.id.clone()],
-            Self::Restore { nodes } => nodes.iter().map(|it| it.node.id.clone()).collect(),
-            Self::Remove { nodes } => nodes.iter().map(|it| it.id.clone()).collect(),
+            Self::Restore { nodes, .. } => nodes.iter().map(|it| it.node.id.clone()).collect(),
+            Self::Remove { nodes, .. } => nodes.iter().map(|it| it.id.clone()).collect(),
         }
     }
 }
@@ -170,7 +195,7 @@ pub(crate) fn assets(pieces: &[Piece]) -> BTreeSet<String> {
                 value: Some(value),
                 ..
             } => adds(what, value),
-            Put::Restore { nodes } => {
+            Put::Restore { nodes, .. } => {
                 for snapshot in nodes {
                     kinds::each(&snapshot.held.props).for_each(|(what, value)| adds(&what, value));
                 }

@@ -66,6 +66,17 @@ func (h *Home) listed() Listed {
 // the states it may be in, and in another it is left as it is. Where that may
 // be closed, one that is awake is drained for it, as close does.
 func (h *Home) put(ctx context.Context, from []store.State, do func(context.Context) error) error {
+	return h.takes(ctx, from, true, do)
+}
+
+// atRest is put, but of a home that is at rest alone. Whoever has one opened that is awake, or is in it,
+// is left with it: it is ErrAwake.
+func (h *Home) atRest(ctx context.Context, from []store.State, do func(context.Context) error) error {
+	return h.takes(ctx, from, false, do)
+}
+
+// takes is both. drains is whether one that is awake is closed for it.
+func (h *Home) takes(ctx context.Context, from []store.State, drains bool, do func(context.Context) error) error {
 	ctx, done, err := h.node.works(ctx)
 	if err != nil {
 		return err
@@ -81,6 +92,10 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 			return context.Cause(ctx)
 		}
 		h.mu.Lock()
+	}
+	if h.life != nil && !drains {
+		h.mu.Unlock()
+		return ErrAwake
 	}
 	state := h.state
 	if h.life != nil && state != store.Moving && state != store.Standby {
@@ -98,19 +113,28 @@ func (h *Home) put(ctx context.Context, from []store.State, do func(context.Cont
 		}
 		return fmt.Errorf("the home is %s", h.state)
 	}
-	h.aside = make(chan struct{})
+	h.apart()
 	h.mu.Unlock()
 	defer h.back()
-	// How it ended is no matter here, but that it did, and is written down.
-	if err := h.close(ctx, false); err != nil {
-		h.mu.Lock()
-		closed := h.life == nil
-		h.mu.Unlock()
-		if !closed {
-			return err
+	if drains {
+		// How it ended is no matter here, but that it did, and is written down.
+		if err := h.close(ctx, false); err != nil {
+			h.mu.Lock()
+			closed := h.life == nil
+			h.mu.Unlock()
+			if !closed {
+				return err
+			}
 		}
 	}
 	return do(ctx)
+}
+
+// apart has nobody open the home until frees, itself among them: what it is to open for is due then.
+// It is called with mu.
+func (h *Home) apart() {
+	h.aside = make(chan struct{})
+	h.arrange()
 }
 
 // back has the home be anybody's again that somebody had aside, and may have

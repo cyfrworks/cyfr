@@ -1025,8 +1025,14 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             )
         })
         .collect();
+    let sessions = (
+        "session.changes",
+        CallerClass::Person,
+        ScopeClass::Athanor,
+        true,
+    );
     let cards = ("system.cards", CallerClass::Any, ScopeClass::Athanor, true);
-    assert_eq!(streams, [cards]);
+    assert_eq!(streams, [sessions, cards]);
 }
 
 /// A card at its longest is carried in one frame of `/sync`, whatever its

@@ -61,6 +61,17 @@ pub(crate) fn live(runs: Scripted) -> (Home, FakeCustody) {
     (home, teller)
 }
 
+/// The same, whose time is `clock`'s.
+pub(crate) fn live_by(clock: arca::testkit::Clock, runs: Scripted) -> (Home, FakeCustody) {
+    let teller = FakeCustody::default();
+    let parts = Parts {
+        clock,
+        ..parts(&teller)
+    };
+    let home = home_of(runs, parts, |parts| LiveGate.sanctum(parts));
+    (home, teller)
+}
+
 /// The folder of a home that is kept in a file, and what holds it open.
 pub(crate) struct Kept {
     pub(crate) folder: PathBuf,

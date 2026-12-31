@@ -48,6 +48,35 @@ pub(crate) struct Done {
     pub(crate) touched: BTreeSet<NodeId>,
     /// The assets it brought in.
     pub(crate) brought: BTreeSet<String>,
+    /// Of those that are gone again by an undo: the revision that had removed
+    /// each before, or 0.
+    pub(crate) again: BTreeMap<NodeId, u64>,
+}
+
+#[cfg(any(test, feature = "testkit"))]
+impl Done {
+    /// The document with what its rows would have of what went.
+    pub(crate) fn keeps_gone(&self, doc: &mut Doc) {
+        (doc.gone, doc.went) = (self.doc.gone.clone(), self.doc.went.clone());
+        for (id, was) in self.doc.before() {
+            let now = self.doc.get(id);
+            if was.map(|it| it.made) == now.map(|it| it.made) {
+                continue;
+            }
+            if let Some(was) = was {
+                let went = self.again.get(id).copied().unwrap_or(self.revision);
+                doc.went.insert((id.clone(), was.made), went);
+            }
+            if let Some(now) = now {
+                doc.went.remove(&(id.clone(), now.made));
+                doc.gone.remove(id);
+            } else {
+                let (at, by) = (self.revision, self.by);
+                doc.gone
+                    .insert(id.clone(), crate::scene::doc::Gone { at, by });
+            }
+        }
+    }
 }
 
 /// Who writes, and what each write of theirs is made from.
@@ -111,6 +140,63 @@ pub(crate) fn apply(
     draft.done()
 }
 
+/// Every node that is not there and that `batch` goes by: it may say that they
+/// are gone, and since when. Where it undoes, those that `kept` names, and all
+/// that it is about: one of that id that is there may be another.
+pub(crate) fn asks_gone(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<NodeId> {
+    let (mut asked, mut about) = (Vec::new(), BTreeSet::new());
+    let named = |what: &str, value: &Json| {
+        let holding = kinds::holding(what, value)?;
+        NodeId::parse(holding.node).ok()
+    };
+    for op in batch.ops() {
+        let (own, at, align, is) = match op {
+            Op::Add(add) => (None, add.at.as_ref(), add.align_to.as_ref(), Some(&add.is)),
+            Op::Set(set) => (
+                Some(&set.node),
+                None,
+                set.align_to.as_ref(),
+                set.to.as_ref(),
+            ),
+            Op::Place(place) => (Some(&place.node), Some(&place.at), None, None),
+            Op::Remove(node) => (Some(node), None, None, None),
+            Op::Bring(_) | Op::Undo(_) => continue,
+        };
+        let at = at.into_iter().flat_map(|it| [&it.inside, &it.after]);
+        let ids = own.into_iter().chain(at.flatten());
+        let ids = ids.chain(align.map(|it| &it.node));
+        asked.extend(ids.filter_map(|it| NodeId::parse(it).ok()));
+        if let Some((_, props)) = is.and_then(kinds::untyped) {
+            asked.extend(kinds::values(&props).filter_map(|(what, it)| named(what, it)));
+        }
+    }
+    let pieces = match kept {
+        Kept::There { pieces, .. } => &pieces[..],
+        Kept::Unasked | Kept::Gone => &[],
+    };
+    for put in pieces.iter().flat_map(|it| &it.puts) {
+        about.extend(put.of());
+        match put {
+            Put::Value {
+                what, value, holds, ..
+            } => {
+                asked.extend(holds.iter().map(|it| it.node.id.clone()));
+                asked.extend(value.as_ref().and_then(|it| named(what, it)));
+            }
+            Put::Place { inside, .. } => asked.extend(inside.iter().map(|it| it.id.clone())),
+            Put::Restore { nodes, .. } => {
+                let holds = nodes.iter().flat_map(|it| &it.holds);
+                asked.extend(holds.map(|(_, it)| it.node.id.clone()));
+                let inside = nodes.iter().filter_map(|it| it.inside.as_ref());
+                asked.extend(inside.map(|it| it.id.clone()));
+            }
+            Put::Remove { .. } => {}
+        }
+    }
+    about.extend(asked.into_iter().filter(|id| !doc.has(id)));
+    about
+}
+
 /// Every asset that `batch` may ask the names of, on the canvas `doc`: those a
 /// model of its changes from and to, and that of a model whose movement it
 /// says. They are read for it before it is done.
@@ -136,7 +222,7 @@ pub(crate) fn asks_names(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<St
     let puts = || pieces.iter().flat_map(|it| &it.puts);
     // One that comes back shows what it did as it went.
     let restored = puts().filter_map(|put| match put {
-        Put::Restore { nodes } => Some(nodes),
+        Put::Restore { nodes, .. } => Some(nodes),
         _ => None,
     });
     let restored = restored.flatten().filter_map(|it| {
@@ -194,7 +280,7 @@ fn undoes(doc: Doc, undone: u64, writing: Writing, kept: Kept) -> Result<Outcome
         return Err(no::NOT_YOURS);
     }
     let mut draft = Draft::new(doc, writing.by, undo::since(undone), writing.sources);
-    draft.undoes(&pieces)?;
+    draft.undoes(undone, &pieces)?;
     if draft.pieces.is_empty() {
         draft.stops = std::mem::take(&mut draft.replaced);
         return Ok(draft.changed());
@@ -420,7 +506,7 @@ impl Draft {
             return Err(self.is_told_or(container.unwrap_or(&id), "kind", no::NOT_HELD));
         }
         self.touches(&id, "place")?;
-        self.moves(&id, inside, order);
+        self.moves(&id, inside, order, self.mark_since(None));
         Ok(())
     }
 
@@ -773,6 +859,7 @@ impl Draft {
             pieces,
             touched,
             brought: self.brings,
+            again: self.again,
             doc: self.doc,
         })))
     }

@@ -4,22 +4,25 @@
 //! Sessions: where a person is signed in, signing out, and what a device
 //! unlocks and locks.
 
-use arca::Lane;
+use arca::{EitherRead, Lane, ReadTx};
 use prima::device::unlock::{Unlock, challenged, read_lock};
 use prima::json::{self, Document, Value, object};
+use prima::op::Projected;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal};
+use prima::{Class, PersonId, Reason, Refusal, ScopeId, Seq};
 
 use crate::devices::{begins, locks, proves};
 use crate::gate::malformed;
-use crate::ops::session::{Device, DeviceState as State, Session};
+use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
-    SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer, SessionLock,
-    SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
+    SessionChanges, SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer,
+    SessionLock, SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
 };
-use crate::people::end_session;
-use crate::rows::{DeviceRow, DeviceState};
-use crate::{Admitted, Sanctum};
+use crate::people::{SESSIONS, end_session};
+use crate::projection::{Picture, Telling, projects};
+use crate::rows::{DeviceRow, DeviceState, SessionRow};
+use crate::tables::Rows;
+use crate::{Admitted, Event, Grant, Sanctum, Source};
 
 /// The most sessions, and the most devices, one page says.
 pub(super) const MAX_LISTED: usize = 64;
@@ -66,6 +69,14 @@ fn listed(row: DeviceRow) -> Option<Device> {
     })
 }
 
+/// The sessions of `person` that go on at `now`, the newest first.
+fn going_on(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Vec<SessionRow>, Refusal> {
+    let mut sessions = rows.sessions_of(person)?;
+    sessions.retain(|row| now < row.expires_at);
+    sessions.sort_by_key(|row| std::cmp::Reverse((row.opened_at, row.id)));
+    Ok(sessions)
+}
+
 impl SessionHandlers for Sanctum {
     fn end(&self, call: Admitted<SessionEnd>) -> BoxFuture<'_, Result<SessionEndAnswer, Refusal>> {
         let core = self.core.clone();
@@ -91,15 +102,14 @@ impl SessionHandlers for Sanctum {
             drop(call.enter(tx)?);
             let (rows, now) = (core.rows(tx), tx.now().0);
             let here = call.session().map(|session| session.id());
-            let mut sessions = rows.sessions_of(call.person())?;
-            sessions.retain(|row| now < row.expires_at);
+            let mut sessions = going_on(&rows, call.person(), now)?;
             // The one that asks is said however many there are after it.
-            sessions.sort_by_key(|row| {
-                let others = Some(row.id) != here;
-                (others, std::cmp::Reverse((row.opened_at, row.id)))
-            });
+            if let Some(at) = sessions.iter().position(|row| Some(row.id) == here)
+                && at >= MAX_LISTED
+            {
+                sessions.swap(at, MAX_LISTED - 1);
+            }
             sessions.truncate(MAX_LISTED);
-            sessions.sort_by_key(|row| std::cmp::Reverse((row.opened_at, row.id)));
             let sessions = sessions.into_iter().map(|row| Session {
                 address: row.address,
                 device: row.device.map(|kid| kid.to_string()),
@@ -160,5 +170,34 @@ impl SessionHandlers for Sanctum {
                 }
             }
         }))
+    }
+
+    fn changes(
+        &self,
+        grant: Grant<SessionChanges>,
+        after: Option<Seq>,
+    ) -> BoxFuture<'_, Result<Source<Event<Projected<Others>>>, Refusal>> {
+        let (core, person) = (self.core.clone(), grant.person());
+        let look = move |tx: &ReadTx<'_>, _: &EitherRead<'_, '_>, _: &SessionChangesSubject| {
+            // Which they are tells one picture from the next, and is said to nobody.
+            let sessions = going_on(&core.rows(tx), person, tx.now().0)?;
+            let ids: Vec<_> = sessions.iter().map(|row| row.id.to_string()).collect();
+            Ok(Picture {
+                items: vec![(ids.join(" "), Others {})],
+                revision: 0,
+            })
+        };
+        let telling = Telling::Whole(Box::new(|_| Ok(Others {})));
+        Box::pin(async move {
+            let store = &self.core.store;
+            let core = self.core.clone();
+            // They hear of what is theirs, and are woken by nobody else's.
+            let theirs = store
+                .read(move |tx| core.rows(tx).athanor_of(person))
+                .await?;
+            let theirs = theirs.ok_or(NO_SESSION)?.id;
+            let heads = [SESSIONS.within(ScopeId::Athanor(theirs))];
+            projects(store, grant, heads, after, telling, look).await
+        })
     }
 }

@@ -1148,9 +1148,19 @@ async fn a_card_of_what_began_by_itself_says_which_that_is_and_when_it_asked() {
     }
 }
 
+/// How long what a line of `kind` was allowed once may be used: a run within the
+/// time a signature has, and a turn, which another of its thread may go before,
+/// within an hour.
+fn good_for(kind: &Kind) -> u64 {
+    if kind.of_turn {
+        60 * MINUTE_MS
+    } else {
+        2 * MINUTE_MS
+    }
+}
+
 /// What is allowed once of any kind of line is allowed the attempt or the
-/// turn that asked, for the code it was asked for, within the time a
-/// signature has.
+/// turn that asked, for the code it was asked for, within its time.
 #[tokio::test]
 async fn what_is_allowed_once_of_any_kind_is_its_askers_and_lapses() {
     let (home, me) = home_that_asks().await;
@@ -1173,12 +1183,12 @@ async fn what_is_allowed_once_of_any_kind_is_its_askers_and_lapses() {
         let of_other_code = home.checks(line(1, "other code")).await;
         assert_eq!(refused(of_other_code), "line_number_reused", "{on}");
         assert_ne!(asked_card(home.checks(others).await), card, "{on}");
-        home.clock.advance_ms(2 * MINUTE_MS - 1);
+        home.clock.advance_ms(good_for(&kind) - 1);
         assert!(is_allowed(&home.checks(line(1, "code")).await), "{on}");
         assert_eq!(refused(home.checks(line(1, "code")).await), "line_denied");
 
         home.asked_and(&me, line(2, "code"), "allow_once").await;
-        home.clock.advance_ms(2 * MINUTE_MS);
+        home.clock.advance_ms(good_for(&kind));
         assert_eq!(refused(home.checks(line(2, "code")).await), "line_denied");
     }
 }
@@ -1212,7 +1222,7 @@ async fn a_yes_that_is_used_up_is_no_no() {
         assert!(is_used_up(1).await, "{on}: it was done");
 
         home.asked_and(&me, line(2), "allow_once").await;
-        home.clock.advance_ms(2 * MINUTE_MS);
+        home.clock.advance_ms(good_for(&kind));
         assert!(is_used_up(2).await, "{on}: its time is up");
         home.asked_and(&me, line(3), "deny").await;
         assert_eq!(refused(home.checks(line(3)).await), "line_denied");
@@ -1231,6 +1241,34 @@ async fn a_yes_that_is_used_up_is_no_no() {
         answer(home.says(&me, again, "deny").await);
         assert!(!is_used_up(5).await, "{on}: it was refused");
     }
+}
+
+/// The call that a turn was allowed once has been made, whether or not it was let
+/// on by that: the same is asked about again, however much of its time is left.
+/// What was always allowed stays, and a card that waits still does.
+#[tokio::test]
+async fn a_yes_ends_as_the_call_of_the_turn_it_was_given_was_made() {
+    let (home, me) = home_that_asks().await;
+    let kind = kinds()
+        .into_iter()
+        .find(|kind| kind.of_turn)
+        .expect("one is a turn's");
+    let line = |number: u64| step(asks(&me, number, "code", kind.made.clone()));
+    let made = async |card: CardId| {
+        let cards = home.sanctum.cards();
+        let store = home.sanctum.store();
+        let made = store.write(Lane::Normal, move |tx| cards.made(tx, card));
+        made.await.unwrap();
+    };
+    let card = home.asked_and(&me, line(1), "allow_once").await;
+    made(card).await;
+    assert_eq!(refused(home.checks(line(1)).await), "line_denied");
+    let waits = asked_card(home.checks(line(2)).await);
+    made(waits).await;
+    assert_eq!(asked_card(home.checks(line(2)).await), waits);
+    let always = home.asked_and(&me, line(3), "allow_always").await;
+    made(always).await;
+    assert!(is_allowed(&home.checks(line(4)).await));
 }
 
 /// An answer that is taken back allows nothing from that commit on: neither
@@ -1265,7 +1303,7 @@ async fn an_answer_that_is_taken_back_allows_nothing_more_of_any_kind() {
         // Its time was up as that was taken back, by a clock that was fast.
         home.asked_and(&me, line(7, "code"), "allow_once").await;
         home.asked_and(&me, line(8, "code"), "allow_always").await;
-        home.clock.advance_ms(2 * MINUTE_MS);
+        home.clock.advance_ms(good_for(&kind));
         let stands = home.stands(&me).await;
         answer(home.forget(&me, id_of(&stands[0])).await);
         home.clock.set_back_ms(1);

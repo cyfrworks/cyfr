@@ -101,6 +101,29 @@ async fn a_yes_is_to_one_batch_one_turn_and_one_audience() {
     assert_ne!(again.is("asked")["card"], card);
 }
 
+/// What one of two people there took back or removed themselves does not come
+/// back by what the other undoes, and what they removed does by their own.
+#[tokio::test]
+async fn an_undo_brings_back_nothing_that_somebody_else_took_away() {
+    let home = Home::new().await;
+    let (alice, bob, there) = (&home.alice, &home.bob, home.shared);
+    let undo = |at: u64| json!([{ "undo": at }]);
+    home.draws(bob, there, json!([note("n", "Bob's")])).await;
+    home.draws(alice, there, json!([{ "remove": "n" }])).await;
+    home.draws(alice, there, undo(2)).await;
+    home.draws(bob, there, undo(1)).await;
+    for at in [3, 2] {
+        let came = home.apply(alice, batch(there, 4, undo(at))).await;
+        assert_eq!(came.is("changed")["newer"][0]["what"], "gone", "{at}");
+    }
+    // He has it there again, and she takes back her own two steps.
+    home.draws(bob, there, undo(4)).await;
+    home.draws(alice, there, undo(3)).await;
+    home.draws(alice, there, undo(2)).await;
+    let n = home.node(bob, there, "n").await;
+    assert_eq!(n["is"]["note"]["text"], "Bob's");
+}
+
 /// Seats `caller` in `thread` as one who sits there does.
 async fn joins(home: &Home, thread: ThreadRef, caller: &Caller) {
     use sanctum::ops::{SharedThreadAdd, SharedThreadHandlers};
